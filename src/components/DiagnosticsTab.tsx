@@ -90,6 +90,118 @@ export function useServerRequestLogs() {
   return { serverRequestLogs, loading, error, refresh: fetchLogs, clearLogs };
 }
 
+export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
+  const [loading, setLoading] = useState(false);
+  const [diagnosticResult, setDiagnosticResult] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const runDiagnostic = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/docker/socket-diagnostic-readonly');
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const data = await res.json();
+      setDiagnosticResult(data);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to run read-only Docker socket diagnostic');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    runDiagnostic();
+  }, []);
+
+  return (
+    <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Activity className="w-4 h-4 text-indigo-400" />
+          Docker UNIX Socket Read-Only Diagnostic
+        </h3>
+        <button
+          onClick={runDiagnostic}
+          disabled={loading}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition-all shadow disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Run Socket Probe
+        </button>
+      </div>
+
+      <p className="text-[11px] text-slate-400 leading-relaxed">
+        Performs a non-destructive read-only health check on <code className="text-indigo-300 font-mono">/var/run/docker.sock</code> to verify if read/write permissions are adequate for orchestrator container management.
+      </p>
+
+      {error && (
+        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      {diagnosticResult && (
+        <div className={`p-4 rounded-xl border space-y-3 ${diagnosticResult.permissionsAdequate ? 'bg-emerald-950/20 border-emerald-500/30' : 'bg-rose-950/20 border-rose-500/30'}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              {diagnosticResult.permissionsAdequate ? (
+                <Check className="w-5 h-5 text-emerald-400" />
+              ) : (
+                <ShieldAlert className="w-5 h-5 text-rose-400" />
+              )}
+              <span className="text-sm font-bold text-white">
+                {diagnosticResult.permissionsAdequate ? 'Docker Socket Permissions Adequate (R/W)' : 'Docker Socket Access Restricted or Missing'}
+              </span>
+            </div>
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${diagnosticResult.permissionsAdequate ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+              {diagnosticResult.socketPath}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+            <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">Socket Presence</span>
+              <span className={diagnosticResult.exists ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>{diagnosticResult.exists ? 'Found' : 'Missing'}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">Read Permission</span>
+              <span className={diagnosticResult.readOk ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>{diagnosticResult.readOk ? 'OK' : 'Denied'}</span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">Write Permission</span>
+              <span className={diagnosticResult.writeOk ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>{diagnosticResult.writeOk ? 'OK' : 'Denied'}</span>
+            </div>
+          </div>
+
+          {diagnosticResult.error && (
+            <div className="p-3 bg-slate-950 rounded-lg border border-slate-800 text-[11px] font-mono text-rose-300 space-y-1">
+              <span className="text-slate-500 block text-[10px] uppercase font-bold">Exact Error Message</span>
+              <code>{diagnosticResult.error}</code>
+            </div>
+          )}
+
+          {!diagnosticResult.permissionsAdequate && diagnosticResult.troubleshootingGuideUrl && (
+            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+              <span className="text-xs text-amber-300">Access denied or socket missing. Review troubleshooting guidelines.</span>
+              <a
+                href={diagnosticResult.troubleshootingGuideUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold transition-colors shadow"
+              >
+                <span>Docker Troubleshooting Guide</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ currentAgentId }) => {
   const [agentId, setAgentId] = useState(currentAgentId || 'hermes-agent');
   const [loading, setLoading] = useState(false);
@@ -932,13 +1044,16 @@ export const DiagnosticsTab = ({ currentAgentId, agent, config, onFixOpenClaw }:
           }`}
         >
           <Layers className="w-3.5 h-3.5" />
-          Model Discovery
+          Model Discovery &amp; Socket Probe
         </button>
       </div>
 
       {/* Main active sub-tab view */}
       {activeSubTab === 'discovery' ? (
-        <AgentModelDiscovery currentAgentId={currentAgentId} />
+        <div className="space-y-6">
+          <AgentModelDiscovery currentAgentId={currentAgentId} />
+          <DockerSocketReadOnlyDiagnostic />
+        </div>
       ) : activeSubTab === 'interceptor' ? (
         /* API Request Interceptor UI Component */
         <APIRequestInterceptor currentAgentId={currentAgentId} />

@@ -633,7 +633,7 @@ networks:
 
           <button
             onClick={copyCompose}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
           >
             {copiedCompose ? <Check className="w-3.5 h-3.5 text-indigo-400" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedCompose ? 'Copied' : 'Copy Compose'}
@@ -643,6 +643,96 @@ networks:
         <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed">
           {dockerComposeSnippet}
         </pre>
+      </div>
+
+      {/* Docker Connection Log Section */}
+      <DockerConnectionLogSection />
+    </div>
+  );
+};
+
+export const DockerConnectionLogSection: React.FC = () => {
+  const [logs, setLogs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchConnectionLogs = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/docker/connection-logs');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setLogs(data.logs || []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to fetch Docker connection logs');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchConnectionLogs();
+    const interval = setInterval(fetchConnectionLogs, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
+  return (
+    <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/80 space-y-4">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Terminal className="w-4 h-4 text-indigo-400" />
+          Docker Connection Log (Last {logs.length} Socket Attempts)
+        </h3>
+        <button
+          onClick={fetchConnectionLogs}
+          disabled={loading}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-colors cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh Logs
+        </button>
+      </div>
+
+      <p className="text-[11px] text-slate-400">
+        Tracks socket handshake attempts, connection timeouts, and permission errors when communicating with <code className="text-indigo-300 font-mono">/var/run/docker.sock</code>.
+      </p>
+
+      {error && (
+        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400">
+          {error}
+        </div>
+      )}
+
+      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+        {logs.length === 0 ? (
+          <div className="text-center py-8 text-slate-500 text-xs italic">
+            No connection log entries recorded yet.
+          </div>
+        ) : (
+          logs.map((log) => (
+            <div key={log.id} className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${log.success ? 'bg-slate-950/60 border-slate-800' : 'bg-rose-950/25 border-rose-500/30'}`}>
+              <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${log.success ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'}`} />
+                  <span className="text-slate-300 font-bold">{log.timestamp}</span>
+                  <span className="text-slate-500">[{log.socketPath}]</span>
+                </div>
+                <span className={`px-2 py-0.5 rounded text-[10px] ${log.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400 font-bold'}`}>
+                  {log.success ? 'SUCCESS' : 'SOCKET ERROR'}
+                </span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                {log.details}
+              </div>
+              {log.error && (
+                <div className="p-2 rounded bg-rose-950/40 border border-rose-900/40 text-[10px] text-rose-300 mt-1">
+                  <strong>Error:</strong> {log.error}
+                </div>
+              )}
+            </div>
+          ))
+        )}
       </div>
     </div>
   );
