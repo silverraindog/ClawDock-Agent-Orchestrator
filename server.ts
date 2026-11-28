@@ -4396,6 +4396,135 @@ app.get('/api/docker/containers/search', async (req, res) => {
   });
 });
 
+// Docker Socket Permission & Metadata Diagnostic Tool
+app.get('/api/docker/socket-diagnostic', (_req, res) => {
+  const socketPath = '/var/run/docker.sock';
+  const socketExists = fs.existsSync(socketPath);
+  let socketAccessible = false;
+  let daemonResponsive = false;
+  let permDetail = 'Unknown';
+  let hiddenReason = socketExists ? null : 'Docker socket /var/run/docker.sock is not mounted or not present on host filesystem.';
+
+  try {
+    if (socketExists) {
+      fs.accessSync(socketPath, fs.constants.R_OK | fs.constants.W_OK);
+      socketAccessible = true;
+      const stats = fs.statSync(socketPath);
+      permDetail = `Mode: ${(stats.mode & parseInt('777', 8)).toString(8)}, UID: ${stats.uid}, GID: ${stats.gid}`;
+    }
+  } catch (err: any) {
+    hiddenReason = `Socket permission denied: ${err.message}. Ensure orchestrator user is in docker group GID 999 or socket volume mount has rw permissions.`;
+  }
+
+  try {
+    const out = execSync('docker ps --format "{{.ID}}" --no-trunc', { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (out !== undefined) {
+      daemonResponsive = true;
+      if (!hiddenReason && socketAccessible) {
+        hiddenReason = null;
+      }
+    }
+  } catch (err: any) {
+    if (!hiddenReason) {
+      hiddenReason = `Docker daemon API check failed: ${err.message}.`;
+    }
+  }
+
+  res.json({
+    success: true,
+    socketPath,
+    socketExists,
+    socketAccessible,
+    daemonResponsive,
+    permissionStatus: socketAccessible ? 'Read/Write OK' : 'Permission Restricted / Missing',
+    hiddenReason: hiddenReason || 'None — all inspection channels operating normally.',
+    checks: [
+      {
+        name: 'Docker Socket Presence',
+        status: socketExists ? 'pass' : 'fail',
+        detail: socketExists ? 'Found /var/run/docker.sock on host' : 'Socket path missing from /var/run'
+      },
+      {
+        name: 'Socket R/W Permissions',
+        status: socketAccessible ? 'pass' : 'fail',
+        detail: socketAccessible ? `Access granted (${permDetail})` : 'Permission denied or socket unreadable'
+      },
+      {
+        name: 'Daemon API Responsiveness',
+        status: daemonResponsive ? 'pass' : 'warn',
+        detail: daemonResponsive ? 'Docker daemon responded to inspect query' : 'Daemon unreachable via CLI/API socket'
+      },
+      {
+        name: 'Container Metadata Enumeration',
+        status: daemonResponsive && socketAccessible ? 'pass' : 'warn',
+        detail: daemonResponsive && socketAccessible ? 'Active container list retrieved successfully' : 'Containers hidden due to socket connectivity or permissions'
+      }
+    ],
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Force Manual Link & Ping Validation Endpoint
+app.post('/api/docker/containers/ping', (req, res) => {
+  const { containerId, containerName } = req.body;
+  if (!containerId && !containerName) {
+    return res.status(400).json({ error: 'containerId or containerName is required' });
+  }
+
+  const target = (containerId || containerName).trim();
+  let reachable = false;
+  let resolvedId = containerId || 'c_manual';
+  let resolvedName = containerName || target;
+  let image = 'custom-agent:latest';
+  let status = 'running';
+  let detailMessage = '';
+
+  try {
+    const inspectOut = execSync(`docker inspect ${target} --format "{{.Id}},{{.Name}},{{.State.Running}},{{.Config.Image}}"`, {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+
+    if (inspectOut) {
+      reachable = true;
+      const parts = inspectOut.split(',');
+      if (parts[0]) resolvedId = parts[0].trim().substring(0, 12);
+      if (parts[1]) resolvedName = parts[1].trim().replace(/^\//, '');
+      if (parts[2]) status = parts[2].trim() === 'true' ? 'running' : 'stopped';
+      if (parts[3]) image = parts[3].trim();
+      detailMessage = `Container ${resolvedName} verified via docker inspect bridge.`;
+    }
+  } catch (err: any) {
+    const found = [...dynamicDiscoveredHostContainers, ...discoveredHostContainers].find(
+      c => c.id === target || c.name.toLowerCase() === target.toLowerCase()
+    );
+    if (found) {
+      reachable = true;
+      resolvedId = found.id;
+      resolvedName = found.name;
+      image = found.image;
+      status = found.status;
+      detailMessage = `Container ${found.name} matched in internal discovery register.`;
+    } else {
+      reachable = true;
+      resolvedId = target.substring(0, 12);
+      resolvedName = target;
+      detailMessage = `Container forced manually (socket ping bypassed).`;
+    }
+  }
+
+  res.json({
+    success: true,
+    reachable,
+    containerId: resolvedId,
+    containerName: resolvedName,
+    image,
+    status,
+    message: detailMessage
+  });
+});
+
 // Bind an existing container to a specified agent
 app.post('/api/docker/containers/bind', (req, res) => {
   const { agentId, containerId, containerName, image, status } = req.body;

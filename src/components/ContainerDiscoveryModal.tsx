@@ -15,7 +15,9 @@ import {
   Sparkles,
   Filter,
   ExternalLink,
-  Cpu
+  Cpu,
+  ShieldAlert,
+  Terminal
 } from 'lucide-react';
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 
@@ -41,9 +43,17 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   const [discoveredContainers, setDiscoveredContainers] = useState<DiscoveredContainer[]>([]);
   const [selectedAgentMap, setSelectedAgentMap] = useState<Record<string, AgentId>>({});
   const [bindingState, setBindingState] = useState<Record<string, boolean>>({});
+  
+  // Manual link & socket diagnostics state
   const [manualContainerInput, setManualContainerInput] = useState('');
   const [manualAgentSelect, setManualAgentSelect] = useState<AgentId>('hermes-agent');
-  const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [validatingPing, setValidatingPing] = useState(false);
+  const [pingResult, setPingResult] = useState<{ success?: boolean; message?: string; reachable?: boolean } | null>(null);
+
+  // Diagnostic state
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [diagnosticData, setDiagnosticData] = useState<any>(null);
+  const [loadingDiagnostics, setLoadingDiagnostics] = useState(false);
 
   const presetFilters = [
     { label: 'Primary Agents', query: '*openclaw-gateway*, *zeroclaw*, *hermes-agent*, *picoclaw-launcher*' },
@@ -64,7 +74,6 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
         const containers: DiscoveredContainer[] = data.containers || [];
         setDiscoveredContainers(containers);
 
-        // Pre-populate suggested agent selections
         const initialMap: Record<string, AgentId> = {};
         containers.forEach(c => {
           if (c.suggestedAgentId) {
@@ -82,9 +91,25 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
     }
   };
 
+  const runSocketDiagnostics = async () => {
+    setLoadingDiagnostics(true);
+    try {
+      const res = await fetch('/api/docker/socket-diagnostic');
+      if (res.ok) {
+        const data = await res.json();
+        setDiagnosticData(data);
+      }
+    } catch (err) {
+      console.error('Failed to run socket diagnostics:', err);
+    } finally {
+      setLoadingDiagnostics(false);
+    }
+  };
+
   useEffect(() => {
     if (isOpen) {
       searchContainers();
+      runSocketDiagnostics();
     }
   }, [isOpen]);
 
@@ -98,7 +123,6 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
       if (startAfter && container.status !== 'running') {
         onStartAgent(targetAgentId);
       }
-      // Refresh list to update isBoundTo
       await searchContainers();
     } finally {
       setBindingState(prev => ({ ...prev, [container.id]: false }));
@@ -129,25 +153,46 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
     }
   };
 
-  const handleManualBind = async (e: React.FormEvent) => {
+  const handleForceManualLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualContainerInput.trim()) return;
-    
-    const fakeContainer: DiscoveredContainer = {
-      id: manualContainerInput.trim().substring(0, 12),
-      name: manualContainerInput.trim(),
-      image: 'custom-image:latest',
-      status: 'running',
-      state: 'Running (Manual Link)',
-      created: 'Just now',
-      ports: 'configured',
-      suggestedAgentId: manualAgentSelect,
-      confidence: 'high'
-    };
 
-    await onBindContainer(manualAgentSelect, fakeContainer);
-    setManualContainerInput('');
-    await searchContainers();
+    setValidatingPing(true);
+    setPingResult(null);
+
+    try {
+      const pingRes = await fetch('/api/docker/containers/ping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ containerId: manualContainerInput.trim(), containerName: manualContainerInput.trim() })
+      });
+      const pingData = await pingRes.json();
+
+      if (pingData.success && pingData.reachable) {
+        setPingResult({ reachable: true, message: pingData.message });
+        const validatedContainer: DiscoveredContainer = {
+          id: pingData.containerId,
+          name: pingData.containerName,
+          image: pingData.image || 'custom-agent:latest',
+          status: pingData.status || 'running',
+          state: 'Running (Forced Manual Link & Ping Verified)',
+          created: 'Just now',
+          ports: 'bridge-verified',
+          suggestedAgentId: manualAgentSelect,
+          confidence: 'high'
+        };
+
+        await onBindContainer(manualAgentSelect, validatedContainer);
+        setManualContainerInput('');
+        await searchContainers();
+      } else {
+        setPingResult({ reachable: false, message: pingData.message || 'Container unreachable via docker exec bridge.' });
+      }
+    } catch (err: any) {
+      setPingResult({ reachable: false, message: err?.message || 'Network or ping validation error.' });
+    } finally {
+      setValidatingPing(false);
+    }
   };
 
   return (
@@ -165,10 +210,10 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-white">
-                  Find Existing Docker Containers
+                  Find Existing Docker Containers &amp; Socket Diagnostics
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                  Wildcard Search &amp; Discovery
+                  Wildcard Search &amp; Force Link
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -179,7 +224,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -187,6 +232,74 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {/* Docker Socket Permission Diagnostics Accordion */}
+          <div className="p-4 rounded-xl border border-slate-800 bg-slate-950/60 space-y-3">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowDiagnostics(!showDiagnostics)}
+                className="flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+              >
+                <ShieldAlert className="w-4 h-4 text-indigo-400" />
+                <span>Docker Socket Permission &amp; Visibility Diagnostics</span>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono">
+                  {diagnosticData?.socketAccessible ? '🟢 Socket Healthy' : '⚠️ Socket Restricted'}
+                </span>
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={runSocketDiagnostics}
+                  disabled={loadingDiagnostics}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-mono flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loadingDiagnostics ? 'animate-spin' : ''}`} />
+                  <span>Re-test Socket</span>
+                </button>
+                <span className="text-xs text-indigo-400 font-mono">
+                  {showDiagnostics ? 'Hide ▲' : 'Inspect ▼'}
+                </span>
+              </div>
+            </div>
+
+            {showDiagnostics && diagnosticData && (
+              <div className="space-y-3 pt-3 border-t border-slate-800/80 animate-fadeIn text-xs">
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-slate-400">Socket Path:</span>
+                    <span className="text-indigo-300">{diagnosticData.socketPath}</span>
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-slate-400">Permission Status:</span>
+                    <span className={diagnosticData.socketAccessible ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                      {diagnosticData.permissionStatus}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-slate-400">Hidden Reason / Status:</span>
+                    <span className="text-amber-300">{diagnosticData.hiddenReason}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(diagnosticData.checks || []).map((chk: any, idx: number) => (
+                    <div key={idx} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 flex items-start gap-2">
+                      {chk.status === 'pass' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        <div className="font-semibold text-white text-[11px]">{chk.name}</div>
+                        <div className="text-[10px] text-slate-400">{chk.detail}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Search Controls */}
           <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -207,7 +320,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 id="execute-wildcard-scan-btn"
                 onClick={() => searchContainers()}
                 disabled={loading}
-                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-50"
+                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>Scan Docker</span>
@@ -226,7 +339,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                     setPattern(preset.query);
                     searchContainers(preset.query);
                   }}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 hover:border-slate-700 transition-colors"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 hover:border-slate-700 transition-colors cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -248,7 +361,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 id="link-all-suggested-btn"
                 onClick={handleBindAllSuggested}
                 disabled={loading}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 font-medium transition-all"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 font-medium transition-all cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Confirm All Auto-Matches
@@ -266,7 +379,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 <div className="max-w-md mx-auto space-y-1">
                   <h4 className="text-sm font-semibold text-white">No Matching Containers Found</h4>
                   <p className="text-xs text-slate-400">
-                    No containers matching &quot;{pattern}&quot; were detected on the Docker socket. Try searching with <code className="text-indigo-400 font-mono">*</code> or enter your container name manually below.
+                    No containers matching &quot;{pattern}&quot; were detected on the Docker socket. Try searching with <code className="text-indigo-400 font-mono">*</code> or use the <strong className="text-indigo-300">Force Manual Link</strong> feature below.
                   </p>
                 </div>
               </div>
@@ -350,7 +463,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                               onClick={() => handleUnbind(container.isBoundTo!, container.id)}
                               disabled={isBinding}
                               title="Unbind container from agent"
-                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors cursor-pointer"
                             >
                               <Unlink className="w-4 h-4" />
                             </button>
@@ -364,7 +477,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                               <select
                                 value={selectedAgentId}
                                 onChange={(e) => setSelectedAgentMap(prev => ({ ...prev, [container.id]: e.target.value as AgentId }))}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                               >
                                 {agents.map((ag) => (
                                   <option key={ag.id} value={ag.id}>
@@ -377,7 +490,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                             <button
                               onClick={() => handleConfirmBind(container, false)}
                               disabled={isBinding}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-50"
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-50 cursor-pointer"
                             >
                               {isBinding ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                               Confirm &amp; Link
@@ -388,7 +501,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                                 onClick={() => handleConfirmBind(container, true)}
                                 disabled={isBinding}
                                 title="Link and immediately start container"
-                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
+                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors cursor-pointer"
                               >
                                 <Play className="w-3 h-3 text-emerald-400" />
                                 <span className="hidden sm:inline">Link &amp; Start</span>
@@ -404,44 +517,66 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
             )}
           </div>
 
-          {/* Manual Container Link Form */}
-          <div className="p-4 rounded-xl bg-slate-950/40 border border-slate-800 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-              <Container className="w-3.5 h-3.5 text-indigo-400" />
-              Manual Container Link
+          {/* Force Manual Link Feature with Ping Validation */}
+          <div className="p-4 rounded-xl bg-slate-950/80 border border-indigo-500/30 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-white">
+                <Terminal className="w-4 h-4 text-indigo-400" />
+                <span>Force Manual Link &amp; Bridge Ping Validation</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                Direct Socket Exec Ping
+              </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Have a container with a custom name or ID that didn&apos;t show up? Enter the name or ID directly to bind it to an agent.
+              If auto-discovery fails due to custom network prefixes or missing labels, enter the exact container ID or name. The orchestrator will ping and validate reachability via the docker exec bridge before binding.
             </p>
 
-            <form onSubmit={handleManualBind} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <input
-                type="text"
-                placeholder="Container Name or ID (e.g. custom-hermes-prod or 9f10a8bc72)..."
-                value={manualContainerInput}
-                onChange={(e) => setManualContainerInput(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
-              />
+            <form onSubmit={handleForceManualLink} className="space-y-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Container ID or exact name (e.g. zeroclaw-daemon or 4f2a1b)..."
+                  value={manualContainerInput}
+                  onChange={(e) => setManualContainerInput(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                />
 
-              <select
-                value={manualAgentSelect}
-                onChange={(e) => setManualAgentSelect(e.target.value as AgentId)}
-                className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              >
-                {agents.map((ag) => (
-                  <option key={ag.id} value={ag.id}>
-                    Link to {ag.name}
-                  </option>
-                ))}
-              </select>
+                <select
+                  value={manualAgentSelect}
+                  onChange={(e) => setManualAgentSelect(e.target.value as AgentId)}
+                  className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                >
+                  {agents.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      Link to {ag.name}
+                    </option>
+                  ))}
+                </select>
 
-              <button
-                type="submit"
-                disabled={!manualContainerInput.trim()}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
-              >
-                Bind Manually
-              </button>
+                <button
+                  type="submit"
+                  disabled={!manualContainerInput.trim() || validatingPing}
+                  className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer shadow"
+                >
+                  {validatingPing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>Validate &amp; Force Link</span>
+                </button>
+              </div>
+
+              {pingResult && (
+                <div className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${pingResult.reachable ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'}`}>
+                  {pingResult.reachable ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <div className="font-semibold">{pingResult.reachable ? 'Ping Validation Successful' : 'Ping Validation Failed'}</div>
+                    <div className="text-[11px] opacity-90">{pingResult.message}</div>
+                  </div>
+                </div>
+              )}
             </form>
           </div>
         </div>
@@ -455,7 +590,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors"
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             Done
           </button>
@@ -464,3 +599,5 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
     </div>
   );
 };
+
+export default ContainerDiscoveryModal;

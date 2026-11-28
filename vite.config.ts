@@ -2216,6 +2216,48 @@ fallback:
           }
         },
         {
+          pattern: /^\/api\/docker\/info(\/)?$/i,
+          allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            const socketPath = '/var/run/docker.sock';
+            const socketExists = fs.existsSync(socketPath);
+            let hasPermissions = false;
+            let dockerInfoOutput = '';
+            let errorMessage = null;
+            let actionableAdvice = null;
+
+            try {
+              if (socketExists) {
+                fs.accessSync(socketPath, fs.constants.R_OK | fs.constants.W_OK);
+              }
+              const { execSync } = require('child_process');
+              dockerInfoOutput = execSync('docker info', { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+              hasPermissions = true;
+            } catch (err: any) {
+              errorMessage = err.message || 'Failed to execute docker info';
+              if (!socketExists) {
+                actionableAdvice = 'Docker socket /var/run/docker.sock is not mounted into the container or host Docker is not running.';
+              } else if (errorMessage.includes('permission denied') || errorMessage.includes('EACCES')) {
+                actionableAdvice = 'Permission denied on /var/run/docker.sock. Add the container user to the host docker group (GID 999) or ensure the volume mount has read-write permissions.';
+              } else {
+                actionableAdvice = 'Ensure the Docker daemon is active and the orchestrator has valid UNIX socket mount permissions.';
+              }
+            }
+
+            return res.end(JSON.stringify({
+              success: hasPermissions,
+              socketPath,
+              socketExists,
+              hasSufficientPermissions: hasPermissions,
+              dockerInfoSummary: dockerInfoOutput ? dockerInfoOutput.split('\n').slice(0, 5).join('\n') : null,
+              error: errorMessage,
+              actionableAdvice: actionableAdvice || 'Docker socket access verified successfully.',
+              timestamp
+            }));
+          }
+        },
+        {
           pattern: /^\/api\/docker\/containers(\/)?$/i,
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
