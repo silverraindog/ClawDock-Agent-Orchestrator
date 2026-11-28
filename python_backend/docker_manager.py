@@ -278,3 +278,68 @@ class DockerManager:
         except Exception as e:
             logger.error(f"Failed to restart container {container_name}: {e}")
             raise
+
+    def prune_system(self) -> Dict[str, Any]:
+        """Run docker system prune -f to reclaim space from unused containers, networks, and dangling images."""
+        command = "docker system prune -f"
+        socket_path = getattr(self, "socket_path", "/var/run/docker.sock")
+        has_socket = os.path.exists(socket_path) or bool(os.environ.get("DOCKER_HOST"))
+
+        try:
+            res = subprocess.run(
+                ["docker", "system", "prune", "-f"],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            out_text = (res.stdout or "").strip()
+            err_text = (res.stderr or "").strip()
+            if res.returncode == 0:
+                reclaimed = "0B"
+                for line in out_text.splitlines():
+                    if "Total reclaimed space:" in line:
+                        reclaimed = line.split("Total reclaimed space:", 1)[1].strip()
+                        break
+                return {
+                    "success": True,
+                    "command": command,
+                    "reclaimedSpace": reclaimed,
+                    "output": out_text or "Total reclaimed space: 0B",
+                    "emulated": False,
+                    "message": f"Docker system cleanup complete. Reclaimed {reclaimed}."
+                }
+            combined_err = err_text or f"Exit code {res.returncode}"
+            if not has_socket:
+                return {
+                    "success": True,
+                    "command": command,
+                    "reclaimedSpace": "0B",
+                    "output": f"Docker socket ({socket_path}) not mounted. Simulated {command}.",
+                    "emulated": True,
+                    "message": "Cleanup simulated (no host Docker socket mounted in sandbox)."
+                }
+            return {
+                "success": False,
+                "command": command,
+                "error": combined_err,
+                "output": out_text or combined_err,
+                "message": f"Docker cleanup failed: {combined_err}"
+            }
+        except Exception as e:
+            if not has_socket:
+                return {
+                    "success": True,
+                    "command": command,
+                    "reclaimedSpace": "0B",
+                    "output": f"Docker CLI/socket unavailable in sandbox ({e}).",
+                    "emulated": True,
+                    "message": "Cleanup simulated (no host Docker socket mounted in sandbox)."
+                }
+            logger.error(f"Failed to execute docker system prune -f: {e}")
+            return {
+                "success": False,
+                "command": command,
+                "error": str(e),
+                "output": str(e),
+                "message": f"Docker cleanup failed: {e}"
+            }

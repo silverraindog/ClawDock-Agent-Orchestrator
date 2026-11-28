@@ -179,6 +179,14 @@ def bind_container(payload: Dict[str, Any] = Body(...)):
     container_name = payload.get("containerName", "")
     return docker_mgr.bind_container(agent_id, container_id, container_name)
 
+@app.post("/api/docker/cleanup")
+@app.post("/api/docker/prune")
+def cleanup_docker_system():
+    result = docker_mgr.prune_system()
+    if not result.get("success", False):
+        raise HTTPException(status_code=500, detail=result.get("error", "Docker cleanup failed"))
+    return result
+
 
 @app.get("/api/agents")
 def list_agents():

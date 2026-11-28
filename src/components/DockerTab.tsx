@@ -26,7 +26,9 @@ import {
   FileCode,
   CheckCircle2,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  Trash2,
+  X
 } from 'lucide-react';
 import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
@@ -151,6 +153,14 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const [copiedCompose, setCopiedCompose] = useState(false);
   const [logFilter, setLogFilter] = useState('');
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
+  const [isCleaningUp, setIsCleaningUp] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<{
+    success: boolean;
+    reclaimedSpace?: string;
+    output: string;
+    message?: string;
+    timestamp: string;
+  } | null>(null);
   const [isDoctorFixing, setIsDoctorFixing] = useState<string | null>(null);
   const [isDiscoveryScanning, setIsDiscoveryScanning] = useState(false);
   const [lastDiscoveryScan, setLastDiscoveryScan] = useState<string>(new Date().toLocaleTimeString());
@@ -204,6 +214,51 @@ export const DockerTab: React.FC<DockerTabProps> = ({
       onAddToast('error', 'Health Check Failed', `Could not reach backend /api/health: ${e.message}`);
     } finally {
       setIsCheckingHealth(false);
+    }
+  };
+
+  const handleDockerCleanup = async () => {
+    setIsCleaningUp(true);
+    try {
+      const res = await fetch('/api/docker/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setCleanupResult({
+          success: true,
+          reclaimedSpace: data.reclaimedSpace,
+          output: data.output || data.message || 'docker system prune -f completed.',
+          message: data.message,
+          timestamp: new Date().toLocaleTimeString()
+        });
+        onAddToast(
+          'success',
+          'Docker Cleanup Complete',
+          data.message || `Reclaimed ${data.reclaimedSpace || '0B'} from unused containers, networks, and dangling images.`
+        );
+        onRefreshDetect();
+      } else {
+        const errMsg = data?.error || data?.detail || data?.message || `HTTP ${res.status}`;
+        setCleanupResult({
+          success: false,
+          output: data?.output || errMsg,
+          message: errMsg,
+          timestamp: new Date().toLocaleTimeString()
+        });
+        onAddToast('error', 'Docker Cleanup Failed', errMsg);
+      }
+    } catch (e: any) {
+      setCleanupResult({
+        success: false,
+        output: e.message || 'Network error while executing docker system prune -f',
+        message: e.message,
+        timestamp: new Date().toLocaleTimeString()
+      });
+      onAddToast('error', 'Docker Cleanup Failed', e.message);
+    } finally {
+      setIsCleaningUp(false);
     }
   };
 
@@ -320,7 +375,7 @@ networks:
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {onRestartAllContainers && (
               <button
                 id="docker-tab-restart-all-btn"
@@ -333,10 +388,20 @@ networks:
               </button>
             )}
             <button
+              id="docker-tab-cleanup-btn"
+              onClick={handleDockerCleanup}
+              disabled={isCleaningUp}
+              title="Execute 'docker system prune -f' to reclaim space from unused containers, networks, and dangling images"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className={`w-3.5 h-3.5 text-rose-400 ${isCleaningUp ? 'animate-pulse' : ''}`} />
+              <span>{isCleaningUp ? 'Pruning...' : 'Cleanup'}</span>
+            </button>
+            <button
               id="docker-tab-health-btn"
               onClick={handleHealthCheck}
               disabled={isCheckingHealth}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Activity className={`w-3.5 h-3.5 text-emerald-400 ${isCheckingHealth ? 'animate-spin' : ''}`} />
               {isCheckingHealth ? 'Checking...' : 'Health Check'}
@@ -344,7 +409,7 @@ networks:
             <button
               id="docker-tab-discovery-btn"
               onClick={onOpenDiscovery}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-semibold transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-semibold transition-colors cursor-pointer"
             >
               <Search className="w-3.5 h-3.5 text-indigo-400" />
               Find Containers (Wildcard)
@@ -352,7 +417,7 @@ networks:
             <button
               id="docker-tab-detect-btn"
               onClick={onRefreshDetect}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
               Re-scan Containers
@@ -390,6 +455,32 @@ networks:
             </div>
           </div>
         </div>
+
+        {cleanupResult && (
+          <div className={`p-3.5 rounded-xl border text-xs font-mono space-y-2 ${cleanupResult.success ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200' : 'bg-rose-950/20 border-rose-500/30 text-rose-200'}`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold">
+                <Trash2 className={`w-3.5 h-3.5 ${cleanupResult.success ? 'text-emerald-400' : 'text-rose-400'}`} />
+                <span>docker system prune -f ({cleanupResult.timestamp})</span>
+                {cleanupResult.reclaimedSpace && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
+                    Reclaimed: {cleanupResult.reclaimedSpace}
+                  </span>
+                )}
+              </div>
+              <button
+                onClick={() => setCleanupResult(null)}
+                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                title="Dismiss cleanup output"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <pre className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[11px] text-slate-300 overflow-x-auto whitespace-pre-wrap">
+              {cleanupResult.output}
+            </pre>
+          </div>
+        )}
       </div>
 
       {/* OpenClaw Schema Migration Doctor Fix Banner */}

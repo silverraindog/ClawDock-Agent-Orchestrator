@@ -3,7 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
-import { spawn, execSync } from 'child_process';
+import { spawn, execSync, exec } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
 import * as TOML from 'smol-toml';
@@ -4604,6 +4604,63 @@ app.get('/api/docker/socket-diagnostic-readonly', (_req, res) => {
     permissionsAdequate: adequate,
     error: errorMsg,
     troubleshootingGuideUrl: 'https://docs.docker.com/engine/security/userns-remap/'
+  });
+});
+
+// Docker System Prune / Cleanup Endpoint (docker system prune -f)
+app.all(['/api/docker/cleanup', '/api/docker/cleanup/', '/api/docker/prune', '/api/docker/prune/'], (req, res) => {
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
+  }
+
+  const command = 'docker system prune -f';
+  const hasSocketOrHost = fs.existsSync('/var/run/docker.sock') || Boolean(process.env.DOCKER_HOST);
+
+  exec(command, { encoding: 'utf8', timeout: 30000 }, (err, stdout, stderr) => {
+    const outText = (stdout || '').trim();
+    const errText = (stderr || '').trim();
+
+    if (!err) {
+      const reclaimedMatch = outText.match(/Total reclaimed space:\s*(.+)/i);
+      const reclaimedSpace = reclaimedMatch ? reclaimedMatch[1].trim() : '0B';
+      recordDockerConnectionAttempt(true, undefined, `Executed '${command}' successfully. Reclaimed: ${reclaimedSpace}`);
+      return res.json({
+        success: true,
+        command,
+        reclaimedSpace,
+        output: outText || 'Total reclaimed space: 0B',
+        emulated: false,
+        message: `Docker system cleanup complete. Reclaimed ${reclaimedSpace}.`,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    const combinedErr = errText || err.message || 'Failed to execute docker system prune -f';
+    recordDockerConnectionAttempt(false, combinedErr, `Failed executing '${command}'.`);
+
+    if (!hasSocketOrHost && (combinedErr.includes('ENOENT') || combinedErr.includes('not found') || combinedErr.includes('Cannot connect to the Docker daemon'))) {
+      return res.json({
+        success: true,
+        command,
+        reclaimedSpace: '0B',
+        output: `Docker socket (/var/run/docker.sock) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
+        emulated: true,
+        message: 'Cleanup simulated (no host Docker socket mounted in sandbox).',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      command,
+      error: combinedErr,
+      output: outText || errText || combinedErr,
+      message: `Docker cleanup failed: ${combinedErr}`,
+      timestamp: new Date().toISOString()
+    });
   });
 });
 

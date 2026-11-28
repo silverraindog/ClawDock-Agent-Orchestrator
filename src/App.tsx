@@ -324,7 +324,15 @@ export default function App() {
         const agentStates = await fetchRuntimeAgentStates();
         if (agentStates && Object.keys(agentStates).length > 0) {
           setAgents(prev => {
-            const updated = prev.map(a => {
+            const baseList: AgentInfo[] = prev.length > 0
+              ? prev
+              : INITIAL_AGENTS.filter(a => agentStates[a.id] !== undefined);
+            const effectiveList = baseList.length > 0 ? baseList : INITIAL_AGENTS;
+            const existingIds = new Set(effectiveList.map(a => a.id));
+            const missingInitial = INITIAL_AGENTS.filter(a => !existingIds.has(a.id) && agentStates[a.id] !== undefined);
+            const combinedList = [...effectiveList, ...missingInitial];
+
+            const updated = combinedList.map(a => {
               const st = agentStates[a.id];
               if (st) {
                 const ver = (st as any).version || a.version;
@@ -332,7 +340,7 @@ export default function App() {
                 return {
                   ...a,
                   status: st.status as any,
-                  containerId: st.containerId || a.containerId,
+                  containerId: st.containerId !== undefined ? st.containerId : a.containerId,
                   version: ver,
                   dockerImage: img,
                   uptimeHistory: st.uptimeHistory || a.uptimeHistory,
@@ -1207,16 +1215,35 @@ export default function App() {
       });
 
       const isRunning = container.status === 'running';
-      setAgents(prev => prev.map(a => {
-        if (a.id === agentId) {
-          return {
-            ...a,
-            containerId: container.id,
-            status: isRunning ? 'running' : 'stopped'
-          };
+      setAgents(prev => {
+        const exists = prev.some(a => a.id === agentId);
+        if (exists) {
+          return prev.map(a => {
+            if (a.id === agentId) {
+              return {
+                ...a,
+                containerId: container.id,
+                containerName: container.name,
+                dockerImage: container.image || a.dockerImage,
+                status: isRunning ? 'running' : 'stopped'
+              };
+            }
+            return a;
+          });
         }
-        return a;
-      }));
+        const template = INITIAL_AGENTS.find(a => a.id === agentId);
+        if (!template) return prev;
+        return [
+          ...prev,
+          {
+            ...template,
+            containerId: container.id,
+            containerName: container.name,
+            dockerImage: container.image || template.dockerImage,
+            status: isRunning ? 'running' : 'stopped'
+          }
+        ];
+      });
 
       setContainerLogs(prev => [
         ...prev,
@@ -1226,7 +1253,24 @@ export default function App() {
 
       addToast('success', 'Container Linked', `Linked ${container.name} (${container.id}) to ${agentId}`);
     } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, containerId: container.id } : a));
+      setAgents(prev => {
+        const exists = prev.some(a => a.id === agentId);
+        if (exists) {
+          return prev.map(a => a.id === agentId ? { ...a, containerId: container.id, containerName: container.name } : a);
+        }
+        const template = INITIAL_AGENTS.find(a => a.id === agentId);
+        if (!template) return prev;
+        return [
+          ...prev,
+          {
+            ...template,
+            containerId: container.id,
+            containerName: container.name,
+            dockerImage: container.image || template.dockerImage,
+            status: container.status === 'running' ? 'running' : 'stopped'
+          }
+        ];
+      });
       addToast('success', 'Container Linked', `Linked container ${container.id} to ${agentId}`);
     }
   };

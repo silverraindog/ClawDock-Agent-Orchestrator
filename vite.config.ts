@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
+import { execSync, exec } from 'child_process';
 import { defineConfig, Plugin } from 'vite';
 import { OFFICIAL_MCP_REGISTRY, OFFICIAL_MCP_CATEGORIES } from './src/data/officialMcpServers';
 
@@ -2231,7 +2232,7 @@ fallback:
               if (socketExists) {
                 fs.accessSync(socketPath, fs.constants.R_OK | fs.constants.W_OK);
               }
-              const { execSync } = require('child_process');
+              const { execSync: _unused } = { execSync };
               dockerInfoOutput = execSync('docker info', { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
               hasPermissions = true;
             } catch (err: any) {
@@ -2255,6 +2256,61 @@ fallback:
               actionableAdvice: actionableAdvice || 'Docker socket access verified successfully.',
               timestamp
             }));
+          }
+        },
+        {
+          pattern: /^\/api\/docker\/(cleanup|prune)(\/)?$/i,
+          allowedMethods: ['POST', 'OPTIONS'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            if (method === 'OPTIONS') {
+              return res.end(JSON.stringify({ success: true }));
+            }
+            const command = 'docker system prune -f';
+            const hasSocketOrHost = fs.existsSync('/var/run/docker.sock') || Boolean(process.env.DOCKER_HOST);
+            await new Promise<void>((resolve) => {
+              exec(command, { encoding: 'utf8', timeout: 30000 }, (err, stdout, stderr) => {
+                const outText = (stdout || '').trim();
+                const errText = (stderr || '').trim();
+                if (!err) {
+                  const reclaimedMatch = outText.match(/Total reclaimed space:\s*(.+)/i);
+                  const reclaimedSpace = reclaimedMatch ? reclaimedMatch[1].trim() : '0B';
+                  res.end(JSON.stringify({
+                    success: true,
+                    command,
+                    reclaimedSpace,
+                    output: outText || 'Total reclaimed space: 0B',
+                    emulated: false,
+                    message: `Docker system cleanup complete. Reclaimed ${reclaimedSpace}.`,
+                    timestamp
+                  }));
+                  return resolve();
+                }
+                const combinedErr = errText || err.message || 'Failed to execute docker system prune -f';
+                if (!hasSocketOrHost && (combinedErr.includes('ENOENT') || combinedErr.includes('not found') || combinedErr.includes('Cannot connect to the Docker daemon'))) {
+                  res.end(JSON.stringify({
+                    success: true,
+                    command,
+                    reclaimedSpace: '0B',
+                    output: `Docker socket (/var/run/docker.sock) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
+                    emulated: true,
+                    message: 'Cleanup simulated (no host Docker socket mounted in sandbox).',
+                    timestamp
+                  }));
+                  return resolve();
+                }
+                res.statusCode = 500;
+                res.end(JSON.stringify({
+                  success: false,
+                  command,
+                  error: combinedErr,
+                  output: outText || errText || combinedErr,
+                  message: `Docker cleanup failed: ${combinedErr}`,
+                  timestamp
+                }));
+                return resolve();
+              });
+            });
           }
         },
         {
