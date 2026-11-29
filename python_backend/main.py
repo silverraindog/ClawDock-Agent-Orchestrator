@@ -20,7 +20,7 @@ import time
 import re
 
 from config_schema import AgentFullConfigSchema
-from docker_manager import DockerManager
+from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
 from compose_updates import UpdateError, update_hermes
 
 logging.basicConfig(level=logging.INFO)
@@ -164,12 +164,27 @@ def get_docker_status():
     return docker_mgr.get_system_info()
 
 @app.get("/api/docker/containers/search")
-def search_containers(pattern: str = "*"):
+def search_containers(
+    response: Response,
+    pattern: str = "*",
+    forceRescan: Optional[str] = None,
+    manualRescan: Optional[str] = None,
+):
+    is_manual = (forceRescan in ("1", "true", "yes")) or (manualRescan in ("1", "true", "yes"))
     results = docker_mgr.search_containers_wildcard(pattern)
+    socket_path = resolve_docker_socket_path()
+    socket_exists = os.path.exists(socket_path)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return {
         "pattern": pattern,
         "totalFound": len(results),
-        "containers": results
+        "containers": results,
+        "scanType": "manual_socket_rescan" if is_manual else "standard_scan",
+        "cacheCleared": is_manual,
+        "socketPath": socket_path,
+        "socketExists": socket_exists,
+        "simulated": not socket_exists,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
     }
 
 @app.post("/api/docker/containers/bind")
@@ -525,7 +540,7 @@ def docker_exec_config(agent_id: str):
     source = "clawdock_mount_file"
     file_path = f"data/clawdock/{fname}"
 
-    if os.path.exists("/var/run/docker.sock"):
+    if os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://"):
         container_candidates = {
             "hermes-agent": ["hermes-agent-core", "hermes-agent"],
             "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
@@ -540,7 +555,8 @@ def docker_exec_config(agent_id: str):
                     ["docker", "exec", c_name, bin_name, "config", "show"],
                     capture_output=True,
                     text=True,
-                    timeout=1
+                    timeout=1,
+                    env=get_docker_env()
                 )
                 if res.returncode == 0 and len(res.stdout.strip()) > 10:
                     native_content = res.stdout.strip()
@@ -698,14 +714,15 @@ async def execute_agent_command(agent_id: str, request: Request):
     target_container = ""
     container_running = False
 
-    if os.path.exists("/var/run/docker.sock"):
+    if os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://"):
         for c_name in container_candidates:
             try:
                 res = subprocess.run(
                     ["docker", "inspect", "-f", "{{.State.Running}}", c_name],
                     capture_output=True,
                     text=True,
-                    timeout=1
+                    timeout=1,
+                    env=get_docker_env()
                 )
                 if res.returncode == 0 and res.stdout.strip() == "true":
                     target_container = c_name

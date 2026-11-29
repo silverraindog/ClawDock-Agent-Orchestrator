@@ -305,24 +305,58 @@ export const DockerTab: React.FC<DockerTabProps> = ({
     }
   };
 
-  const dockerComposeSnippet = `version: '3.8'
+  const dockerComposeSnippet = `services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: clawdock-socket-proxy
+    environment:
+      - CONTAINERS=1
+      - POST=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - SYSTEM=1
+      - EXEC=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    networks:
+      - claw-socket
 
-services:
+  clawdock-socket-relay:
+    image: alpine/socat:latest
+    container_name: clawdock-socket-relay
+    depends_on:
+      - docker-socket-proxy
+    command: UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375
+    volumes:
+      - clawdock-socket:/var/run/clawdock
+    restart: unless-stopped
+    networks:
+      - claw-socket
+
   clawdock-orchestrator:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: clawdock-web
+    depends_on:
+      - clawdock-socket-relay
     ports:
       - "3000:3000"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - clawdock-socket:/var/run/clawdock
       - ./data/configs:/data/configs
       - ./workspace:/workspace
     environment:
       - PORT=3000
       - PYTHONUNBUFFERED=1
-      - DOCKER_HOST=unix:///var/run/docker.sock
+      - DOCKER_SOCKET_PATH=/tmp/clawdock.sock
+      - DOCKER_HOST=unix:///tmp/clawdock.sock
+      - CLAWDOCK_SOCKET_SOURCE=/var/run/clawdock/clawdock.sock
     restart: unless-stopped
     networks:
       - claw-network
@@ -340,7 +374,13 @@ ${agents.map(a => `  ${a.id}:
 
 networks:
   claw-network:
-    driver: bridge`;
+    driver: bridge
+  claw-socket:
+    driver: bridge
+    internal: true
+
+volumes:
+  clawdock-socket:`;
 
   const copyCompose = () => {
     navigator.clipboard.writeText(dockerComposeSnippet);
@@ -786,7 +826,7 @@ export const DockerConnectionLogSection: React.FC = () => {
       </div>
 
       <p className="text-[11px] text-slate-400">
-        Tracks socket handshake attempts, connection timeouts, and permission errors when communicating with <code className="text-indigo-300 font-mono">/var/run/docker.sock</code>.
+        Tracks socket handshake attempts, connection timeouts, and permission errors when communicating with <code className="text-indigo-300 font-mono">{logs[0]?.socketPath || '/tmp/clawdock.sock'}</code>.
       </p>
 
       {error && (

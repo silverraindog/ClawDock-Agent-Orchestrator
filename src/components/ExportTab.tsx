@@ -117,7 +117,7 @@ export const ExportTab: React.FC = () => {
             <span className="text-emerald-400">docker compose build && docker compose up -d</span>
           </div>
           <span className="text-[11px] text-slate-500">
-            Mounts /var/run/docker.sock and builds ClawDock + agents
+            Exposes /tmp/clawdock.sock proxy relay and builds ClawDock + agents
           </span>
         </div>
       </div>

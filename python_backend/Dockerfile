@@ -35,11 +35,12 @@ COPY . ./
 ENV PORT=3000 \
     PYTHONUNBUFFERED=1 \
     CONFIG_STORE_DIR=/data/configs \
-    DOCKER_HOST=unix:///var/run/docker.sock
+    DOCKER_SOCKET_PATH=/tmp/clawdock.sock \
+    DOCKER_HOST=unix:///tmp/clawdock.sock
 
-RUN mkdir -p /data/configs /workspace
+RUN mkdir -p /var/run/clawdock /data/configs /workspace
 
-VOLUME ["/var/run/docker.sock", "/data/configs", "/workspace"]
+VOLUME ["/var/run/clawdock", "/data/configs", "/workspace"]
 
 EXPOSE 3000
 

@@ -2202,6 +2202,21 @@ fallback:
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
             res.setHeader('Content-Type', 'application/json');
+            const relaySock = process.env.CLAWDOCK_SOCKET_SOURCE || '/var/run/clawdock/clawdock.sock';
+            try {
+              if (fs.existsSync(relaySock) && !fs.existsSync('/tmp/clawdock.sock')) {
+                fs.symlinkSync(relaySock, '/tmp/clawdock.sock');
+              }
+            } catch {}
+            const resolveSock = () => {
+              if (process.env.DOCKER_SOCKET_PATH) return process.env.DOCKER_SOCKET_PATH;
+              if (process.env.DOCKER_HOST?.startsWith('unix://')) return process.env.DOCKER_HOST.slice('unix://'.length);
+              if (fs.existsSync('/tmp/clawdock.sock')) return '/tmp/clawdock.sock';
+              if (fs.existsSync('/var/run/clawdock/clawdock.sock')) return '/var/run/clawdock/clawdock.sock';
+              if (fs.existsSync('/var/run/docker.sock')) return '/var/run/docker.sock';
+              return '/tmp/clawdock.sock';
+            };
+            const socketPath = resolveSock();
             const runningCount = Object.values(agentStates).filter((s: any) => s.status === 'running').length;
             const totalCount = Math.max(4, Object.keys(agentStates).length);
             return res.end(JSON.stringify({
@@ -2210,8 +2225,8 @@ fallback:
               operatingSystem: 'Linux Container (Cloud/Host)',
               totalContainers: totalCount,
               runningContainers: runningCount,
-              socketPath: '/var/run/docker.sock',
-              environment: 'linux_native',
+              socketPath,
+              environment: fs.existsSync(socketPath) ? 'linux_native' : 'cloud_container',
               timestamp
             }));
           }
@@ -2221,7 +2236,15 @@ fallback:
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
             res.setHeader('Content-Type', 'application/json');
-            const socketPath = '/var/run/docker.sock';
+            const relaySock = process.env.CLAWDOCK_SOCKET_SOURCE || '/var/run/clawdock/clawdock.sock';
+            try {
+              if (fs.existsSync(relaySock) && !fs.existsSync('/tmp/clawdock.sock')) {
+                fs.symlinkSync(relaySock, '/tmp/clawdock.sock');
+              }
+            } catch {}
+            const socketPath = process.env.DOCKER_SOCKET_PATH
+              || (process.env.DOCKER_HOST?.startsWith('unix://') ? process.env.DOCKER_HOST.slice('unix://'.length) : '')
+              || (fs.existsSync('/tmp/clawdock.sock') ? '/tmp/clawdock.sock' : fs.existsSync('/var/run/clawdock/clawdock.sock') ? '/var/run/clawdock/clawdock.sock' : fs.existsSync('/var/run/docker.sock') ? '/var/run/docker.sock' : '/tmp/clawdock.sock');
             const socketExists = fs.existsSync(socketPath);
             let hasPermissions = false;
             let dockerInfoOutput = '';
@@ -2232,17 +2255,22 @@ fallback:
               if (socketExists) {
                 fs.accessSync(socketPath, fs.constants.R_OK | fs.constants.W_OK);
               }
-              const { execSync: _unused } = { execSync };
-              dockerInfoOutput = execSync('docker info', { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+              const dockerHost = process.env.DOCKER_HOST?.startsWith('tcp://') ? process.env.DOCKER_HOST : `unix://${socketPath}`;
+              dockerInfoOutput = execSync('docker info', {
+                encoding: 'utf8',
+                timeout: 2000,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                env: { ...process.env, DOCKER_HOST: dockerHost }
+              }).trim();
               hasPermissions = true;
             } catch (err: any) {
               errorMessage = err.message || 'Failed to execute docker info';
               if (!socketExists) {
-                actionableAdvice = 'Docker socket /var/run/docker.sock is not mounted into the container or host Docker is not running.';
+                actionableAdvice = `Control socket ${socketPath} is not mounted into the container (start clawdock-socket-relay or mount /tmp/clawdock.sock).`;
               } else if (errorMessage.includes('permission denied') || errorMessage.includes('EACCES')) {
-                actionableAdvice = 'Permission denied on /var/run/docker.sock. Add the container user to the host docker group (GID 999) or ensure the volume mount has read-write permissions.';
+                actionableAdvice = `Permission denied on ${socketPath}. Ensure the socket relay uses mode 0666 or matches container UID/GID.`;
               } else {
-                actionableAdvice = 'Ensure the Docker daemon is active and the orchestrator has valid UNIX socket mount permissions.';
+                actionableAdvice = 'Ensure the Docker socket proxy/daemon is active and the orchestrator has valid socket permissions.';
               }
             }
 
@@ -2267,9 +2295,13 @@ fallback:
               return res.end(JSON.stringify({ success: true }));
             }
             const command = 'docker system prune -f';
-            const hasSocketOrHost = fs.existsSync('/var/run/docker.sock') || Boolean(process.env.DOCKER_HOST);
+            const socketPath = process.env.DOCKER_SOCKET_PATH
+              || (process.env.DOCKER_HOST?.startsWith('unix://') ? process.env.DOCKER_HOST.slice('unix://'.length) : '')
+              || (fs.existsSync('/tmp/clawdock.sock') ? '/tmp/clawdock.sock' : fs.existsSync('/var/run/clawdock/clawdock.sock') ? '/var/run/clawdock/clawdock.sock' : fs.existsSync('/var/run/docker.sock') ? '/var/run/docker.sock' : '/tmp/clawdock.sock');
+            const hasSocketOrHost = fs.existsSync(socketPath) || Boolean(process.env.DOCKER_HOST?.startsWith('tcp://'));
+            const dockerHost = process.env.DOCKER_HOST?.startsWith('tcp://') ? process.env.DOCKER_HOST : `unix://${socketPath}`;
             await new Promise<void>((resolve) => {
-              exec(command, { encoding: 'utf8', timeout: 30000 }, (err, stdout, stderr) => {
+              exec(command, { encoding: 'utf8', timeout: 30000, env: { ...process.env, DOCKER_HOST: dockerHost } }, (err, stdout, stderr) => {
                 const outText = (stdout || '').trim();
                 const errText = (stderr || '').trim();
                 if (!err) {
@@ -2292,9 +2324,9 @@ fallback:
                     success: true,
                     command,
                     reclaimedSpace: '0B',
-                    output: `Docker socket (/var/run/docker.sock) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
+                    output: `Control socket (${socketPath}) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
                     emulated: true,
-                    message: 'Cleanup simulated (no host Docker socket mounted in sandbox).',
+                    message: 'Cleanup simulated (no control socket mounted in sandbox).',
                     timestamp
                   }));
                   return resolve();

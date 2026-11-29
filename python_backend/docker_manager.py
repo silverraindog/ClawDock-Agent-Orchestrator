@@ -12,6 +12,45 @@ from typing import Dict, Any, List, Optional
 logger = logging.getLogger("docker_manager")
 
 
+def ensure_clawdock_socket_link() -> None:
+    """Ensure /tmp/clawdock.sock links to shared /var/run/clawdock/clawdock.sock if mounted via compose."""
+    relay_sock = os.environ.get("CLAWDOCK_SOCKET_SOURCE", "/var/run/clawdock/clawdock.sock")
+    target_sock = "/tmp/clawdock.sock"
+    try:
+        if os.path.exists(relay_sock) and not os.path.lexists(target_sock):
+            os.symlink(relay_sock, target_sock)
+    except Exception:
+        pass
+
+
+def resolve_docker_socket_path() -> str:
+    """Resolve the active Docker/ClawDock control socket path."""
+    ensure_clawdock_socket_link()
+    env_sock = os.environ.get("DOCKER_SOCKET_PATH", "").strip()
+    if env_sock:
+        return env_sock
+
+    docker_host = os.environ.get("DOCKER_HOST", "").strip()
+    if docker_host.startswith("unix://"):
+        return docker_host[len("unix://"):]
+
+    for candidate in ("/tmp/clawdock.sock", "/var/run/clawdock/clawdock.sock", "/var/run/docker.sock"):
+        if os.path.exists(candidate):
+            return candidate
+
+    return "/tmp/clawdock.sock"
+
+
+def get_docker_env() -> Dict[str, str]:
+    """Return environment dict with DOCKER_HOST configured for the active control socket."""
+    env = os.environ.copy()
+    socket_path = resolve_docker_socket_path()
+    docker_host = env.get("DOCKER_HOST", "").strip()
+    if not docker_host or (docker_host.startswith("unix://") and not os.path.exists(docker_host[len("unix://"):]) and os.path.exists(socket_path)):
+        env["DOCKER_HOST"] = f"unix://{socket_path}"
+    return env
+
+
 AGENT_DOCKER_IMAGES = {
     "hermes-agent": {
         "image": "ghcr.io/nousresearch/hermes-agent:latest",
@@ -48,8 +87,8 @@ AGENT_DOCKER_IMAGES = {
 
 
 class DockerManager:
-    def __init__(self, socket_path: str = "/var/run/docker.sock"):
-        self.socket_path = socket_path
+    def __init__(self, socket_path: Optional[str] = None):
+        self.socket_path = socket_path or resolve_docker_socket_path()
         self.client = None
         
         # Initialize Docker client
@@ -63,13 +102,20 @@ class DockerManager:
         """Initialize Docker client with validation."""
         try:
             import docker
-            self.client = docker.from_env()
+            socket_path = getattr(self, 'socket_path', None) or resolve_docker_socket_path()
+            docker_host = os.environ.get("DOCKER_HOST", "").strip()
+            if docker_host.startswith("tcp://"):
+                self.client = docker.DockerClient(base_url=docker_host)
+            elif os.path.exists(socket_path):
+                self.client = docker.DockerClient(base_url=f"unix://{socket_path}")
+            else:
+                self.client = docker.from_env()
             
             # Explicitly validate the client exists and works
             if self.client is None or not self.client.api:
                 raise Exception("Docker SDK initialized but no API available")
                 
-            logger.info("Docker daemon connected successfully.")
+            logger.info(f"Docker daemon connected successfully via {socket_path}.")
             
         except Exception as e:
             logger.warning(f"Failed to initialize Docker SDK: {e}. Operating in managed emulation mode.")
@@ -82,13 +128,19 @@ class DockerManager:
         Returns:
             True if Docker client is valid, False otherwise
         """
-        socket_path = getattr(self, 'socket_path', '/var/run/docker.sock')
+        socket_path = getattr(self, 'socket_path', None) or resolve_docker_socket_path()
+        docker_host = os.environ.get("DOCKER_HOST", "").strip()
         if not self.client:
-            if not os.path.exists(socket_path) and not os.environ.get("DOCKER_HOST"):
+            if not os.path.exists(socket_path) and not docker_host.startswith("tcp://"):
                 return False
             try:
                 import docker
-                self.client = docker.from_env()
+                if docker_host.startswith("tcp://"):
+                    self.client = docker.DockerClient(base_url=docker_host)
+                elif os.path.exists(socket_path):
+                    self.client = docker.DockerClient(base_url=f"unix://{socket_path}")
+                else:
+                    self.client = docker.from_env()
             except Exception:
                 return False
 
@@ -114,7 +166,7 @@ class DockerManager:
                     "operatingSystem": info.get("OperatingSystem", "Linux"),
                     "totalContainers": len(containers),
                     "runningContainers": len(running),
-                    "socketPath": getattr(self, 'socket_path', '/var/run/docker.sock'),
+                    "socketPath": getattr(self, 'socket_path', None) or resolve_docker_socket_path(),
                     "environment": "linux_native"
                 }
             except Exception as e:
@@ -126,6 +178,7 @@ class DockerManager:
             "operatingSystem": "Linux Container (Cloud/Sandbox)",
             "totalContainers": 4,
             "runningContainers": 2,
+            "socketPath": getattr(self, 'socket_path', None) or resolve_docker_socket_path(),
         }
 
     def detect_agent(self, agent_id: str) -> Dict[str, Any]:
@@ -282,15 +335,16 @@ class DockerManager:
     def prune_system(self) -> Dict[str, Any]:
         """Run docker system prune -f to reclaim space from unused containers, networks, and dangling images."""
         command = "docker system prune -f"
-        socket_path = getattr(self, "socket_path", "/var/run/docker.sock")
-        has_socket = os.path.exists(socket_path) or bool(os.environ.get("DOCKER_HOST"))
+        socket_path = getattr(self, "socket_path", None) or resolve_docker_socket_path()
+        has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
 
         try:
             res = subprocess.run(
                 ["docker", "system", "prune", "-f"],
                 capture_output=True,
                 text=True,
-                timeout=30
+                timeout=30,
+                env=get_docker_env()
             )
             out_text = (res.stdout or "").strip()
             err_text = (res.stderr or "").strip()

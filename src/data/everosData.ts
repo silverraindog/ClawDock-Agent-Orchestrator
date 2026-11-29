@@ -75,7 +75,7 @@ All agent containers reside inside the bridge network \`claw-network\`.
 - EverOS memory runtime daemon listens on \`http://everos:8080\`
 
 **Docker Socket Rule:**
-Always verify \`/var/run/docker.sock\` volume mount has \`rw\` permissions. When running non-root users inside containers, add user to host \`docker\` group GID 999.`,
+Containers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,
     type: 'fact',
     sourceBot: 'hermes-agent',
     targetBots: ['all'],

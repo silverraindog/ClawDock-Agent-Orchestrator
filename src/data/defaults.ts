@@ -938,9 +938,9 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
     description: 'Orchestrate Docker containers, inspect container health, pull images, and monitor container stats via MCP protocol.',
     transport: 'stdio',
     command: 'docker-mcp-server',
-    args: ['--socket', '/var/run/docker.sock'],
+    args: ['--socket', '/tmp/clawdock.sock'],
     env: {
-      DOCKER_HOST: 'unix:///var/run/docker.sock'
+      DOCKER_HOST: 'unix:///tmp/clawdock.sock'
     },
     enabled: true,
     category: 'Containers',

@@ -12,6 +12,54 @@
 
 services:
   # ----------------------------------------------------------------------------
+  # Scoped Docker Socket Proxy (ONLY container mounting /var/run/docker.sock)
+  # Allows ClawDock to inspect, reboot, pull, and update agent containers safely.
+  # ----------------------------------------------------------------------------
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: clawdock-socket-proxy
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - CONTAINERS=1
+      - POST=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - SYSTEM=1
+      - EXEC=1
+      - AUTH=0
+      - SECRETS=0
+      - SWARM=0
+      - NODES=0
+      - SERVICES=0
+      - TASKS=0
+    networks:
+      - claw-socket
+
+  # ----------------------------------------------------------------------------
+  # UNIX Socket Relay -> /var/run/clawdock/clawdock.sock (linked to /tmp/clawdock.sock)
+  # Eliminates host docker GID / EACCES permission mismatches across containers.
+  # ----------------------------------------------------------------------------
+  clawdock-socket-relay:
+    image: alpine/socat:latest
+    container_name: clawdock-socket-relay
+    restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
+    command: >
+      sh -c "mkdir -p /var/run/clawdock && rm -f /var/run/clawdock/clawdock.sock && exec socat UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375"
+    volumes:
+      - clawdock-socket:/var/run/clawdock
+    networks:
+      - claw-socket
+
+  # ----------------------------------------------------------------------------
   # ClawDock Python Web Orchestrator
   # ----------------------------------------------------------------------------
   clawdock-orchestrator:
@@ -20,11 +68,14 @@ services:
       dockerfile: Dockerfile
     container_name: clawdock-web
     restart: unless-stopped
+    depends_on:
+      clawdock-socket-relay:
+        condition: service_started
     ports:
       - "3000:3000"
     volumes:
-      # Mount host Docker socket for real-time container detection & lifecycle control
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Shared scoped control socket volume (symlinked automatically to /tmp/clawdock.sock)
+      - clawdock-socket:/var/run/clawdock
       # Persist configuration schema files and custom SKILL.md specs
       - ./data/configs:/data/configs
       # Persist SQLite database and agent state files
@@ -38,7 +89,9 @@ services:
     environment:
       - PORT=3000
       - PYTHONUNBUFFERED=1
-      - DOCKER_HOST=unix:///var/run/docker.sock
+      - DOCKER_HOST=unix:///tmp/clawdock.sock
+      - DOCKER_SOCKET_PATH=/tmp/clawdock.sock
+      - CLAWDOCK_SOCKET_SOURCE=/var/run/clawdock/clawdock.sock
       - CONFIG_STORE_DIR=/data/configs
       - CLAWDOCK_HOST_DIR=${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}
       - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-clawdock-agent-orchestrator}
@@ -191,7 +244,9 @@ services:
       - /home/sargus/.hermes-data:/opt/data
       - /home/sargus/.hermes:/opt/data/.hermes
       - /home/sargus/.ssh:/opt/data/.ssh:ro
-      - /var/run/docker.sock:/var/run/docker.sock
+      - clawdock-socket:/var/run/clawdock
+    environment:
+      - DOCKER_HOST=unix:///var/run/clawdock/clawdock.sock
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
@@ -259,14 +314,19 @@ services:
       - "18790:18790"
     volumes:
       - /home/picoclaw:/root/.picoclaw
+    networks: [claw-network]
 
-# #------------------------------------------------------------------------------
-# Isolated Internal Bridge Network
+# ------------------------------------------------------------------------------
+# Isolated Internal Bridge Networks
 # ------------------------------------------------------------------------------
 networks:
   claw-network:
     name: claw-network
     driver: bridge
+  claw-socket:
+    name: claw-socket
+    driver: bridge
+    internal: true
 
 # ------------------------------------------------------------------------------
 # Named Persistent Storage Volumes
@@ -275,4 +335,6 @@ volumes:
   claw-configs:
     driver: local
   claw-workspace:
+    driver: local
+  clawdock-socket:
     driver: local

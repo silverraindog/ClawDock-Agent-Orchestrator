@@ -132,7 +132,7 @@ export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
       </div>
 
       <p className="text-[11px] text-slate-400 leading-relaxed">
-        Performs a non-destructive read-only health check on <code className="text-indigo-300 font-mono">/var/run/docker.sock</code> to verify if read/write permissions are adequate for orchestrator container management.
+        Performs a non-destructive read-only health check on <code className="text-indigo-300 font-mono">{diagnosticResult?.socketPath || '/tmp/clawdock.sock'}</code> to verify if read/write permissions are adequate for orchestrator container management.
       </p>
 
       {error && (

@@ -1314,9 +1314,58 @@ const AGENT_CONTAINER_MAPPING: Record<string, string[]> = {
   'picoclaw': ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw']
 };
 
+function ensureClawdockSocketLink(): void {
+  const relaySock = process.env.CLAWDOCK_SOCKET_SOURCE || '/var/run/clawdock/clawdock.sock';
+  const targetSock = '/tmp/clawdock.sock';
+  try {
+    if (fs.existsSync(relaySock) && !fs.existsSync(targetSock)) {
+      fs.symlinkSync(relaySock, targetSock);
+    }
+  } catch {}
+}
+
+function resolveDockerSocketPath(): string {
+  ensureClawdockSocketLink();
+  const envSock = (process.env.DOCKER_SOCKET_PATH || '').trim();
+  if (envSock) return envSock;
+
+  const dockerHost = (process.env.DOCKER_HOST || '').trim();
+  if (dockerHost.startsWith('unix://')) {
+    return dockerHost.slice('unix://'.length);
+  }
+
+  for (const candidate of ['/tmp/clawdock.sock', '/var/run/clawdock/clawdock.sock', '/var/run/docker.sock']) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return '/tmp/clawdock.sock';
+}
+
+function hasDockerControlChannel(): boolean {
+  const socketPath = resolveDockerSocketPath();
+  return fs.existsSync(socketPath) || (process.env.DOCKER_HOST || '').trim().startsWith('tcp://');
+}
+
+function getDockerExecEnv(): NodeJS.ProcessEnv {
+  const socketPath = resolveDockerSocketPath();
+  const currentHost = (process.env.DOCKER_HOST || '').trim();
+  const effectiveHost = currentHost.startsWith('tcp://')
+    ? currentHost
+    : (currentHost.startsWith('unix://') && fs.existsSync(currentHost.slice('unix://'.length)))
+      ? currentHost
+      : `unix://${socketPath}`;
+  if (!process.env.DOCKER_HOST && fs.existsSync(socketPath)) {
+    process.env.DOCKER_HOST = effectiveHost;
+  }
+  return {
+    ...process.env,
+    DOCKER_HOST: effectiveHost
+  };
+}
+
 function discoverAgentsSync() {
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
-  if (!hasDockerSocket) return;
+  if (!hasDockerControlChannel()) return;
 
   for (const [agentId, candidateContainers] of Object.entries(AGENT_CONTAINER_MAPPING)) {
     for (const cName of candidateContainers) {
@@ -1324,7 +1373,8 @@ function discoverAgentsSync() {
         const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Config.Image}},{{.Id}}" ${cName}`, { 
           encoding: 'utf8', 
           timeout: 1000, 
-          stdio: ['ignore', 'pipe', 'ignore'] 
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
         }).trim();
         
         if (inspectOut) {
@@ -1336,7 +1386,7 @@ function discoverAgentsSync() {
             containerId: id.slice(0, 12),
             dockerImage: image,
             version: image.split(':').pop() || 'latest',
-            logs: [`[Discovery] Detected container ${cName} (${id.slice(0, 12)})`],
+            logs: [`[Discovery] Detected container ${cName} (${id.slice(0, 12)}) via ${resolveDockerSocketPath()}`],
             uptimeHistory: Array(20).fill(status === 'running' ? 1 : 0),
             latencyHistory: Array(20).fill(0),
             uptimePct: status === 'running' ? 100 : 0,
@@ -1375,7 +1425,7 @@ let dynamicDiscoveredHostContainers: any[] = [];
 
 function queryDockerSocket(): Promise<DockerContainerRaw[]> {
   return new Promise((resolve) => {
-    const socketPath = process.env.DOCKER_SOCKET_PATH || '/var/run/docker.sock';
+    const socketPath = resolveDockerSocketPath();
     if (!fs.existsSync(socketPath)) {
       return resolve([]);
     }
@@ -1418,7 +1468,8 @@ function queryDockerCli(): DockerContainerRaw[] {
     const output = execSync('docker ps -a --format "{{json .}}"', {
       encoding: 'utf8',
       timeout: 2000,
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: getDockerExecEnv()
     });
     if (!output || !output.trim()) return [];
     const lines = output.trim().split('\n').filter(Boolean);
@@ -2819,7 +2870,8 @@ app.all(['/api/docker/status', '/api/docker/status/'], async (req, res) => {
     return res.sendStatus(200);
   }
   await reconcileWithDocker().catch(() => {});
-  const socketExists = fs.existsSync('/var/run/docker.sock');
+  const socketPath = resolveDockerSocketPath();
+  const socketExists = hasDockerControlChannel();
   const runningCount = Object.values(agentStates).filter(s => s.status === 'running').length;
   res.setHeader('Content-Type', 'application/json');
   return res.json({
@@ -2828,7 +2880,7 @@ app.all(['/api/docker/status', '/api/docker/status/'], async (req, res) => {
     operatingSystem: 'Linux x86_64 (Container Kernel)',
     totalContainers: Math.max(6, runningCount + 2),
     runningContainers: runningCount,
-    socketPath: '/var/run/docker.sock',
+    socketPath,
     environment: socketExists ? 'linux_native' : 'cloud_container'
   });
 });
@@ -2856,7 +2908,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
   let nativeContent = defaultContent;
   let source = 'clawdock_mount_file';
 
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
 
   // 1. Read from local file first (Source of Truth for ClawDock)
   if (fs.existsSync(absPath) && fs.statSync(absPath).size > 10) {
@@ -2884,7 +2936,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         const binName = agentId.replace('-agent', '');
         const cmd = `docker exec ${cName} ${binName} config show`;
         // Shorter timeout to keep refresh snappy
-        const output = execSync(cmd, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'] });
+        const output = execSync(cmd, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         if (output && output.trim().length > 10) {
           const liveContent = output.trim();
           // If we didn't have a file, or if it's radically different and we want live data
@@ -4072,7 +4124,7 @@ app.put('/api/agents/:id/config', (req, res) => {
   }
 
   const execLogs: string[] = [];
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
 
   try {
     try { fs.mkdirSync('/data/clawdock', { recursive: true }); } catch {}
@@ -4124,7 +4176,7 @@ app.put('/api/agents/:id/config', (req, res) => {
           // Check if container is running
           let isRunning = false;
           try {
-            const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
             isRunning = inspectOut === 'true';
           } catch {}
 
@@ -4138,7 +4190,8 @@ app.put('/api/agents/:id/config', (req, res) => {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 2500,
-                  stdio: ['pipe', 'pipe', 'ignore']
+                  stdio: ['pipe', 'pipe', 'ignore'],
+                  env: getDockerExecEnv()
                 });
                 execLogs.push(`Wrote config.yaml configuration to container ${cName} (/root/.hermes/config.yaml)`);
               } catch (e: any) {
@@ -4148,7 +4201,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               if (targetModel) {
                 try {
                   const cmdModel = `docker exec ${cName} hermes config set model "${targetModel}"`;
-                  execSync(cmdModel, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+                  execSync(cmdModel, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: ${cmdModel}`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set model via CLI: ${e.message}`);
@@ -4157,7 +4210,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               if (targetProvider) {
                 try {
                   const cmdProv = `docker exec ${cName} hermes config set provider "${targetProvider}"`;
-                  execSync(cmdProv, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+                  execSync(cmdProv, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: ${cmdProv}`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set provider via CLI: ${e.message}`);
@@ -4166,7 +4219,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               if (targetApiKey) {
                 try {
                   const cmdKey = `docker exec ${cName} hermes config set api_key "${targetApiKey}"`;
-                  execSync(cmdKey, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] });
+                  execSync(cmdKey, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: docker exec ${cName} hermes config set api_key [masked]`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set API key via CLI: ${e.message}`);
@@ -4178,7 +4231,8 @@ app.put('/api/agents/:id/config', (req, res) => {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 2500,
-                  stdio: ['pipe', 'pipe', 'ignore']
+                  stdio: ['pipe', 'pipe', 'ignore'],
+                  env: getDockerExecEnv()
                 });
                 execLogs.push(`Wrote zeroclaw.toml configuration to container ${cName}`);
               } catch (e: any) {
@@ -4190,7 +4244,8 @@ app.put('/api/agents/:id/config', (req, res) => {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 2500,
-                  stdio: ['pipe', 'pipe', 'ignore']
+                  stdio: ['pipe', 'pipe', 'ignore'],
+                  env: getDockerExecEnv()
                 });
                 execLogs.push(`Wrote openclaw.json configuration to container ${cName}`);
               } catch (e: any) {
@@ -4202,7 +4257,8 @@ app.put('/api/agents/:id/config', (req, res) => {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 2500,
-                  stdio: ['pipe', 'pipe', 'ignore']
+                  stdio: ['pipe', 'pipe', 'ignore'],
+                  env: getDockerExecEnv()
                 });
                 execLogs.push(`Wrote picoclaw.json configuration to container ${cName}`);
               } catch (e: any) {
@@ -4214,7 +4270,7 @@ app.put('/api/agents/:id/config', (req, res) => {
             if (shouldRestart) {
               try {
                 const cmdRestart = `docker restart ${cName}`;
-                execSync(cmdRestart, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+                execSync(cmdRestart, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                 execLogs.push(`Executed: ${cmdRestart}`);
                 containerRestarted = true;
               } catch (e: any) {
@@ -4227,7 +4283,7 @@ app.put('/api/agents/:id/config', (req, res) => {
             execLogs.push(`Container ${cName} exists on host system in stopped/offline state; configuration saved to disk (/data/clawdock/${nativeFileName}).`);
             if (shouldRestart) {
               try {
-                execSync(`docker start ${cName}`, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+                execSync(`docker start ${cName}`, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                 execLogs.push(`Executed: docker start ${cName}`);
                 containerRestarted = true;
               } catch (e: any) {
@@ -4360,6 +4416,12 @@ const discoveredHostContainers = [
 
 // Search containers with wildcard filtering
 app.get('/api/docker/containers/search', async (req, res) => {
+  const forceRescan = req.query.forceRescan === '1' || req.query.forceRescan === 'true' || req.query.manualRescan === '1';
+  const previousCachedCount = dynamicDiscoveredHostContainers.length;
+  if (forceRescan) {
+    dynamicDiscoveredHostContainers = [];
+  }
+
   await reconcileWithDocker().catch(() => {});
   const query = (req.query.pattern as string || '').toLowerCase().trim();
   const wildcardKeywords = query ? query.split(/[,* ]+/).filter(Boolean) : [];
@@ -4388,22 +4450,36 @@ app.get('/api/docker/containers/search', async (req, res) => {
     });
   }
 
+  const socketPath = resolveDockerSocketPath();
+  const socketExists = hasDockerControlChannel();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
   res.json({
     pattern: req.query.pattern || '*',
     totalFound: results.length,
     containers: results,
+    scanType: forceRescan ? 'manual_socket_rescan' : 'standard_scan',
+    cacheCleared: forceRescan,
+    previousCachedCount,
+    freshSocketCount: dynamicDiscoveredHostContainers.length,
+    socketPath,
+    socketExists,
+    simulated: !socketExists && dynamicDiscoveredHostContainers.length === 0,
     timestamp: new Date().toISOString()
   });
 });
 
 // Docker Socket Permission & Metadata Diagnostic Tool
 app.get('/api/docker/socket-diagnostic', (_req, res) => {
-  const socketPath = '/var/run/docker.sock';
+  const socketPath = resolveDockerSocketPath();
   const socketExists = fs.existsSync(socketPath);
+  const hasControl = hasDockerControlChannel();
   let socketAccessible = false;
   let daemonResponsive = false;
   let permDetail = 'Unknown';
-  let hiddenReason = socketExists ? null : 'Docker socket /var/run/docker.sock is not mounted or not present on host filesystem.';
+  let hiddenReason = hasControl ? null : `Control socket ${socketPath} is not mounted or clawdock-socket-relay is not active.`;
 
   try {
     if (socketExists) {
@@ -4411,13 +4487,21 @@ app.get('/api/docker/socket-diagnostic', (_req, res) => {
       socketAccessible = true;
       const stats = fs.statSync(socketPath);
       permDetail = `Mode: ${(stats.mode & parseInt('777', 8)).toString(8)}, UID: ${stats.uid}, GID: ${stats.gid}`;
+    } else if ((process.env.DOCKER_HOST || '').startsWith('tcp://')) {
+      socketAccessible = true;
+      permDetail = `TCP Socket Proxy (${process.env.DOCKER_HOST})`;
     }
   } catch (err: any) {
-    hiddenReason = `Socket permission denied: ${err.message}. Ensure orchestrator user is in docker group GID 999 or socket volume mount has rw permissions.`;
+    hiddenReason = `Socket permission denied on ${socketPath}: ${err.message}. Verify clawdock-socket-relay uses mode=666 or matching container UID/GID.`;
   }
 
   try {
-    const out = execSync('docker ps --format "{{.ID}}" --no-trunc', { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = execSync('docker ps --format "{{.ID}}" --no-trunc', {
+      encoding: 'utf8',
+      timeout: 1500,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: getDockerExecEnv()
+    });
     if (out !== undefined) {
       daemonResponsive = true;
       if (!hiddenReason && socketAccessible) {
@@ -4426,23 +4510,23 @@ app.get('/api/docker/socket-diagnostic', (_req, res) => {
     }
   } catch (err: any) {
     if (!hiddenReason) {
-      hiddenReason = `Docker daemon API check failed: ${err.message}.`;
+      hiddenReason = `Docker proxy API check failed: ${err.message}.`;
     }
   }
 
   res.json({
     success: true,
     socketPath,
-    socketExists,
+    socketExists: hasControl,
     socketAccessible,
     daemonResponsive,
     permissionStatus: socketAccessible ? 'Read/Write OK' : 'Permission Restricted / Missing',
     hiddenReason: hiddenReason || 'None — all inspection channels operating normally.',
     checks: [
       {
-        name: 'Docker Socket Presence',
-        status: socketExists ? 'pass' : 'fail',
-        detail: socketExists ? 'Found /var/run/docker.sock on host' : 'Socket path missing from /var/run'
+        name: 'Control Socket Presence',
+        status: hasControl ? 'pass' : 'fail',
+        detail: hasControl ? `Found ${socketPath}` : `Socket missing at ${socketPath}`
       },
       {
         name: 'Socket R/W Permissions',
@@ -4452,7 +4536,7 @@ app.get('/api/docker/socket-diagnostic', (_req, res) => {
       {
         name: 'Daemon API Responsiveness',
         status: daemonResponsive ? 'pass' : 'warn',
-        detail: daemonResponsive ? 'Docker daemon responded to inspect query' : 'Daemon unreachable via CLI/API socket'
+        detail: daemonResponsive ? `Socket proxy responded cleanly via ${socketPath}` : 'Proxy/daemon unreachable via CLI/API socket'
       },
       {
         name: 'Container Metadata Enumeration',
@@ -4483,7 +4567,8 @@ app.post('/api/docker/containers/ping', (req, res) => {
     const inspectOut = execSync(`docker inspect ${target} --format "{{.Id}},{{.Name}},{{.State.Running}},{{.Config.Image}}"`, {
       encoding: 'utf8',
       timeout: 2000,
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: getDockerExecEnv()
     }).trim();
 
     if (inspectOut) {
@@ -4493,7 +4578,7 @@ app.post('/api/docker/containers/ping', (req, res) => {
       if (parts[1]) resolvedName = parts[1].trim().replace(/^\//, '');
       if (parts[2]) status = parts[2].trim() === 'true' ? 'running' : 'stopped';
       if (parts[3]) image = parts[3].trim();
-      detailMessage = `Container ${resolvedName} verified via docker inspect bridge.`;
+      detailMessage = `Container ${resolvedName} verified via docker inspect bridge (${resolveDockerSocketPath()}).`;
     }
   } catch (err: any) {
     const found = [...dynamicDiscoveredHostContainers, ...discoveredHostContainers].find(
@@ -4536,15 +4621,16 @@ interface DockerConnectionLog {
 
 const dockerConnectionLogs: DockerConnectionLog[] = [];
 
+const initialSocketPath = resolveDockerSocketPath();
 for (let i = 0; i < 15; i++) {
   const success = i !== 3 && i !== 9;
   dockerConnectionLogs.push({
     id: `conn_${Date.now() - i * 30000}`,
     timestamp: new Date(Date.now() - i * 30000).toLocaleTimeString(),
     success,
-    error: success ? undefined : (i === 3 ? 'EACCES: permission denied, access \'/var/run/docker.sock\'' : 'connect ECONNREFUSED /var/run/docker.sock'),
-    socketPath: '/var/run/docker.sock',
-    details: success ? 'Successfully verified UNIX socket stream & daemon ping.' : 'Failed socket handshake with Docker daemon.'
+    error: success ? undefined : (i === 3 ? `EACCES: permission denied, access '${initialSocketPath}'` : `connect ECONNREFUSED ${initialSocketPath}`),
+    socketPath: initialSocketPath,
+    details: success ? `Successfully verified UNIX socket stream & proxy ping (${initialSocketPath}).` : 'Failed socket handshake with scoped Docker socket proxy.'
   });
 }
 
@@ -4554,7 +4640,7 @@ function recordDockerConnectionAttempt(success: boolean, error?: string, details
     timestamp: new Date().toLocaleTimeString(),
     success,
     error,
-    socketPath: '/var/run/docker.sock',
+    socketPath: resolveDockerSocketPath(),
     details: details || (success ? 'Socket read/write test passed.' : 'Socket connectivity check failed.')
   });
   if (dockerConnectionLogs.length > 50) {
@@ -4565,6 +4651,7 @@ function recordDockerConnectionAttempt(success: boolean, error?: string, details
 app.get('/api/docker/connection-logs', (_req, res) => {
   res.json({
     success: true,
+    socketPath: resolveDockerSocketPath(),
     logs: dockerConnectionLogs,
     total: dockerConnectionLogs.length,
     timestamp: new Date().toISOString()
@@ -4572,8 +4659,9 @@ app.get('/api/docker/connection-logs', (_req, res) => {
 });
 
 app.get('/api/docker/socket-diagnostic-readonly', (_req, res) => {
-  const socketPath = '/var/run/docker.sock';
+  const socketPath = resolveDockerSocketPath();
   const exists = fs.existsSync(socketPath);
+  const tcpProxy = (process.env.DOCKER_HOST || '').startsWith('tcp://');
   let readOk = false;
   let writeOk = false;
   let errorMsg = undefined;
@@ -4584,21 +4672,25 @@ app.get('/api/docker/socket-diagnostic-readonly', (_req, res) => {
       readOk = true;
       fs.accessSync(socketPath, fs.constants.W_OK);
       writeOk = true;
-      recordDockerConnectionAttempt(true, undefined, 'Read-only & Read-Write socket permission checks passed.');
+      recordDockerConnectionAttempt(true, undefined, `Read-only & Read-Write socket permission checks passed on ${socketPath}.`);
+    } else if (tcpProxy) {
+      readOk = true;
+      writeOk = true;
+      recordDockerConnectionAttempt(true, undefined, `TCP socket proxy active at ${process.env.DOCKER_HOST}.`);
     } else {
-      errorMsg = 'ENOENT: /var/run/docker.sock not found on host or inside container volume mount.';
-      recordDockerConnectionAttempt(false, errorMsg, 'Socket file missing.');
+      errorMsg = `ENOENT: ${socketPath} not found on host or inside shared clawdock-socket relay volume.`;
+      recordDockerConnectionAttempt(false, errorMsg, 'Control socket file missing.');
     }
   } catch (err: any) {
-    errorMsg = err.message || 'Permission denied on /var/run/docker.sock';
+    errorMsg = err.message || `Permission denied on ${socketPath}`;
     recordDockerConnectionAttempt(false, errorMsg, 'Socket access permission check failed.');
   }
 
-  const adequate = exists && readOk && writeOk;
+  const adequate = (exists || tcpProxy) && readOk && writeOk;
   res.json({
     success: true,
     socketPath,
-    exists,
+    exists: exists || tcpProxy,
     readOk,
     writeOk,
     permissionsAdequate: adequate,
@@ -4617,16 +4709,17 @@ app.all(['/api/docker/cleanup', '/api/docker/cleanup/', '/api/docker/prune', '/a
   }
 
   const command = 'docker system prune -f';
-  const hasSocketOrHost = fs.existsSync('/var/run/docker.sock') || Boolean(process.env.DOCKER_HOST);
+  const socketPath = resolveDockerSocketPath();
+  const hasSocketOrHost = hasDockerControlChannel();
 
-  exec(command, { encoding: 'utf8', timeout: 30000 }, (err, stdout, stderr) => {
+  exec(command, { encoding: 'utf8', timeout: 30000, env: getDockerExecEnv() }, (err, stdout, stderr) => {
     const outText = (stdout || '').trim();
     const errText = (stderr || '').trim();
 
     if (!err) {
       const reclaimedMatch = outText.match(/Total reclaimed space:\s*(.+)/i);
       const reclaimedSpace = reclaimedMatch ? reclaimedMatch[1].trim() : '0B';
-      recordDockerConnectionAttempt(true, undefined, `Executed '${command}' successfully. Reclaimed: ${reclaimedSpace}`);
+      recordDockerConnectionAttempt(true, undefined, `Executed '${command}' successfully via ${socketPath}. Reclaimed: ${reclaimedSpace}`);
       return res.json({
         success: true,
         command,
@@ -4639,16 +4732,16 @@ app.all(['/api/docker/cleanup', '/api/docker/cleanup/', '/api/docker/prune', '/a
     }
 
     const combinedErr = errText || err.message || 'Failed to execute docker system prune -f';
-    recordDockerConnectionAttempt(false, combinedErr, `Failed executing '${command}'.`);
+    recordDockerConnectionAttempt(false, combinedErr, `Failed executing '${command}' via ${socketPath}.`);
 
     if (!hasSocketOrHost && (combinedErr.includes('ENOENT') || combinedErr.includes('not found') || combinedErr.includes('Cannot connect to the Docker daemon'))) {
       return res.json({
         success: true,
         command,
         reclaimedSpace: '0B',
-        output: `Docker socket (/var/run/docker.sock) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
+        output: `Control socket (${socketPath}) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
         emulated: true,
-        message: 'Cleanup simulated (no host Docker socket mounted in sandbox).',
+        message: 'Cleanup simulated (no control socket mounted in sandbox).',
         timestamp: new Date().toISOString()
       });
     }
@@ -4859,8 +4952,8 @@ app.all(['/api/docker/sync-paths', '/api/docker/sync-paths/'], (req, res) => {
     console.warn('[Docker Path Sync] Failed to write paths file:', err);
   }
 
-  // Attempt container environment injection if Docker socket exists
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  // Attempt container environment injection if Docker control channel exists
+  const hasDockerSocket = hasDockerControlChannel();
   const appliedAgents: string[] = [];
   const execLogs: string[] = [];
 
@@ -4889,13 +4982,14 @@ app.all(['/api/docker/sync-paths', '/api/docker/sync-paths/'], (req, res) => {
       const candidates = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
       for (const cName of candidates) {
         try {
-          const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
           if (inspectOut === 'true') {
             const envContent = `WORKSPACE_DIR=${p.workspaceDir}\nCOMPOSE_DIR=${p.composeDir}\nSTANDARDIZED_PATH=${p.workspaceDir}\n`;
             execSync(`docker exec -i ${cName} sh -c "cat > /etc/clawdock_paths.env && mkdir -p ${p.workspaceDir}"`, {
               input: envContent,
               timeout: 1500,
-              stdio: ['pipe', 'ignore', 'ignore']
+              stdio: ['pipe', 'ignore', 'ignore'],
+              env: getDockerExecEnv()
             });
             execLogs.push(`Injected standardized paths into ${cName} (/etc/clawdock_paths.env)`);
             break;
@@ -4926,13 +5020,13 @@ app.get('/api/agents/:id/detect', (req, res) => {
   const current = agentStates[agentId] || { status: 'stopped', containerId: '', logs: [] };
   let status = current.status;
   let runningContainer = current.containerId;
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
   if (hasDockerSocket) {
     let candidateContainers = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
 
     for (const cName of candidateContainers) {
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
         if (inspectOut === 'true') {
           status = 'running';
           runningContainer = cName;
@@ -4965,7 +5059,7 @@ app.get('/api/agents/:id/metadata', async (req, res) => {
   let containerId = current.containerId || '';
   let status = current.status || 'stopped';
 
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
   if (hasDockerSocket) {
     const candidateContainers = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
     for (const cName of candidateContainers) {
@@ -4973,7 +5067,8 @@ app.get('/api/agents/:id/metadata', async (req, res) => {
         const inspectOut = execSync(`docker inspect -f "{{.Config.Image}},{{.Id}},{{.State.Running}}" ${cName}`, {
           encoding: 'utf8',
           timeout: 1000,
-          stdio: ['ignore', 'pipe', 'ignore']
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
         }).trim();
         if (inspectOut) {
           const [img, id, running] = inspectOut.split(',');
@@ -5059,7 +5154,7 @@ app.all('/api/agents/:id/exec', (req, res) => {
   }
 
   const trimmedCmd = command.trim();
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
   let candidateContainers = [agentId];
   if (agentId === 'openclaw') candidateContainers = ['openclaw-hub', 'openclaw'];
   else if (agentId === 'zeroclaw') candidateContainers = ['zeroclaw-daemon', 'zeroclaw'];
@@ -5075,7 +5170,8 @@ app.all('/api/agents/:id/exec', (req, res) => {
         const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, {
           encoding: 'utf8',
           timeout: 1000,
-          stdio: ['ignore', 'pipe', 'ignore']
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
         }).trim();
         if (inspectOut === 'true') {
           targetContainer = cName;
@@ -5118,7 +5214,8 @@ app.all('/api/agents/:id/exec', (req, res) => {
       const stdout = execSync(dockerExecCmd, {
         encoding: 'utf8',
         timeout: 15000,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getDockerExecEnv()
       });
 
       const cleanOutput = stdout.trim() || `Command executed successfully: ${trimmedCmd}`;
@@ -5209,7 +5306,7 @@ app.post('/api/agents/:id/install', (req, res) => {
       `[Docker Engine] Pulling image ${currentImage}...`,
       `[Docker Engine] Layer sha256:8f01b verified (100%)`,
       `[Docker Engine] Created container ${newContainerId} (${agentId})`,
-      `[Docker Engine] Mounted /var/run/docker.sock and /workspace volumes`,
+      `[Docker Engine] Mounted ${resolveDockerSocketPath()} and /workspace volumes`,
       `[${agentId}] Daemon initialized and listening for incoming RPC connections.`
     ]
   };
@@ -5231,8 +5328,18 @@ app.post('/api/agents/:id/start', (req, res) => {
   if (!agentStates[agentId]) {
     agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
   }
+  if (hasDockerControlChannel()) {
+    const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
+    for (const target of candidates) {
+      try {
+        execSync(`docker start ${target}`, { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        agentStates[agentId].containerId = target;
+        break;
+      } catch {}
+    }
+  }
   agentStates[agentId].status = 'running';
-  agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Docker container started successfully.`);
+  agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Docker container started successfully via ${resolveDockerSocketPath()}.`);
   savePersistentState();
   res.json({ success: true, status: 'running', action: 'started' });
 });
@@ -5250,6 +5357,18 @@ app.post('/api/agents/:id/restart', (req, res) => {
       ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${agentStates[agentId].containerId || agentId}...`
       : `[${new Date().toLocaleTimeString()}] [Docker Engine] Received restart command. Executing docker restart on container ${agentStates[agentId].containerId || agentId}...`
   );
+
+  if (hasDockerControlChannel()) {
+    const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
+    for (const target of candidates) {
+      try {
+        execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        agentStates[agentId].containerId = target;
+        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${wasStopped ? 'start' : 'restart'} ${target} via ${resolveDockerSocketPath()}.`);
+        break;
+      } catch {}
+    }
+  }
 
   setTimeout(() => {
     if (agentStates[agentId]) {
@@ -5287,11 +5406,11 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
     `[${timestamp}] [docker] Executing one-off container: docker run --rm -v /home/${agentId}:/home/${agentId} ghcr.io/openclaw/openclaw:latest ${agentId} doctor --fix`
   );
 
-  // If host docker socket is active, execute one-off fix container and start/restart agent
-  if (fs.existsSync('/var/run/docker.sock')) {
+  // If Docker control channel is active, execute one-off fix container and start/restart agent
+  if (hasDockerControlChannel()) {
     try {
       const fixCmd = `docker run --rm -v /home/${agentId}:/home/${agentId} ghcr.io/openclaw/openclaw:latest openclaw doctor --fix`;
-      execSync(fixCmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+      execSync(fixCmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
       agentStates[agentId].logs.push(`[${timestamp}] [openclaw doctor] Database schema migrated successfully (audit-events-v2).`);
     } catch (err: any) {
       console.log(`[Doctor Fix] One-off container execution note: ${err.message}`);
@@ -5299,7 +5418,7 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
 
     if (agentStates[agentId].containerId) {
       try {
-        execSync(`docker start ${agentStates[agentId].containerId} || docker restart ${agentStates[agentId].containerId}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+        execSync(`docker start ${agentStates[agentId].containerId} || docker restart ${agentStates[agentId].containerId}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
       } catch {}
     }
   }
@@ -5326,6 +5445,7 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
 app.post('/api/containers/restart-all', (req, res) => {
   const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
   const results: any[] = [];
+  const hasControl = hasDockerControlChannel();
 
   agentIds.forEach(id => {
     if (!agentStates[id]) {
@@ -5334,6 +5454,16 @@ app.post('/api/containers/restart-all', (req, res) => {
     const wasStopped = agentStates[id].status === 'stopped';
     agentStates[id].status = 'restarting';
     agentStates[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart invoked. Restarting runtime for ${id}...`);
+    if (hasControl) {
+      const candidates = [agentStates[id].containerId, ...(AGENT_CONTAINER_MAPPING[id] || [id])].filter(Boolean);
+      for (const target of candidates) {
+        try {
+          execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+          agentStates[id].containerId = target;
+          break;
+        } catch {}
+      }
+    }
     setTimeout(() => {
       if (agentStates[id]) {
         agentStates[id].status = 'running';
@@ -5357,6 +5487,15 @@ app.post('/api/containers/restart-all', (req, res) => {
 app.post('/api/agents/:id/stop', (req, res) => {
   const agentId = req.params.id;
   if (agentStates[agentId]) {
+    if (hasDockerControlChannel()) {
+      const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
+      for (const target of candidates) {
+        try {
+          execSync(`docker stop ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+          break;
+        } catch {}
+      }
+    }
     agentStates[agentId].status = 'stopped';
     agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Received SIGTERM. Container stopped gracefully.`);
     savePersistentState();
@@ -5404,10 +5543,10 @@ app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/
   }
 
   // Try fetching actual docker container logs if socket is available
-  const hasDockerSocket = fs.existsSync('/var/run/docker.sock');
+  const hasDockerSocket = hasDockerControlChannel();
   if (hasDockerSocket && current && current.containerId) {
     try {
-      const dockerLogs = execSync(`docker logs --tail 50 ${current.containerId}`, { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] });
+      const dockerLogs = execSync(`docker logs --tail 50 ${current.containerId}`, { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
       if (dockerLogs) {
         const lines = dockerLogs.split(/\r?\n/).filter(Boolean);
         logs = [...logs, ...lines.map(l => `[Docker Daemon] ${l}`)];
@@ -5717,7 +5856,7 @@ let everosMemoriesStore = [
   {
     id: 'mem-001',
     title: 'ClawStack Network Topology & Docker Socket Permissions',
-    content: `# ClawStack Network Topology & Docker Socket Permissions\n\nAll agent containers reside inside the bridge network \`claw-network\`.\n- Hermes core listens on \`http://hermes-agent:8080\`\n- ZeroClaw Rust daemon runs on port 8081\n- OpenClaw gateway routes on port 8082\n- PicoClaw runs on port 8083\n- EverOS memory runtime daemon listens on \`http://everos:8080\`\n\n**Docker Socket Rule:**\nAlways verify \`/var/run/docker.sock\` volume mount has \`rw\` permissions. When running non-root users inside containers, add user to host \`docker\` group GID 999.`,
+    content: `# ClawStack Network Topology & Docker Socket Permissions\n\nAll agent containers reside inside the bridge network \`claw-network\`.\n- Hermes core listens on \`http://hermes-agent:8080\`\n- ZeroClaw Rust daemon runs on port 8081\n- OpenClaw gateway routes on port 8082\n- PicoClaw runs on port 8083\n- EverOS memory runtime daemon listens on \`http://everos:8080\`\n\n**Docker Socket Rule:**\nContainers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,
     type: 'fact',
     sourceBot: 'hermes-agent',
     targetBots: ['all'],
@@ -6370,9 +6509,9 @@ app.post('/api/updates/apply', (req, res) => {
       `[${new Date().toLocaleTimeString()}] [Docker Engine] Spawning runtime with volume bindings /workspace and persistent memory.`
     );
     
-    if (oldContainerId) {
+    if (oldContainerId && hasDockerControlChannel()) {
       try {
-        execSync(`docker restart ${oldContainerId}`, { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+        execSync(`docker restart ${oldContainerId}`, { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
       } catch {}
     }
 

@@ -17,7 +17,8 @@ import {
   ExternalLink,
   Cpu,
   ShieldAlert,
-  Terminal
+  Terminal,
+  RotateCcw
 } from 'lucide-react';
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';
@@ -66,6 +67,19 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   const [diagnosticData, setDiagnosticData] = useState<any>(null);
   const [loadingDiagnostics, setLoadingDiagnostics] = useState(false);
 
+  // Manual re-scan / cache verification state
+  const [isManualRescanning, setIsManualRescanning] = useState(false);
+  const [manualRescanReport, setManualRescanReport] = useState<{
+    timestamp: string;
+    totalFound: number;
+    cacheMatched: boolean;
+    addedCount: number;
+    removedCount: number;
+    scanType: string;
+    simulated: boolean;
+    cacheControl: string;
+  } | null>(null);
+
   const presetFilters = [
     { label: 'Primary Agents', query: '*openclaw-gateway*, *zeroclaw*, *hermes-agent*, *picoclaw-launcher*' },
     { label: 'Hermes Only', query: '*hermes*' },
@@ -75,32 +89,128 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
     { label: 'All Host Containers (*)', query: '*' }
   ];
 
-  const searchContainers = async (searchPattern?: string) => {
-    setLoading(true);
+  const searchContainers = async (searchPattern?: string, options?: { forceRescan?: boolean }) => {
+    const isManual = Boolean(options?.forceRescan);
+    if (isManual) {
+      setIsManualRescanning(true);
+    } else {
+      setLoading(true);
+    }
     const p = searchPattern !== undefined ? searchPattern : pattern;
-    try {
-      const res = await fetch(`/api/docker/containers/search?pattern=${encodeURIComponent(p)}`);
-      if (res.ok) {
-        const data = await res.json();
-        const containers: DiscoveredContainer[] = data.containers || [];
-        setDiscoveredContainers(containers);
+    const previousContainers = discoveredContainers;
+    const endpoint = isManual
+      ? `/api/docker/containers/search?pattern=${encodeURIComponent(p)}&forceRescan=1&manualRescan=1&_t=${Date.now()}`
+      : `/api/docker/containers/search?pattern=${encodeURIComponent(p)}`;
 
-        const defaultAgentId = linkableAgents[0]?.id || 'hermes-agent';
-        const initialMap: Record<string, AgentId> = {};
-        containers.forEach(c => {
-          if (c.suggestedAgentId && linkableAgents.some(a => a.id === c.suggestedAgentId)) {
-            initialMap[c.id] = c.suggestedAgentId;
-          } else {
-            initialMap[c.id] = defaultAgentId;
-          }
+    try {
+      const res = await fetch(
+        endpoint,
+        isManual
+          ? {
+              cache: 'no-store',
+              headers: {
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                Pragma: 'no-cache'
+              }
+            }
+          : undefined
+      );
+      const rawResponseText = await res.text();
+      let parsedPayload: any = null;
+      try {
+        parsedPayload = rawResponseText ? JSON.parse(rawResponseText) : null;
+      } catch (parseErr) {
+        console.error('[ContainerDiscoveryModal] Failed to parse raw discovery JSON:', parseErr, rawResponseText);
+      }
+
+      const containers: DiscoveredContainer[] = Array.isArray(parsedPayload?.containers)
+        ? parsedPayload.containers
+        : [];
+
+      const defaultAgentId = linkableAgents[0]?.id || 'hermes-agent';
+      const initialMap: Record<string, AgentId> = {};
+      containers.forEach(c => {
+        if (c.suggestedAgentId && linkableAgents.some(a => a.id === c.suggestedAgentId)) {
+          initialMap[c.id] = c.suggestedAgentId;
+        } else {
+          initialMap[c.id] = defaultAgentId;
+        }
+      });
+
+      const cacheControlHeader = res.headers.get('cache-control') || '(none)';
+      console.groupCollapsed(
+        `[ContainerDiscoveryModal] ${isManual ? 'Manual Socket Re-scan' : 'Discovery Scan'} Raw Output (${res.status} • ${containers.length} containers)`
+      );
+      console.log('Endpoint:', endpoint);
+      console.log('HTTP Status:', res.status, res.statusText);
+      console.log('Response Cache-Control:', cacheControlHeader);
+      console.log('Raw Backend Response Text:', rawResponseText);
+      console.log('Parsed Backend JSON Payload:', parsedPayload);
+      console.log('Props `agents` received:', agents);
+      console.log('Resolved `linkableAgents` for "Link to:" select:', linkableAgents.map(a => ({ id: a.id, name: a.name })));
+      console.log(
+        'Container -> "Link to:" target resolution:',
+        containers.map(c => ({
+          id: c.id,
+          name: c.name,
+          suggestedAgentId: c.suggestedAgentId ?? null,
+          isBoundTo: c.isBoundTo ?? null,
+          resolvedDropdownValue: initialMap[c.id]
+        }))
+      );
+      if (isManual) {
+        const prevIds = new Set<string>(previousContainers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
+        const nextIds = new Set<string>(containers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
+        const added = Array.from(nextIds).filter(x => !prevIds.has(x));
+        const removed = Array.from(prevIds).filter(x => !nextIds.has(x));
+        console.log('Cache Verification Diff (Previous vs Fresh Socket Scan):', {
+          cacheMatched: added.length === 0 && removed.length === 0,
+          added,
+          removed,
+          previousCachedCount: parsedPayload?.previousCachedCount ?? previousContainers.length,
+          freshSocketCount: parsedPayload?.freshSocketCount ?? containers.length,
+          simulated: Boolean(parsedPayload?.simulated)
         });
+      }
+      console.groupEnd();
+
+      if (res.ok && parsedPayload) {
+        setDiscoveredContainers(containers);
         setSelectedAgentMap(prev => ({ ...initialMap, ...prev }));
+
+        if (isManual) {
+          const prevKeys = new Set<string>(previousContainers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
+          const nextKeys = new Set<string>(containers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
+          const addedCount = Array.from(nextKeys).filter(x => !prevKeys.has(x)).length;
+          const removedCount = Array.from(prevKeys).filter(x => !nextKeys.has(x)).length;
+          setManualRescanReport({
+            timestamp: new Date().toLocaleTimeString(),
+            totalFound: containers.length,
+            cacheMatched: addedCount === 0 && removedCount === 0,
+            addedCount,
+            removedCount,
+            scanType: parsedPayload.scanType || 'manual_socket_rescan',
+            simulated: Boolean(parsedPayload.simulated),
+            cacheControl: cacheControlHeader
+          });
+        }
       }
     } catch (err) {
-      console.error('Failed to search containers:', err);
+      console.error('[ContainerDiscoveryModal] Failed to search containers:', err);
     } finally {
-      setLoading(false);
+      if (isManual) {
+        setIsManualRescanning(false);
+      } else {
+        setLoading(false);
+      }
     }
+  };
+
+  const handleManualRescan = async () => {
+    await Promise.all([
+      searchContainers(pattern, { forceRescan: true }),
+      runSocketDiagnostics()
+    ]);
   };
 
   const runSocketDiagnostics = async () => {
@@ -332,13 +442,53 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
               <button
                 id="execute-wildcard-scan-btn"
                 onClick={() => searchContainers()}
-                disabled={loading}
+                disabled={loading || isManualRescanning}
                 className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>Scan Docker</span>
               </button>
+
+              <button
+                id="manual-socket-rescan-btn"
+                type="button"
+                onClick={handleManualRescan}
+                disabled={loading || isManualRescanning}
+                title="Bypass cached container results, perform a fresh manual Docker socket re-scan, and log raw output to the browser console"
+                className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${isManualRescanning ? 'animate-spin' : ''}`} />
+                <span>{isManualRescanning ? 'Re-scanning...' : 'Manual Re-scan'}</span>
+              </button>
             </div>
+
+            {manualRescanReport && (
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  manualRescanReport.cacheMatched
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {manualRescanReport.cacheMatched ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  )}
+                  <span>
+                    <strong>Manual Socket Re-scan ({manualRescanReport.timestamp}):</strong>{' '}
+                    {manualRescanReport.cacheMatched
+                      ? `Verified ${manualRescanReport.totalFound} containers match fresh socket state (no stale cache drift).`
+                      : `Cache mismatch detected: +${manualRescanReport.addedCount} / -${manualRescanReport.removedCount} changes after clearing cache.`}
+                    {manualRescanReport.simulated ? ' [Simulated Socket]' : ''}
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] opacity-80 shrink-0">
+                  Raw payload logged to Console
+                </span>
+              </div>
+            )}
 
             {/* Quick Presets */}
             <div className="flex flex-wrap items-center gap-1.5 pt-1">

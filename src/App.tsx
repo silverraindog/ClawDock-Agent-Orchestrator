@@ -226,7 +226,7 @@ export default function App() {
     operatingSystem: 'Linux Container (Cloud/Host)',
     totalContainers: 4,
     runningContainers: 2,
-    socketPath: '/var/run/docker.sock',
+    socketPath: '/tmp/clawdock.sock',
     environment: 'linux_native'
   });
 
