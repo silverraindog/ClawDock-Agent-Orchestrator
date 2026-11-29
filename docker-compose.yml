@@ -65,10 +65,10 @@ services:
       - "3000:3000"
     volumes:
       - clawdock-socket:/var/run/clawdock
-      - ./data/configs:/data/configs
-      - ./data/sqlite:/data/sqlite
-      - ./data/clawdock:/data/clawdock
-      - ./workspace:/workspace
+      - /home/clawbot/configs:/data/configs
+      - /home/clawbot/sqlite:/data/sqlite
+      - /home/clawbot:/data/clawdock
+      - /home/clawbot/workspace:/workspace
       - ${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:ro
     environment:
       - PORT=3000
