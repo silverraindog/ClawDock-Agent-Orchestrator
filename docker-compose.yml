@@ -42,8 +42,9 @@ services:
     restart: unless-stopped
     depends_on:
       - docker-socket-proxy
+    entrypoint: ["/bin/sh", "-c"]
     command: >
-      sh -c "mkdir -p /var/run/clawdock && rm -f /var/run/clawdock/clawdock.sock && exec socat UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375"
+      "mkdir -p /var/run/clawdock && rm -f /var/run/clawdock/clawdock.sock && exec socat UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375"
     volumes:
       - clawdock-socket:/var/run/clawdock
     networks:
@@ -53,7 +54,7 @@ services:
   # ClawDock Python Web Orchestrator
   # ----------------------------------------------------------------------------
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:v0.1.82
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:v0.1.85
     container_name: clawdock-web
     restart: unless-stopped
     depends_on:
@@ -63,10 +64,10 @@ services:
       - "3000:3000"
     volumes:
       - clawdock-socket:/var/run/clawdock
-      - /home/clawbot/configs:/data/configs
-      - /home/clawbot/sqlite:/data/sqlite
-      - /home/clawbot:/data/clawdock
-      - /home/clawbot/workspace:/workspace
+      - ./data/configs:/data/configs
+      - ./data/sqlite:/data/sqlite
+      - ./data/clawdock:/data/clawdock
+      - ./workspace:/workspace
       - ${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:ro
     environment:
       - PORT=3000
@@ -89,10 +90,9 @@ services:
       retries: 3
 
   # ----------------------------------------------------------------------------
-  # Agent Bots (Profile: bots)
+  # Agent Bots (Starts automatically with `docker compose up -d`)
   # ----------------------------------------------------------------------------
   hermes:
-    profiles: [bots]
     image: docker.io/nousresearch/hermes-agent:latest
     container_name: hermes-agent
     user: "10000:10000"
@@ -115,7 +115,6 @@ services:
       - claw-network
 
   zeroclaw:
-    profiles: [bots]
     build:
       context: .
       dockerfile: docker/zeroclaw.Dockerfile
@@ -140,7 +139,6 @@ services:
       start_period: 10s
 
   openclaw:
-    profiles: [bots]
     build:
       context: .
       dockerfile: docker/openclaw.Dockerfile
@@ -165,7 +163,6 @@ services:
       start_period: 30s
 
   picoclaw-launcher:
-    profiles: [bots]
     image: docker.io/sipeed/picoclaw:launcher
     container_name: picoclaw-launcher
     restart: always
