@@ -54,7 +54,7 @@ services:
   # ClawDock Python Web Orchestrator
   # ----------------------------------------------------------------------------
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:v0.1.85
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:v0.1.86
     container_name: clawdock-web
     restart: unless-stopped
     depends_on:
