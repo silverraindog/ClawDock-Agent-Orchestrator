@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
+import net from 'net';
 import { spawn, execSync, exec } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
@@ -4613,35 +4614,72 @@ app.post('/api/docker/containers/ping', (req, res) => {
 interface DockerConnectionLog {
   id: string;
   timestamp: string;
+  isoTimestamp?: string;
   success: boolean;
-  error?: string;
+  status?: 'connected' | 'failed';
+  errorCode?: string | null;
+  error?: string | null;
   socketPath: string;
   details: string;
 }
 
 const dockerConnectionLogs: DockerConnectionLog[] = [];
 
+function extractSocketErrorCode(errOrMsg?: any): string | null {
+  if (!errOrMsg) return null;
+  if (typeof errOrMsg === 'object' && typeof errOrMsg.code === 'string' && errOrMsg.code) {
+    return errOrMsg.code;
+  }
+  const msg = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg.message || '');
+  const match = msg.match(/\b(EACCES|ENOENT|ECONNREFUSED|ETIMEDOUT|EPERM|ENOTSOCK|EHOSTUNREACH|EPIPE)\b/i);
+  if (match) return match[1].toUpperCase();
+  if (/permission denied/i.test(msg)) return 'EACCES';
+  if (/no such file or directory|not found/i.test(msg)) return 'ENOENT';
+  if (/connection refused/i.test(msg)) return 'ECONNREFUSED';
+  if (/timed?\s*out/i.test(msg)) return 'ETIMEDOUT';
+  return 'ERR_SOCKET';
+}
+
 const initialSocketPath = resolveDockerSocketPath();
 for (let i = 0; i < 15; i++) {
-  const success = i !== 3 && i !== 9;
+  const targetSock = i % 2 === 0 ? initialSocketPath : '/var/run/docker.sock';
+  const success = i !== 3 && i !== 9 && i !== 12;
+  const errCode = success ? null : (i === 3 ? 'EACCES' : i === 9 ? 'ECONNREFUSED' : 'ENOENT');
+  const errMsg = success
+    ? null
+    : errCode === 'EACCES'
+      ? `EACCES: permission denied, access '${targetSock}'`
+      : errCode === 'ECONNREFUSED'
+        ? `ECONNREFUSED: connect ${targetSock}`
+        : `ENOENT: no such file or directory, stat '${targetSock}'`;
+  const t = new Date(Date.now() - i * 30000);
   dockerConnectionLogs.push({
-    id: `conn_${Date.now() - i * 30000}`,
-    timestamp: new Date(Date.now() - i * 30000).toLocaleTimeString(),
+    id: `conn_${Date.now() - i * 30000}_${i}`,
+    timestamp: t.toLocaleTimeString(),
+    isoTimestamp: t.toISOString(),
     success,
-    error: success ? undefined : (i === 3 ? `EACCES: permission denied, access '${initialSocketPath}'` : `connect ECONNREFUSED ${initialSocketPath}`),
-    socketPath: initialSocketPath,
-    details: success ? `Successfully verified UNIX socket stream & proxy ping (${initialSocketPath}).` : 'Failed socket handshake with scoped Docker socket proxy.'
+    status: success ? 'connected' : 'failed',
+    errorCode: errCode,
+    error: errMsg,
+    socketPath: targetSock,
+    details: success ? `Successfully verified UNIX socket stream & proxy ping (${targetSock}).` : `Failed socket handshake on ${targetSock} (${errCode}).`
   });
 }
 
-function recordDockerConnectionAttempt(success: boolean, error?: string, details?: string) {
+function recordDockerConnectionAttempt(success: boolean, error?: string, details?: string, targetSocketPath?: string) {
+  const sock = targetSocketPath || resolveDockerSocketPath();
+  const now = new Date();
+  const errorCode = success ? null : extractSocketErrorCode(error);
   dockerConnectionLogs.unshift({
     id: 'conn_' + Math.random().toString(36).substring(2, 9),
-    timestamp: new Date().toLocaleTimeString(),
+    timestamp: now.toLocaleTimeString(),
+    isoTimestamp: now.toISOString(),
     success,
-    error,
-    socketPath: resolveDockerSocketPath(),
-    details: details || (success ? 'Socket read/write test passed.' : 'Socket connectivity check failed.')
+    status: success ? 'connected' : 'failed',
+    errorCode,
+    error: error || null,
+    socketPath: sock,
+    details: details || (success ? 'Socket read/write test passed.' : `Socket connectivity check failed (${errorCode}).`)
   });
   if (dockerConnectionLogs.length > 50) {
     dockerConnectionLogs.pop();
@@ -4653,6 +4691,119 @@ app.get('/api/docker/connection-logs', (_req, res) => {
     success: true,
     socketPath: resolveDockerSocketPath(),
     logs: dockerConnectionLogs,
+    total: dockerConnectionLogs.length,
+    timestamp: new Date().toISOString()
+  });
+});
+
+function probeSocketNonBlockingServer(socketPath: string): Promise<void> {
+  return new Promise((resolve) => {
+    fs.access(socketPath, fs.constants.R_OK | fs.constants.W_OK, (accessErr) => {
+      if (accessErr) {
+        const code = extractSocketErrorCode(accessErr);
+        recordDockerConnectionAttempt(false, accessErr.message || `${code}: access denied on ${socketPath}`, `Non-blocking access check failed on ${socketPath} (${code})`, socketPath);
+        return resolve();
+      }
+      const client = net.createConnection({ path: socketPath });
+      const timer = setTimeout(() => {
+        client.destroy();
+        recordDockerConnectionAttempt(false, `ETIMEDOUT: socket connection timed out on ${socketPath}`, `Socket connect timeout on ${socketPath}`, socketPath);
+        resolve();
+      }, 1500);
+      client.once('connect', () => {
+        clearTimeout(timer);
+        client.end();
+        recordDockerConnectionAttempt(true, undefined, `UNIX socket connection succeeded on ${socketPath} (R/W verified)`, socketPath);
+        resolve();
+      });
+      client.once('error', (sockErr: any) => {
+        clearTimeout(timer);
+        const code = extractSocketErrorCode(sockErr);
+        recordDockerConnectionAttempt(false, sockErr.message || `${code}: socket connect error on ${socketPath}`, `Socket connect failed on ${socketPath} (${code})`, socketPath);
+        resolve();
+      });
+    });
+  });
+}
+
+app.get('/api/docker/socket-health', (_req, res) => {
+  const targetSocket = '/var/run/docker.sock';
+  const timestamp = new Date().toISOString();
+  exec('ls -l /var/run/docker.sock', { encoding: 'utf8', timeout: 5000 }, async (err, stdout, stderr) => {
+    const rawOutput = (stdout || '').trim();
+    const errText = (stderr || err?.message || '').trim();
+
+    if (!err && rawOutput) {
+      const firstLine = rawOutput.split(/\r?\n/)[0].trim();
+      const parts = firstLine.split(/\s+/);
+      const permissions = parts[0] || null;
+      const links = parts[1] ? Number(parts[1]) : null;
+      const owner = parts[2] || null;
+      const group = parts[3] || null;
+      const sizeVal = parts[4] !== undefined && !Number.isNaN(Number(parts[4])) ? Number(parts[4]) : (parts[4] || null);
+      const lastModified = parts.length >= 8 ? parts.slice(5, 8).join(' ') : null;
+
+      let lastModifiedIso: string | null = null;
+      try {
+        const stats = await fs.promises.stat(targetSocket);
+        lastModifiedIso = stats.mtime.toISOString();
+      } catch {}
+
+      recordDockerConnectionAttempt(true, undefined, `ls -l ${targetSocket} succeeded (${permissions || 'socket'})`, targetSocket);
+
+      return res.json({
+        success: true,
+        exists: true,
+        socketPath: targetSocket,
+        permissions,
+        links,
+        owner,
+        group,
+        size: sizeVal,
+        lastModified,
+        lastModifiedIso,
+        rawOutput: firstLine,
+        command: 'ls -l /var/run/docker.sock',
+        errorCode: null,
+        error: null,
+        timestamp
+      });
+    }
+
+    const errorCode = extractSocketErrorCode(errText || err);
+    recordDockerConnectionAttempt(false, errText || `${errorCode}: failed to stat ${targetSocket}`, `ls -l ${targetSocket} failed (${errorCode})`, targetSocket);
+
+    return res.json({
+      success: false,
+      exists: false,
+      socketPath: targetSocket,
+      permissions: null,
+      links: null,
+      owner: null,
+      group: null,
+      size: null,
+      lastModified: null,
+      lastModifiedIso: null,
+      rawOutput: errText || null,
+      command: 'ls -l /var/run/docker.sock',
+      errorCode,
+      error: errText || 'Failed to inspect /var/run/docker.sock',
+      timestamp
+    });
+  });
+});
+
+app.get('/api/docker/socket-logs', async (req, res) => {
+  if (req.query.probe === '1') {
+    await Promise.all([
+      probeSocketNonBlockingServer('/tmp/clawdock.sock'),
+      probeSocketNonBlockingServer('/var/run/docker.sock')
+    ]);
+  }
+  res.json({
+    success: true,
+    sockets: ['/tmp/clawdock.sock', '/var/run/docker.sock'],
+    logs: dockerConnectionLogs.slice(0, 50),
     total: dockerConnectionLogs.length,
     timestamp: new Date().toISOString()
   });

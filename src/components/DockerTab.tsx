@@ -776,6 +776,9 @@ volumes:
         </pre>
       </div>
 
+      {/* Socket Connection Logs Section */}
+      <SocketConnectionLogsSection />
+
       {/* Docker Connection Log Section */}
       <DockerConnectionLogSection />
     </div>
@@ -863,6 +866,121 @@ export const DockerConnectionLogSection: React.FC = () => {
               )}
             </div>
           ))
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const SocketConnectionLogsSection: React.FC = () => {
+  const [logs, setLogs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchSocketLogs = async (probe = false) => {
+    if (probe) setProbing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(probe ? '/api/docker/socket-logs?probe=1' : '/api/docker/socket-logs');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setLogs((data.logs || []).slice(0, 50));
+    } catch (err: any) {
+      setError(err?.message || 'Failed to fetch socket connection logs');
+    } finally {
+      setLoading(false);
+      setProbing(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSocketLogs(false);
+    const interval = setInterval(() => fetchSocketLogs(false), 5000);
+    return () => clearInterval(interval);
+  }, []);
+
+  return (
+    <div id="socket-connection-logs-section" className="p-5 rounded-2xl border border-slate-800 bg-slate-900/80 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div>
+          <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+            <Activity className="w-4 h-4 text-indigo-400" />
+            Socket Connection Logs (Last {logs.length} of 50)
+          </h3>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Last 50 connection attempts to <code className="text-indigo-300 font-mono">/tmp/clawdock.sock</code> and <code className="text-indigo-300 font-mono">/var/run/docker.sock</code>, including error codes such as <code className="text-rose-300 font-mono">EACCES</code> and <code className="text-amber-300 font-mono">ENOENT</code>.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            id="socket-logs-probe-btn"
+            onClick={() => fetchSocketLogs(true)}
+            disabled={probing || loading}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Activity className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
+            {probing ? 'Probing...' : 'Probe Sockets'}
+          </button>
+          <button
+            id="socket-logs-refresh-btn"
+            onClick={() => fetchSocketLogs(false)}
+            disabled={loading || probing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400">
+          {error}
+        </div>
+      )}
+
+      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+        {logs.length === 0 ? (
+          <div className="text-center py-8 text-slate-500 text-xs italic">
+            No socket connection attempts recorded yet.
+          </div>
+        ) : (
+          logs.map((entry, idx) => {
+            const isOk = Boolean(entry.success);
+            const errCode = entry.errorCode || (!isOk ? 'ERR_SOCKET' : null);
+            return (
+              <div
+                key={entry.id || idx}
+                className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${isOk ? 'bg-slate-950/60 border-slate-800' : 'bg-rose-950/25 border-rose-500/30'}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${isOk ? 'bg-emerald-400' : 'bg-rose-500'}`} />
+                    <span className="text-slate-300 font-bold">{entry.timestamp}</span>
+                    <span className="text-indigo-300 font-semibold">{entry.socketPath}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {errCode && (
+                      <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold">
+                        {errCode}
+                      </span>
+                    )}
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isOk ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
+                      {isOk ? 'CONNECTED' : 'FAILED'}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-slate-400 text-[11px]">{entry.details}</div>
+                {entry.error && (
+                  <div className="p-2 rounded bg-rose-950/40 border border-rose-900/40 text-[10px] text-rose-300">
+                    {entry.error}
+                  </div>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>

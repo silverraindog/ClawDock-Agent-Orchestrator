@@ -2,107 +2,9 @@
   "configs": {
     "hermes-agent": {},
     "zeroclaw": {
-      "agentId": "zeroclaw",
-      "version": "1.0.0",
       "model": {
-        "provider": "deepseek",
-        "model": "deepseek-r1",
-        "apiKey": "",
-        "temperature": 0.2,
-        "reasoningEffort": "medium",
-        "maxTokens": 4096,
-        "contextWindow": 64000,
-        "topP": 0.9
-      },
-      "channels": {
-        "telegram": {
-          "enabled": true,
-          "botToken": "",
-          "allowedUsers": "@edge_admin",
-          "mode": "polling"
-        },
-        "discord": {
-          "enabled": false,
-          "botToken": "",
-          "clientId": "",
-          "guildIds": ""
-        },
-        "slack": {
-          "enabled": false,
-          "botToken": "",
-          "appToken": "",
-          "signingSecret": "",
-          "socketMode": false
-        },
-        "whatsapp": {
-          "enabled": false,
-          "sessionId": "",
-          "webhookUrl": ""
-        },
-        "matrix": {
-          "enabled": false,
-          "homeserver": "https://matrix.org",
-          "accessToken": "",
-          "roomIds": ""
-        },
-        "webhook": {
-          "enabled": true,
-          "port": 8081,
-          "authToken": "zeroclaw_auth_key",
-          "corsOrigin": "*"
-        }
-      },
-      "system": {
-        "preset": "edge_assistant",
-        "systemPrompt": "You are ZeroClaw, an ultra-fast, minimal AI assistant running natively in Rust. Keep responses concise, direct, and actionable. Conserve tokens and prioritize efficiency.",
-        "agentName": "ZeroClaw Edge",
-        "personaName": "Zero",
-        "language": "en-US",
-        "autoFormatCode": true
-      },
-      "security": {
-        "sandboxMode": "docker_isolated",
-        "allowedDirectories": [
-          "/var/zeroclaw/workspace"
-        ],
-        "blockNetworkAccess": false,
-        "maxExecutionTimeSec": 60,
-        "requireApprovalForCommands": true,
-        "securityProfileFile": ".security.yml"
-      },
-      "storage": {
-        "memoryBackend": "everos",
-        "dbPath": "/data/everos/memories/zeroclaw",
-        "autoSummarizeInterval": 50,
-        "maxHistoryTurns": 40,
-        "vectorDbUrl": "http://everos:8080"
-      },
-      "customEnv": {
-        "RUST_LOG": "info",
-        "ZEROCLAW_MAX_RAM_MB": "16"
-      },
-      "moa": {
-        "enabled": false,
-        "proposerModels": [
-          "deepseek-r1"
-        ],
-        "aggregatorModel": "deepseek-r1",
-        "rounds": 1,
-        "temperatureSpread": 0.2,
-        "consensusThreshold": 0.8
-      },
-      "fallback": {
-        "enabled": false,
-        "targetAgentId": "picoclaw",
-        "strategy": "on_offline",
-        "fallbackProvider": "mistral",
-        "fallbackModel": "mistral-7b-instruct",
-        "provider": "mistral",
-        "model": "mistral-7b-instruct",
-        "apiKey": "",
-        "baseUrl": "",
-        "useProxy": true,
-        "latencyThresholdMs": 3000
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b"
       }
     },
     "openclaw": {
@@ -327,6 +229,18 @@
   "test": "456",
   "testKey": "testValue",
   "commitHistory": [
+    {
+      "id": "commit-zeroclaw-1795943737390",
+      "agentId": "zeroclaw",
+      "timestamp": "2026-11-29T09:15:37.390Z",
+      "meta": {}
+    },
+    {
+      "id": "commit-zeroclaw-1795943733600",
+      "agentId": "zeroclaw",
+      "timestamp": "2026-11-29T09:15:33.600Z",
+      "meta": {}
+    },
     {
       "id": "commit-hermes-agent-1791349822298",
       "agentId": "hermes-agent",
@@ -623,8 +537,8 @@
     }
   ],
   "lastCommitted": {
-    "agentId": "hermes-agent",
-    "timestamp": "2026-10-07T05:10:22.298Z",
+    "agentId": "zeroclaw",
+    "timestamp": "2026-11-29T09:15:37.390Z",
     "meta": {}
   },
   "checkpointHistory": {

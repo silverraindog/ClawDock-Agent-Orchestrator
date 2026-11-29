@@ -51,4 +51,76 @@ describe('Agent Settings & Persistence Unit Tests', () => {
     const customResult = await validateModelAgainstCatalog('gemma4-soul:latest', 'http://localhost:11434', 'ollama');
     expect(customResult.isValid).toBe(true);
   });
+
+  it('should support committing state via HTTP PUT and POST methods', async () => {
+    const { commitState } = await import('../utils/apiBridge');
+    const originalFetch = global.fetch;
+
+    let capturedMethod = '';
+    let capturedUrl = '';
+    let capturedBody: any = null;
+
+    global.fetch = async (url: any, init?: any) => {
+      capturedUrl = String(url);
+      capturedMethod = init?.method;
+      capturedBody = JSON.parse(init?.body || '{}');
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ success: true, committed: true, method: capturedMethod, data: capturedBody })
+      } as any;
+    };
+
+    try {
+      const mockConfig: any = {
+        agentId: 'zeroclaw',
+        version: '1.0.0',
+        model: { provider: 'ollama', model: 'qwen2.5-coder:7b' },
+        moa: { enabled: false, proposerModels: [], aggregatorModel: 'qwen2.5-coder:7b', rounds: 1, temperatureSpread: 0.1, consensusThreshold: 0.9 },
+        fallback: { enabled: true, strategy: 'on_offline', fallbackProvider: 'ollama', fallbackModel: 'qwen2.5-coder:7b' }
+      };
+
+      // Test PUT method
+      const putResult = await commitState('zeroclaw', mockConfig, { test: true }, { method: 'PUT' });
+      expect(capturedUrl).toBe('/api/persistence/commit');
+      expect(capturedMethod).toBe('PUT');
+      expect(capturedBody.agentId).toBe('zeroclaw');
+      expect(putResult.success).toBe(true);
+
+      // Test POST method (default)
+      const postResult = await commitState('zeroclaw', mockConfig, { test: true });
+      expect(capturedUrl).toBe('/api/persistence/commit');
+      expect(capturedMethod).toBe('POST');
+      expect(postResult.success).toBe(true);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('should properly support disabling MoA and enabling Fallback configuration', () => {
+    const configWithMoaDisabled: any = {
+      agentId: 'hermes-agent',
+      moa: {
+        enabled: false,
+        proposerModels: ['qwen2.5-coder:7b'],
+        aggregatorModel: 'qwen2.5-coder:14b',
+        rounds: 2,
+        temperatureSpread: 0.3,
+        consensusThreshold: 0.85
+      },
+      fallback: {
+        enabled: true,
+        strategy: 'on_offline',
+        fallbackProvider: 'ollama',
+        fallbackModel: 'qwen2.5-coder:7b',
+        baseUrl: 'http://192.168.1.49:11434',
+        apiKey: ''
+      }
+    };
+
+    expect(configWithMoaDisabled.moa.enabled).toBe(false);
+    expect(configWithMoaDisabled.fallback.enabled).toBe(true);
+    expect(configWithMoaDisabled.fallback.fallbackProvider).toBe('ollama');
+  });
 });

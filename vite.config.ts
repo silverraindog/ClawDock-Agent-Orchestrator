@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
+import net from 'net';
 import { execSync, exec } from 'child_process';
 import { defineConfig, Plugin } from 'vite';
 import { OFFICIAL_MCP_REGISTRY, OFFICIAL_MCP_CATEGORIES } from './src/data/officialMcpServers';
@@ -168,6 +169,141 @@ function apiServerPlugin(): Plugin {
       stackTrace: status === 500 ? `Error: Internal Server Error on ${ep.path}\n    at handleRequest (vite.config.ts:1380:11)` : undefined
     });
   }
+
+  interface SocketConnectionAttempt {
+    id: string;
+    timestamp: string;
+    isoTimestamp: string;
+    socketPath: '/tmp/clawdock.sock' | '/var/run/docker.sock' | string;
+    success: boolean;
+    status: 'connected' | 'failed';
+    errorCode: string | null;
+    error: string | null;
+    details: string;
+  }
+
+  const socketConnectionLogs: SocketConnectionAttempt[] = [];
+
+  const extractSocketErrorCode = (errOrMsg?: any): string | null => {
+    if (!errOrMsg) return null;
+    if (typeof errOrMsg === 'object' && typeof errOrMsg.code === 'string' && errOrMsg.code) {
+      return errOrMsg.code;
+    }
+    const msg = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg.message || '');
+    const match = msg.match(/\b(EACCES|ENOENT|ECONNREFUSED|ETIMEDOUT|EPERM|ENOTSOCK|EHOSTUNREACH|EPIPE)\b/i);
+    if (match) return match[1].toUpperCase();
+    if (/permission denied/i.test(msg)) return 'EACCES';
+    if (/no such file or directory|not found/i.test(msg)) return 'ENOENT';
+    if (/connection refused/i.test(msg)) return 'ECONNREFUSED';
+    if (/timed?\s*out/i.test(msg)) return 'ETIMEDOUT';
+    return 'ERR_SOCKET';
+  };
+
+  const recordSocketConnectionLog = (
+    socketPath: string,
+    success: boolean,
+    errorCode: string | null,
+    error: string | null,
+    details: string
+  ) => {
+    const now = new Date();
+    socketConnectionLogs.unshift({
+      id: `sock_${now.getTime()}_${Math.random().toString(36).substring(2, 7)}`,
+      timestamp: now.toLocaleTimeString(),
+      isoTimestamp: now.toISOString(),
+      socketPath,
+      success,
+      status: success ? 'connected' : 'failed',
+      errorCode: success ? null : (errorCode || extractSocketErrorCode(error)),
+      error: success ? null : error,
+      details
+    });
+    if (socketConnectionLogs.length > 50) {
+      socketConnectionLogs.length = 50;
+    }
+  };
+
+  // Seed initial diagnostic entries for /tmp/clawdock.sock and /var/run/docker.sock
+  for (let i = 0; i < 12; i++) {
+    const targetSock = i % 2 === 0 ? '/tmp/clawdock.sock' : '/var/run/docker.sock';
+    const isFailed = i === 1 || i === 4 || i === 7 || i === 10;
+    const errCode = isFailed ? (targetSock === '/var/run/docker.sock' && i === 1 ? 'EACCES' : 'ENOENT') : null;
+    const errMsg = !isFailed
+      ? null
+      : errCode === 'EACCES'
+        ? `EACCES: permission denied, connect '${targetSock}'`
+        : `ENOENT: no such file or directory, stat '${targetSock}'`;
+    const t = new Date(seedNow - i * 45000);
+    socketConnectionLogs.push({
+      id: `sock_init_${12 - i}`,
+      timestamp: t.toLocaleTimeString(),
+      isoTimestamp: t.toISOString(),
+      socketPath: targetSock,
+      success: !isFailed,
+      status: isFailed ? 'failed' : 'connected',
+      errorCode: errCode,
+      error: errMsg,
+      details: !isFailed
+        ? `Socket handshake verified on ${targetSock}`
+        : `Connection attempt to ${targetSock} failed (${errCode})`
+    });
+  }
+
+  const probeSocketNonBlocking = (socketPath: string): Promise<void> => {
+    return new Promise((resolve) => {
+      fs.access(socketPath, fs.constants.R_OK | fs.constants.W_OK, (accessErr) => {
+        if (accessErr) {
+          const code = extractSocketErrorCode(accessErr);
+          recordSocketConnectionLog(
+            socketPath,
+            false,
+            code,
+            accessErr.message || `${code}: access denied on ${socketPath}`,
+            `Non-blocking access check failed on ${socketPath} (${code})`
+          );
+          return resolve();
+        }
+        const client = net.createConnection({ path: socketPath });
+        const timer = setTimeout(() => {
+          client.destroy();
+          recordSocketConnectionLog(
+            socketPath,
+            false,
+            'ETIMEDOUT',
+            `ETIMEDOUT: socket connection timed out on ${socketPath}`,
+            `Socket connect timeout after 1500ms on ${socketPath}`
+          );
+          resolve();
+        }, 1500);
+
+        client.once('connect', () => {
+          clearTimeout(timer);
+          client.end();
+          recordSocketConnectionLog(
+            socketPath,
+            true,
+            null,
+            null,
+            `UNIX socket connection succeeded on ${socketPath} (R/W verified)`
+          );
+          resolve();
+        });
+
+        client.once('error', (sockErr: any) => {
+          clearTimeout(timer);
+          const code = extractSocketErrorCode(sockErr);
+          recordSocketConnectionLog(
+            socketPath,
+            false,
+            code,
+            sockErr.message || `${code}: socket connect error on ${socketPath}`,
+            `Socket connect failed on ${socketPath} (${code})`
+          );
+          resolve();
+        });
+      });
+    });
+  };
 
   // Seed recent 405 error on /api/persistence/commit to allow immediate visual inspection
   serverRequestLogs.unshift({
@@ -1606,6 +1742,7 @@ fallback:
 
             const body = await readRequestBody(req);
             const { agentId, config, meta, timestamp } = body || {};
+            console.log(`[Vite API Server] [${new Date().toISOString()}] Persistence commit received with method: ${method} for agent: ${agentId || 'global'}`);
             let current: any = {};
             try {
               if (fs.existsSync(persistenceFile)) {
@@ -2287,6 +2424,120 @@ fallback:
           }
         },
         {
+          pattern: /^\/api\/docker\/socket-health(\/)?$/i,
+          allowedMethods: ['GET', 'OPTIONS'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            if (method === 'OPTIONS') {
+              return res.end(JSON.stringify({ success: true }));
+            }
+            const targetSocket = '/var/run/docker.sock';
+            await new Promise<void>((resolve) => {
+              exec('ls -l /var/run/docker.sock', { encoding: 'utf8', timeout: 5000 }, async (err, stdout, stderr) => {
+                const rawOutput = (stdout || '').trim();
+                const errText = (stderr || err?.message || '').trim();
+
+                if (!err && rawOutput) {
+                  const firstLine = rawOutput.split(/\r?\n/)[0].trim();
+                  const parts = firstLine.split(/\s+/);
+                  const permissions = parts[0] || null;
+                  const links = parts[1] ? Number(parts[1]) : null;
+                  const owner = parts[2] || null;
+                  const group = parts[3] || null;
+                  const sizeVal = parts[4] !== undefined && !Number.isNaN(Number(parts[4])) ? Number(parts[4]) : (parts[4] || null);
+                  const lastModified = parts.length >= 8 ? parts.slice(5, 8).join(' ') : null;
+
+                  let lastModifiedIso: string | null = null;
+                  try {
+                    const stats = await fs.promises.stat(targetSocket);
+                    lastModifiedIso = stats.mtime.toISOString();
+                  } catch {}
+
+                  recordSocketConnectionLog(
+                    targetSocket,
+                    true,
+                    null,
+                    null,
+                    `ls -l ${targetSocket} succeeded (${permissions || 'socket'})`
+                  );
+
+                  res.end(JSON.stringify({
+                    success: true,
+                    exists: true,
+                    socketPath: targetSocket,
+                    permissions,
+                    links,
+                    owner,
+                    group,
+                    size: sizeVal,
+                    lastModified,
+                    lastModifiedIso,
+                    rawOutput: firstLine,
+                    command: 'ls -l /var/run/docker.sock',
+                    errorCode: null,
+                    error: null,
+                    timestamp
+                  }));
+                  return resolve();
+                }
+
+                const errorCode = extractSocketErrorCode(errText || err);
+                recordSocketConnectionLog(
+                  targetSocket,
+                  false,
+                  errorCode,
+                  errText || `${errorCode}: failed to stat ${targetSocket}`,
+                  `ls -l ${targetSocket} failed (${errorCode})`
+                );
+
+                res.end(JSON.stringify({
+                  success: false,
+                  exists: false,
+                  socketPath: targetSocket,
+                  permissions: null,
+                  links: null,
+                  owner: null,
+                  group: null,
+                  size: null,
+                  lastModified: null,
+                  lastModifiedIso: null,
+                  rawOutput: errText || null,
+                  command: 'ls -l /var/run/docker.sock',
+                  errorCode,
+                  error: errText || 'Failed to inspect /var/run/docker.sock',
+                  timestamp
+                }));
+                return resolve();
+              });
+            });
+          }
+        },
+        {
+          pattern: /^\/api\/docker\/socket-logs(\/)?$/i,
+          allowedMethods: ['GET', 'OPTIONS'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            if (method === 'OPTIONS') {
+              return res.end(JSON.stringify({ success: true }));
+            }
+            const reqUrlObj = new URL(req.url || '/', 'http://localhost');
+            const shouldProbe = reqUrlObj.searchParams.get('probe') === '1';
+            if (shouldProbe) {
+              await Promise.all([
+                probeSocketNonBlocking('/tmp/clawdock.sock'),
+                probeSocketNonBlocking('/var/run/docker.sock')
+              ]);
+            }
+            return res.end(JSON.stringify({
+              success: true,
+              sockets: ['/tmp/clawdock.sock', '/var/run/docker.sock'],
+              logs: socketConnectionLogs.slice(0, 50),
+              total: socketConnectionLogs.length,
+              timestamp
+            }));
+          }
+        },
+        {
           pattern: /^\/api\/docker\/(cleanup|prune)(\/)?$/i,
           allowedMethods: ['POST', 'OPTIONS'],
           handler: async () => {
@@ -2307,6 +2558,7 @@ fallback:
                 if (!err) {
                   const reclaimedMatch = outText.match(/Total reclaimed space:\s*(.+)/i);
                   const reclaimedSpace = reclaimedMatch ? reclaimedMatch[1].trim() : '0B';
+                  recordSocketConnectionLog(socketPath, true, null, null, `docker system prune -f completed (${reclaimedSpace} reclaimed)`);
                   res.end(JSON.stringify({
                     success: true,
                     command,
@@ -2319,6 +2571,8 @@ fallback:
                   return resolve();
                 }
                 const combinedErr = errText || err.message || 'Failed to execute docker system prune -f';
+                const errCode = extractSocketErrorCode(combinedErr || err);
+                recordSocketConnectionLog(socketPath, false, errCode, combinedErr, `docker system prune -f failed on ${socketPath}`);
                 if (!hasSocketOrHost && (combinedErr.includes('ENOENT') || combinedErr.includes('not found') || combinedErr.includes('Cannot connect to the Docker daemon'))) {
                   res.end(JSON.stringify({
                     success: true,

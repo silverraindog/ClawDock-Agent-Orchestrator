@@ -1618,15 +1618,23 @@ export default function App() {
 
       // Explicitly commit the final state to the backend persistence layer via commitState utility to guarantee backend storage atomicity
       try {
-        const commitResult = await commitState(selectedAgentId, normalizedConfig, {
-          restartContainer,
-          manualNativeContent: !!manualNativeContent,
-          model: normalizedConfig.model?.model,
-          provider: normalizedConfig.model?.provider,
-          filePath: DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'
-        });
+        console.info(`[handleSaveConfig] Committing state to /api/persistence/commit using HTTP PUT for agent "${selectedAgentId}"...`);
+        const commitResult = await commitState(
+          selectedAgentId,
+          normalizedConfig,
+          {
+            restartContainer,
+            manualNativeContent: !!manualNativeContent,
+            model: normalizedConfig.model?.model,
+            provider: normalizedConfig.model?.provider,
+            filePath: DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'
+          },
+          { method: 'PUT' }
+        );
         if (!commitResult.success) {
           console.warn('[handleSaveConfig] State commit to /api/persistence/commit returned warning:', commitResult.error);
+        } else {
+          console.info(`[handleSaveConfig] State commit to /api/persistence/commit succeeded via HTTP PUT for agent "${selectedAgentId}".`);
         }
       } catch (commitErr) {
         console.warn('[handleSaveConfig] Non-fatal commitState warning:', commitErr);

@@ -93,16 +93,24 @@ export function useServerRequestLogs() {
 export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [diagnosticResult, setDiagnosticResult] = useState<any>(null);
+  const [socketHealth, setSocketHealth] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
   const runDiagnostic = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/docker/socket-diagnostic-readonly');
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      const data = await res.json();
-      setDiagnosticResult(data);
+      const [diagRes, healthRes] = await Promise.all([
+        fetch('/api/docker/socket-diagnostic-readonly'),
+        fetch('/api/docker/socket-health')
+      ]);
+      if (!diagRes.ok) throw new Error(`HTTP ${diagRes.status}: ${diagRes.statusText}`);
+      const diagData = await diagRes.json();
+      setDiagnosticResult(diagData);
+      if (healthRes.ok) {
+        const healthData = await healthRes.json();
+        setSocketHealth(healthData);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to run read-only Docker socket diagnostic');
     } finally {
@@ -132,7 +140,7 @@ export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
       </div>
 
       <p className="text-[11px] text-slate-400 leading-relaxed">
-        Performs a non-destructive read-only health check on <code className="text-indigo-300 font-mono">{diagnosticResult?.socketPath || '/tmp/clawdock.sock'}</code> to verify if read/write permissions are adequate for orchestrator container management.
+        Performs a non-destructive read-only health check on <code className="text-indigo-300 font-mono">{diagnosticResult?.socketPath || '/tmp/clawdock.sock'}</code> and inspects <code className="text-indigo-300 font-mono">/var/run/docker.sock</code> file permissions, size, and last modified timestamp.
       </p>
 
       {error && (
@@ -195,6 +203,55 @@ export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
+          )}
+        </div>
+      )}
+
+      {socketHealth && (
+        <div className="p-4 rounded-xl border border-slate-800 bg-slate-950/60 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-indigo-400" />
+              <span className="text-xs font-bold text-slate-200">
+                Socket File Health (<code className="font-mono text-indigo-300">{socketHealth.command || 'ls -l /var/run/docker.sock'}</code>)
+              </span>
+            </div>
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${socketHealth.exists ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'}`}>
+              {socketHealth.exists ? 'SOCKET PRESENT' : (socketHealth.errorCode || 'MISSING')}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono">
+            <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">Permissions</span>
+              <span className="text-indigo-300 font-bold">{socketHealth.permissions || 'N/A'}</span>
+              {socketHealth.owner && (
+                <span className="text-[10px] text-slate-400 block mt-0.5">
+                  {socketHealth.owner}:{socketHealth.group}
+                </span>
+              )}
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">File Size</span>
+              <span className="text-slate-200 font-bold">
+                {socketHealth.size !== null && socketHealth.size !== undefined ? `${socketHealth.size} bytes` : 'N/A'}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+              <span className="text-slate-500 block text-[10px]">Last Modified</span>
+              <span className="text-slate-200 font-bold">{socketHealth.lastModified || 'N/A'}</span>
+              {socketHealth.lastModifiedIso && (
+                <span className="text-[10px] text-slate-400 block mt-0.5 truncate" title={socketHealth.lastModifiedIso}>
+                  {socketHealth.lastModifiedIso}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {socketHealth.rawOutput && (
+            <pre className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto">
+              {socketHealth.rawOutput}
+            </pre>
           )}
         </div>
       )}

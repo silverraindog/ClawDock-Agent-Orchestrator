@@ -323,11 +323,19 @@ export async function saveAgentConfigToBackend(
 export async function commitState(
   agentId: AgentId,
   config: AgentFullConfig,
-  meta: Record<string, any> = {}
+  meta: Record<string, any> = {},
+  options?: { method?: 'POST' | 'PUT' }
 ): Promise<{ success: boolean; error?: string; data?: any }> {
+  const httpMethod = options?.method || 'POST';
+  console.group(`%c[Persistence Commit] HTTP ${httpMethod} /api/persistence/commit`, 'color: #3b82f6; font-weight: bold;');
+  console.log(`[Persistence Commit] Target Agent: "${agentId}"`);
+  console.log(`[Persistence Commit] HTTP Method: ${httpMethod}`);
+  console.log('[Persistence Commit] Meta Context:', meta);
+  console.groupEnd();
+
   try {
     const res = await fetch('/api/persistence/commit', {
-      method: 'POST',
+      method: httpMethod,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agentId,
@@ -337,8 +345,10 @@ export async function commitState(
       })
     });
     const data = await res.json();
+    console.log(`[Persistence Commit] Response (${res.status} ${res.statusText}) for HTTP ${httpMethod}:`, data);
     return { success: Boolean(res.ok && data?.success !== false), data, error: data?.error };
   } catch (err: any) {
+    console.error(`[Persistence Commit] Failed HTTP ${httpMethod} request:`, err);
     return { success: false, error: err?.message || 'Commit state network failure' };
   }
 }

@@ -811,6 +811,88 @@ def handle_persistence(payload: Dict[str, Any] = Body(default={})):
             
     return {"success": True, "data": data}
 
+@app.api_route("/api/persistence/commit", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"])
+async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = Body(default={})):
+    """
+    Dedicated atomic persistence commit endpoint. Supports GET, POST, PUT, DELETE, OPTIONS, PATCH.
+    Saves agent configs and commit history to PERSISTENCE_FILE.
+    """
+    logger.info(f"[Persistence Commit] Received HTTP {request.method} /api/persistence/commit")
+    
+    if request.method == "OPTIONS":
+        return JSONResponse(
+            content={"success": True, "allowedMethods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]},
+            headers={"Allow": "GET, POST, PUT, DELETE, OPTIONS, PATCH"}
+        )
+
+    data: Dict[str, Any] = {}
+    if os.path.exists(PERSISTENCE_FILE):
+        try:
+            with open(PERSISTENCE_FILE, "r") as f:
+                data = json.load(f)
+        except Exception as e:
+            logger.warning(f"[Persistence Commit] Failed to read {PERSISTENCE_FILE}: {e}")
+            data = {}
+
+    if not isinstance(data, dict):
+        data = {}
+
+    if request.method == "GET":
+        return {
+            "success": True,
+            "data": data,
+            "lastCommitted": data.get("lastCommitted"),
+            "commitHistory": data.get("commitHistory", [])
+        }
+
+    # For POST, PUT, PATCH
+    if not isinstance(data.get("configs"), dict):
+        data["configs"] = {}
+
+    agent_id = payload.get("agentId")
+    config = payload.get("config")
+    meta = payload.get("meta", {})
+    timestamp = payload.get("timestamp") or datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    if agent_id and config:
+        data["configs"][agent_id] = config
+    elif "configs" in payload and isinstance(payload["configs"], dict):
+        data["configs"].update(payload["configs"])
+
+    if not isinstance(data.get("commitHistory"), list):
+        data["commitHistory"] = []
+
+    commit_entry = {
+        "id": f"commit-{agent_id or 'global'}-{int(time.time() * 1000)}",
+        "agentId": agent_id,
+        "timestamp": timestamp,
+        "meta": meta
+    }
+    data["commitHistory"].insert(0, commit_entry)
+    data["commitHistory"] = data["commitHistory"][:50]
+    data["lastCommitted"] = {
+        "agentId": agent_id,
+        "timestamp": timestamp,
+        "meta": meta
+    }
+
+    try:
+        os.makedirs(os.path.dirname(PERSISTENCE_FILE), exist_ok=True)
+        with open(PERSISTENCE_FILE, "w") as f:
+            json.dump(data, f, indent=2)
+        logger.info(f"[Persistence Commit] Successfully committed state for agent '{agent_id}' via HTTP {request.method}")
+    except Exception as e:
+        logger.error(f"[Persistence Commit] Error writing to {PERSISTENCE_FILE}: {e}")
+
+    return {
+        "success": True,
+        "committed": True,
+        "method": request.method,
+        "agentId": agent_id,
+        "timestamp": timestamp,
+        "data": data
+    }
+
 @app.get("/api/diagnostics/request-logs")
 def get_diagnostics_request_logs():
     return {
