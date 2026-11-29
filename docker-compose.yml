@@ -1,19 +1,10 @@
-
 # ==============================================================================
 # ClawDock Agent Orchestrator - Full Docker Compose Stack
-# (Docker Compose Specification v2 - obsolete 'version' key omitted)
-# Includes:
-#   1. ClawDock Python Web UI & Orchestrator (Port 3000)
-#   2. Hermes Agent (Nous Research Python Runtime, Port 8080)
-#   3. ZeroClaw (Rust Tokio Micro-Daemon, Port 8081)
-#   4. OpenClaw (TypeScript/Node.js Gateway Hub, Port 8082)
-#   5. PicoClaw (Sipeed Ultra-low RAM Go Engine, Port 8083)
 # ==============================================================================
 
 services:
   # ----------------------------------------------------------------------------
   # Scoped Docker Socket Proxy (ONLY container mounting /var/run/docker.sock)
-  # Allows ClawDock to inspect, reboot, pull, and update agent containers safely.
   # ----------------------------------------------------------------------------
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:latest
@@ -43,8 +34,7 @@ services:
       - claw-socket
 
   # ----------------------------------------------------------------------------
-  # UNIX Socket Relay -> /var/run/clawdock/clawdock.sock (linked to /tmp/clawdock.sock)
-  # Eliminates host docker GID / EACCES permission mismatches across containers.
+  # UNIX Socket Relay -> /var/run/clawdock/clawdock.sock
   # ----------------------------------------------------------------------------
   clawdock-socket-relay:
     image: alpine/socat:latest
@@ -74,17 +64,11 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      # Shared scoped control socket volume (symlinked automatically to /tmp/clawdock.sock)
       - clawdock-socket:/var/run/clawdock
-      # Persist configuration schema files and custom SKILL.md specs
       - ./data/configs:/data/configs
-      # Persist SQLite database and agent state files
       - ./data/sqlite:/data/sqlite
-      # Persist native agent configs using repository-local paths
       - ./data/clawdock:/data/clawdock
-      # Shared workspace for agents to read/write files and execute code
       - ./workspace:/workspace
-      # Compose must see the same absolute paths as the host Docker daemon.
       - ${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:${CLAWDOCK_HOST_DIR:-/opt/bots/ClawDock-Agent-Orchestrator}:ro
     environment:
       - PORT=3000
@@ -107,142 +91,20 @@ services:
       retries: 3
 
   # ----------------------------------------------------------------------------
-  # EverOS Persistent Memory Operating System (EverMind AI)
-  # Persistent Memory Layer across Hermes, ZeroClaw, OpenClaw, and PicoClaw
+  # Agent Bots (Profile: bots)
   # ----------------------------------------------------------------------------
-  #everos:
-  #  image: evermind/everos-server:latest
-  #  container_name: everos-memory-hub
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8088:8080"
-  #  volumes:
-  #    # Persistent Markdown memories, SQLite catalog, and LanceDB vector indices
-  #    - ./data/everos:/data/everos
-  #    # Mount shared workspace for multimodal ingestion (documents, code, logs)
-  #    - ./workspace:/workspace:ro
-  #  environment:
-  #    - EVEROS_PORT=8080
-  #    - EVEROS_STORAGE_DIR=/data/everos
-  #    - EVEROS_DEFAULT_STORAGE=markdown_sqlite_lancedb
-  #    - EVEROS_HYBRID_MRAG_ALPHA=0.60
-  #    - EVEROS_CASE_CONSOLIDATION=true
-  #    - EVEROS_CONSOLIDATION_INTERVAL_MIN=30
-  #    - EVEROS_LOG_LEVEL=info
-  #  networks:
-  #    - claw-network
-  #  healthcheck:
-  #    test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-  #    interval: 20s
-  #    timeout: 5s
-  #    retries: 3
-
-  ## ----------------------------------------------------------------------------
-  ## Nous Research Hermes-Agent (Python 3.11 Runtime)
-  ## ----------------------------------------------------------------------------
-  #hermes-agent:
-  #  image: ghcr.io/nousresearch/hermes-agent:latest
-  #  container_name: hermes-agent-core
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8080:8080"
-  #  volumes:
-  #    - ./workspace:/workspace
-  #    - ./data/clawdock/config.yaml:/etc/hermes/config.yaml
-  #    - ./data/everos:/data/everos
-  #  environment:
-  #    - HERMES_PORT=8080
-  #    - PYTHONUNBUFFERED=1
-  #    - WORKSPACE_DIR=/workspace
-  #    - EVEROS_URL=http://everos:8080
-  #    - EVEROS_STORAGE_DIR=/data/everos
-  #    - HERMES_MEMORY_BACKEND=everos
-  #  depends_on:
-  #    - everos
-  #  networks:
-  #    - claw-network
-
-  ## ----------------------------------------------------------------------------
-  ## ZeroClaw Daemon (Rust Tokio Ultra-Light Runtime, <15MB RAM)
-  ## ----------------------------------------------------------------------------
-  #zeroclaw:
-  #  image: zeroclaw/zeroclaw:latest
-  #  container_name: zeroclaw-daemon
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8081:8081"
-  #  volumes:
-  #    - ./workspace:/var/zeroclaw/workspace
-  #    - ./data/clawdock/zeroclaw.toml:/var/zeroclaw/config.toml
-  #    - ./data/everos:/data/everos:ro
-  #  environment:
-  #    - RUST_LOG=info
-  #    - ZEROCLAW_PORT=8081
-  #    - ZEROCLAW_WORKSPACE=/var/zeroclaw/workspace
-  #    - ZEROCLAW_MEMORY_ENGINE=everos
-  #    - EVEROS_URL=http://everos:8080
-  #  depends_on:
-  #    - everos
-  #  networks:
-  #    - claw-network
-
-  ## ----------------------------------------------------------------------------
-  ## OpenClaw Hub (TypeScript / Node.js Gateway)
-  ## ----------------------------------------------------------------------------
-  #openclaw:
-  #  image: openclaw/openclaw:latest
-  #  container_name: openclaw-hub
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8082:8082"
-  #  volumes:
-  #    - ./workspace:/workspace
-  #    - ./data/clawdock/openclaw.json:/root/.openclaw/openclaw.json
-  #  environment:
-  #    - NODE_ENV=production
-  #    - PORT=8082
-  #    - OPENCLAW_WORKSPACE=/workspace
-  #    - OPENCLAW_PLUGIN_EVEROS=true
-  #    - EVEROS_ENDPOINT=http://everos:8080
-  #  depends_on:
-  #    - everos
-  #  networks:
-  #    - claw-network
-
-  ## ----------------------------------------------------------------------------
-  ## Sipeed PicoClaw (Go Engine for Low-Power Edge & RISC-V)
-  ## ----------------------------------------------------------------------------
-  #picoclaw:
-  #  image: sipeed/picoclaw:latest
-  #  container_name: picoclaw-edge
-  #  restart: unless-stopped
-  #  ports:
-  #    - "8083:8083"
-  #  volumes:
-  #    - ./workspace:/home/sipeed/.picoclaw/workspace
-  #    - ./data/clawdock/picoclaw.json:/home/sipeed/.picoclaw/config.json
-  #  environment:
-  #    - PICOCLAW_PORT=8083
-  #    - PICOCLAW_MODE=gateway
-  #    - PICOCLAW_MEMORY_BACKEND=everos
-  #    - EVEROS_URL=http://everos:8080
-  #  depends_on:
-  #    - everos
-  #  networks:
-  #    - claw-network
-
   hermes:
     profiles: [bots]
     image: docker.io/nousresearch/hermes-agent:latest
     container_name: hermes-agent
+    user: "10000:10000"
     command: gateway run
     restart: unless-stopped
     env_file:
       - path: .env.hermes
         format: raw
     volumes:
-      - /home/sargus/.hermes-data:/opt/data
-      - /home/sargus/.hermes:/opt/data/.hermes
+      - /home/hermes-agent:/opt/data
       - /home/sargus/.ssh:/opt/data/.ssh:ro
       - clawdock-socket:/var/run/clawdock
     environment:
@@ -251,7 +113,8 @@ services:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
       - "0.0.0.0:8642:8642"
-    networks: [claw-network]
+    networks:
+      - claw-network
 
   zeroclaw:
     profiles: [bots]
@@ -267,7 +130,8 @@ services:
     volumes:
       - /home/zeroclaw:/home/zeroclaw
       - /opt/bots/zeroclaw/.env-mcp:/tmp/everos-mcp/.env-mcp:ro
-    networks: [claw-network]
+    networks:
+      - claw-network
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -290,16 +154,17 @@ services:
         format: raw
     ports:
       - "18791:18789"
+    volumes:
+      - /home/openclaw:/home/openclaw
+      - /opt/bots/openclaw/.env-mcp:/tmp/everos-mcp/.env:ro
+    networks:
+      - claw-network
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/').then(response => process.exit(response.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0').then(response => process.exit(response.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 30s
-    volumes:
-      - /home/openclaw:/home/openclaw
-      - /opt/bots/openclaw/.env-mcp:/tmp/everos-mcp/.env:ro
-    networks: [claw-network]
 
   picoclaw-launcher:
     profiles: [bots]
@@ -314,10 +179,11 @@ services:
       - "18790:18790"
     volumes:
       - /home/picoclaw:/root/.picoclaw
-    networks: [claw-network]
+    networks:
+      - claw-network
 
 # ------------------------------------------------------------------------------
-# Isolated Internal Bridge Networks
+# Networks & Volumes
 # ------------------------------------------------------------------------------
 networks:
   claw-network:
@@ -328,13 +194,6 @@ networks:
     driver: bridge
     internal: true
 
-# ------------------------------------------------------------------------------
-# Named Persistent Storage Volumes
-# ------------------------------------------------------------------------------
 volumes:
-  claw-configs:
-    driver: local
-  claw-workspace:
-    driver: local
   clawdock-socket:
     driver: local
