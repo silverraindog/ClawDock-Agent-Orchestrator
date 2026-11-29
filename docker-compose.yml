@@ -165,7 +165,6 @@ services:
     networks: [claw-network]
 
   zeroclaw:
-    profiles: [bots]
     image: ghcr.io/zeroclaw-labs/zeroclaw:latest
     container_name: zeroclaw
     user: "1001:1001"
@@ -192,7 +191,6 @@ services:
       start_period: 10s
 
   openclaw:
-    profiles: [bots]
     image: ghcr.io/openclaw/openclaw:latest
     container_name: openclaw-gateway
     user: "1002:1002"
