@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';
+import { buildAgentSelectionMap, normalizeDiscoveredContainers } from '../utils/containerDiscovery';
 
 interface ContainerDiscoveryModalProps {
   isOpen: boolean;
@@ -123,19 +124,11 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
         console.error('[ContainerDiscoveryModal] Failed to parse raw discovery JSON:', parseErr, rawResponseText);
       }
 
-      const containers: DiscoveredContainer[] = Array.isArray(parsedPayload?.containers)
-        ? parsedPayload.containers
-        : [];
+      const containers: DiscoveredContainer[] = normalizeDiscoveredContainers(
+        parsedPayload?.containers
+      );
 
-      const defaultAgentId = linkableAgents[0]?.id || 'hermes-agent';
-      const initialMap: Record<string, AgentId> = {};
-      containers.forEach(c => {
-        if (c.suggestedAgentId && linkableAgents.some(a => a.id === c.suggestedAgentId)) {
-          initialMap[c.id] = c.suggestedAgentId;
-        } else {
-          initialMap[c.id] = defaultAgentId;
-        }
-      });
+      const previewSelectionMap = buildAgentSelectionMap(containers, linkableAgents);
 
       const cacheControlHeader = res.headers.get('cache-control') || '(none)';
       console.groupCollapsed(
@@ -155,7 +148,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
           name: c.name,
           suggestedAgentId: c.suggestedAgentId ?? null,
           isBoundTo: c.isBoundTo ?? null,
-          resolvedDropdownValue: initialMap[c.id]
+          resolvedDropdownValue: previewSelectionMap[c.id]
         }))
       );
       if (isManual) {
@@ -176,7 +169,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
       if (res.ok && parsedPayload) {
         setDiscoveredContainers(containers);
-        setSelectedAgentMap(prev => ({ ...initialMap, ...prev }));
+        setSelectedAgentMap(prev => buildAgentSelectionMap(containers, linkableAgents, prev));
 
         if (isManual) {
           const prevKeys = new Set<string>(previousContainers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
@@ -238,9 +231,10 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   if (!isOpen) return null;
 
   const handleConfirmBind = async (container: DiscoveredContainer, startAfter: boolean = false) => {
-    const rawTarget = selectedAgentMap[container.id] || container.suggestedAgentId || linkableAgents[0]?.id || 'hermes-agent';
+    const rowKey = container.id || container.name;
+    const rawTarget = (rowKey ? selectedAgentMap[rowKey] : undefined) || container.suggestedAgentId || linkableAgents[0]?.id || 'hermes-agent';
     const targetAgentId = linkableAgents.some(a => a.id === rawTarget) ? rawTarget : (linkableAgents[0]?.id || 'hermes-agent');
-    setBindingState(prev => ({ ...prev, [container.id]: true }));
+    setBindingState(prev => ({ ...prev, [rowKey]: true }));
     try {
       await onBindContainer(targetAgentId, container);
       if (startAfter && container.status !== 'running') {
@@ -248,7 +242,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
       }
       await searchContainers();
     } finally {
-      setBindingState(prev => ({ ...prev, [container.id]: false }));
+      setBindingState(prev => ({ ...prev, [rowKey]: false }));
     }
   };
 
@@ -547,18 +541,19 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 </div>
               </div>
             ) : (
-              discoveredContainers.map((container) => {
+              discoveredContainers.map((container, idx) => {
+                const rowKey = container.id || container.name || `row-${idx}`;
                 const isBound = !!container.isBoundTo;
                 const boundAgentInfo = linkableAgents.find(a => a.id === container.isBoundTo);
-                const rawSelectedAgentId = selectedAgentMap[container.id] || container.suggestedAgentId || linkableAgents[0]?.id || 'hermes-agent';
+                const rawSelectedAgentId = selectedAgentMap[rowKey] || container.suggestedAgentId || linkableAgents[0]?.id || 'hermes-agent';
                 const selectedAgentId = linkableAgents.some(a => a.id === rawSelectedAgentId)
                   ? rawSelectedAgentId
                   : (linkableAgents[0]?.id || 'hermes-agent');
-                const isBinding = !!bindingState[container.id];
+                const isBinding = !!bindingState[rowKey];
 
                 return (
                   <div
-                    key={container.id}
+                    key={rowKey}
                     className={`p-4 rounded-xl border transition-all ${
                       isBound
                         ? 'bg-slate-900 border-l-4 border-l-emerald-500 border-slate-800'
@@ -641,8 +636,13 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                                 Link to:
                               </span>
                               <select
+                                aria-label={`Link container ${container.name} to agent`}
+                                data-container-id={rowKey}
                                 value={selectedAgentId}
-                                onChange={(e) => setSelectedAgentMap(prev => ({ ...prev, [container.id]: e.target.value as AgentId }))}
+                                onChange={(e) => {
+                                  const nextAgentId = e.target.value as AgentId;
+                                  setSelectedAgentMap(prev => ({ ...prev, [rowKey]: nextAgentId }));
+                                }}
                                 className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                               >
                                 {linkableAgents.map((ag) => (

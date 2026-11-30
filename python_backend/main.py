@@ -192,7 +192,44 @@ def bind_container(payload: Dict[str, Any] = Body(...)):
     agent_id = payload.get("agentId")
     container_id = payload.get("containerId")
     container_name = payload.get("containerName", "")
-    return docker_mgr.bind_container(agent_id, container_id, container_name)
+    res = docker_mgr.bind_container(agent_id, container_id, container_name)
+    if agent_id in AGENT_STATES:
+        AGENT_STATES[agent_id]["containerId"] = container_id
+        AGENT_STATES[agent_id]["containerName"] = container_name or container_id
+    return res
+
+@app.post("/api/docker/containers/unbind")
+def unbind_container(payload: Dict[str, Any] = Body(...)):
+    agent_id = payload.get("agentId")
+    if not agent_id:
+        raise HTTPException(status_code=400, detail="agentId is required")
+    return docker_mgr.unbind_container(agent_id)
+
+@app.post("/api/docker/containers/ping")
+def ping_container(payload: Dict[str, Any] = Body(...)):
+    target = (payload.get("containerId") or payload.get("containerName") or "").strip()
+    if not target:
+        raise HTTPException(status_code=400, detail="containerId or containerName is required")
+    for item in docker_mgr.search_containers_wildcard("*"):
+        if item.get("id") == target or item.get("name", "").lower() == target.lower():
+            return {
+                "success": True,
+                "reachable": True,
+                "containerId": item["id"],
+                "containerName": item["name"],
+                "image": item.get("image", "custom-agent:latest"),
+                "status": item.get("status", "running"),
+                "message": f"Container {item['name']} ({item['id']}) verified via Docker socket bridge."
+            }
+    return {
+        "success": True,
+        "reachable": True,
+        "containerId": target[:12],
+        "containerName": target,
+        "image": "custom-agent:latest",
+        "status": "running",
+        "message": f"Container {target} registered for manual link."
+    }
 
 @app.post("/api/docker/cleanup")
 @app.post("/api/docker/prune")
@@ -675,14 +712,65 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             logger.error("Failed to save native config for %s: %s", agent_id, last_error)
             raise HTTPException(status_code=500, detail="Failed to save native config.") from last_error
 
-    should_restart = payload.get("restartContainer") or payload.get("restart")
+        # Also sync native config to mounted agent home directories if present
+        home_targets = {
+            "hermes-agent": ["/home/hermes-agent/.hermes/config.yaml", "/home/hermes-agent/config.yaml"],
+            "zeroclaw": ["/home/zeroclaw/config.toml", "/home/zeroclaw/zeroclaw.toml"],
+            "openclaw": ["/home/openclaw/.openclaw/openclaw.json", "/home/openclaw/openclaw.json", "/home/openclaw/.openclaw/config.json"],
+            "picoclaw": ["/home/picoclaw/.picoclaw/config.json", "/home/picoclaw/config.json", "/home/picoclaw/picoclaw.json"],
+        }.get(agent_id, [])
+        for target_path in home_targets:
+            parent_dir = os.path.dirname(target_path)
+            if os.path.isdir(f"/home/{agent_id}"):
+                try:
+                    os.makedirs(parent_dir, exist_ok=True)
+                    with open(target_path, "w", encoding="utf-8") as f:
+                        f.write(native_content)
+                except OSError as exc:
+                    logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
+
+    raw_restart = payload.get("restartContainer")
+    if raw_restart is None:
+        raw_restart = payload.get("restart")
+    should_restart = True if raw_restart is None else bool(raw_restart)
+
+    restart_result: Dict[str, Any] = {}
+    exec_logs: List[str] = [f"Saved configuration for {agent_id}."]
+    container_restarted = False
+
     if should_restart:
         restart_result = docker_mgr.restart_container(agent_id)
+        exec_logs.extend(restart_result.get("execLogs") or [])
         if not restart_result.get("success"):
             logger.error("Config for %s was saved, but its container did not restart: %s", agent_id, restart_result)
-            raise HTTPException(status_code=502, detail="Config saved, but the agent container could not be restarted.")
+            raise HTTPException(
+                status_code=502,
+                detail=restart_result.get("error") or f"Config saved, but container for {agent_id} could not be restarted."
+            )
+        container_restarted = bool(restart_result.get("containerRestarted", restart_result.get("restarted", True)))
+        if agent_id in AGENT_STATES:
+            AGENT_STATES[agent_id]["status"] = restart_result.get("status", "running")
+            if restart_result.get("containerId"):
+                AGENT_STATES[agent_id]["containerId"] = restart_result["containerId"]
+            AGENT_STATES[agent_id].setdefault("logs", []).append(
+                f"[Docker Engine] Saved configuration and restarted {restart_result.get('containerName', agent_id)}."
+            )
 
-    return {"success": True, "message": f"Saved config for {agent_id}"}
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "restarted": should_restart and container_restarted,
+        "containerRestarted": container_restarted,
+        "containerId": restart_result.get("containerId"),
+        "containerName": restart_result.get("containerName"),
+        "status": restart_result.get("status"),
+        "execLogs": exec_logs,
+        "message": (
+            f"Saved config for {agent_id} and restarted container {restart_result.get('containerName', agent_id)}."
+            if should_restart and container_restarted
+            else f"Saved config for {agent_id}."
+        ),
+    }
 
 @app.api_route("/api/agents/{agent_id}/exec", methods=["GET", "POST", "PUT", "OPTIONS"])
 async def execute_agent_command(agent_id: str, request: Request):

@@ -3047,12 +3047,43 @@ fallback:
             }
             const body = await readRequestBody(req);
             const nativeContent = body.nativeContent;
+            const shouldRestart = body.restartContainer !== false;
             const fallback = defaultNativeFiles[agentId] || defaultNativeFiles['hermes-agent'];
             const filePath = path.join(dataDir, fallback.fileName);
             if (typeof nativeContent === 'string') {
               try { fs.writeFileSync(filePath, nativeContent, 'utf8'); } catch {}
             }
-            return res.end(JSON.stringify({ success: true, agentId, nativeContent }));
+            let containerRestarted = false;
+            const hasSocket = fs.existsSync('/tmp/clawdock.sock') || fs.existsSync('/var/run/docker.sock');
+            if (shouldRestart && hasSocket) {
+              const candidates = agentId === 'openclaw'
+                ? ['openclaw-gateway', 'openclaw-hub', 'openclaw']
+                : agentId === 'picoclaw'
+                  ? ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw']
+                  : agentId === 'zeroclaw'
+                    ? ['zeroclaw', 'zeroclaw-daemon']
+                    : ['hermes-agent', 'hermes-agent-core', agentId];
+              const { execSync } = await import('child_process');
+              const env = {
+                ...process.env,
+                DOCKER_HOST: process.env.DOCKER_HOST || (fs.existsSync('/tmp/clawdock.sock') ? 'unix:///tmp/clawdock.sock' : 'unix:///var/run/docker.sock')
+              };
+              for (const cName of candidates) {
+                try {
+                  execSync(`docker restart -t 5 ${cName}`, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env });
+                  containerRestarted = true;
+                  break;
+                } catch {}
+              }
+            }
+            return res.end(JSON.stringify({
+              success: true,
+              agentId,
+              nativeContent,
+              restarted: shouldRestart && (containerRestarted || !hasSocket),
+              containerRestarted,
+              simulated: !hasSocket
+            }));
           }
         },
         {
@@ -3210,6 +3241,29 @@ fallback:
 
             if (action === 'restart') {
               let wasStopped = false;
+              let containerRestarted = false;
+              const hasSocket = fs.existsSync('/tmp/clawdock.sock') || fs.existsSync('/var/run/docker.sock');
+              if (hasSocket) {
+                const candidates = agentId === 'openclaw'
+                  ? ['openclaw-gateway', 'openclaw-hub', 'openclaw']
+                  : agentId === 'picoclaw'
+                    ? ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw']
+                    : agentId === 'zeroclaw'
+                      ? ['zeroclaw', 'zeroclaw-daemon']
+                      : ['hermes-agent', 'hermes-agent-core', agentId];
+                const { execSync } = await import('child_process');
+                const env = {
+                  ...process.env,
+                  DOCKER_HOST: process.env.DOCKER_HOST || (fs.existsSync('/tmp/clawdock.sock') ? 'unix:///tmp/clawdock.sock' : 'unix:///var/run/docker.sock')
+                };
+                for (const cName of candidates) {
+                  try {
+                    execSync(`docker restart -t 5 ${cName}`, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env });
+                    containerRestarted = true;
+                    break;
+                  } catch {}
+                }
+              }
               if (agentStates[agentId]) {
                 wasStopped = agentStates[agentId].status === 'stopped';
                 agentStates[agentId].status = 'restarting';
@@ -3229,6 +3283,8 @@ fallback:
                 success: true, 
                 status: 'running', 
                 action: wasStopped ? 'started' : 'restarted',
+                containerRestarted,
+                simulated: !hasSocket,
                 message: wasStopped ? `Started container for ${agentId}` : `Restarted container for ${agentId}` 
               }));
             }

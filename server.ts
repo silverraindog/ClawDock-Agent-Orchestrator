@@ -1299,6 +1299,7 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
 let agentStates: Record<string, { 
   status: string; 
   containerId: string; 
+  containerName?: string;
   logs: string[]; 
   version?: string; 
   dockerImage?: string;
@@ -1385,6 +1386,7 @@ function discoverAgentsSync() {
           agentStates[agentId] = {
             status,
             containerId: id.slice(0, 12),
+            containerName: cName,
             dockerImage: image,
             version: image.split(':').pop() || 'latest',
             logs: [`[Discovery] Detected container ${cName} (${id.slice(0, 12)}) via ${resolveDockerSocketPath()}`],
@@ -4134,6 +4136,42 @@ app.put('/api/agents/:id/config', (req, res) => {
     try { fs.writeFileSync(absPath, nativeContent, 'utf8'); } catch {}
     try { fs.writeFileSync(relPath, nativeContent, 'utf8'); } catch {}
 
+    // Sync config into mounted /home/<agentId> volume paths if present
+    try {
+      const homeTargets: Record<string, string[]> = {
+        'hermes-agent': [
+          '/home/hermes-agent/.hermes/config.yaml',
+          '/home/hermes-agent/config.yaml',
+          '/home/sargus/.hermes/config.yaml',
+          '/home/sargus/.hermes-data/config.yaml'
+        ],
+        'zeroclaw': [
+          '/home/zeroclaw/.zeroclaw/config.toml',
+          '/home/zeroclaw/config.toml'
+        ],
+        'openclaw': [
+          '/home/openclaw/.openclaw/openclaw.json',
+          '/home/openclaw/.openclaw/config.json',
+          '/home/openclaw/config.json'
+        ],
+        'picoclaw': [
+          '/home/picoclaw/.picoclaw/config.json',
+          '/home/picoclaw/config.json'
+        ]
+      };
+      const homeRoot = `/home/${agentId}`;
+      for (const targetFile of (homeTargets[agentId] || [])) {
+        const parentUserDir = targetFile.split('/').slice(0, 3).join('/');
+        if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
+          try {
+            fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+            fs.writeFileSync(targetFile, nativeContent, 'utf8');
+            execLogs.push(`Synced native config to ${targetFile}`);
+          } catch {}
+        }
+      }
+    } catch {}
+
     // Also update persistence store
     try {
       const persist = loadClawdockPersistence();
@@ -4161,48 +4199,88 @@ app.put('/api/agents/:id/config', (req, res) => {
 
     // Attempt real Docker container execution & CLI config setting if Docker is available
     let containerRestarted = false;
+    let matchedContainerName = '';
+    let matchedContainerId = '';
     const shouldRestart = restartContainer !== false;
 
     if (hasDockerSocket) {
-      let candidateContainers = [agentId];
-      if (agentId === 'openclaw') candidateContainers = ['openclaw-hub', 'openclaw'];
-      else if (agentId === 'zeroclaw') candidateContainers = ['zeroclaw-daemon', 'zeroclaw'];
-      else if (agentId === 'picoclaw') candidateContainers = ['picoclaw-edge', 'picoclaw'];
-      else candidateContainers = ['hermes-agent-core', 'hermes-agent', agentId];
+      const boundName = agentStates[agentId]?.containerName;
+      const rawBoundId = agentStates[agentId]?.containerId;
+      const boundId = rawBoundId && !rawBoundId.startsWith('c_') ? rawBoundId : undefined;
+      const defaultCandidates = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
+      const candidateSet = new Set<string>(
+        [boundName, boundId, ...defaultCandidates, agentId].filter((v): v is string => Boolean(v && v.trim()))
+      );
 
-      const binName = agentId.replace('-agent', '');
+      // Fallback live discovery via docker ps -a if standard names don't match
+      try {
+        const keyword = agentId.replace('-agent', '').toLowerCase();
+        const psNames = execSync('docker ps -a --format "{{.Names}}"', {
+          encoding: 'utf8',
+          timeout: 2500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
+        })
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .filter(Boolean);
+        for (const n of psNames) {
+          const low = n.toLowerCase();
+          if (low.includes(keyword) && !low.includes('clawdock')) {
+            candidateSet.add(n);
+          }
+        }
+      } catch {}
+
+      const candidateContainers = Array.from(candidateSet);
 
       for (const cName of candidateContainers) {
         try {
-          // Check if container is running
+          // Check if container exists and whether it is running
+          let exists = false;
           let isRunning = false;
+          let resolvedId = '';
           try {
-            const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
-            isRunning = inspectOut === 'true';
+            const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Id}},{{.Name}}" ${cName}`, {
+              encoding: 'utf8',
+              timeout: 2000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+              env: getDockerExecEnv()
+            }).trim();
+            if (inspectOut) {
+              exists = true;
+              const [runningStr, fullId, rawName] = inspectOut.split(',');
+              isRunning = runningStr === 'true';
+              resolvedId = (fullId || '').slice(0, 12);
+              matchedContainerName = (rawName || cName).replace(/^\//, '') || cName;
+              matchedContainerId = resolvedId || cName;
+            }
           } catch {}
 
-          if (isRunning) {
-            execLogs.push(`Found active running container ${cName}`);
+          if (!exists) continue;
 
-            // Write config file directly into container paths so hermes finds it immediately
+          if (isRunning) {
+            execLogs.push(`Found active running container ${matchedContainerName}`);
+
+            // Write config file directly into container paths so agent finds it immediately
             if (agentId === 'hermes-agent') {
               try {
-                execSync(`docker exec -i ${cName} sh -c "mkdir -p /root/.hermes /opt/hermes /etc/hermes /home/sargus/.hermes /home/sargus/.hermes-data && cat > /root/.hermes/config.yaml && cp /root/.hermes/config.yaml /opt/hermes/config.yaml && cp /root/.hermes/config.yaml /workspace/config.yaml && cp /root/.hermes/config.yaml /etc/hermes/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes-data/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes/config.yaml"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.hermes /opt/hermes /etc/hermes /home/hermes-agent/.hermes /home/sargus/.hermes /home/sargus/.hermes-data && cat > /root/.hermes/config.yaml && cp /root/.hermes/config.yaml /opt/hermes/config.yaml && cp /root/.hermes/config.yaml /etc/hermes/config.yaml && cp /root/.hermes/config.yaml /home/hermes-agent/.hermes/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes-data/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes/config.yaml"`, {
                   input: nativeContent,
                   encoding: 'utf8',
-                  timeout: 2500,
+                  timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
                   env: getDockerExecEnv()
                 });
-                execLogs.push(`Wrote config.yaml configuration to container ${cName} (/root/.hermes/config.yaml)`);
+                execLogs.push(`Wrote config.yaml configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Failed to write config into container: ${e.message}`);
               }
 
               if (targetModel) {
                 try {
-                  const cmdModel = `docker exec ${cName} hermes config set model "${targetModel}"`;
-                  execSync(cmdModel, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  const cmdModel = `docker exec ${matchedContainerName} hermes config set model "${targetModel}"`;
+                  execSync(cmdModel, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: ${cmdModel}`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set model via CLI: ${e.message}`);
@@ -4210,8 +4288,8 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
               if (targetProvider) {
                 try {
-                  const cmdProv = `docker exec ${cName} hermes config set provider "${targetProvider}"`;
-                  execSync(cmdProv, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  const cmdProv = `docker exec ${matchedContainerName} hermes config set provider "${targetProvider}"`;
+                  execSync(cmdProv, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: ${cmdProv}`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set provider via CLI: ${e.message}`);
@@ -4219,49 +4297,49 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
               if (targetApiKey) {
                 try {
-                  const cmdKey = `docker exec ${cName} hermes config set api_key "${targetApiKey}"`;
-                  execSync(cmdKey, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-                  execLogs.push(`Executed: docker exec ${cName} hermes config set api_key [masked]`);
+                  const cmdKey = `docker exec ${matchedContainerName} hermes config set api_key "${targetApiKey}"`;
+                  execSync(cmdKey, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  execLogs.push(`Executed: docker exec ${matchedContainerName} hermes config set api_key [masked]`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set API key via CLI: ${e.message}`);
                 }
               }
             } else if (agentId === 'zeroclaw') {
               try {
-                execSync(`docker exec -i ${cName} sh -c "mkdir -p /root/.zeroclaw /etc/zeroclaw /workspace && cat > /root/.zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /workspace/zeroclaw.toml"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.zeroclaw /home/zeroclaw/.zeroclaw /etc/zeroclaw /workspace && cat > /root/.zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /home/zeroclaw/.zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /workspace/zeroclaw.toml"`, {
                   input: nativeContent,
                   encoding: 'utf8',
-                  timeout: 2500,
+                  timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
                   env: getDockerExecEnv()
                 });
-                execLogs.push(`Wrote zeroclaw.toml configuration to container ${cName}`);
+                execLogs.push(`Wrote config.toml configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
               }
             } else if (agentId === 'openclaw') {
               try {
-                execSync(`docker exec -i ${cName} sh -c "mkdir -p /root/.openclaw /etc/openclaw /workspace && cat > /root/.openclaw/config.json && cp /root/.openclaw/config.json /etc/openclaw/config.json && cp /root/.openclaw/config.json /workspace/openclaw.json"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /etc/openclaw /workspace && cat > /root/.openclaw/config.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/config.json && cp /root/.openclaw/config.json /etc/openclaw/config.json && cp /root/.openclaw/config.json /workspace/openclaw.json"`, {
                   input: nativeContent,
                   encoding: 'utf8',
-                  timeout: 2500,
+                  timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
                   env: getDockerExecEnv()
                 });
-                execLogs.push(`Wrote openclaw.json configuration to container ${cName}`);
+                execLogs.push(`Wrote openclaw.json configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
               }
             } else if (agentId === 'picoclaw') {
               try {
-                execSync(`docker exec -i ${cName} sh -c "mkdir -p /root/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.picoclaw /home/picoclaw/.picoclaw /home/sipeed/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/picoclaw/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/sipeed/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json"`, {
                   input: nativeContent,
                   encoding: 'utf8',
-                  timeout: 2500,
+                  timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
                   env: getDockerExecEnv()
                 });
-                execLogs.push(`Wrote picoclaw.json configuration to container ${cName}`);
+                execLogs.push(`Wrote picoclaw.json configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
               }
@@ -4270,25 +4348,25 @@ app.put('/api/agents/:id/config', (req, res) => {
             // Perform container restart if requested
             if (shouldRestart) {
               try {
-                const cmdRestart = `docker restart ${cName}`;
-                execSync(cmdRestart, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                const cmdRestart = `docker restart -t 5 ${matchedContainerName}`;
+                execSync(cmdRestart, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
                 execLogs.push(`Executed: ${cmdRestart}`);
                 containerRestarted = true;
               } catch (e: any) {
-                execLogs.push(`Failed to restart container ${cName}: ${e.message}`);
+                execLogs.push(`Failed to restart container ${matchedContainerName}: ${e.stderr?.toString?.() || e.message}`);
               }
             }
             break;
           } else {
             // Container exists on system but is not running
-            execLogs.push(`Container ${cName} exists on host system in stopped/offline state; configuration saved to disk (/data/clawdock/${nativeFileName}).`);
+            execLogs.push(`Container ${matchedContainerName} exists on host system in stopped/offline state; configuration saved to disk (/data/clawdock/${nativeFileName}).`);
             if (shouldRestart) {
               try {
-                execSync(`docker start ${cName}`, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-                execLogs.push(`Executed: docker start ${cName}`);
+                execSync(`docker start ${matchedContainerName}`, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+                execLogs.push(`Executed: docker start ${matchedContainerName}`);
                 containerRestarted = true;
               } catch (e: any) {
-                execLogs.push(`Container start attempted: ${e.message}`);
+                execLogs.push(`Container start failed for ${matchedContainerName}: ${e.stderr?.toString?.() || e.message}`);
               }
             }
             break;
@@ -4297,31 +4375,55 @@ app.put('/api/agents/:id/config', (req, res) => {
           execLogs.push(`Error evaluating container ${cName}: ${e.message}`);
         }
       }
+
+      if (shouldRestart && !matchedContainerName) {
+        execLogs.push(`No matching container found on Docker socket for ${agentId} (checked: ${candidateContainers.join(', ')})`);
+      }
     }
 
-    // Perform container status simulation update if agentStates exists
-    if (shouldRestart && agentStates[agentId]) {
-      agentStates[agentId].status = 'restarting';
-      agentStates[agentId].logs.push(`[Docker Engine] Config saved to ${absPath}. ${execLogs.join(' | ')}`);
-      setTimeout(() => {
-        if (agentStates[agentId]) {
-          agentStates[agentId].status = 'running';
-          agentStates[agentId].logs.push(`[Docker Engine] Container ${agentId} successfully restarted with model=${targetModel || 'default'} provider=${targetProvider || 'default'}.`);
-          savePersistentState();
-        }
-      }, 1500);
+    // Update agentStates accurately
+    if (agentStates[agentId]) {
+      if (matchedContainerName) {
+        agentStates[agentId].containerName = matchedContainerName;
+      }
+      if (matchedContainerId) {
+        agentStates[agentId].containerId = matchedContainerId;
+      }
+      if (shouldRestart && (containerRestarted || !hasDockerSocket)) {
+        agentStates[agentId].status = 'restarting';
+        agentStates[agentId].logs.push(`[Docker Engine] Config saved to ${absPath}. ${execLogs.join(' | ')}`);
+        setTimeout(() => {
+          if (agentStates[agentId]) {
+            agentStates[agentId].status = 'running';
+            agentStates[agentId].logs.push(`[Docker Engine] Container ${matchedContainerName || agentId} successfully restarted with model=${targetModel || 'default'} provider=${targetProvider || 'default'}.`);
+            savePersistentState();
+          }
+        }, 1500);
+      } else {
+        agentStates[agentId].logs.push(`[Docker Engine] Config saved to ${absPath}. ${execLogs.join(' | ')}`);
+      }
     }
     savePersistentState();
+
+    const effectiveRestarted = shouldRestart && (containerRestarted || !hasDockerSocket);
 
     res.json({
       success: true,
       agentId,
       filePath: `data/clawdock/${nativeFileName}`,
-      restarted: shouldRestart || containerRestarted,
+      restarted: effectiveRestarted,
+      containerRestarted,
+      containerName: matchedContainerName || undefined,
+      containerId: matchedContainerId || agentStates[agentId]?.containerId || undefined,
+      simulated: !hasDockerSocket,
       execLogs,
-      message: shouldRestart 
-        ? `Configuration saved to ${nativeFileName}, model set to ${targetModel || 'default'}, and container ${agentId} successfully restarted.` 
-        : `Configuration saved to ${nativeFileName} without container restart.`
+      message: !shouldRestart
+        ? `Configuration saved to ${nativeFileName} without container restart.`
+        : containerRestarted
+          ? `Configuration saved to ${nativeFileName}, model set to ${targetModel || 'default'}, and container ${matchedContainerName || agentId} successfully restarted.`
+          : hasDockerSocket
+            ? `Configuration saved to ${nativeFileName}, but container ${agentId} could not be restarted (${execLogs[execLogs.length - 1] || 'no matching container'}).`
+            : `Configuration saved to ${nativeFileName} (Docker control socket not mounted; restart simulated).`
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message, execLogs });
@@ -4436,8 +4538,11 @@ app.get('/api/docker/containers/search', async (req, res) => {
   }
 
   let results = allContainers.map(c => {
-    // Check if currently bound
-    const boundAgent = Object.entries(agentStates).find(([id, state]) => state.containerId === c.id);
+    // Check if currently bound by ID or containerName
+    const boundAgent = Object.entries(agentStates).find(([, state]) =>
+      (state.containerId && state.containerId === c.id) ||
+      (state.containerName && state.containerName === c.name)
+    );
     return {
       ...c,
       isBoundTo: boundAgent ? boundAgent[0] : undefined
@@ -4911,14 +5016,18 @@ app.all(['/api/docker/cleanup', '/api/docker/cleanup/', '/api/docker/prune', '/a
 // Bind an existing container to a specified agent
 app.post('/api/docker/containers/bind', (req, res) => {
   const { agentId, containerId, containerName, image, status } = req.body;
-  if (!agentId || !containerId) {
+  if (!agentId || (!containerId && !containerName)) {
     return res.status(400).json({ error: 'agentId and containerId are required' });
   }
 
   const containerStatus = status || 'running';
+  const prevState: Partial<(typeof agentStates)[string]> = agentStates[agentId] || {};
   agentStates[agentId] = {
+    ...prevState,
     status: containerStatus,
-    containerId,
+    containerId: containerId || containerName,
+    containerName: containerName || prevState.containerName || '',
+    dockerImage: image || prevState.dockerImage,
     logs: [
       `[ClawDock Linker] Manually verified and bound host container: ${containerName || containerId}`,
       `[ClawDock Linker] Container Image: ${image || 'host image'}`,
@@ -4932,7 +5041,8 @@ app.post('/api/docker/containers/bind', (req, res) => {
     success: true,
     message: `Successfully linked container ${containerName || containerId} to agent ${agentId}`,
     agentId,
-    containerId,
+    containerId: agentStates[agentId].containerId,
+    containerName: agentStates[agentId].containerName,
     status: containerStatus
   });
 });
@@ -4942,6 +5052,7 @@ app.post('/api/docker/containers/unbind', (req, res) => {
   const { agentId } = req.body;
   if (agentStates[agentId]) {
     agentStates[agentId].containerId = '';
+    agentStates[agentId].containerName = '';
     agentStates[agentId].status = 'stopped';
     agentStates[agentId].logs.push(`[ClawDock Linker] Disassociated container from ${agentId}`);
     savePersistentState();
@@ -5501,21 +5612,69 @@ app.post('/api/agents/:id/restart', (req, res) => {
   if (!agentStates[agentId]) {
     agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
   }
-  const wasStopped = agentStates[agentId].status === 'stopped';
+  let wasStopped = agentStates[agentId].status === 'stopped';
   agentStates[agentId].status = 'restarting';
   agentStates[agentId].logs.push(
     wasStopped
-      ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${agentStates[agentId].containerId || agentId}...`
-      : `[${new Date().toLocaleTimeString()}] [Docker Engine] Received restart command. Executing docker restart on container ${agentStates[agentId].containerId || agentId}...`
+      ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${agentStates[agentId].containerName || agentStates[agentId].containerId || agentId}...`
+      : `[${new Date().toLocaleTimeString()}] [Docker Engine] Received restart command. Executing docker restart on container ${agentStates[agentId].containerName || agentStates[agentId].containerId || agentId}...`
   );
 
-  if (hasDockerControlChannel()) {
-    const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
-    for (const target of candidates) {
+  let containerRestarted = false;
+  let restartedContainerName = '';
+  const hasControl = hasDockerControlChannel();
+
+  if (hasControl) {
+    const rawId = agentStates[agentId].containerId;
+    const validId = rawId && !rawId.startsWith('c_') ? rawId : undefined;
+    const candidateSet = new Set<string>(
+      [
+        agentStates[agentId].containerName,
+        validId,
+        ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId]),
+        agentId
+      ].filter((v): v is string => Boolean(v && v.trim()))
+    );
+
+    try {
+      const keyword = agentId.replace('-agent', '').toLowerCase();
+      const psNames = execSync('docker ps -a --format "{{.Names}}"', {
+        encoding: 'utf8',
+        timeout: 2500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: getDockerExecEnv()
+      })
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      for (const n of psNames) {
+        const low = n.toLowerCase();
+        if (low.includes(keyword) && !low.includes('clawdock')) {
+          candidateSet.add(n);
+        }
+      }
+    } catch {}
+
+    for (const target of Array.from(candidateSet)) {
       try {
-        execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-        agentStates[agentId].containerId = target;
-        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${wasStopped ? 'start' : 'restart'} ${target} via ${resolveDockerSocketPath()}.`);
+        const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Id}},{{.Name}}" ${target}`, {
+          encoding: 'utf8',
+          timeout: 2000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
+        }).trim();
+        if (!inspectOut) continue;
+        const [runningStr, fullId, rawName] = inspectOut.split(',');
+        const targetRunning = runningStr === 'true';
+        wasStopped = !targetRunning;
+        const resolvedName = (rawName || target).replace(/^\//, '') || target;
+        const cmd = targetRunning ? `docker restart -t 5 ${resolvedName}` : `docker start ${resolvedName}`;
+        execSync(cmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+        agentStates[agentId].containerId = (fullId || target).slice(0, 12);
+        agentStates[agentId].containerName = resolvedName;
+        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed ${cmd} via ${resolveDockerSocketPath()}.`);
+        containerRestarted = true;
+        restartedContainerName = resolvedName;
         break;
       } catch {}
     }
@@ -5524,7 +5683,7 @@ app.post('/api/agents/:id/restart', (req, res) => {
   setTimeout(() => {
     if (agentStates[agentId]) {
       agentStates[agentId].status = 'running';
-      agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container restarted successfully and listening for requests.`);
+      agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${restartedContainerName || agentId} restarted successfully and listening for requests.`);
       savePersistentState();
     }
   }, 700);
@@ -5534,7 +5693,12 @@ app.post('/api/agents/:id/restart', (req, res) => {
     success: true,
     status: 'running',
     action: wasStopped ? 'started' : 'restarted',
-    message: wasStopped ? `Started container for ${agentId}` : `Restarted container for ${agentId}`,
+    containerRestarted,
+    simulated: !hasControl,
+    containerName: restartedContainerName || agentStates[agentId].containerName,
+    message: containerRestarted
+      ? (wasStopped ? `Started container ${restartedContainerName}` : `Restarted container ${restartedContainerName}`)
+      : (hasControl ? `No matching container restarted for ${agentId}` : (wasStopped ? `Started container for ${agentId} (simulated)` : `Restarted container for ${agentId} (simulated)`)),
     containerId: agentStates[agentId].containerId
   });
 });

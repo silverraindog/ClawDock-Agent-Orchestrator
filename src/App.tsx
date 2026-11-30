@@ -1590,7 +1590,7 @@ export default function App() {
       console.groupEnd();
 
       const saveController = new AbortController();
-      const saveTimeout = setTimeout(() => saveController.abort(), 10000);
+      const saveTimeout = setTimeout(() => saveController.abort(), 25000);
       let res: Response;
       try {
         res = await fetch(`/api/agents/${selectedAgentId}/config`, {
@@ -1640,40 +1640,86 @@ export default function App() {
         console.warn('[handleSaveConfig] Non-fatal commitState warning:', commitErr);
       }
 
+      let didRestartContainer = Boolean(data.containerRestarted || data.restarted || data.simulated);
+      let resolvedContainerName: string | undefined = data.containerName;
+      let resolvedContainerId: string | undefined = data.containerId;
+      const execLogs: string[] = Array.isArray(data.execLogs) ? [...data.execLogs] : [];
+
+      if (restartContainer && data.containerRestarted === false && !data.simulated) {
+        try {
+          const fallbackRestart = await restartAgentContainer(selectedAgentId);
+          if (fallbackRestart?.containerRestarted) {
+            didRestartContainer = true;
+            resolvedContainerName = fallbackRestart.containerName || resolvedContainerName;
+            resolvedContainerId = fallbackRestart.containerId || resolvedContainerId;
+            execLogs.push(`[Fallback Restart] ${fallbackRestart.message || 'Container restarted via /api/agents/:id/restart'}`);
+          } else if (fallbackRestart?.message) {
+            execLogs.push(`[Fallback Restart] ${fallbackRestart.message}`);
+          }
+        } catch (restartErr: any) {
+          execLogs.push(`[Fallback Restart] Failed: ${restartErr?.message || 'unknown error'}`);
+        }
+      }
+
       // Explicitly commit the active model & provider changes to the React agents state
       setAgents(prev => prev.map(ag => {
         if (ag.id === selectedAgentId) {
           return {
             ...ag,
             model: normalizedConfig.model?.model || ag.model,
+            containerId: resolvedContainerId || ag.containerId,
+            containerName: resolvedContainerName || ag.containerName,
+            status: restartContainer && didRestartContainer ? 'restarting' : ag.status,
             framework: `${normalizedConfig.model?.provider || ag.framework.split(' ')[0]} - ${normalizedConfig.model?.model || ag.model}`
           };
         }
         return ag;
       }));
 
-      if (restartContainer) {
-        addToast(
-          'success', 
-          'Configuration Committed & Saved', 
-          data.message || `Saved to ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'} (Model: ${normalizedConfig.model?.model}, Provider: ${normalizedConfig.model?.provider}) and restarted ${currentAgent.name}.`
-        );
+      if (restartContainer && didRestartContainer) {
+        setTimeout(() => {
+          setAgents(prev => prev.map(ag => ag.id === selectedAgentId ? { ...ag, status: 'running' } : ag));
+        }, 1200);
+      }
 
-        const execLogs: string[] = data.execLogs || [];
+      if (restartContainer) {
+        if (didRestartContainer) {
+          addToast(
+            'success',
+            'Configuration Committed & Restarted',
+            data.message || `Saved to ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'} (Model: ${normalizedConfig.model?.model}, Provider: ${normalizedConfig.model?.provider}) and restarted ${resolvedContainerName || currentAgent.name}.`
+          );
+        } else {
+          addToast(
+            'error',
+            'Saved Config, Restart Failed',
+            `Configuration was saved to ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'}, but container ${resolvedContainerName || currentAgent.name} did not restart. Check Container Discovery binding or Docker socket permissions.`
+          );
+        }
+
+        const targetContainerLabel = resolvedContainerName || currentAgent.containerName || (
+          selectedAgentId === 'zeroclaw'
+            ? 'zeroclaw'
+            : selectedAgentId === 'openclaw'
+              ? 'openclaw-gateway'
+              : selectedAgentId === 'picoclaw'
+                ? 'picoclaw-launcher'
+                : selectedAgentId
+        );
         const lastCmd = selectedAgentId === 'hermes-agent'
-          ? `docker exec ${selectedAgentId} hermes config set model "${currentConfig.model.model}" && hermes config set provider "${currentConfig.model.provider}"`
-          : `docker restart ${selectedAgentId === 'zeroclaw' ? 'zeroclaw-daemon' : selectedAgentId}`;
+          ? `docker exec ${targetContainerLabel} hermes config set model "${currentConfig.model.model}" && docker restart -t 5 ${targetContainerLabel}`
+          : `docker restart -t 5 ${targetContainerLabel}`;
         const outputText = execLogs.length > 0
           ? execLogs.join('\n')
-          : `[Docker Engine] Config saved to data/clawdock/${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'}\n[Docker Engine] Model set to "${currentConfig.model.model}" (${currentConfig.model.provider})\n[Docker Engine] Container ${selectedAgentId} restarted with updated configuration.`;
+          : `[Docker Engine] Config saved to data/clawdock/${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'}\n[Docker Engine] Model set to "${currentConfig.model.model}" (${currentConfig.model.provider})\n[Docker Engine] Container ${targetContainerLabel} ${didRestartContainer ? 'restarted with updated configuration' : 'restart was not confirmed'}.`;
 
         setInjectionAlertsMap(prev => ({
           ...prev,
           [selectedAgentId]: {
-            status: 'command_output',
+            status: didRestartContainer ? 'command_output' : 'error',
             agentId: selectedAgentId,
-            title: `Configuration Saved to Agent Container`,
-            message: data.message || `CLI commands executed and container ${selectedAgentId} updated.`,
+            title: didRestartContainer ? `Configuration Saved & Container Restarted` : `Configuration Saved (Container Not Restarted)`,
+            message: data.message || `CLI commands executed for ${targetContainerLabel}.`,
             lastCommand: lastCmd,
             commandOutput: outputText,
             execLogs,
@@ -1684,7 +1730,7 @@ export default function App() {
 
         setContainerLogs(prev => [
           ...prev,
-          `[Docker Engine] Container ${selectedAgentId} committed with model=${currentConfig.model.model}, provider=${currentConfig.model.provider}.`,
+          `[Docker Engine] Container ${targetContainerLabel} committed with model=${currentConfig.model.model}, provider=${currentConfig.model.provider} (restarted=${didRestartContainer}).`,
           ...execLogs
         ]);
       } else {

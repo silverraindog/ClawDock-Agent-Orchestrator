@@ -355,7 +355,16 @@ export async function commitState(
 
 export async function restartAgentContainer(
   agentId: AgentId
-): Promise<{ success: boolean; containerId?: string; action?: string; error?: string }> {
+): Promise<{
+  success: boolean;
+  containerId?: string;
+  containerName?: string;
+  action?: string;
+  containerRestarted?: boolean;
+  simulated?: boolean;
+  message?: string;
+  error?: string;
+}> {
   const res = await fetch(`/api/agents/${agentId}/restart`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' }
