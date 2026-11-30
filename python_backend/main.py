@@ -679,7 +679,19 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     if not has_config and not has_native_content:
         raise HTTPException(status_code=400, detail="A config object or non-empty nativeContent is required.")
 
-    if cfg and isinstance(cfg, dict) and ("model" in cfg or "system" in cfg or "channels" in cfg):
+    if cfg and isinstance(cfg, dict) and ("model" in cfg or "system" in cfg or "channels" in cfg or "gateway" in cfg):
+        if agent_id == "openclaw":
+            gw = cfg.get("gateway") if isinstance(cfg.get("gateway"), dict) else {}
+            if not gw.get("mode"):
+                gw = {
+                    "port": 8082,
+                    "mode": "local",
+                    "bind": "lan",
+                    "auth": {"mode": "token", "token": "openclaw_hub_token"},
+                    **gw,
+                    "mode": "local",
+                }
+                cfg["gateway"] = gw
         config_file = os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json")
         try:
             with open(config_file, "w") as f:
@@ -689,6 +701,23 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             raise HTTPException(status_code=500, detail="Failed to save schema config.") from exc
 
     if has_native_content:
+        if agent_id == "openclaw":
+            try:
+                parsed_native = json.loads(native_content)
+                if isinstance(parsed_native, dict):
+                    gw = parsed_native.get("gateway") if isinstance(parsed_native.get("gateway"), dict) else {}
+                    if not gw.get("mode"):
+                        parsed_native["gateway"] = {
+                            "port": 8082,
+                            "mode": "local",
+                            "bind": "lan",
+                            "auth": {"mode": "token", "token": "openclaw_hub_token"},
+                            **gw,
+                            "mode": "local",
+                        }
+                        native_content = json.dumps(parsed_native, indent=2)
+            except Exception:
+                pass
         file_map = {
             "hermes-agent": "config.yaml",
             "zeroclaw": "zeroclaw.toml",
@@ -898,6 +927,143 @@ def handle_persistence(payload: Dict[str, Any] = Body(default={})):
             pass
             
     return {"success": True, "data": data}
+
+
+@app.get("/api/gateway/status")
+def get_gateway_status():
+    data: Dict[str, Any] = {}
+    if os.path.exists(PERSISTENCE_FILE):
+        try:
+            with open(PERSISTENCE_FILE, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        except Exception:
+            data = {}
+
+    top_gw = data.get("gateway") if isinstance(data.get("gateway"), dict) else None
+    configs = data.get("configs") if isinstance(data.get("configs"), dict) else {}
+    oc_cfg = configs.get("openclaw") if isinstance(configs.get("openclaw"), dict) else {}
+    oc_gw = oc_cfg.get("gateway") if isinstance(oc_cfg.get("gateway"), dict) else None
+    resolved = top_gw or oc_gw
+    mode = (resolved or {}).get("mode")
+    mode_exists = bool(isinstance(mode, str) and mode.strip())
+
+    return {
+        "success": True,
+        "modeExists": mode_exists,
+        "needsSetup": not mode_exists,
+        "gateway": resolved,
+        "mode": mode,
+        "port": (resolved or {}).get("port", 8082),
+        "bind": (resolved or {}).get("bind", "lan"),
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+
+@app.api_route("/api/gateway/onboard", methods=["GET", "POST", "PUT", "OPTIONS"])
+@app.api_route("/api/gateway/setup", methods=["GET", "POST", "PUT", "OPTIONS"])
+def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
+    if not isinstance(payload, dict):
+        payload = {}
+    mode = str(payload.get("mode") or "local").strip() or "local"
+    try:
+        port = int(payload.get("port") or 8082)
+    except (TypeError, ValueError):
+        port = 8082
+    bind = str(payload.get("bind") or "lan").strip() or "lan"
+    auth = payload.get("auth") if isinstance(payload.get("auth"), dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    auto = bool(payload.get("auto", False))
+    onboarded_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    exec_logs: List[str] = []
+
+    data: Dict[str, Any] = {}
+    if os.path.exists(PERSISTENCE_FILE):
+        try:
+            with open(PERSISTENCE_FILE, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        except Exception:
+            data = {}
+
+    existing_gw = data.get("gateway") if isinstance(data.get("gateway"), dict) else {}
+    gateway_payload = {
+        **existing_gw,
+        "mode": mode,
+        "port": port,
+        "bind": bind,
+        "auth": auth,
+        "onboardedAt": onboarded_at,
+    }
+    data["gateway"] = gateway_payload
+    if not isinstance(data.get("configs"), dict):
+        data["configs"] = {}
+    oc_cfg = data["configs"].get("openclaw") if isinstance(data["configs"].get("openclaw"), dict) else {}
+    oc_cfg["agentId"] = "openclaw"
+    oc_cfg["gateway"] = {
+        **(oc_cfg.get("gateway") if isinstance(oc_cfg.get("gateway"), dict) else {}),
+        **gateway_payload,
+    }
+    data["configs"]["openclaw"] = oc_cfg
+
+    os.makedirs(os.path.dirname(PERSISTENCE_FILE), exist_ok=True)
+    with open(PERSISTENCE_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    exec_logs.append(f'Updated persistence store with gateway.mode="{mode}", port={port}, bind="{bind}"')
+
+    openclaw_json: Dict[str, Any] = {}
+    for candidate in ["/data/clawdock/openclaw.json", os.path.join("data", "clawdock", "openclaw.json")]:
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "r", encoding="utf-8") as f:
+                    loaded_oc = json.load(f)
+                    if isinstance(loaded_oc, dict):
+                        openclaw_json = loaded_oc
+                        break
+            except Exception:
+                pass
+
+    existing_oc_gw = openclaw_json.get("gateway") if isinstance(openclaw_json.get("gateway"), dict) else {}
+    openclaw_json["gateway"] = {
+        **existing_oc_gw,
+        "port": port,
+        "mode": mode,
+        "bind": bind,
+        "auth": auth,
+    }
+    serialized_oc = json.dumps(openclaw_json, indent=2)
+
+    for target in [
+        "/data/clawdock/openclaw.json",
+        os.path.join("data", "clawdock", "openclaw.json"),
+        "/home/openclaw/.openclaw/openclaw.json",
+        "/home/openclaw/.openclaw/config.json",
+    ]:
+        try:
+            if target.startswith("/home/openclaw") and not os.path.isdir("/home/openclaw"):
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(serialized_oc)
+            exec_logs.append(f"Synced gateway config to {target}")
+        except OSError:
+            pass
+
+    if "openclaw" in AGENT_STATES:
+        AGENT_STATES["openclaw"].setdefault("logs", []).append(
+            f"[gateway] {'Auto-onboarded' if auto else 'Onboarded'} OpenClaw gateway with gateway.mode={mode} (port={port}, bind={bind})"
+        )
+
+    return {
+        "success": True,
+        "modeExists": True,
+        "auto": auto,
+        "gateway": gateway_payload,
+        "execLogs": exec_logs,
+        "message": f'Gateway initialized with mode="{mode}" in persistence.json and OpenClaw configuration.',
+        "timestamp": onboarded_at,
+    }
 
 @app.api_route("/api/persistence/commit", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"])
 async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = Body(default={})):

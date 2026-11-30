@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { 
   RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock, 
   ChevronDown, ChevronUp, Copy, Check, Activity, Info, 
-  ShieldAlert, Play, X, ExternalLink, Code, Layers, FileText, Trash2
+  ShieldAlert, Play, X, ExternalLink, Code, Layers, FileText, Trash2,
+  CheckCircle2, Network, ShieldCheck
 } from 'lucide-react';
+import { GatewayOnboardingStatus } from '../types';
 import { initGlobalRequestInterceptor } from '../utils/requestInterceptorStore';
 
 export interface ServerRequestLog {
@@ -941,7 +943,27 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   );
 };
 
-export const DiagnosticsTab = ({ currentAgentId, agent, config, onFixOpenClaw }: { currentAgentId: string, agent: any, config: any, onFixOpenClaw: any }) => {
+export const DiagnosticsTab = ({
+  currentAgentId,
+  agent,
+  config,
+  onFixOpenClaw,
+  gatewayStatus,
+  onSetupGateway,
+  isSettingUpGateway = false,
+  onOpenGatewayTab,
+  onRefreshGatewayCheck
+}: {
+  currentAgentId: string;
+  agent: any;
+  config: any;
+  onFixOpenClaw: any;
+  gatewayStatus?: GatewayOnboardingStatus;
+  onSetupGateway?: () => Promise<void>;
+  isSettingUpGateway?: boolean;
+  onOpenGatewayTab?: () => void;
+  onRefreshGatewayCheck?: () => Promise<void>;
+}) => {
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -949,6 +971,7 @@ export const DiagnosticsTab = ({ currentAgentId, agent, config, onFixOpenClaw }:
   const [activeSubTab, setActiveSubTab] = useState<'activity' | 'errors' | 'interceptor' | 'discovery'>('discovery');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [localGatewaySetupBusy, setLocalGatewaySetupBusy] = useState(false);
 
   useEffect(() => {
     initGlobalRequestInterceptor();
@@ -1043,6 +1066,122 @@ export const DiagnosticsTab = ({ currentAgentId, agent, config, onFixOpenClaw }:
           {error}
         </div>
       )}
+
+      {/* Gateway Mode & Onboarding Environment Check */}
+      <div
+        data-testid="diagnostics-gateway-panel"
+        className={`p-4 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-all ${
+          gatewayStatus?.needsSetup || (gatewayStatus?.checked && !gatewayStatus?.modeExists)
+            ? 'bg-amber-950/30 border-amber-500/40 text-amber-100'
+            : 'bg-slate-900/70 border-slate-800 text-slate-200'
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className={`p-2 rounded-xl border shrink-0 mt-0.5 ${
+              gatewayStatus?.needsSetup || (gatewayStatus?.checked && !gatewayStatus?.modeExists)
+                ? 'bg-amber-500/20 border-amber-500/30 text-amber-400'
+                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+            }`}
+          >
+            {gatewayStatus?.needsSetup || (gatewayStatus?.checked && !gatewayStatus?.modeExists) ? (
+              <AlertTriangle className="w-5 h-5" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5" />
+            )}
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold text-white">
+                Gateway Onboarding Check (<code className="font-mono text-indigo-300">gateway.mode</code>)
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+                  gatewayStatus?.modeExists
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                }`}
+              >
+                {gatewayStatus?.modeExists
+                  ? `mode="${gatewayStatus.mode || 'local'}" (${gatewayStatus.autoOnboarded ? 'auto-onboarded' : 'persisted'})`
+                  : 'Missing gateway.mode in persistence.json'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300">
+              {gatewayStatus?.message ||
+                "Verify gateway.mode in persistence.json and initialize OpenClaw with gateway.mode='local' to prevent blocked gateway starts."}
+            </p>
+            {gatewayStatus?.error && (
+              <p className="text-[11px] text-rose-400 font-mono">Error: {gatewayStatus.error}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onRefreshGatewayCheck && (
+            <button
+              type="button"
+              onClick={onRefreshGatewayCheck}
+              disabled={isSettingUpGateway || localGatewaySetupBusy}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Re-check</span>
+            </button>
+          )}
+          {onOpenGatewayTab && (
+            <button
+              type="button"
+              onClick={onOpenGatewayTab}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-indigo-300 border border-indigo-500/30 transition-colors cursor-pointer"
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span>Open Gateway</span>
+            </button>
+          )}
+          <button
+            type="button"
+            id="diagnostics-setup-gateway-btn"
+            disabled={isSettingUpGateway || localGatewaySetupBusy}
+            onClick={async () => {
+              if (onSetupGateway) {
+                await onSetupGateway();
+                return;
+              }
+              setLocalGatewaySetupBusy(true);
+              try {
+                await fetch('/api/gateway/onboard', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ mode: 'local', port: 8082, bind: 'lan' })
+                });
+                onRefreshGatewayCheck?.();
+              } finally {
+                setLocalGatewaySetupBusy(false);
+              }
+            }}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition-all cursor-pointer disabled:opacity-50 shadow ${
+              gatewayStatus?.needsSetup || (gatewayStatus?.checked && !gatewayStatus?.modeExists)
+                ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-500/20'
+                : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-500/20'
+            }`}
+          >
+            <ShieldCheck className={`w-3.5 h-3.5 ${(isSettingUpGateway || localGatewaySetupBusy) ? 'animate-spin' : ''}`} />
+            <span>Setup Gateway</span>
+          </button>
+          {onFixOpenClaw && (
+            <button
+              type="button"
+              onClick={onFixOpenClaw}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer"
+              title="Run openclaw doctor --fix"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Doctor Fix</span>
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Navigation tabs for diagnostics sub-views */}
       <div className="flex border-b border-slate-800">

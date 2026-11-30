@@ -151,11 +151,39 @@ export interface FallbackConfig {
   providerMapping?: Record<string, string>;
 }
 
+export type GatewayMode = 'local' | 'remote' | 'gateway' | string;
+
+export interface GatewayConfig {
+  mode: GatewayMode;
+  port?: number;
+  bind?: string;
+  auth?: {
+    mode?: string;
+    token?: string;
+  };
+  allowUnconfigured?: boolean;
+  onboardedAt?: string;
+}
+
+export interface GatewayOnboardingStatus {
+  checked: boolean;
+  modeExists: boolean;
+  needsSetup: boolean;
+  mode?: string;
+  port?: number;
+  bind?: string;
+  autoOnboarded?: boolean;
+  message: string;
+  lastCheckedAt?: string;
+  error?: string;
+}
+
 export interface AgentFullConfig {
   agentId: AgentId;
   version: string;
   schemaVersion?: 'v1' | 'v2' | string;
   openclawFormatVersion?: 'v1' | 'v2';
+  gateway?: GatewayConfig;
   model: ModelConfig;
   channels: ChannelConfig;
   system: SystemPromptConfig;

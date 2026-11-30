@@ -21,7 +21,8 @@ import {
   AlertTriangle,
   Info,
   Save,
-  FolderTree
+  FolderTree,
+  Network
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -34,7 +35,8 @@ import {
   DiscoveredContainer,
   SystemUpdateItem,
   ModelPresetSnapshot,
-  LastKnownGoodConfigSnapshot
+  LastKnownGoodConfigSnapshot,
+  GatewayOnboardingStatus
 } from './types';
 import { 
   INITIAL_AGENTS, 
@@ -92,6 +94,7 @@ import { EverOSTab } from './components/EverOSTab';
 import { DiagnosticsTab } from './components/DiagnosticsTab';
 import { AgentLogsTab } from './components/AgentLogsTab';
 import { DockerPathsTab } from './components/DockerPathsTab';
+import { GatewayTab } from './components/GatewayTab';
 import { BulkUpdateSummaryModal } from './components/BulkUpdateSummaryModal';
 import ToastContainer, { ToastMessage } from './components/Toast';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
@@ -104,7 +107,7 @@ import {
 } from './utils/configValidator';
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml } from './utils/configParser';
 
-type MainTab = 'dashboard' | 'config' | 'presets' | 'everos' | 'skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
+type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
 export default function App() {
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
@@ -194,6 +197,16 @@ export default function App() {
   
   const [currentTab, setCurrentTab] = useState<MainTab>('dashboard');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayOnboardingStatus>({
+    checked: false,
+    modeExists: false,
+    needsSetup: false,
+    mode: undefined,
+    port: 8082,
+    bind: 'lan',
+    message: 'Verifying gateway.mode in persistence.json...'
+  });
+  const [isSettingUpGateway, setIsSettingUpGateway] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
@@ -951,6 +964,185 @@ export default function App() {
   const removeToast = (id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
+
+  const handleSetupGateway = async (options?: {
+    mode?: string;
+    port?: number;
+    bind?: string;
+    authToken?: string;
+    auto?: boolean;
+  }) => {
+    const mode = (options?.mode || 'local').trim() || 'local';
+    const port = Number(options?.port) || 8082;
+    const bind = (options?.bind || 'lan').trim() || 'lan';
+    const authToken = options?.authToken || 'openclaw_hub_token';
+    const auto = Boolean(options?.auto);
+
+    setIsSettingUpGateway(true);
+    try {
+      const gatewayPayload = {
+        mode,
+        port,
+        bind,
+        auth: { mode: 'token', token: authToken },
+        onboardedAt: new Date().toISOString()
+      };
+
+      const res = await fetch('/api/gateway/onboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...gatewayPayload, auto })
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: Failed to onboard gateway`);
+      }
+
+      const data = await res.json().catch(() => ({}));
+      const savedGateway = data?.gateway || gatewayPayload;
+
+      // Sync gateway metadata into persistence.json as well
+      await fetch('/api/persistence', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gateway: savedGateway })
+      }).catch(() => {});
+
+      setConfigs(prev => {
+        const nextOpenClaw: AgentFullConfig = {
+          ...(prev.openclaw || DEFAULT_CONFIGS.openclaw),
+          gateway: {
+            ...((prev.openclaw as AgentFullConfig)?.gateway || {}),
+            ...savedGateway
+          }
+        };
+        const nextConfigs = { ...prev, openclaw: nextOpenClaw };
+        saveLocalPersistence('configs', nextConfigs);
+        saveLocalPersistence('gateway', savedGateway);
+        return nextConfigs;
+      });
+
+      setGatewayStatus({
+        checked: true,
+        modeExists: true,
+        needsSetup: false,
+        mode: savedGateway.mode,
+        port: savedGateway.port,
+        bind: savedGateway.bind,
+        autoOnboarded: auto,
+        message: auto
+          ? `Auto-onboarded gateway.mode="${savedGateway.mode}" in persistence.json and OpenClaw config.`
+          : `Gateway initialized with mode="${savedGateway.mode}" (port ${savedGateway.port}, bind ${savedGateway.bind}).`,
+        lastCheckedAt: new Date().toISOString()
+      });
+
+      setContainerLogs(prev => [
+        ...prev,
+        `[${new Date().toLocaleTimeString()}] [gateway] ${auto ? 'Auto-onboarded' : 'Setup'} OpenClaw gateway.mode=${savedGateway.mode} (port=${savedGateway.port}, bind=${savedGateway.bind})`
+      ]);
+
+      addToast(
+        'success',
+        auto ? 'Gateway Auto-Onboarded' : 'Gateway Initialized',
+        `Persisted gateway.mode="${savedGateway.mode}" to persistence.json and OpenClaw config.`
+      );
+    } catch (err: any) {
+      const errMsg = err?.message || 'Unable to initialize gateway configuration';
+      setGatewayStatus(prev => ({
+        ...prev,
+        checked: true,
+        modeExists: false,
+        needsSetup: true,
+        error: errMsg,
+        message: "Missing 'gateway.mode' in persistence.json. Use 'Setup Gateway' in Diagnostics or Gateway tab to initialize.",
+        lastCheckedAt: new Date().toISOString()
+      }));
+      addToast('error', 'Gateway Onboarding Required', errMsg);
+    } finally {
+      setIsSettingUpGateway(false);
+    }
+  };
+
+  const checkGatewayOnboarding = async (autoOnboardIfMissing = false) => {
+    try {
+      const res = await fetch('/api/persistence', {
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: Failed to read persistence.json`);
+      }
+      const payload = await res.json();
+      const persistedData = payload?.data || {};
+      const topGateway = persistedData?.gateway;
+      const openclawGateway = persistedData?.configs?.openclaw?.gateway;
+      const resolvedGateway =
+        (topGateway && typeof topGateway === 'object' ? topGateway : null) ||
+        (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null);
+
+      const modeValue = resolvedGateway?.mode;
+      const hasMode = Boolean(typeof modeValue === 'string' && modeValue.trim() !== '');
+
+      if (hasMode) {
+        setGatewayStatus({
+          checked: true,
+          modeExists: true,
+          needsSetup: false,
+          mode: modeValue,
+          port: resolvedGateway?.port || 8082,
+          bind: resolvedGateway?.bind || 'lan',
+          message: `Gateway mode "${modeValue}" verified in persistence.json.`,
+          lastCheckedAt: new Date().toISOString()
+        });
+        setConfigs(prev => ({
+          ...prev,
+          openclaw: {
+            ...(prev.openclaw || DEFAULT_CONFIGS.openclaw),
+            gateway: {
+              ...((prev.openclaw as AgentFullConfig)?.gateway || {}),
+              ...resolvedGateway
+            }
+          }
+        }));
+        return;
+      }
+
+      // gateway.mode is missing or undefined in persistence.json
+      setGatewayStatus({
+        checked: true,
+        modeExists: false,
+        needsSetup: true,
+        port: 8082,
+        bind: 'lan',
+        message: "Missing 'gateway.mode' in persistence.json. Triggering auto-onboarding to set mode='local'.",
+        lastCheckedAt: new Date().toISOString()
+      });
+
+      if (autoOnboardIfMissing) {
+        addToast(
+          'info',
+          'Gateway Auto-Onboarding Triggered',
+          "gateway.mode was missing in persistence.json — initializing gateway.mode='local'."
+        );
+        await handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: true });
+      }
+    } catch (err: any) {
+      setGatewayStatus({
+        checked: true,
+        modeExists: false,
+        needsSetup: true,
+        port: 8082,
+        bind: 'lan',
+        error: err?.message || 'Could not inspect persistence.json',
+        message: "Could not verify 'gateway.mode' in persistence.json. Run 'Setup Gateway' in Diagnostics to initialize.",
+        lastCheckedAt: new Date().toISOString()
+      });
+    }
+  };
+
+  // Auto-onboarding check on mount: verifies if gateway.mode exists in persistence.json
+  useEffect(() => {
+    checkGatewayOnboarding(true);
+  }, []);
 
   const currentAgent = agents?.find(a => a.id === selectedAgentId) || agents?.[0] || {
     id: selectedAgentId || 'zeroclaw',
@@ -2600,6 +2792,7 @@ export default function App() {
 
   const topNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'gateway', label: 'Gateway', icon: Network },
     { id: 'config', label: 'Configuration', icon: Sliders },
     { id: 'presets', label: 'Presets', icon: BookmarkCheck, badge: presets.length },
     { 
@@ -3011,6 +3204,27 @@ export default function App() {
             />
           )}
 
+          {currentTab === 'gateway' && (
+            <GatewayTab
+              selectedAgentId={selectedAgentId}
+              config={currentConfig}
+              openclawConfig={configs.openclaw}
+              gatewayStatus={gatewayStatus}
+              onSetupGateway={handleSetupGateway}
+              onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
+              isSettingUp={isSettingUpGateway}
+              onAddToast={addToast}
+              onUpdateConfig={(newCfg) => {
+                setConfigs(prev => {
+                  const next = { ...prev, [selectedAgentId]: newCfg };
+                  saveLocalPersistence('configs', next);
+                  return next;
+                });
+              }}
+              onSaveConfig={() => handleSaveConfig(true)}
+            />
+          )}
+
           {currentTab === 'config' && (
             <ConfigTab
               agentId={selectedAgentId}
@@ -3123,6 +3337,11 @@ export default function App() {
               agent={currentAgent}
               config={currentConfig}
               onFixOpenClaw={handleFixOpenClaw}
+              gatewayStatus={gatewayStatus}
+              onSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
+              isSettingUpGateway={isSettingUpGateway}
+              onOpenGatewayTab={() => setCurrentTab('gateway')}
+              onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
             />
           )}
 

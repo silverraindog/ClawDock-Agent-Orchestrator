@@ -436,6 +436,15 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       baseUrl: '',
       useProxy: true
     },
+    gateway: {
+      mode: 'local',
+      port: 8082,
+      bind: 'lan',
+      auth: {
+        mode: 'token',
+        token: 'openclaw_hub_token'
+      }
+    },
   },
   'picoclaw': {
     agentId: 'picoclaw',
