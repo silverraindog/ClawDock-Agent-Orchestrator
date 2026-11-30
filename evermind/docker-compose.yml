@@ -1,0 +1,30 @@
+services:
+  # 1. CENTRAL MEMORY LAYER (Evermind.ai Light / EverOS)
+  evermind-os:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: evermind-os
+    restart: unless-stopped
+    ports:
+      - "1995:8000"
+    networks:
+      - ai-bridge
+    volumes:
+      - ./data:/root/.everos
+    environment:
+      - MEMORY_MODE=lightweight
+      # ROUTE TO OLLAMA: Point base URL and model definitions locally
+      - LLM_BASE_URL=http://192.168.1.49:11434/v1
+      - LLM_MODEL=gemma4-soul # Choose your preferred local agent model
+      - EMBEDDING_BASE_URL=http://192.168.1.49:11434/v1
+      - EMBEDDING_MODEL=nomic-embed-text
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+networks:
+  ai-bridge:
+    external: true
+    name: ai-bridge

@@ -18,7 +18,7 @@ ENV/
 env.bak/
 venv.bak/
 .pytest_cache/
-
+data/
 # agent-qa init:start
 # Runtime, credential, dependency, and local-only paths managed by agent-qa init.
 .agent-qa/

@@ -1,0 +1,22 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Install native compilation dependencies for SQLite/LanceDB hooks
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install the correct open-source EverOS library package
+RUN pip install --no-cache-dir --default-timeout=100 --retries 5 everos
+
+# Explicitly expose pip/python binary pathways to ensure the executable is globally mapable
+ENV PATH="/root/.local/bin:/usr/local/bin:${PATH}"
+
+# Expose EverOS server port
+EXPOSE 8000
+
+# Invoke the global EverOS engine executable directly instead of using python -m
+CMD ["everos", "server", "start", "--host", "0.0.0.0", "--port", "8000"]

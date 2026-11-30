@@ -1,18 +1,4 @@
-# ==============================================================================
-# ClawDock Agent Orchestrator - Full Docker Compose Stack
-# (Docker Compose Specification v2 - obsolete 'version' key omitted)
-# Includes:
-# 1. ClawDock Python Web UI & Orchestrator (Port 3000)
-# 2. Hermes Agent (Nous Research Python Runtime, Port 8080)
-# 3. ZeroClaw (Rust Tokio Micro-Daemon, Port 8081)
-# 4. OpenClaw (TypeScript/Node.js Gateway Hub, Port 8082)
-# 5. PicoClaw (Sipeed Ultra-low RAM Go Engine, Port 8083)
-# ==============================================================================
 services:
-  # ----------------------------------------------------------------------------
-  # Scoped Docker Socket Proxy (ONLY container mounting /var/run/docker.sock)
-  # Allows ClawDock to inspect, reboot, pull, and update agent containers safely.
-  # ----------------------------------------------------------------------------
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:latest
     container_name: clawdock-socket-proxy
@@ -40,10 +26,6 @@ services:
     networks:
       - claw-socket
 
-  # ----------------------------------------------------------------------------
-  # UNIX Socket Relay -> /var/run/clawdock/clawdock.sock (linked to /tmp/clawdock.sock)
-  # Eliminates host docker GID / EACCES permission mismatches across containers.
-  # ----------------------------------------------------------------------------
   clawdock-socket-relay:
     image: alpine/socat:latest
     container_name: clawdock-socket-relay
@@ -57,12 +39,10 @@ services:
     networks:
       - claw-socket
 
-  # ----------------------------------------------------------------------------
-  # ClawDock Python Web Orchestrator
-  # ----------------------------------------------------------------------------
   clawdock-orchestrator:
     image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.1.87
     container_name: clawdock-web
+    user: "1000:1000"
     restart: unless-stopped
     depends_on:
       clawdock-socket-relay:
@@ -70,20 +50,20 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      # Shared scoped control socket volume (symlinked automatically to /tmp/clawdock.sock)
       - clawdock-socket:/var/run/clawdock
-      # Persist configuration schema files and custom SKILL.md specs
       - ./data/configs:/data/configs
-      # Persist SQLite database and agent state files
       - ./data/sqlite:/data/sqlite
-      # Persist native agent configs using repository-local paths
       - ./data/clawdock:/data/clawdock
-      # Shared workspace for agents to read/write files and execute code
       - ./workspace:/workspace
-      # Host home directory for clawbot (user sargus)
-      - /home/sargus/clawbot:/home/sargus/clawbot
-      # Compose must see the same absolute paths as the host Docker daemon.
-      - ${CLAWDOCK_HOST_DIR:-/home/sargus/clawbot}:${CLAWDOCK_HOST_DIR:-/home/sargus/clawbot}:ro
+      # Exact host path for Compose operations
+      - /opt/bots/ClawDock-Agent-Orchestrator:/opt/bots/ClawDock-Agent-Orchestrator
+      # Mount unified /opt/bots/home plus mapped /home/* paths for config discovery
+      - /opt/bots/home:/opt/bots/home
+      - /opt/bots/home/hermes-agent:/home/hermes-agent
+      - /opt/bots/home/zeroclaw:/home/zeroclaw
+      - /opt/bots/home/openclaw:/home/openclaw
+      - /opt/bots/home/picoclaw:/home/picoclaw
+      - /opt/bots:/opt/bots
     environment:
       - PORT=3000
       - PYTHONUNBUFFERED=1
@@ -91,11 +71,13 @@ services:
       - DOCKER_SOCKET_PATH=/tmp/clawdock.sock
       - CLAWDOCK_SOCKET_SOURCE=/var/run/clawdock/clawdock.sock
       - CONFIG_STORE_DIR=/data/configs
-      - CLAWDOCK_HOST_DIR=${CLAWDOCK_HOST_DIR:-/home/sargus/clawbot}
-      - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-clawdock-agent-orchestrator}
-      - CLAWDOCK_COMPOSE_DIR=${CLAWDOCK_HOST_DIR:-/home/sargus/clawbot}
-      - CLAWDOCK_COMPOSE_PROJECT=${COMPOSE_PROJECT_NAME:-clawdock-agent-orchestrator}
-      - CLAWDOCK_ENABLE_COMPOSE_UPDATES=${CLAWDOCK_ENABLE_COMPOSE_UPDATES:-false}
+      - CLAWDOCK_HOST_DIR=/opt/bots/ClawDock-Agent-Orchestrator
+      - COMPOSE_PROJECT_NAME=clawdock-agent-orchestrator
+      - CLAWDOCK_COMPOSE_DIR=/opt/bots/ClawDock-Agent-Orchestrator
+      - CLAWDOCK_COMPOSE_PROJECT=clawdock-agent-orchestrator
+      - CLAWDOCK_ENABLE_COMPOSE_UPDATES=true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - claw-network
     healthcheck:
@@ -104,10 +86,6 @@ services:
       timeout: 5s
       retries: 3
 
-  # ----------------------------------------------------------------------------
-  # EverOS Persistent Memory Operating System (EverMind AI)
-  # Persistent Memory Layer across Hermes, ZeroClaw, OpenClaw, and PicoClaw
-  # ----------------------------------------------------------------------------
   everos:
     build:
       context: .
@@ -117,11 +95,9 @@ services:
     ports:
       - "8088:8080"
     volumes:
-      # Host home directory for everos (user sargus)
-      - /home/everos:/data/everos
-      - /home/everos:/home/sargus/everos
-      # Mount shared workspace for multimodal ingestion (documents, code, logs)
-      - /home/everos/workspace:/workspace:ro
+      - /opt/bots/home/everos:/data/everos
+      - /opt/bots/home/everos:/home/sargus/everos
+      - /opt/bots/home/everos/workspace:/workspace:ro
     environment:
       - EVEROS_PORT=8080
       - EVEROS_STORAGE_DIR=/data/everos
@@ -141,23 +117,20 @@ services:
   hermes:
     image: nousresearch/hermes-agent:latest
     container_name: hermes-agent
-    user: "10000:10000"
+    user: "1000:1000"
     command: gateway run
     restart: unless-stopped
     env_file:
       - path: .env.hermes
         format: raw
     volumes:
-      # Host home directory for hermes-agent (user 10000:10000)
-      - /home/hermes-agent:/home/hermes-agent
-      - /home/hermes-agent:/opt/data
-      - /home/hermes-agent/.hermes:/home/hermes-agent/.hermes
-      - /home/hermes-agent/.ssh:/home/hermes-agent/.ssh:ro
-      - clawdock-socket:/var/run/clawdock
+      - /opt/bots/home/hermes-agent:/home/hermes-agent
+      - /opt/bots/home/hermes-agent:/opt/data
+      - /opt/bots/home/hermes-agent/.hermes:/home/hermes-agent/.hermes
+      - /opt/bots/home/hermes-agent/.ssh:/home/hermes-agent/.ssh:ro
     environment:
       - HOME=/home/hermes-agent
       - HERMES_HOME=/home/hermes-agent
-      - DOCKER_HOST=unix:///var/run/clawdock/clawdock.sock
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
@@ -167,15 +140,14 @@ services:
   zeroclaw:
     image: ghcr.io/zeroclaw-labs/zeroclaw:latest
     container_name: zeroclaw
-    user: "1001:1001"
+    user: "1000:1000"
     command: [daemon]
     restart: unless-stopped
     env_file:
       - path: .env.zeroclaw
         format: raw
     volumes:
-      # Host home directory for zeroclaw (user 1001:1001)
-      - /home/zeroclaw:/home/zeroclaw
+      - /opt/bots/home/zeroclaw:/home/zeroclaw
       - /opt/bots/zeroclaw/.env-mcp:/tmp/everos-mcp/.env-mcp:ro
     environment:
       - HOME=/home/zeroclaw
@@ -193,7 +165,7 @@ services:
   openclaw:
     image: ghcr.io/openclaw/openclaw:latest
     container_name: openclaw-gateway
-    user: "1002:1002"
+    user: "1000:1000"
     restart: unless-stopped
     env_file:
       - path: .env.openclaw
@@ -201,14 +173,13 @@ services:
     ports:
       - "18791:18789"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/').then(response => process.exit(response.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0').then(response => process.exit(response.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 30s
     volumes:
-      # Host home directory for openclaw (user 1002:1002)
-      - /home/openclaw:/home/openclaw
+      - /opt/bots/home/openclaw:/home/openclaw
       - /opt/bots/openclaw/.env-mcp:/tmp/everos-mcp/.env:ro
     environment:
       - HOME=/home/openclaw
@@ -216,9 +187,9 @@ services:
     networks: [claw-network]
 
   picoclaw-launcher:
-    profiles: [bots]
     image: sipeed/picoclaw:launcher
     container_name: picoclaw-launcher
+    user: "1000:1000"
     restart: always
     env_file:
       - path: .env.picoclaw
@@ -227,16 +198,11 @@ services:
       - "18800:18800"
       - "18790:18790"
     volumes:
-      # Host home directory for picoclaw (user picoclaw)
-      - /home/picoclaw:/home/picoclaw
-      - /home/picoclaw:/root/.picoclaw
+      - /opt/bots/home/picoclaw:/home/picoclaw
     environment:
       - HOME=/home/picoclaw
     networks: [claw-network]
 
-# ------------------------------------------------------------------------------
-# Isolated Internal Bridge Networks
-# ------------------------------------------------------------------------------
 networks:
   claw-network:
     name: claw-network
@@ -246,9 +212,6 @@ networks:
     driver: bridge
     internal: true
 
-# ------------------------------------------------------------------------------
-# Named Persistent Storage Volumes
-# ------------------------------------------------------------------------------
 volumes:
   claw-configs:
     driver: local
