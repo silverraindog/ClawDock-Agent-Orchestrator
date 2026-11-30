@@ -1026,6 +1026,8 @@ export default function App() {
         checked: true,
         modeExists: true,
         needsSetup: false,
+        validationFailed: false,
+        clobbered: false,
         mode: savedGateway.mode,
         port: savedGateway.port,
         bind: savedGateway.bind,
@@ -1053,8 +1055,10 @@ export default function App() {
         checked: true,
         modeExists: false,
         needsSetup: true,
+        validationFailed: true,
+        clobbered: true,
         error: errMsg,
-        message: "Missing 'gateway.mode' in persistence.json. Use 'Setup Gateway' in Diagnostics or Gateway tab to initialize.",
+        message: "Gateway validation failed or configuration was clobbered. Click 'Reset/Re-onboard' in Diagnostics to restore gateway.mode='local'.",
         lastCheckedAt: new Date().toISOString()
       }));
       addToast('error', 'Gateway Onboarding Required', errMsg);
@@ -1064,31 +1068,46 @@ export default function App() {
   };
 
   const checkGatewayOnboarding = async (autoOnboardIfMissing = false) => {
+    const VALID_GATEWAY_MODES = new Set(['local', 'remote', 'gateway']);
+
     try {
-      const res = await fetch('/api/persistence', {
-        headers: { Accept: 'application/json' }
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: Failed to read persistence.json`);
+      const [persistRes, statusRes] = await Promise.all([
+        fetch('/api/persistence', { headers: { Accept: 'application/json' } }),
+        fetch('/api/gateway/status', { headers: { Accept: 'application/json' } }).catch(() => null)
+      ]);
+
+      if (!persistRes.ok) {
+        throw new Error(`HTTP ${persistRes.status}: Failed to read persistence.json`);
       }
-      const payload = await res.json();
+
+      const payload = await persistRes.json();
       const persistedData = payload?.data || {};
       const topGateway = persistedData?.gateway;
       const openclawGateway = persistedData?.configs?.openclaw?.gateway;
+      const statusPayload = statusRes && statusRes.ok ? await statusRes.json().catch(() => null) : null;
+
       const resolvedGateway =
         (topGateway && typeof topGateway === 'object' ? topGateway : null) ||
-        (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null);
+        (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null) ||
+        (statusPayload?.gateway && typeof statusPayload.gateway === 'object' ? statusPayload.gateway : null);
 
-      const modeValue = resolvedGateway?.mode;
-      const hasMode = Boolean(typeof modeValue === 'string' && modeValue.trim() !== '');
+      const modeValue = typeof resolvedGateway?.mode === 'string' ? resolvedGateway.mode.trim() : '';
+      const hasMode = modeValue.length > 0;
+      const isModeValid = hasMode && VALID_GATEWAY_MODES.has(modeValue);
+      const isPortValid =
+        resolvedGateway?.port === undefined ||
+        (Number.isFinite(Number(resolvedGateway.port)) && Number(resolvedGateway.port) > 0 && Number(resolvedGateway.port) <= 65535);
+      const isConfigClobbered = !hasMode || !isModeValid || !isPortValid;
 
-      if (hasMode) {
+      if (!isConfigClobbered) {
         setGatewayStatus({
           checked: true,
           modeExists: true,
           needsSetup: false,
+          validationFailed: false,
+          clobbered: false,
           mode: modeValue,
-          port: resolvedGateway?.port || 8082,
+          port: Number(resolvedGateway?.port) || 8082,
           bind: resolvedGateway?.bind || 'lan',
           message: `Gateway mode "${modeValue}" verified in persistence.json.`,
           lastCheckedAt: new Date().toISOString()
@@ -1106,14 +1125,24 @@ export default function App() {
         return;
       }
 
-      // gateway.mode is missing or undefined in persistence.json
+      // Gateway configuration is missing, invalid, or clobbered
+      const failureReason = !hasMode
+        ? "Missing 'gateway.mode' in persistence.json (configuration may be clobbered)."
+        : !isModeValid
+          ? `Invalid gateway.mode="${modeValue}" detected in persistence.json.`
+          : `Invalid gateway.port="${resolvedGateway?.port}" detected in persistence.json.`;
+
       setGatewayStatus({
         checked: true,
-        modeExists: false,
+        modeExists: hasMode,
         needsSetup: true,
-        port: 8082,
-        bind: 'lan',
-        message: "Missing 'gateway.mode' in persistence.json. Triggering auto-onboarding to set mode='local'.",
+        validationFailed: true,
+        clobbered: true,
+        mode: hasMode ? modeValue : undefined,
+        port: Number(resolvedGateway?.port) || 8082,
+        bind: resolvedGateway?.bind || 'lan',
+        error: failureReason,
+        message: `${failureReason} Use 'Reset/Re-onboard' to re-initialize gateway.mode='local'.`,
         lastCheckedAt: new Date().toISOString()
       });
 
@@ -1121,7 +1150,7 @@ export default function App() {
         addToast(
           'info',
           'Gateway Auto-Onboarding Triggered',
-          "gateway.mode was missing in persistence.json — initializing gateway.mode='local'."
+          "gateway.mode was missing or clobbered in persistence.json — initializing gateway.mode='local'."
         );
         await handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: true });
       }
@@ -1130,10 +1159,12 @@ export default function App() {
         checked: true,
         modeExists: false,
         needsSetup: true,
+        validationFailed: true,
+        clobbered: true,
         port: 8082,
         bind: 'lan',
         error: err?.message || 'Could not inspect persistence.json',
-        message: "Could not verify 'gateway.mode' in persistence.json. Run 'Setup Gateway' in Diagnostics to initialize.",
+        message: "Gateway validation failed while inspecting persistence.json. Click 'Reset/Re-onboard' to initialize gateway.mode='local'.",
         lastCheckedAt: new Date().toISOString()
       });
     }
@@ -3339,6 +3370,7 @@ export default function App() {
               onFixOpenClaw={handleFixOpenClaw}
               gatewayStatus={gatewayStatus}
               onSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
+              handleSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
               isSettingUpGateway={isSettingUpGateway}
               onOpenGatewayTab={() => setCurrentTab('gateway')}
               onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}

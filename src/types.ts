@@ -169,6 +169,8 @@ export interface GatewayOnboardingStatus {
   checked: boolean;
   modeExists: boolean;
   needsSetup: boolean;
+  validationFailed?: boolean;
+  clobbered?: boolean;
   mode?: string;
   port?: number;
   bind?: string;

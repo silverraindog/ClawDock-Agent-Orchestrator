@@ -2,14 +2,15 @@ import { MCPServerConfig } from '../types';
 
 /**
  * Official Model Context Protocol (MCP) Server Directory
- * Curated from https://mcpservers.org/official and the official Model Context Protocol ecosystem.
+ * Curated defaults for developer workflows across Git, Databases, Docker, Storage, and Search.
  */
 export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
   {
     id: 'official-mcp-github',
     name: 'GitHub MCP Server',
     vendor: 'GitHub / Anthropic',
-    description: 'Official MCP integration for GitHub. Search repositories, create pull requests, manage issues, view commits, and manipulate code branches.',
+    description:
+      'Official MCP integration for GitHub. Search repositories, create pull requests, manage issues, inspect commits, and manipulate branches.',
     transport: 'stdio',
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-github'],
@@ -20,6 +21,14 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
     packageOrRepo: '@modelcontextprotocol/server-github',
     sourceUrl: 'https://mcpservers.org/official',
     docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/github',
+    envRequirements: [
+      {
+        name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
+        description: 'GitHub Personal Access Token with repo and read:org scopes.',
+        placeholder: 'ghp_xxxxxxxxxxxxxxxxxxxx',
+        required: true
+      }
+    ],
     toolsProvided: [
       'create_or_update_file',
       'search_repositories',
@@ -27,31 +36,118 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
       'get_issue',
       'create_pull_request',
       'list_commits',
-      'search_code',
-      'create_branch',
-      'list_branches',
-      'get_file_contents'
-    ],
+      'search_code'
+    ]
+  },
+  {
+    id: 'official-mcp-git',
+    name: 'Git MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Read, search, diff, stage, and commit directly against local Git repositories inside agent workspaces.',
+    transport: 'stdio',
+    command: 'uvx',
+    args: ['mcp-server-git', '--repository', '/workspace'],
+    category: 'Developer Tools',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: 'mcp-server-git',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/git',
+    toolsProvided: [
+      'git_status',
+      'git_diff_unstaged',
+      'git_diff_staged',
+      'git_commit',
+      'git_add',
+      'git_log',
+      'git_show'
+    ]
+  },
+  {
+    id: 'official-mcp-postgres',
+    name: 'PostgreSQL MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Read-only schema inspection and safe SQL querying against PostgreSQL instances for analytics and debugging.',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost/mydb'],
+    category: 'Databases',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: '@modelcontextprotocol/server-postgres',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/postgres',
     envRequirements: [
       {
-        name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
-        description: 'GitHub Personal Access Token (classic or fine-grained) with repo scope.',
-        placeholder: 'ghp_xxxxxxxxxxxxxxxxxxxx',
+        name: 'POSTGRES_CONNECTION_STRING',
+        description: 'PostgreSQL URI passed as the server connection argument.',
+        placeholder: 'postgresql://user:password@localhost:5432/dbname',
         required: true
       }
-    ]
+    ],
+    toolsProvided: ['query', 'list_tables', 'describe_table']
+  },
+  {
+    id: 'official-mcp-sqlite',
+    name: 'SQLite MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Execute SQL queries, inspect tables, and store structured business insights against embedded SQLite databases.',
+    transport: 'stdio',
+    command: 'uvx',
+    args: ['mcp-server-sqlite', '--db-path', '/data/sqlite/clawdock.db'],
+    category: 'Databases',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: 'mcp-server-sqlite',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/sqlite',
+    toolsProvided: ['read_query', 'write_query', 'create_table', 'list_tables', 'describe_table']
+  },
+  {
+    id: 'official-mcp-docker',
+    name: 'Docker Engine MCP Server',
+    vendor: 'Docker Community / ClawDock',
+    description:
+      'Manage Docker containers, inspect daemon status, tail container logs, and pull images through scoped socket controls.',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-docker'],
+    category: 'Cloud & Infrastructure',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: '@modelcontextprotocol/server-docker',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/docker/mcp-servers',
+    envRequirements: [
+      {
+        name: 'DOCKER_HOST',
+        description: 'Docker socket or TCP endpoint (defaults to unix:///tmp/clawdock.sock).',
+        placeholder: 'unix:///tmp/clawdock.sock',
+        defaultValue: 'unix:///tmp/clawdock.sock',
+        required: false
+      }
+    ],
+    toolsProvided: ['docker_ps', 'container_logs', 'container_inspect', 'restart_container', 'pull_image']
   },
   {
     id: 'official-mcp-filesystem',
     name: 'Filesystem MCP Server',
-    vendor: 'Anthropic Reference',
-    description: 'Secure, directory-scoped filesystem access server allowing agents to read, write, edit, and traverse files on the host or in Docker volumes.',
+    vendor: 'Model Context Protocol',
+    description:
+      'Secure sandboxed filesystem access for reading, writing, searching, and inspecting directory trees within allowed paths.',
     transport: 'stdio',
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-filesystem', '/workspace', '/data'],
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '/workspace'],
     category: 'System & Storage',
-    enabled: true,
-    status: 'connected',
+    enabled: false,
+    status: 'disconnected',
     isOfficial: true,
     packageOrRepo: '@modelcontextprotocol/server-filesystem',
     sourceUrl: 'https://mcpservers.org/official',
@@ -63,71 +159,15 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
       'edit_file',
       'create_directory',
       'list_directory',
-      'directory_tree',
-      'move_file',
-      'search_files',
-      'get_file_info'
-    ]
-  },
-  {
-    id: 'official-mcp-postgres',
-    name: 'PostgreSQL MCP Server',
-    vendor: 'PostgreSQL / MCP',
-    description: 'Connect directly to PostgreSQL databases with read/write SQL query execution, schema introspection, and automated transaction safety.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://postgres:postgres@localhost:5432/agentdb'],
-    category: 'Databases',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-postgres',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/postgres',
-    toolsProvided: [
-      'query',
-      'describe_table',
-      'list_tables',
-      'explain_query'
-    ],
-    envRequirements: [
-      {
-        name: 'DATABASE_URL',
-        description: 'PostgreSQL connection URI (e.g., postgresql://user:pass@host:5432/dbname)',
-        placeholder: 'postgresql://user:password@localhost:5432/dbname',
-        required: false
-      }
-    ]
-  },
-  {
-    id: 'official-mcp-sqlite',
-    name: 'SQLite Database Explorer',
-    vendor: 'SQLite / MCP',
-    description: 'Embedded, fast zero-configuration relational database engine for agent state persistence, structured data query, and tabular reasoning.',
-    transport: 'stdio',
-    command: 'uvx',
-    args: ['mcp-server-sqlite', '--db-path', '/data/clawdock/agent_state.db'],
-    category: 'Databases',
-    enabled: true,
-    status: 'connected',
-    isOfficial: true,
-    packageOrRepo: 'mcp-server-sqlite',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/sqlite',
-    toolsProvided: [
-      'read_query',
-      'write_query',
-      'create_table',
-      'list_tables',
-      'describe_table',
-      'backup_database'
+      'search_files'
     ]
   },
   {
     id: 'official-mcp-brave-search',
-    name: 'Brave Search MCP',
-    vendor: 'Brave Software',
-    description: 'Independent, high-precision web and local location search API powered by the private Brave search index with no tracking.',
+    name: 'Brave Search MCP Server',
+    vendor: 'Brave / Model Context Protocol',
+    description:
+      'Real-time web and local business search powered by the Brave Search API for live documentation and fact lookups.',
     transport: 'stdio',
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-brave-search'],
@@ -138,252 +178,44 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
     packageOrRepo: '@modelcontextprotocol/server-brave-search',
     sourceUrl: 'https://mcpservers.org/official',
     docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/brave-search',
-    toolsProvided: [
-      'brave_web_search',
-      'brave_local_search'
-    ],
     envRequirements: [
       {
         name: 'BRAVE_API_KEY',
-        description: 'Brave Search API Key from brave.com/search/api',
-        placeholder: 'BSA_xxxxxxxxxxxxxxxxxxxx',
+        description: 'Brave Search API subscription token.',
+        placeholder: 'BSAxxxxxxxxxxxxxxxxxxxx',
         required: true
       }
-    ]
-  },
-  {
-    id: 'official-mcp-slack',
-    name: 'Slack MCP Server',
-    vendor: 'Slack Technologies',
-    description: 'Post and read messages, browse channels, start threads, and upload files across your Slack workspaces directly from your AI agents.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-slack'],
-    category: 'Communication',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-slack',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/slack',
-    toolsProvided: [
-      'list_channels',
-      'post_message',
-      'reply_to_thread',
-      'add_reaction',
-      'get_channel_history',
-      'get_thread_replies',
-      'get_user_profile'
     ],
-    envRequirements: [
-      {
-        name: 'SLACK_BOT_TOKEN',
-        description: 'Slack Bot User OAuth Token with chat:write and channels:history scopes.',
-        placeholder: 'xoxb-xxxxxxxxxxxxxxxxxxxx',
-        required: true
-      },
-      {
-        name: 'SLACK_TEAM_ID',
-        description: 'Slack Workspace Team ID (optional).',
-        placeholder: 'T0123456789',
-        required: false
-      }
-    ]
+    toolsProvided: ['brave_web_search', 'brave_local_search']
   },
   {
-    id: 'official-mcp-stripe',
-    name: 'Stripe Payments MCP',
-    vendor: 'Stripe Inc. Official',
-    description: 'Official Stripe Model Context Protocol server. Inspect payments, manage subscriptions, lookup invoices, and handle customer accounts.',
+    id: 'official-mcp-fetch',
+    name: 'Web Fetch MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Retrieve web pages and convert HTML documents into clean markdown suitable for LLM context windows.',
     transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@stripe/mcp'],
-    category: 'Productivity & Finance',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: '@stripe/mcp',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/stripe/agent-toolkit',
-    toolsProvided: [
-      'create_customer',
-      'list_customers',
-      'retrieve_customer',
-      'create_payment_intent',
-      'list_charges',
-      'search_invoices',
-      'create_subscription',
-      'refund_payment'
-    ],
-    envRequirements: [
-      {
-        name: 'STRIPE_SECRET_KEY',
-        description: 'Stripe Restricted or Secret API Key (sk_test_... or sk_live_...).',
-        placeholder: 'sk_test_xxxxxxxxxxxxxxxxxxxx',
-        required: true
-      }
-    ]
-  },
-  {
-    id: 'official-mcp-notion',
-    name: 'Notion Workspace MCP',
-    vendor: 'Notion Labs Official',
-    description: 'Official Notion MCP integration. Query and update team databases, retrieve markdown page content, search workspaces, and create documents.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@notionhq/mcp-server'],
-    category: 'Productivity & Finance',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: '@notionhq/mcp-server',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://developers.notion.com',
-    toolsProvided: [
-      'search',
-      'get_page',
-      'get_block_children',
-      'create_page',
-      'update_page_properties',
-      'query_database',
-      'append_block_children'
-    ],
-    envRequirements: [
-      {
-        name: 'NOTION_API_KEY',
-        description: 'Internal Notion Integration Secret token (secret_...).',
-        placeholder: 'secret_xxxxxxxxxxxxxxxxxxxx',
-        required: true
-      }
-    ]
-  },
-  {
-    id: 'official-mcp-google-drive',
-    name: 'Google Drive MCP Server',
-    vendor: 'Google / MCP',
-    description: 'Search, read, upload, and export files and Docs directly from Google Drive workspaces.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-gdrive'],
-    category: 'Productivity & Finance',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-gdrive',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/gdrive',
-    toolsProvided: [
-      'search_files',
-      'read_file',
-      'list_folder',
-      'create_folder',
-      'export_doc'
-    ],
-    envRequirements: [
-      {
-        name: 'GDRIVE_CREDENTIALS_PATH',
-        description: 'Path to Google Cloud Service Account or OAuth client credentials JSON.',
-        placeholder: '/workspace/credentials.json',
-        required: true
-      }
-    ]
-  },
-  {
-    id: 'official-mcp-google-maps',
-    name: 'Google Maps Platform MCP',
-    vendor: 'Google Maps / MCP',
-    description: 'Geocoding, reverse geocoding, point-of-interest discovery, turn-by-turn routing, and elevation queries powered by Google Maps API.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-google-maps'],
+    command: 'uvx',
+    args: ['mcp-server-fetch'],
     category: 'Web & Search',
     enabled: false,
     status: 'disconnected',
     isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-google-maps',
+    packageOrRepo: 'mcp-server-fetch',
     sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/google-maps',
-    toolsProvided: [
-      'maps_geocode',
-      'maps_reverse_geocode',
-      'maps_search_places',
-      'maps_place_details',
-      'maps_distance_matrix',
-      'maps_elevation',
-      'maps_directions'
-    ],
-    envRequirements: [
-      {
-        name: 'GOOGLE_MAPS_API_KEY',
-        description: 'Google Maps Platform API key with Geocoding and Places enabled.',
-        placeholder: 'AIzaSyxxxxxxxxxxxxxxxxxxxx',
-        required: true
-      }
-    ]
-  },
-  {
-    id: 'official-mcp-git',
-    name: 'Git Version Control MCP',
-    vendor: 'Git / MCP Steering',
-    description: 'Read and manipulate local git repositories: inspect git status, staged diffs, commit trees, branches, and commit histories.',
-    transport: 'stdio',
-    command: 'uvx',
-    args: ['mcp-server-git', '--repository', '/workspace'],
-    category: 'Developer Tools',
-    enabled: true,
-    status: 'connected',
-    isOfficial: true,
-    packageOrRepo: 'mcp-server-git',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/git',
-    toolsProvided: [
-      'git_status',
-      'git_diff_unstaged',
-      'git_diff_staged',
-      'git_commit',
-      'git_add',
-      'git_reset',
-      'git_log',
-      'git_create_branch',
-      'git_checkout',
-      'git_show'
-    ]
-  },
-  {
-    id: 'official-mcp-memory',
-    name: 'Memory Knowledge Graph MCP',
-    vendor: 'Anthropic Reference',
-    description: 'Knowledge graph-based persistent memory system. Constructs persistent entity relations, observations, and structured graph context across sessions.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-memory'],
-    category: 'Memory & State',
-    enabled: true,
-    status: 'connected',
-    isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-memory',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/memory',
-    toolsProvided: [
-      'create_entities',
-      'create_relations',
-      'add_observations',
-      'delete_entities',
-      'delete_observations',
-      'read_graph',
-      'search_nodes',
-      'open_nodes'
-    ]
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch',
+    toolsProvided: ['fetch']
   },
   {
     id: 'official-mcp-puppeteer',
-    name: 'Puppeteer Browser Automation',
-    vendor: 'Puppeteer / MCP',
-    description: 'Headless Chromium browser automation tool. Navigate dynamic web apps, execute clicks, capture screenshots, fill inputs, and scrape JS-rendered DOMs.',
+    name: 'Puppeteer Browser MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Headless Chromium automation for UI verification, screenshots, DOM inspection, and end-to-end web interaction.',
     transport: 'stdio',
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-puppeteer'],
-    category: 'Web & Search',
+    category: 'Developer Tools',
     enabled: false,
     status: 'disconnected',
     isOfficial: true,
@@ -395,35 +227,90 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
       'puppeteer_screenshot',
       'puppeteer_click',
       'puppeteer_fill',
-      'puppeteer_select',
-      'puppeteer_hover',
       'puppeteer_evaluate'
     ]
   },
   {
-    id: 'official-mcp-fetch',
-    name: 'HTTP Fetcher & Markdown Reader',
-    vendor: 'MCP Steering',
-    description: 'Efficient internet page fetcher that converts raw HTML, articles, and APIs into clean, token-efficient Markdown for LLM ingestion.',
+    id: 'official-mcp-sequential-thinking',
+    name: 'Sequential Thinking MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Structured reflective reasoning server enabling dynamic multi-step problem decomposition and hypothesis revision.',
     transport: 'stdio',
-    command: 'uvx',
-    args: ['mcp-server-fetch'],
-    category: 'Web & Search',
-    enabled: true,
-    status: 'connected',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-sequential-thinking'],
+    category: 'Developer Tools',
+    enabled: false,
+    status: 'disconnected',
     isOfficial: true,
-    packageOrRepo: 'mcp-server-fetch',
+    packageOrRepo: '@modelcontextprotocol/server-sequential-thinking',
     sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking',
+    toolsProvided: ['sequentialthinking']
+  },
+  {
+    id: 'official-mcp-memory',
+    name: 'Knowledge Graph Memory MCP',
+    vendor: 'Model Context Protocol',
+    description:
+      'Persistent entity-relation knowledge graph enabling cross-session recall of facts, preferences, and project structure.',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-memory'],
+    category: 'Memory & State',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: '@modelcontextprotocol/server-memory',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/memory',
     toolsProvided: [
-      'fetch'
+      'create_entities',
+      'create_relations',
+      'add_observations',
+      'search_nodes',
+      'open_nodes',
+      'read_graph'
     ]
   },
   {
+    id: 'official-mcp-slack',
+    name: 'Slack Workspace MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'List channels, read thread histories, post status messages, and add reactions across Slack workspaces.',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-slack'],
+    category: 'Communication',
+    enabled: false,
+    status: 'disconnected',
+    isOfficial: true,
+    packageOrRepo: '@modelcontextprotocol/server-slack',
+    sourceUrl: 'https://mcpservers.org/official',
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/slack',
+    envRequirements: [
+      {
+        name: 'SLACK_BOT_TOKEN',
+        description: 'Slack Bot User OAuth Token (xoxb-...).',
+        placeholder: 'xoxb-xxxxxxxxxxxx-xxxxxxxxxxxx',
+        required: true
+      },
+      {
+        name: 'SLACK_TEAM_ID',
+        description: 'Slack Workspace Team ID (starts with T).',
+        placeholder: 'T0123456789',
+        required: true
+      }
+    ],
+    toolsProvided: ['slack_list_channels', 'slack_post_message', 'slack_reply_to_thread', 'slack_get_channel_history']
+  },
+  {
     id: 'official-mcp-cloudflare',
-    name: 'Cloudflare Platform MCP',
-    vendor: 'Cloudflare Official',
-    description: 'Official Cloudflare MCP server. Manage DNS zones, deploy Workers, configure KV stores, inspect R2 buckets, and trigger zero-trust policies.',
+    name: 'Cloudflare Workers & KV MCP',
+    vendor: 'Cloudflare',
+    description:
+      'Deploy and manage Cloudflare Workers, KV namespaces, D1 SQLite databases, and R2 object buckets.',
     transport: 'stdio',
     command: 'npx',
     args: ['-y', '@cloudflare/mcp-server-cloudflare'],
@@ -434,186 +321,69 @@ export const OFFICIAL_MCP_REGISTRY: MCPServerConfig[] = [
     packageOrRepo: '@cloudflare/mcp-server-cloudflare',
     sourceUrl: 'https://mcpservers.org/official',
     docsUrl: 'https://github.com/cloudflare/mcp-server-cloudflare',
-    toolsProvided: [
-      'list_zones',
-      'get_dns_records',
-      'create_dns_record',
-      'deploy_worker',
-      'get_worker_logs',
-      'kv_get',
-      'kv_put',
-      'list_r2_buckets'
-    ],
     envRequirements: [
       {
         name: 'CLOUDFLARE_API_TOKEN',
-        description: 'Cloudflare API Token with Account and Zone permissions.',
-        placeholder: 'CLOUDFLARE_TOKEN_xxxxxxxxxxxx',
+        description: 'Cloudflare API token with Workers/KV/D1 permissions.',
+        placeholder: 'cf_token_xxxxxxxx',
         required: true
       },
       {
         name: 'CLOUDFLARE_ACCOUNT_ID',
-        description: 'Your Cloudflare Account ID.',
-        placeholder: 'account_id_hex',
+        description: 'Target Cloudflare Account ID.',
+        placeholder: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
         required: true
       }
-    ]
-  },
-  {
-    id: 'official-mcp-linear',
-    name: 'Linear Issue Tracking MCP',
-    vendor: 'Linear Official',
-    description: 'Project management and issue tracker integration for Linear. Create, query, update issues, assign teammates, and inspect project cycles.',
-    transport: 'stdio',
-    command: 'npx',
-    args: ['-y', 'mcp-server-linear'],
-    category: 'Productivity & Finance',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: 'mcp-server-linear',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://linear.app',
-    toolsProvided: [
-      'linear_search_issues',
-      'linear_create_issue',
-      'linear_update_issue',
-      'linear_get_issue',
-      'linear_get_team',
-      'linear_list_projects',
-      'linear_list_cycles'
     ],
-    envRequirements: [
-      {
-        name: 'LINEAR_API_KEY',
-        description: 'Linear Personal API Key (lin_api_...).',
-        placeholder: 'lin_api_xxxxxxxxxxxxxxxxxxxx',
-        required: true
-      }
-    ]
+    toolsProvided: ['worker_list', 'kv_get', 'kv_put', 'd1_query', 'r2_list_objects']
   },
   {
     id: 'official-mcp-sentry',
-    name: 'Sentry Error Monitoring MCP',
-    vendor: 'Sentry.io Official',
-    description: 'Inspect runtime exceptions, trace stack traces, search production issues, and resolve events from Sentry crash reporting directly.',
+    name: 'Sentry Error Tracking MCP',
+    vendor: 'Sentry / Model Context Protocol',
+    description:
+      'Inspect production exceptions, stack traces, and release regressions directly from Sentry.',
     transport: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-sentry'],
+    command: 'uvx',
+    args: ['mcp-server-sentry'],
     category: 'Developer Tools',
     enabled: false,
     status: 'disconnected',
     isOfficial: true,
-    packageOrRepo: '@modelcontextprotocol/server-sentry',
+    packageOrRepo: 'mcp-server-sentry',
     sourceUrl: 'https://mcpservers.org/official',
     docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/sentry',
-    toolsProvided: [
-      'get_issue',
-      'search_issues',
-      'resolve_issue',
-      'list_events',
-      'get_latest_release'
-    ],
     envRequirements: [
       {
         name: 'SENTRY_AUTH_TOKEN',
-        description: 'Sentry User Auth Token with issue:read and event:read permissions.',
-        placeholder: 'sntrys_xxxxxxxxxxxxxxxxxxxx',
-        required: true
-      },
-      {
-        name: 'SENTRY_ORG',
-        description: 'Sentry Organization slug.',
-        placeholder: 'my-org',
+        description: 'Sentry user authentication token with event:read and project:read.',
+        placeholder: 'sntrys_xxxxxxxxxxxx',
         required: true
       }
-    ]
-  },
-  {
-    id: 'official-mcp-redis',
-    name: 'Redis In-Memory Data Store',
-    vendor: 'Redis Ltd / MCP',
-    description: 'High-throughput in-memory key-value cache, pub/sub channel inspector, and TTL session storage server.',
-    transport: 'stdio',
-    command: 'uvx',
-    args: ['mcp-server-redis', 'redis://localhost:6379'],
-    category: 'Databases',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: 'mcp-server-redis',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/redis',
-    toolsProvided: [
-      'redis_get',
-      'redis_set',
-      'redis_keys',
-      'redis_del',
-      'redis_info',
-      'redis_ttl',
-      'redis_hgetall'
-    ]
-  },
-  {
-    id: 'official-mcp-kubernetes',
-    name: 'Kubernetes Cluster MCP',
-    vendor: 'Kubernetes SIG',
-    description: 'Inspect pods, stream container logs, describe services, inspect ingress controllers, and apply manifests against Kubernetes clusters.',
-    transport: 'stdio',
-    command: 'uvx',
-    args: ['mcp-server-kubernetes'],
-    category: 'Cloud & Infrastructure',
-    enabled: false,
-    status: 'disconnected',
-    isOfficial: true,
-    packageOrRepo: 'mcp-server-kubernetes',
-    sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://github.com/modelcontextprotocol/servers',
-    toolsProvided: [
-      'list_pods',
-      'get_pod_logs',
-      'describe_service',
-      'apply_manifest',
-      'get_deployments',
-      'get_namespaces'
     ],
-    envRequirements: [
-      {
-        name: 'KUBECONFIG',
-        description: 'Path to kubeconfig file (defaults to ~/.kube/config).',
-        placeholder: '/workspace/.kube/config',
-        required: false
-      }
-    ]
+    toolsProvided: ['get_sentry_issue', 'list_project_issues']
   },
   {
-    id: 'official-mcp-docker',
-    name: 'Docker Daemon MCP Server',
-    vendor: 'Docker Community',
-    description: 'Full container lifecycle management: list containers, inspect images, retrieve logs, and execute commands via the host Docker daemon socket.',
+    id: 'official-mcp-gdrive',
+    name: 'Google Drive MCP Server',
+    vendor: 'Model Context Protocol',
+    description:
+      'Search and read files, Google Docs, and spreadsheets directly inside Google Drive.',
     transport: 'stdio',
-    command: 'docker-mcp-server',
-    args: ['--socket', '/var/run/docker.sock'],
-    category: 'Cloud & Infrastructure',
-    enabled: true,
-    status: 'connected',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-gdrive'],
+    category: 'Productivity & Finance',
+    enabled: false,
+    status: 'disconnected',
     isOfficial: true,
-    packageOrRepo: 'docker-mcp-server',
+    packageOrRepo: '@modelcontextprotocol/server-gdrive',
     sourceUrl: 'https://mcpservers.org/official',
-    docsUrl: 'https://docs.docker.com',
-    toolsProvided: [
-      'list_containers',
-      'start_container',
-      'stop_container',
-      'inspect_container',
-      'get_container_logs',
-      'pull_image',
-      'docker_ps'
-    ]
+    docsUrl: 'https://github.com/modelcontextprotocol/servers/tree/main/src/gdrive',
+    toolsProvided: ['search', 'read_file']
   }
 ];
 
-export const OFFICIAL_MCP_CATEGORIES = [
+export const OFFICIAL_MCP_CATEGORIES: string[] = [
   'All',
   'Developer Tools',
   'Databases',
