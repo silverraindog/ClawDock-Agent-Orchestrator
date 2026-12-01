@@ -293,18 +293,53 @@ def detect_agent(agent_id: str):
 def install_agent(agent_id: str):
     return docker_mgr.install_or_pull(agent_id)
 
+def _get_persisted_gateway_settings() -> Dict[str, Any]:
+    data: Dict[str, Any] = {}
+    if os.path.exists(PERSISTENCE_FILE):
+        try:
+            with open(PERSISTENCE_FILE, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        except Exception:
+            data = {}
+    top_gw = data.get("gateway") if isinstance(data.get("gateway"), dict) else {}
+    oc_gw = ((data.get("configs") or {}).get("openclaw") or {}).get("gateway")
+    if not isinstance(oc_gw, dict):
+        oc_gw = {}
+    merged = {**oc_gw, **top_gw}
+    mode = str(merged.get("mode") or "local").strip() or "local"
+    try:
+        port = int(merged.get("port") or 8082)
+    except (TypeError, ValueError):
+        port = 8082
+    bind = str(merged.get("bind") or "lan").strip() or "lan"
+    auth = merged.get("auth") if isinstance(merged.get("auth"), dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    return {"mode": mode, "port": port, "bind": bind, "auth": auth}
+
+
 @app.post("/api/agents/{agent_id}/start")
 def start_agent(agent_id: str):
+    if agent_id == "openclaw":
+        gw = _get_persisted_gateway_settings()
+        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
     return docker_mgr.start_container(agent_id)
 
 @app.post("/api/agents/{agent_id}/restart")
 def restart_agent(agent_id: str):
+    if agent_id == "openclaw":
+        gw = _get_persisted_gateway_settings()
+        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
     return docker_mgr.restart_container(agent_id)
 
 @app.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
 def doctor_fix_agent(agent_id: str):
     time_str = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
     logger.info(f"Doctor fix requested for agent: {agent_id}")
+
+    if agent_id == "openclaw":
+        gw = _get_persisted_gateway_settings()
+        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
 
     if agent_id not in AGENT_STATES:
         AGENT_STATES[agent_id] = {
@@ -319,6 +354,9 @@ def doctor_fix_agent(agent_id: str):
 
     # Perform Docker-level execution and restart
     fix_res = docker_mgr.doctor_fix(agent_id)
+    if agent_id == "openclaw":
+        gw = _get_persisted_gateway_settings()
+        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=True)
     final_status = fix_res.get("status", "running")
     cid = fix_res.get("containerId", AGENT_STATES[agent_id].get("containerId", f"dock_{agent_id[:6]}"))
     AGENT_STATES[agent_id]["status"] = final_status
@@ -354,6 +392,8 @@ def doctor_fix_agent(agent_id: str):
 
 @app.post("/api/containers/restart-all")
 def restart_all_containers():
+    gw = _get_persisted_gateway_settings()
+    sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
     agent_ids = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
     results = []
     for aid in agent_ids:
@@ -745,18 +785,38 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         home_targets = {
             "hermes-agent": ["/home/hermes-agent/.hermes/config.yaml", "/home/hermes-agent/config.yaml"],
             "zeroclaw": ["/home/zeroclaw/config.toml", "/home/zeroclaw/zeroclaw.toml"],
-            "openclaw": ["/home/openclaw/.openclaw/openclaw.json", "/home/openclaw/openclaw.json", "/home/openclaw/.openclaw/config.json"],
+            "openclaw": [
+                "/home/openclaw/.openclaw/openclaw.json",
+                "/home/openclaw/openclaw.json",
+                "/home/openclaw/.openclaw/config.json",
+                "/home/openclaw/config.json",
+                "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/.openclaw/config.json",
+                "/opt/bots/home/openclaw/config.json",
+                os.path.join(CONFIG_STORE_DIR, "openclaw.json"),
+            ],
             "picoclaw": ["/home/picoclaw/.picoclaw/config.json", "/home/picoclaw/config.json", "/home/picoclaw/picoclaw.json"],
         }.get(agent_id, [])
         for target_path in home_targets:
             parent_dir = os.path.dirname(target_path)
-            if os.path.isdir(f"/home/{agent_id}"):
+            if target_path.startswith("/opt/bots/home/"):
+                root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
+            elif target_path.startswith(CONFIG_STORE_DIR):
+                root_exists = os.path.isdir(CONFIG_STORE_DIR)
+            else:
+                root_exists = os.path.isdir(f"/home/{agent_id}")
+            if root_exists:
                 try:
                     os.makedirs(parent_dir, exist_ok=True)
                     with open(target_path, "w", encoding="utf-8") as f:
                         f.write(native_content)
                 except OSError as exc:
                     logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
+
+        if agent_id == "openclaw":
+            gw = _get_persisted_gateway_settings()
+            sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
 
     raw_restart = payload.get("restartContainer")
     if raw_restart is None:
@@ -929,6 +989,342 @@ def handle_persistence(payload: Dict[str, Any] = Body(default={})):
     return {"success": True, "data": data}
 
 
+OPENCLAW_HOST_CONFIG_CANDIDATES: List[str] = [
+    os.path.join("data", "clawdock", "openclaw.json"),
+    "/data/clawdock/openclaw.json",
+    os.path.join(CONFIG_STORE_DIR, "openclaw.json"),
+    "/home/openclaw/.openclaw/openclaw.json",
+    "/home/openclaw/.openclaw/config.json",
+    "/home/openclaw/openclaw.json",
+    "/home/openclaw/config.json",
+    "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+    "/opt/bots/home/openclaw/.openclaw/config.json",
+    "/opt/bots/home/openclaw/openclaw.json",
+    "/opt/bots/home/openclaw/config.json",
+]
+
+
+def _discover_openclaw_containers() -> List[Dict[str, Any]]:
+    has_socket = os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+    if not has_socket:
+        return []
+    candidates = list(dict.fromkeys(["openclaw-gateway", "openclaw-hub", "openclaw"]))
+    try:
+        ps_res = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{.Names}}"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env=get_docker_env(),
+        )
+        if ps_res.returncode == 0:
+            for line in (ps_res.stdout or "").splitlines():
+                nm = line.strip()
+                if nm and "openclaw" in nm.lower() and "clawdock" not in nm.lower() and nm not in candidates:
+                    candidates.append(nm)
+    except Exception:
+        pass
+
+    discovered: List[Dict[str, Any]] = []
+    seen = set()
+    for cand in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}},{{.State.Status}},{{.Name}}", cand],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                env=get_docker_env(),
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                parts = res.stdout.strip().split(",", 2)
+                resolved_name = (parts[2] if len(parts) > 2 else cand).lstrip("/") or cand
+                if resolved_name in seen:
+                    continue
+                seen.add(resolved_name)
+                discovered.append({
+                    "name": resolved_name,
+                    "running": parts[0] == "true",
+                    "status": parts[1] if len(parts) > 1 else "",
+                })
+        except Exception:
+            pass
+    return discovered
+
+
+def inspect_openclaw_config_files() -> Dict[str, Any]:
+    checked_files: List[str] = []
+    valid_files: List[str] = []
+    missing_gateway_files: List[str] = []
+    container_log_blocked = False
+
+    for file_path in OPENCLAW_HOST_CONFIG_CANDIDATES:
+        if not os.path.isfile(file_path):
+            continue
+        checked_files.append(file_path)
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                raw = f.read().strip()
+            if not raw:
+                missing_gateway_files.append(file_path)
+                continue
+            parsed = json.loads(raw)
+            gw = parsed.get("gateway") if isinstance(parsed, dict) else None
+            mode_val = gw.get("mode") if isinstance(gw, dict) else None
+            if isinstance(mode_val, str) and mode_val.strip():
+                valid_files.append(file_path)
+            else:
+                missing_gateway_files.append(file_path)
+        except Exception:
+            missing_gateway_files.append(file_path)
+
+    for c in _discover_openclaw_containers():
+        try:
+            res = subprocess.run(
+                ["docker", "logs", "--tail", "25", c["name"]],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                env=get_docker_env(),
+            )
+            combined = (res.stdout or "") + "\n" + (res.stderr or "")
+            lines = combined.splitlines()
+            last_blocked = -1
+            last_started = -1
+            for idx, line in enumerate(lines):
+                low = line.lower()
+                if "missing gateway.mode" in low or "gateway start blocked" in low:
+                    last_blocked = idx
+                if "listening on" in low or "gateway started" in low or "gateway running" in low:
+                    last_started = idx
+            if last_blocked > last_started:
+                container_log_blocked = True
+        except Exception:
+            pass
+
+    return {
+        "checkedFiles": checked_files,
+        "validFiles": valid_files,
+        "missingGatewayFiles": missing_gateway_files,
+        "containerLogBlocked": container_log_blocked,
+    }
+
+
+def sync_openclaw_gateway_config(
+    mode: str = "local",
+    port: int = 8082,
+    bind: str = "lan",
+    auth: Optional[Dict[str, Any]] = None,
+    restart_if_needed: bool = False,
+) -> Dict[str, Any]:
+    mode_val = str(mode or "local").strip() or "local"
+    bind_val = str(bind or "lan").strip() or "lan"
+    auth_val = auth if isinstance(auth, dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    exec_logs: List[str] = []
+
+    def merge_gw(obj: Any) -> Dict[str, Any]:
+        base = dict(obj) if isinstance(obj, dict) else {}
+        existing_gw = base.get("gateway") if isinstance(base.get("gateway"), dict) else {}
+        base["gateway"] = {
+            **existing_gw,
+            "port": port,
+            "mode": mode_val,
+            "bind": bind_val,
+            "auth": auth_val,
+        }
+        return base
+
+    best_existing: Dict[str, Any] = {}
+    for cand in [
+        "/home/openclaw/.openclaw/openclaw.json",
+        "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+        "/home/openclaw/openclaw.json",
+        "/opt/bots/home/openclaw/openclaw.json",
+        "/data/clawdock/openclaw.json",
+        os.path.join("data", "clawdock", "openclaw.json"),
+    ]:
+        if os.path.isfile(cand):
+            try:
+                with open(cand, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                    if isinstance(loaded, dict) and loaded:
+                        best_existing = loaded
+                        break
+            except Exception:
+                pass
+
+    merged_baseline = merge_gw(best_existing)
+
+    for target in OPENCLAW_HOST_CONFIG_CANDIDATES:
+        should_write = os.path.exists(target)
+        if not should_write:
+            if target.startswith("/home/openclaw"):
+                should_write = os.path.isdir("/home/openclaw")
+            elif target.startswith("/opt/bots/home/openclaw"):
+                should_write = os.path.isdir("/opt/bots/home/openclaw")
+            elif target.startswith(CONFIG_STORE_DIR):
+                should_write = os.path.isdir(CONFIG_STORE_DIR)
+            else:
+                should_write = True
+        if not should_write:
+            continue
+        try:
+            target_obj = merged_baseline
+            if os.path.isfile(target):
+                try:
+                    with open(target, "r", encoding="utf-8") as f:
+                        loaded_target = json.load(f)
+                    if isinstance(loaded_target, dict):
+                        target_obj = merge_gw(loaded_target)
+                except Exception:
+                    target_obj = merged_baseline
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                json.dump(target_obj, f, indent=2)
+            exec_logs.append(f'Synced gateway.mode="{mode_val}" to {target}')
+        except OSError:
+            pass
+
+    container_onboarded = False
+    container_restarted = False
+    container_name = ""
+
+    for c in _discover_openclaw_containers():
+        container_name = c["name"]
+        env_targets: List[str] = []
+        try:
+            env_res = subprocess.run(
+                ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container_name],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                env=get_docker_env(),
+            )
+            if env_res.returncode == 0:
+                for line in (env_res.stdout or "").splitlines():
+                    if "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k, v = k.strip(), v.strip()
+                    if not v:
+                        continue
+                    if k == "OPENCLAW_CONFIG_PATH":
+                        env_targets.append(v)
+                    elif k == "OPENCLAW_STATE_DIR":
+                        env_targets.append(f"{v.rstrip('/')}/openclaw.json")
+                    elif k in ("OPENCLAW_HOME", "HOME"):
+                        base = v.rstrip("/")
+                        env_targets.extend([f"{base}/.openclaw/openclaw.json", f"{base}/.openclaw/config.json", f"{base}/openclaw.json"])
+        except Exception:
+            pass
+
+        all_container_targets = list(dict.fromkeys([
+            "/home/openclaw/.openclaw/openclaw.json",
+            "/home/openclaw/.openclaw/config.json",
+            "/home/openclaw/openclaw.json",
+            "/root/.openclaw/openclaw.json",
+            "/root/.openclaw/config.json",
+            *env_targets,
+        ]))
+
+        container_obj = merged_baseline
+        tmp_probe = f"/tmp/openclaw_inspect_{os.getpid()}.json"
+        for probe_path in all_container_targets:
+            try:
+                cp_res = subprocess.run(
+                    ["docker", "cp", f"{container_name}:{probe_path}", tmp_probe],
+                    capture_output=True,
+                    timeout=3,
+                    env=get_docker_env(),
+                )
+                if cp_res.returncode == 0 and os.path.isfile(tmp_probe):
+                    with open(tmp_probe, "r", encoding="utf-8") as f:
+                        loaded_c = json.load(f)
+                    if isinstance(loaded_c, dict):
+                        container_obj = merge_gw(loaded_c)
+                        break
+            except Exception:
+                pass
+        if os.path.exists(tmp_probe):
+            try:
+                os.remove(tmp_probe)
+            except OSError:
+                pass
+
+        serialized_c = json.dumps(container_obj, indent=2)
+        tmp_stage = f"/tmp/openclaw_sync_{os.getpid()}.json"
+        try:
+            with open(tmp_stage, "w", encoding="utf-8") as f:
+                f.write(serialized_c)
+            if c["running"]:
+                try:
+                    subprocess.run(
+                        [
+                            "docker", "exec", "-i", container_name, "sh", "-c",
+                            "mkdir -p /root/.openclaw /home/openclaw/.openclaw /workspace && cat > /home/openclaw/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json"
+                        ],
+                        input=serialized_c,
+                        text=True,
+                        capture_output=True,
+                        timeout=5,
+                        env=get_docker_env(),
+                    )
+                    container_onboarded = True
+                    exec_logs.append(f'Wrote gateway.mode="{mode_val}" to running container {container_name}')
+                except Exception:
+                    pass
+                for extra in env_targets:
+                    try:
+                        subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{extra}"], capture_output=True, timeout=3, env=get_docker_env())
+                    except Exception:
+                        pass
+                try:
+                    subprocess.run(
+                        ["docker", "exec", container_name, "sh", "-c", f"openclaw config set gateway.mode {mode_val} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode {mode_val} >/dev/null 2>&1 || openclaw onboard --mode {mode_val} >/dev/null 2>&1 || true"],
+                        capture_output=True,
+                        timeout=8,
+                        env=get_docker_env(),
+                    )
+                    exec_logs.append(f"Applied OpenClaw CLI gateway.mode={mode_val} in {container_name}")
+                except Exception:
+                    pass
+                if restart_if_needed:
+                    r = subprocess.run(["docker", "restart", "-t", "5", container_name], capture_output=True, text=True, timeout=15, env=get_docker_env())
+                    if r.returncode == 0:
+                        container_restarted = True
+                        exec_logs.append(f'Restarted container {container_name} with gateway.mode="{mode_val}"')
+            else:
+                for dest in all_container_targets:
+                    try:
+                        cp_res = subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{dest}"], capture_output=True, timeout=3, env=get_docker_env())
+                        if cp_res.returncode == 0:
+                            container_onboarded = True
+                    except Exception:
+                        pass
+                if container_onboarded:
+                    exec_logs.append(f'Copied gateway.mode="{mode_val}" config into stopped/restarting container {container_name}')
+                if restart_if_needed:
+                    cmd = ["docker", "restart", "-t", "5", container_name] if c["status"] == "restarting" else ["docker", "start", container_name]
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=15, env=get_docker_env())
+                    if r.returncode == 0:
+                        container_restarted = True
+                        exec_logs.append(f'Executed {" ".join(cmd)} after injecting gateway.mode="{mode_val}"')
+        finally:
+            if os.path.exists(tmp_stage):
+                try:
+                    os.remove(tmp_stage)
+                except OSError:
+                    pass
+        break
+
+    return {
+        "execLogs": exec_logs,
+        "containerOnboarded": container_onboarded,
+        "containerRestarted": container_restarted,
+        "containerName": container_name,
+    }
+
+
 @app.get("/api/gateway/status")
 def get_gateway_status():
     data: Dict[str, Any] = {}
@@ -947,16 +1343,24 @@ def get_gateway_status():
     oc_gw = oc_cfg.get("gateway") if isinstance(oc_cfg.get("gateway"), dict) else None
     resolved = top_gw or oc_gw
     mode = (resolved or {}).get("mode")
-    mode_exists = bool(isinstance(mode, str) and mode.strip())
+    mode_in_persistence = bool(isinstance(mode, str) and mode.strip())
+    inspection = inspect_openclaw_config_files()
+    has_clobbered_files = bool(inspection["missingGatewayFiles"] or inspection["containerLogBlocked"])
+    mode_exists = mode_in_persistence and not has_clobbered_files
 
     return {
         "success": True,
         "modeExists": mode_exists,
+        "modeExistsInPersistence": mode_in_persistence,
         "needsSetup": not mode_exists,
+        "clobbered": not mode_exists,
         "gateway": resolved,
         "mode": mode,
         "port": (resolved or {}).get("port", 8082),
         "bind": (resolved or {}).get("bind", "lan"),
+        "checkedFiles": inspection["checkedFiles"],
+        "missingFiles": inspection["missingGatewayFiles"],
+        "containerLogBlocked": inspection["containerLogBlocked"],
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
 
@@ -974,6 +1378,7 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
     bind = str(payload.get("bind") or "lan").strip() or "lan"
     auth = payload.get("auth") if isinstance(payload.get("auth"), dict) else {"mode": "token", "token": "openclaw_hub_token"}
     auto = bool(payload.get("auto", False))
+    restart_container = payload.get("restartContainer") is not False
     onboarded_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     exec_logs: List[str] = []
 
@@ -1012,43 +1417,14 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
         json.dump(data, f, indent=2)
     exec_logs.append(f'Updated persistence store with gateway.mode="{mode}", port={port}, bind="{bind}"')
 
-    openclaw_json: Dict[str, Any] = {}
-    for candidate in ["/data/clawdock/openclaw.json", os.path.join("data", "clawdock", "openclaw.json")]:
-        if os.path.exists(candidate):
-            try:
-                with open(candidate, "r", encoding="utf-8") as f:
-                    loaded_oc = json.load(f)
-                    if isinstance(loaded_oc, dict):
-                        openclaw_json = loaded_oc
-                        break
-            except Exception:
-                pass
-
-    existing_oc_gw = openclaw_json.get("gateway") if isinstance(openclaw_json.get("gateway"), dict) else {}
-    openclaw_json["gateway"] = {
-        **existing_oc_gw,
-        "port": port,
-        "mode": mode,
-        "bind": bind,
-        "auth": auth,
-    }
-    serialized_oc = json.dumps(openclaw_json, indent=2)
-
-    for target in [
-        "/data/clawdock/openclaw.json",
-        os.path.join("data", "clawdock", "openclaw.json"),
-        "/home/openclaw/.openclaw/openclaw.json",
-        "/home/openclaw/.openclaw/config.json",
-    ]:
-        try:
-            if target.startswith("/home/openclaw") and not os.path.isdir("/home/openclaw"):
-                continue
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "w", encoding="utf-8") as f:
-                f.write(serialized_oc)
-            exec_logs.append(f"Synced gateway config to {target}")
-        except OSError:
-            pass
+    sync_res = sync_openclaw_gateway_config(
+        mode=mode,
+        port=port,
+        bind=bind,
+        auth=auth,
+        restart_if_needed=restart_container,
+    )
+    exec_logs.extend(sync_res["execLogs"])
 
     if "openclaw" in AGENT_STATES:
         AGENT_STATES["openclaw"].setdefault("logs", []).append(
@@ -1060,6 +1436,9 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
         "modeExists": True,
         "auto": auto,
         "gateway": gateway_payload,
+        "containerOnboarded": sync_res["containerOnboarded"],
+        "containerRestarted": sync_res["containerRestarted"],
+        "containerName": sync_res["containerName"] or None,
         "execLogs": exec_logs,
         "message": f'Gateway initialized with mode="{mode}" in persistence.json and OpenClaw configuration.',
         "timestamp": onboarded_at,

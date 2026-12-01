@@ -1097,7 +1097,13 @@ export default function App() {
       const isPortValid =
         resolvedGateway?.port === undefined ||
         (Number.isFinite(Number(resolvedGateway.port)) && Number(resolvedGateway.port) > 0 && Number(resolvedGateway.port) <= 65535);
-      const isConfigClobbered = !hasMode || !isModeValid || !isPortValid;
+      const backendReportedMissing = Boolean(
+        statusPayload?.needsSetup ||
+        statusPayload?.clobbered ||
+        statusPayload?.containerLogBlocked ||
+        (Array.isArray(statusPayload?.missingFiles) && statusPayload.missingFiles.length > 0)
+      );
+      const isConfigClobbered = !hasMode || !isModeValid || !isPortValid || backendReportedMissing;
 
       if (!isConfigClobbered) {
         setGatewayStatus({
@@ -1109,7 +1115,7 @@ export default function App() {
           mode: modeValue,
           port: Number(resolvedGateway?.port) || 8082,
           bind: resolvedGateway?.bind || 'lan',
-          message: `Gateway mode "${modeValue}" verified in persistence.json.`,
+          message: `Gateway mode "${modeValue}" verified in persistence.json and OpenClaw config.`,
           lastCheckedAt: new Date().toISOString()
         });
         setConfigs(prev => ({
@@ -1126,21 +1132,30 @@ export default function App() {
       }
 
       // Gateway configuration is missing, invalid, or clobbered
+      const missingFilesList: string[] = Array.isArray(statusPayload?.missingFiles) ? statusPayload.missingFiles : [];
       const failureReason = !hasMode
         ? "Missing 'gateway.mode' in persistence.json (configuration may be clobbered)."
         : !isModeValid
           ? `Invalid gateway.mode="${modeValue}" detected in persistence.json.`
-          : `Invalid gateway.port="${resolvedGateway?.port}" detected in persistence.json.`;
+          : !isPortValid
+            ? `Invalid gateway.port="${resolvedGateway?.port}" detected in persistence.json.`
+            : statusPayload?.containerLogBlocked
+              ? 'OpenClaw container logs report "Gateway start blocked: existing config is missing gateway.mode".'
+              : missingFilesList.length > 0
+                ? `OpenClaw config file(s) missing gateway.mode: ${missingFilesList.join(', ')}`
+                : 'OpenClaw gateway configuration needs onboarding.';
 
       setGatewayStatus({
         checked: true,
-        modeExists: hasMode,
+        modeExists: hasMode && !backendReportedMissing,
         needsSetup: true,
         validationFailed: true,
         clobbered: true,
         mode: hasMode ? modeValue : undefined,
         port: Number(resolvedGateway?.port) || 8082,
         bind: resolvedGateway?.bind || 'lan',
+        missingFiles: missingFilesList,
+        containerLogBlocked: Boolean(statusPayload?.containerLogBlocked),
         error: failureReason,
         message: `${failureReason} Use 'Reset/Re-onboard' to re-initialize gateway.mode='local'.`,
         lastCheckedAt: new Date().toISOString()
@@ -1150,9 +1165,9 @@ export default function App() {
         addToast(
           'info',
           'Gateway Auto-Onboarding Triggered',
-          "gateway.mode was missing or clobbered in persistence.json — initializing gateway.mode='local'."
+          "gateway.mode was missing or clobbered in OpenClaw config — initializing gateway.mode='local'."
         );
-        await handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: true });
+        await handleSetupGateway({ mode: isModeValid ? modeValue : 'local', port: Number(resolvedGateway?.port) || 8082, bind: resolvedGateway?.bind || 'lan', auto: true });
       }
     } catch (err: any) {
       setGatewayStatus({

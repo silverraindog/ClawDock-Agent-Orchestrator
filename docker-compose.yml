@@ -106,6 +106,7 @@ services:
       - EVEROS_CASE_CONSOLIDATION=true
       - EVEROS_CONSOLIDATION_INTERVAL_MIN=30
       - EVEROS_LOG_LEVEL=info
+      - PATH=/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
     networks:
       - claw-network
     healthcheck:
@@ -152,6 +153,8 @@ services:
     environment:
       - HOME=/home/zeroclaw
       - ZEROCLAW_CONFIG_PATH=/home/zeroclaw/config.toml
+      - SHELL=/bin/bash
+      - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     networks: [claw-network]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -182,8 +185,11 @@ services:
       - /opt/bots/home/openclaw:/home/openclaw
       - /opt/bots/openclaw/.env-mcp:/tmp/everos-mcp/.env:ro
     environment:
+      - DEBIAN_FRONTEND=noninteractive
+      - UV_CACHE_DIR=/tmp/everos-mcp/.uv_cache
       - HOME=/home/openclaw
       - OPENCLAW_HOME=/home/openclaw
+      - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     networks: [claw-network]
 
   picoclaw-launcher:

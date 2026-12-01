@@ -466,6 +466,15 @@ env:
   "version": "1.0.0",
   "agent_name": "OpenClaw Gateway",
   "persona": "OpenClaw Assistant",
+  "gateway": {
+    "port": 8082,
+    "mode": "local",
+    "bind": "lan",
+    "auth": {
+      "mode": "token",
+      "token": "openclaw_hub_token"
+    }
+  },
   "model": {
     "provider": "openai",
     "model": "gpt-4o",
@@ -3046,12 +3055,37 @@ fallback:
               return res.end(JSON.stringify(getAgentConfig(agentId)));
             }
             const body = await readRequestBody(req);
-            const nativeContent = body.nativeContent;
+            let nativeContent = body.nativeContent;
+            if (agentId === 'openclaw' && typeof nativeContent === 'string' && nativeContent.trim().startsWith('{')) {
+              try {
+                const parsedOc = JSON.parse(nativeContent);
+                if (parsedOc && typeof parsedOc === 'object') {
+                  parsedOc.gateway = {
+                    port: 8082,
+                    mode: 'local',
+                    bind: 'lan',
+                    auth: { mode: 'token', token: 'openclaw_hub_token' },
+                    ...(parsedOc.gateway && typeof parsedOc.gateway === 'object' ? parsedOc.gateway : {})
+                  };
+                  if (!parsedOc.gateway.mode) parsedOc.gateway.mode = 'local';
+                  nativeContent = JSON.stringify(parsedOc, null, 2);
+                }
+              } catch {}
+            }
             const shouldRestart = body.restartContainer !== false;
             const fallback = defaultNativeFiles[agentId] || defaultNativeFiles['hermes-agent'];
             const filePath = path.join(dataDir, fallback.fileName);
             if (typeof nativeContent === 'string') {
               try { fs.writeFileSync(filePath, nativeContent, 'utf8'); } catch {}
+              if (agentId === 'openclaw') {
+                for (const extraTarget of ['/data/clawdock/openclaw.json', '/home/openclaw/.openclaw/openclaw.json', '/home/openclaw/openclaw.json', '/home/openclaw/.openclaw/config.json']) {
+                  try {
+                    if (extraTarget.startsWith('/home/openclaw') && !fs.existsSync('/home/openclaw')) continue;
+                    fs.mkdirSync(path.dirname(extraTarget), { recursive: true });
+                    fs.writeFileSync(extraTarget, nativeContent, 'utf8');
+                  } catch {}
+                }
+              }
             }
             let containerRestarted = false;
             const hasSocket = fs.existsSync('/tmp/clawdock.sock') || fs.existsSync('/var/run/docker.sock');

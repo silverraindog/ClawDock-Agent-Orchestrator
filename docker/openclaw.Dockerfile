@@ -71,9 +71,10 @@ ENV PATH="/home/openclaw/.local/bin:${PATH}"
 USER openclaw
 WORKDIR /home/openclaw
 
-# Configure plugin configurations via npx commands directly inside the target image configuration
+# Configure plugin configurations and ensure gateway.mode=local so gateway start is never blocked
 RUN npx --yes --package @everos-ai/openclaw-plugin everos-setup --grant --accept-capabilities --no-restart && \
-    openclaw plugins enable evermind-ai-everos --accept-capabilities
+    openclaw plugins enable evermind-ai-everos --accept-capabilities && \
+    (openclaw config set gateway.mode local || true)
 
 # Map data configurations to your custom persistent storage path
 VOLUME ["/home/openclaw"]

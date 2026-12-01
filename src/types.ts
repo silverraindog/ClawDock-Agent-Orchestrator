@@ -175,6 +175,8 @@ export interface GatewayOnboardingStatus {
   port?: number;
   bind?: string;
   autoOnboarded?: boolean;
+  missingFiles?: string[];
+  containerLogBlocked?: boolean;
   message: string;
   lastCheckedAt?: string;
   error?: string;

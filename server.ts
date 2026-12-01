@@ -2268,6 +2268,15 @@ env:
       version: "1.0.0",
       name: "OpenClaw Gateway",
       persona: "Claw Hub",
+      gateway: {
+        port: 8082,
+        mode: "local",
+        bind: "lan",
+        auth: {
+          mode: "token",
+          token: "openclaw_hub_token"
+        }
+      },
       model: {
         provider: "openai",
         model: "gpt-4o",
@@ -2661,6 +2670,375 @@ function saveClawdockPersistence(data: Record<string, any>) {
     console.error('Failed to save persistence data:', e);
   }
 }
+
+const OPENCLAW_HOST_CONFIG_CANDIDATES: string[] = [
+  path.join(process.cwd(), 'data', 'clawdock', 'openclaw.json'),
+  '/data/clawdock/openclaw.json',
+  '/data/configs/openclaw.json',
+  '/home/openclaw/.openclaw/openclaw.json',
+  '/home/openclaw/.openclaw/config.json',
+  '/home/openclaw/openclaw.json',
+  '/home/openclaw/config.json',
+  '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+  '/opt/bots/home/openclaw/.openclaw/config.json',
+  '/opt/bots/home/openclaw/openclaw.json',
+  '/opt/bots/home/openclaw/config.json'
+];
+
+function discoverOpenClawContainerTargets(): Array<{ name: string; running: boolean; status: string }> {
+  if (!hasDockerControlChannel()) return [];
+  const candidateSet = new Set<string>(
+    [
+      agentStates['openclaw']?.containerName,
+      agentStates['openclaw']?.containerId,
+      ...(AGENT_CONTAINER_MAPPING['openclaw'] || []),
+      'openclaw-gateway',
+      'openclaw'
+    ].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')))
+  );
+
+  try {
+    const psOut = execSync('docker ps -a --format "{{.Names}}"', {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: getDockerExecEnv()
+    });
+    for (const raw of psOut.split(/\r?\n/)) {
+      const name = raw.trim();
+      if (name && name.toLowerCase().includes('openclaw') && !name.toLowerCase().includes('clawdock')) {
+        candidateSet.add(name);
+      }
+    }
+  } catch {}
+
+  const discovered: Array<{ name: string; running: boolean; status: string }> = [];
+  const seenNames = new Set<string>();
+  for (const cand of Array.from(candidateSet)) {
+    try {
+      const out = execSync(`docker inspect -f "{{.State.Running}},{{.State.Status}},{{.Name}}" ${cand}`, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: getDockerExecEnv()
+      }).trim();
+      if (!out) continue;
+      const [runningStr, statusStr, rawName] = out.split(',');
+      const resolvedName = (rawName || cand).replace(/^\//, '') || cand;
+      if (seenNames.has(resolvedName)) continue;
+      seenNames.add(resolvedName);
+      discovered.push({
+        name: resolvedName,
+        running: runningStr === 'true',
+        status: (statusStr || '').trim()
+      });
+    } catch {}
+  }
+  return discovered;
+}
+
+function inspectOpenClawConfigFiles() {
+  const checkedFiles: string[] = [];
+  const validFiles: string[] = [];
+  const missingGatewayFiles: string[] = [];
+  let containerLogBlocked = false;
+
+  for (const filePath of OPENCLAW_HOST_CONFIG_CANDIDATES) {
+    try {
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) continue;
+      checkedFiles.push(filePath);
+      const raw = fs.readFileSync(filePath, 'utf8').trim();
+      if (!raw) {
+        missingGatewayFiles.push(filePath);
+        continue;
+      }
+      const parsed = JSON.parse(raw);
+      const modeVal = typeof parsed?.gateway?.mode === 'string' ? parsed.gateway.mode.trim() : '';
+      if (modeVal) {
+        validFiles.push(filePath);
+      } else {
+        missingGatewayFiles.push(filePath);
+      }
+    } catch {
+      missingGatewayFiles.push(filePath);
+    }
+  }
+
+  const containers = discoverOpenClawContainerTargets();
+  for (const c of containers) {
+    try {
+      const logs = execSync(`docker logs --tail 25 ${c.name}`, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getDockerExecEnv()
+      });
+      if (/missing gateway\.mode|Gateway start blocked/i.test(logs || '')) {
+        // Only mark blocked if the latest log lines still show blocked without a subsequent listening/started message
+        const lines = (logs || '').split(/\r?\n/);
+        const lastBlockedIdx = lines.reduce((acc, line, idx) => (/missing gateway\.mode|Gateway start blocked/i.test(line) ? idx : acc), -1);
+        const lastStartedIdx = lines.reduce((acc, line, idx) => (/listening on|Gateway started|ready on|gateway running/i.test(line) ? idx : acc), -1);
+        if (lastBlockedIdx > lastStartedIdx) {
+          containerLogBlocked = true;
+        }
+      }
+    } catch {}
+  }
+
+  return { checkedFiles, validFiles, missingGatewayFiles, containerLogBlocked };
+}
+
+function syncOpenClawGatewayConfig(opts: {
+  mode?: string;
+  port?: number;
+  bind?: string;
+  auth?: any;
+  restartIfNeeded?: boolean;
+}) {
+  const mode = (opts.mode || 'local').trim() || 'local';
+  const port = Number(opts.port) || 8082;
+  const bind = (opts.bind || 'lan').trim() || 'lan';
+  const auth = (opts.auth && typeof opts.auth === 'object')
+    ? opts.auth
+    : { mode: 'token', token: 'openclaw_hub_token' };
+  const execLogs: string[] = [];
+
+  let baselineTemplate: Record<string, any> = {};
+  try {
+    baselineTemplate = JSON.parse(DEFAULT_NATIVE_FILES['openclaw'].content);
+  } catch {
+    baselineTemplate = {};
+  }
+
+  const mergeGatewayIntoObj = (obj: any) => {
+    const base = (obj && typeof obj === 'object' && !Array.isArray(obj)) ? { ...obj } : { ...baselineTemplate };
+    const existingGw = (base.gateway && typeof base.gateway === 'object') ? base.gateway : {};
+    base.gateway = {
+      ...existingGw,
+      port: existingGw.port || port,
+      mode,
+      bind: existingGw.bind || bind,
+      auth: existingGw.auth || auth
+    };
+    base.gateway.mode = mode;
+    if (opts.port) base.gateway.port = port;
+    if (opts.bind) base.gateway.bind = bind;
+    if (opts.auth) base.gateway.auth = auth;
+    return base;
+  };
+
+  let bestExistingObj: Record<string, any> | null = null;
+  for (const cand of [
+    '/home/openclaw/.openclaw/openclaw.json',
+    '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+    '/home/openclaw/openclaw.json',
+    '/opt/bots/home/openclaw/openclaw.json',
+    path.join(process.cwd(), 'data', 'clawdock', 'openclaw.json'),
+    '/data/clawdock/openclaw.json'
+  ]) {
+    try {
+      if (fs.existsSync(cand)) {
+        const parsed = JSON.parse(fs.readFileSync(cand, 'utf8'));
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          bestExistingObj = parsed;
+          break;
+        }
+      }
+    } catch {}
+  }
+  const mergedBaseline = mergeGatewayIntoObj(bestExistingObj || baselineTemplate);
+
+  const shouldWriteTarget = (target: string): boolean => {
+    if (fs.existsSync(target)) return true;
+    if (target.startsWith('/home/openclaw')) return fs.existsSync('/home/openclaw');
+    if (target.startsWith('/opt/bots/home/openclaw')) return fs.existsSync('/opt/bots/home/openclaw');
+    if (target.startsWith('/data/configs')) return fs.existsSync('/data/configs');
+    return true;
+  };
+
+  for (const target of OPENCLAW_HOST_CONFIG_CANDIDATES) {
+    try {
+      if (!shouldWriteTarget(target)) continue;
+      let targetObj: Record<string, any> = mergedBaseline;
+      if (fs.existsSync(target)) {
+        try {
+          const parsedTarget = JSON.parse(fs.readFileSync(target, 'utf8'));
+          if (parsedTarget && typeof parsedTarget === 'object' && !Array.isArray(parsedTarget)) {
+            targetObj = mergeGatewayIntoObj(parsedTarget);
+          }
+        } catch {
+          targetObj = mergedBaseline;
+        }
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, JSON.stringify(targetObj, null, 2), 'utf8');
+      execLogs.push(`Synced gateway.mode="${mode}" to ${target}`);
+    } catch {}
+  }
+
+  let containerOnboarded = false;
+  let containerRestarted = false;
+  let containerName = '';
+  const containers = discoverOpenClawContainerTargets();
+  for (const c of containers) {
+    containerName = c.name;
+    let containerEnvTargets: string[] = [];
+    let containerObj = mergedBaseline;
+    try {
+      const envOut = execSync(`docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" ${c.name}`, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: getDockerExecEnv()
+      });
+      for (const line of envOut.split(/\r?\n/)) {
+        const idx = line.indexOf('=');
+        if (idx <= 0) continue;
+        const k = line.slice(0, idx).trim();
+        const v = line.slice(idx + 1).trim();
+        if (!v) continue;
+        if (k === 'OPENCLAW_CONFIG_PATH') containerEnvTargets.push(v);
+        if (k === 'OPENCLAW_STATE_DIR') containerEnvTargets.push(`${v.replace(/\/+$/, '')}/openclaw.json`);
+        if (k === 'OPENCLAW_HOME' || k === 'HOME') {
+          const base = v.replace(/\/+$/, '');
+          containerEnvTargets.push(`${base}/.openclaw/openclaw.json`, `${base}/.openclaw/config.json`, `${base}/openclaw.json`);
+        }
+      }
+    } catch {}
+
+    const allContainerTargets = Array.from(new Set([
+      '/home/openclaw/.openclaw/openclaw.json',
+      '/home/openclaw/.openclaw/config.json',
+      '/home/openclaw/openclaw.json',
+      '/root/.openclaw/openclaw.json',
+      '/root/.openclaw/config.json',
+      ...containerEnvTargets
+    ]));
+
+    // Preserve any existing container config (e.g. plugins/everos) before patching gateway.mode
+    const tmpInspectFile = `/tmp/openclaw_inspect_${process.pid}.json`;
+    for (const probePath of allContainerTargets) {
+      try {
+        execSync(`docker cp ${c.name}:${probePath} ${tmpInspectFile}`, {
+          timeout: 2500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
+        });
+        const existingInContainer = JSON.parse(fs.readFileSync(tmpInspectFile, 'utf8'));
+        if (existingInContainer && typeof existingInContainer === 'object') {
+          containerObj = mergeGatewayIntoObj(existingInContainer);
+          break;
+        }
+      } catch {}
+    }
+    try { if (fs.existsSync(tmpInspectFile)) fs.unlinkSync(tmpInspectFile); } catch {}
+
+    const serializedForContainer = JSON.stringify(containerObj, null, 2);
+    const tmpStageFile = `/tmp/openclaw_sync_${process.pid}.json`;
+    try {
+      fs.writeFileSync(tmpStageFile, serializedForContainer, 'utf8');
+      if (c.running) {
+        try {
+          execSync(
+            `docker exec -i ${c.name} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /workspace && cat > /home/openclaw/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json"`,
+            {
+              input: serializedForContainer,
+              encoding: 'utf8',
+              timeout: 4000,
+              stdio: ['pipe', 'pipe', 'ignore'],
+              env: getDockerExecEnv()
+            }
+          );
+          containerOnboarded = true;
+          execLogs.push(`Wrote gateway.mode="${mode}" to running container ${c.name}`);
+        } catch {}
+        for (const extra of containerEnvTargets) {
+          try {
+            execSync(`docker cp ${tmpStageFile} ${c.name}:${extra}`, {
+              timeout: 2500,
+              stdio: ['ignore', 'pipe', 'ignore'],
+              env: getDockerExecEnv()
+            });
+          } catch {}
+        }
+        try {
+          execSync(`docker exec ${c.name} sh -c "openclaw config set gateway.mode ${mode} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode ${mode} >/dev/null 2>&1 || openclaw onboard --mode ${mode} >/dev/null 2>&1 || true"`, {
+            encoding: 'utf8',
+            timeout: 8000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: getDockerExecEnv()
+          });
+          execLogs.push(`Applied OpenClaw CLI gateway.mode=${mode} in ${c.name}`);
+        } catch {}
+        if (opts.restartIfNeeded) {
+          try {
+            execSync(`docker restart -t 5 ${c.name}`, {
+              encoding: 'utf8',
+              timeout: 15000,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              env: getDockerExecEnv()
+            });
+            containerRestarted = true;
+            execLogs.push(`Restarted container ${c.name} with gateway.mode="${mode}"`);
+          } catch {}
+        }
+      } else {
+        // Container is stopped/exited/restarting due to blocked start: use docker cp which works on stopped containers
+        for (const destPath of allContainerTargets) {
+          try {
+            execSync(`docker cp ${tmpStageFile} ${c.name}:${destPath}`, {
+              timeout: 2500,
+              stdio: ['ignore', 'pipe', 'ignore'],
+              env: getDockerExecEnv()
+            });
+            containerOnboarded = true;
+          } catch {}
+        }
+        if (containerOnboarded) {
+          execLogs.push(`Copied gateway.mode="${mode}" config into stopped/restarting container ${c.name}`);
+        }
+        if (opts.restartIfNeeded) {
+          try {
+            const cmd = c.status === 'restarting' ? `docker restart -t 5 ${c.name}` : `docker start ${c.name}`;
+            execSync(cmd, {
+              encoding: 'utf8',
+              timeout: 15000,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              env: getDockerExecEnv()
+            });
+            containerRestarted = true;
+            execLogs.push(`Executed ${cmd} after injecting gateway.mode="${mode}"`);
+          } catch (e: any) {
+            execLogs.push(`Container start/restart warning for ${c.name}: ${e.message}`);
+          }
+        }
+      }
+    } finally {
+      try { if (fs.existsSync(tmpStageFile)) fs.unlinkSync(tmpStageFile); } catch {}
+    }
+    break;
+  }
+
+  return { execLogs, containerOnboarded, containerRestarted, containerName };
+}
+
+// On startup, if persistence.json already defines gateway.mode, heal any out-of-sync openclaw.json files on disk
+try {
+  const startupPersist = loadClawdockPersistence();
+  const startupGw = startupPersist?.gateway || startupPersist?.configs?.openclaw?.gateway;
+  if (startupGw?.mode && String(startupGw.mode).trim()) {
+    const check = inspectOpenClawConfigFiles();
+    if (check.missingGatewayFiles.length > 0) {
+      syncOpenClawGatewayConfig({
+        mode: String(startupGw.mode).trim(),
+        port: Number(startupGw.port) || 8082,
+        bind: startupGw.bind || 'lan',
+        auth: startupGw.auth,
+        restartIfNeeded: false
+      });
+    }
+  }
+} catch {}
 
 // Dedicated Persistence Atomic Commit Endpoint (supports GET, POST, PUT, OPTIONS, PATCH, DELETE)
 app.all(['/api/persistence/commit', '/api/persistence/commit/'], (req, res) => {
@@ -3206,6 +3584,23 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
     'custom:ollama': 'http://192.168.1.49:11434'
   };
 
+  let parsedGateway: any = undefined;
+  if (agentId === 'openclaw') {
+    try {
+      const parsedJson = JSON.parse(nativeContent);
+      const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+      parsedGateway = {
+        port: 8082,
+        mode: 'local',
+        bind: 'lan',
+        auth: { mode: 'token', token: 'openclaw_hub_token' },
+        ...(persistGw && typeof persistGw === 'object' ? persistGw : {}),
+        ...(parsedJson?.gateway && typeof parsedJson.gateway === 'object' ? parsedJson.gateway : {})
+      };
+      if (!parsedGateway.mode) parsedGateway.mode = 'local';
+    } catch {}
+  }
+
   return {
     success: true,
     agentId,
@@ -3220,6 +3615,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       agentId,
       version: '1.0.0',
       openclawFormatVersion: agentId === 'openclaw' ? detectedOpenClawVersion : undefined,
+      ...(parsedGateway ? { gateway: parsedGateway } : {}),
       model: {
         provider: parsedModelProvider as any,
         model: parsedModelName,
@@ -4181,7 +4577,13 @@ app.put('/api/agents/:id/config', (req, res) => {
         'openclaw': [
           '/home/openclaw/.openclaw/openclaw.json',
           '/home/openclaw/.openclaw/config.json',
-          '/home/openclaw/config.json'
+          '/home/openclaw/openclaw.json',
+          '/home/openclaw/config.json',
+          '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+          '/opt/bots/home/openclaw/.openclaw/config.json',
+          '/opt/bots/home/openclaw/openclaw.json',
+          '/opt/bots/home/openclaw/config.json',
+          '/data/configs/openclaw.json'
         ],
         'picoclaw': [
           '/home/picoclaw/.picoclaw/config.json',
@@ -4190,7 +4592,11 @@ app.put('/api/agents/:id/config', (req, res) => {
       };
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
-        const parentUserDir = targetFile.split('/').slice(0, 3).join('/');
+        const parentUserDir = targetFile.startsWith('/opt/bots/home/')
+          ? targetFile.split('/').slice(0, 5).join('/')
+          : targetFile.startsWith('/data/')
+            ? targetFile.split('/').slice(0, 3).join('/')
+            : targetFile.split('/').slice(0, 3).join('/');
         if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
           try {
             fs.mkdirSync(path.dirname(targetFile), { recursive: true });
@@ -4354,7 +4760,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'openclaw') {
               try {
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /etc/openclaw /workspace && cat > /root/.openclaw/config.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/config.json && cp /root/.openclaw/config.json /etc/openclaw/config.json && cp /root/.openclaw/config.json /workspace/openclaw.json"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /etc/openclaw /workspace && cat > /root/.openclaw/config.json && cp /root/.openclaw/config.json /root/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/config.json && cp /root/.openclaw/config.json /home/openclaw/openclaw.json && cp /root/.openclaw/config.json /etc/openclaw/config.json && cp /root/.openclaw/config.json /workspace/openclaw.json"`, {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 4000,
@@ -4395,6 +4801,30 @@ app.put('/api/agents/:id/config', (req, res) => {
           } else {
             // Container exists on system but is not running
             execLogs.push(`Container ${matchedContainerName} exists on host system in stopped/offline state; configuration saved to disk (/data/clawdock/${nativeFileName}).`);
+            if (agentId === 'openclaw') {
+              const tmpOcFile = `/tmp/openclaw_cfg_${process.pid}.json`;
+              try {
+                fs.writeFileSync(tmpOcFile, nativeContent, 'utf8');
+                for (const dest of [
+                  '/home/openclaw/.openclaw/openclaw.json',
+                  '/home/openclaw/.openclaw/config.json',
+                  '/home/openclaw/openclaw.json',
+                  '/root/.openclaw/openclaw.json',
+                  '/root/.openclaw/config.json'
+                ]) {
+                  try {
+                    execSync(`docker cp ${tmpOcFile} ${matchedContainerName}:${dest}`, {
+                      timeout: 2500,
+                      stdio: ['ignore', 'pipe', 'ignore'],
+                      env: getDockerExecEnv()
+                    });
+                  } catch {}
+                }
+                execLogs.push(`Copied openclaw.json into stopped container ${matchedContainerName}`);
+              } catch {} finally {
+                try { if (fs.existsSync(tmpOcFile)) fs.unlinkSync(tmpOcFile); } catch {}
+              }
+            }
             if (shouldRestart) {
               try {
                 execSync(`docker start ${matchedContainerName}`, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
@@ -5625,11 +6055,21 @@ app.post('/api/agents/:id/start', (req, res) => {
   if (!agentStates[agentId]) {
     agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
   }
+  if (agentId === 'openclaw') {
+    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+    syncOpenClawGatewayConfig({
+      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+      port: Number(persistGw?.port) || 8082,
+      bind: persistGw?.bind || 'lan',
+      auth: persistGw?.auth,
+      restartIfNeeded: false
+    });
+  }
   if (hasDockerControlChannel()) {
-    const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
+    const candidates = [agentStates[agentId].containerName, agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
     for (const target of candidates) {
       try {
-        execSync(`docker start ${target}`, { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        execSync(`docker start ${target}`, { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         agentStates[agentId].containerId = target;
         break;
       } catch {}
@@ -5646,6 +6086,16 @@ app.post('/api/agents/:id/restart', (req, res) => {
   const agentId = req.params.id;
   if (!agentStates[agentId]) {
     agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+  }
+  if (agentId === 'openclaw') {
+    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+    syncOpenClawGatewayConfig({
+      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+      port: Number(persistGw?.port) || 8082,
+      bind: persistGw?.bind || 'lan',
+      auth: persistGw?.auth,
+      restartIfNeeded: false
+    });
   }
   let wasStopped = agentStates[agentId].status === 'stopped';
   agentStates[agentId].status = 'restarting';
@@ -5748,7 +6198,17 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
     agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
   }
 
-  const oldStatus = agentStates[agentId].status;
+  if (agentId === 'openclaw') {
+    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+    syncOpenClawGatewayConfig({
+      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+      port: Number(persistGw?.port) || 8082,
+      bind: persistGw?.bind || 'lan',
+      auth: persistGw?.auth,
+      restartIfNeeded: false
+    });
+  }
+
   agentStates[agentId].status = 'running';
 
   agentStates[agentId].logs.push(
@@ -5758,15 +6218,25 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
 
   // If Docker control channel is active, execute one-off fix container and start/restart agent
   if (hasDockerControlChannel()) {
+    const hostMountDir = fs.existsSync(`/opt/bots/home/${agentId}`) ? `/opt/bots/home/${agentId}` : `/home/${agentId}`;
     try {
-      const fixCmd = `docker run --rm -v /home/${agentId}:/home/${agentId} ghcr.io/openclaw/openclaw:latest openclaw doctor --fix`;
+      const fixCmd = `docker run --rm -v ${hostMountDir}:/home/${agentId} ghcr.io/openclaw/openclaw:latest openclaw doctor --fix`;
       execSync(fixCmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
       agentStates[agentId].logs.push(`[${timestamp}] [openclaw doctor] Database schema migrated successfully (audit-events-v2).`);
     } catch (err: any) {
       console.log(`[Doctor Fix] One-off container execution note: ${err.message}`);
     }
 
-    if (agentStates[agentId].containerId) {
+    if (agentId === 'openclaw') {
+      const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+      syncOpenClawGatewayConfig({
+        mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+        port: Number(persistGw?.port) || 8082,
+        bind: persistGw?.bind || 'lan',
+        auth: persistGw?.auth,
+        restartIfNeeded: true
+      });
+    } else if (agentStates[agentId].containerId) {
       try {
         execSync(`docker start ${agentStates[agentId].containerId} || docker restart ${agentStates[agentId].containerId}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
       } catch {}
@@ -5798,16 +6268,24 @@ app.get('/api/gateway/status', (_req, res) => {
   const openclawGateway = persist?.configs?.openclaw?.gateway;
   const resolvedGateway = (topGateway && typeof topGateway === 'object' ? topGateway : null)
     || (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null);
-  const modeExists = Boolean(resolvedGateway?.mode && String(resolvedGateway.mode).trim() !== '');
+  const modeExistsInPersistence = Boolean(resolvedGateway?.mode && String(resolvedGateway.mode).trim() !== '');
+  const fileInspection = inspectOpenClawConfigFiles();
+  const hasClobberedFiles = fileInspection.missingGatewayFiles.length > 0 || fileInspection.containerLogBlocked;
+  const modeExists = modeExistsInPersistence && !hasClobberedFiles;
 
   return res.json({
     success: true,
     modeExists,
+    modeExistsInPersistence,
     needsSetup: !modeExists,
+    clobbered: !modeExists,
     gateway: resolvedGateway || null,
     mode: resolvedGateway?.mode || null,
     port: resolvedGateway?.port || 8082,
     bind: resolvedGateway?.bind || 'lan',
+    checkedFiles: fileInspection.checkedFiles,
+    missingFiles: fileInspection.missingGatewayFiles,
+    containerLogBlocked: fileInspection.containerLogBlocked,
     timestamp: new Date().toISOString()
   });
 });
@@ -5858,102 +6336,14 @@ app.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup'],
     saveClawdockPersistence(persist);
     execLogs.push(`Updated persistence.json with gateway.mode="${mode}", port=${port}, bind="${bind}"`);
 
-    // Update openclaw.json / config.json files on disk so OpenClaw never starts without gateway.mode
-    const relOpenClawPath = path.join(process.cwd(), 'data', 'clawdock', 'openclaw.json');
-    const absOpenClawPath = '/data/clawdock/openclaw.json';
-    let parsedOpenClaw: any = {};
-    for (const srcPath of [relOpenClawPath, absOpenClawPath]) {
-      try {
-        if (fs.existsSync(srcPath)) {
-          parsedOpenClaw = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
-          if (parsedOpenClaw && typeof parsedOpenClaw === 'object') break;
-        }
-      } catch {}
-    }
-    if (!parsedOpenClaw || typeof parsedOpenClaw !== 'object' || Object.keys(parsedOpenClaw).length === 0) {
-      try {
-        parsedOpenClaw = JSON.parse(DEFAULT_NATIVE_FILES['openclaw'].content);
-      } catch {
-        parsedOpenClaw = {};
-      }
-    }
-    parsedOpenClaw.gateway = {
-      ...(parsedOpenClaw.gateway || {}),
-      port,
+    const syncResult = syncOpenClawGatewayConfig({
       mode,
+      port,
       bind,
-      auth
-    };
-    const serializedOpenClaw = JSON.stringify(parsedOpenClaw, null, 2);
-
-    for (const target of [
-      relOpenClawPath,
-      absOpenClawPath,
-      '/home/openclaw/.openclaw/openclaw.json',
-      '/home/openclaw/.openclaw/config.json'
-    ]) {
-      try {
-        const isHome = target.startsWith('/home/openclaw');
-        if (isHome && !fs.existsSync('/home/openclaw')) continue;
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, serializedOpenClaw, 'utf8');
-        execLogs.push(`Synced gateway config to ${target}`);
-      } catch {}
-    }
-
-    // If Docker control channel is available and an OpenClaw container exists, inject & onboard cleanly
-    let containerOnboarded = false;
-    let containerName = '';
-    if (hasDockerControlChannel()) {
-      const candidates = [
-        agentStates['openclaw']?.containerName,
-        agentStates['openclaw']?.containerId,
-        ...(AGENT_CONTAINER_MAPPING['openclaw'] || []),
-        'openclaw'
-      ].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
-
-      for (const cName of Array.from(new Set(candidates))) {
-        try {
-          const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Name}}" ${cName}`, {
-            encoding: 'utf8',
-            timeout: 2000,
-            stdio: ['ignore', 'pipe', 'ignore'],
-            env: getDockerExecEnv()
-          }).trim();
-          if (!inspectOut) continue;
-          const [runningStr, rawName] = inspectOut.split(',');
-          containerName = (rawName || cName).replace(/^\//, '') || cName;
-          if (runningStr === 'true') {
-            try {
-              execSync(
-                `docker exec -i ${containerName} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /workspace && cat > /home/openclaw/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json"`,
-                {
-                  input: serializedOpenClaw,
-                  encoding: 'utf8',
-                  timeout: 4000,
-                  stdio: ['pipe', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                }
-              );
-              execLogs.push(`Wrote gateway.mode="${mode}" to openclaw.json in container ${containerName}`);
-              try {
-                execSync(`docker exec ${containerName} openclaw onboard --mode ${mode}`, {
-                  encoding: 'utf8',
-                  timeout: 6000,
-                  stdio: ['ignore', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                });
-                execLogs.push(`Executed: openclaw onboard --mode ${mode} in ${containerName}`);
-              } catch {}
-              containerOnboarded = true;
-            } catch (e: any) {
-              execLogs.push(`Container openclaw sync note: ${e.message}`);
-            }
-          }
-          break;
-        } catch {}
-      }
-    }
+      auth,
+      restartIfNeeded: body.restartContainer !== false
+    });
+    execLogs.push(...syncResult.execLogs);
 
     if (!agentStates['openclaw']) {
       agentStates['openclaw'] = { status: 'stopped', containerId: 'c_openclaw', logs: [] };
@@ -5968,8 +6358,9 @@ app.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup'],
       modeExists: true,
       auto,
       gateway: gatewayPayload,
-      containerOnboarded,
-      containerName: containerName || undefined,
+      containerOnboarded: syncResult.containerOnboarded,
+      containerRestarted: syncResult.containerRestarted,
+      containerName: syncResult.containerName || undefined,
       execLogs,
       message: `Gateway initialized with mode="${mode}" in persistence.json and OpenClaw configuration.`,
       timestamp: onboardedAt
@@ -5989,6 +6380,15 @@ app.post('/api/containers/restart-all', (req, res) => {
   const results: any[] = [];
   const hasControl = hasDockerControlChannel();
 
+  const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+  syncOpenClawGatewayConfig({
+    mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+    port: Number(persistGw?.port) || 8082,
+    bind: persistGw?.bind || 'lan',
+    auth: persistGw?.auth,
+    restartIfNeeded: false
+  });
+
   agentIds.forEach(id => {
     if (!agentStates[id]) {
       agentStates[id] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
@@ -5997,10 +6397,10 @@ app.post('/api/containers/restart-all', (req, res) => {
     agentStates[id].status = 'restarting';
     agentStates[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart invoked. Restarting runtime for ${id}...`);
     if (hasControl) {
-      const candidates = [agentStates[id].containerId, ...(AGENT_CONTAINER_MAPPING[id] || [id])].filter(Boolean);
+      const candidates = [agentStates[id].containerName, agentStates[id].containerId, ...(AGENT_CONTAINER_MAPPING[id] || [id])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
       for (const target of candidates) {
         try {
-          execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+          execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
           agentStates[id].containerId = target;
           break;
         } catch {}
