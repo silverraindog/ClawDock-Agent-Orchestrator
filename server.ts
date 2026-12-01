@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
-import { spawn, execSync, exec } from 'child_process';
+import { spawn, execSync, execFileSync, exec } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
 import * as TOML from 'smol-toml';
@@ -2650,24 +2650,174 @@ function ensureNativeConfigFiles() {
 // Run initial file creation
 ensureNativeConfigFiles();
 
+function getPersistenceTargetPaths(): string[] {
+  const localPath = path.resolve(PERSISTENCE_FILE_PATH);
+  const mountPath = path.resolve('/data/clawdock/persistence.json');
+  const paths = [localPath];
+  if (mountPath !== localPath && fs.existsSync('/data/clawdock')) {
+    paths.push(mountPath);
+  }
+  return paths;
+}
+
+function logServerPersistenceGatewayAudit(
+  phase: 'PRE_WRITE' | 'POST_WRITE' | 'CLOBBER_PREVENTED',
+  contextLabel: string,
+  persistState: Record<string, any>,
+  targetPaths: string[]
+) {
+  const topMode = typeof persistState?.gateway?.mode === 'string' ? persistState.gateway.mode : null;
+  const ocMode = typeof persistState?.configs?.openclaw?.gateway?.mode === 'string'
+    ? persistState.configs.openclaw.gateway.mode
+    : null;
+  const exactJson = JSON.stringify(persistState, null, 2);
+  const logFn = phase === 'CLOBBER_PREVENTED' || (!topMode && !ocMode) ? console.warn : console.log;
+  logFn(
+    `[Express API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode)} openclawConfigGatewayMode=${JSON.stringify(ocMode)}\nExact persistence.json state:\n${exactJson}`
+  );
+}
+
 function loadClawdockPersistence(): Record<string, any> {
-  try {
-    if (fs.existsSync(PERSISTENCE_FILE_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(PERSISTENCE_FILE_PATH, 'utf8'));
-      if (parsed && typeof parsed === 'object') return parsed;
+  for (const pFile of getPersistenceTargetPaths()) {
+    try {
+      if (fs.existsSync(pFile)) {
+        const parsed = JSON.parse(fs.readFileSync(pFile, 'utf8'));
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {
+      console.error(`Failed to load persistence data from ${pFile}:`, e);
     }
-  } catch (e) {
-    console.error('Failed to load persistence data:', e);
   }
   return {};
 }
 
-function saveClawdockPersistence(data: Record<string, any>) {
-  try {
-    fs.mkdirSync(path.dirname(PERSISTENCE_FILE_PATH), { recursive: true });
-    fs.writeFileSync(PERSISTENCE_FILE_PATH, JSON.stringify(data, null, 2), 'utf8');
-  } catch (e) {
-    console.error('Failed to save persistence data:', e);
+function mergePersistenceSafelyServer(
+  existingInput: Record<string, any>,
+  patchInput: Record<string, any>,
+  contextLabel: string
+): { next: Record<string, any>; isGatewayWrite: boolean; clobberPrevented: boolean } {
+  const existing = existingInput && typeof existingInput === 'object' ? JSON.parse(JSON.stringify(existingInput)) : {};
+  const patch = patchInput && typeof patchInput === 'object' ? JSON.parse(JSON.stringify(patchInput)) : {};
+
+  const prevTopGw = (existing.gateway && typeof existing.gateway === 'object') ? existing.gateway : null;
+  const prevOcGw = (existing.configs?.openclaw?.gateway && typeof existing.configs.openclaw.gateway === 'object')
+    ? existing.configs.openclaw.gateway
+    : null;
+  const prevValidMode =
+    (typeof prevTopGw?.mode === 'string' && prevTopGw.mode.trim())
+      ? prevTopGw.mode.trim()
+      : (typeof prevOcGw?.mode === 'string' && prevOcGw.mode.trim())
+        ? prevOcGw.mode.trim()
+        : '';
+
+  const next: Record<string, any> = { ...existing, ...patch };
+  let clobberPrevented = false;
+
+  // Deep-merge configs so updating one agent or sending partial configs never clobbers openclaw.gateway
+  if (patch.configs && typeof patch.configs === 'object') {
+    next.configs = {
+      ...(existing.configs && typeof existing.configs === 'object' ? existing.configs : {}),
+      ...patch.configs
+    };
+    if (existing.configs?.openclaw && next.configs.openclaw && typeof next.configs.openclaw === 'object') {
+      const mergedOc = {
+        ...existing.configs.openclaw,
+        ...next.configs.openclaw
+      };
+      const incomingOcGw = next.configs.openclaw.gateway;
+      if (!incomingOcGw || typeof incomingOcGw !== 'object' || !String(incomingOcGw.mode || '').trim()) {
+        if (prevOcGw || prevTopGw) {
+          mergedOc.gateway = {
+            ...(prevTopGw || {}),
+            ...(prevOcGw || {}),
+            ...(incomingOcGw && typeof incomingOcGw === 'object' ? incomingOcGw : {}),
+            mode: prevValidMode || 'local'
+          };
+          clobberPrevented = true;
+        }
+      }
+      next.configs.openclaw = mergedOc;
+    }
+  }
+
+  const incomingTopGw = patch.gateway;
+  if (incomingTopGw !== undefined) {
+    if (!incomingTopGw || typeof incomingTopGw !== 'object' || !String(incomingTopGw.mode || '').trim()) {
+      if (prevTopGw || prevOcGw) {
+        next.gateway = {
+          ...(prevOcGw || {}),
+          ...(prevTopGw || {}),
+          ...(incomingTopGw && typeof incomingTopGw === 'object' ? incomingTopGw : {}),
+          mode: prevValidMode || 'local'
+        };
+        clobberPrevented = true;
+      }
+    } else {
+      next.gateway = {
+        ...(prevTopGw || {}),
+        ...incomingTopGw
+      };
+    }
+  } else if (!next.gateway && (next.configs?.openclaw?.gateway || prevTopGw)) {
+    next.gateway = next.configs?.openclaw?.gateway || prevTopGw;
+  }
+
+  const authoritativeGw =
+    (next.gateway && typeof next.gateway === 'object' && String(next.gateway.mode || '').trim() ? next.gateway : null) ||
+    (next.configs?.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' && String(next.configs.openclaw.gateway.mode || '').trim() ? next.configs.openclaw.gateway : null);
+
+  if (authoritativeGw) {
+    next.gateway = authoritativeGw;
+    if (!next.configs || typeof next.configs !== 'object') next.configs = {};
+    next.configs.openclaw = {
+      ...(next.configs.openclaw && typeof next.configs.openclaw === 'object' ? next.configs.openclaw : { agentId: 'openclaw' }),
+      agentId: 'openclaw',
+      gateway: {
+        ...(next.configs.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' ? next.configs.openclaw.gateway : {}),
+        ...authoritativeGw
+      }
+    };
+  }
+
+  const isGatewayWrite = Boolean(
+    patch.gateway !== undefined ||
+    patch.configs?.openclaw !== undefined ||
+    contextLabel.toLowerCase().includes('gateway') ||
+    contextLabel.toLowerCase().includes('openclaw')
+  );
+
+  if (clobberPrevented) {
+    logServerPersistenceGatewayAudit('CLOBBER_PREVENTED', contextLabel, next, getPersistenceTargetPaths());
+  }
+
+  return { next, isGatewayWrite, clobberPrevented };
+}
+
+function saveClawdockPersistence(
+  data: Record<string, any>,
+  contextLabel = 'saveClawdockPersistence',
+  forceGatewayAudit = false
+) {
+  const targetPaths = getPersistenceTargetPaths();
+  const shouldAudit =
+    forceGatewayAudit ||
+    Boolean(data?.gateway || data?.configs?.openclaw?.gateway) ||
+    contextLabel.toLowerCase().includes('gateway') ||
+    contextLabel.toLowerCase().includes('openclaw');
+  if (shouldAudit) {
+    logServerPersistenceGatewayAudit('PRE_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
+  }
+  const serialized = JSON.stringify(data, null, 2);
+  for (const pFile of targetPaths) {
+    try {
+      fs.mkdirSync(path.dirname(pFile), { recursive: true });
+      fs.writeFileSync(pFile, serialized, 'utf8');
+    } catch (e) {
+      console.error(`Failed to save persistence data to ${pFile}:`, e);
+    }
+  }
+  if (shouldAudit) {
+    logServerPersistenceGatewayAudit('POST_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
   }
 }
 
@@ -2737,10 +2887,159 @@ function discoverOpenClawContainerTargets(): Array<{ name: string; running: bool
   return discovered;
 }
 
+const OPENCLAW_DISALLOWED_ROOT_KEYS_SERVER = new Set([
+  'agentId',
+  'agent_id',
+  'version',
+  'schemaVersion',
+  'openclawFormatVersion',
+  'model',
+  'system',
+  'security',
+  'storage',
+  'customEnv',
+  'moa',
+  'fallback',
+  'providerMapping',
+  'agent_name',
+  'persona',
+  'name',
+  'port',
+  'logLevel',
+  'mode'
+]);
+
+function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Record<string, any>): Record<string, any> {
+  let baselineTemplate: Record<string, any> = {};
+  try {
+    baselineTemplate = JSON.parse(DEFAULT_NATIVE_FILES['openclaw'].content);
+  } catch {}
+
+  const src = (inputObj && typeof inputObj === 'object' && !Array.isArray(inputObj))
+    ? JSON.parse(JSON.stringify(inputObj))
+    : {};
+
+  const cleaned: Record<string, any> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (!OPENCLAW_DISALLOWED_ROOT_KEYS_SERVER.has(k)) {
+      cleaned[k] = v;
+    }
+  }
+
+  if (!cleaned.$schema && baselineTemplate.$schema) cleaned.$schema = baselineTemplate.$schema;
+  if (!cleaned.meta && baselineTemplate.meta) cleaned.meta = baselineTemplate.meta;
+
+  // Map ClawDock UI model -> agents.defaults.model & models.providers
+  if (src.model && typeof src.model === 'object') {
+    const prov = String(src.model.provider || 'openai').trim() || 'openai';
+    const rawMod = String(src.model.model || src.model.default || 'gpt-4o').trim() || 'gpt-4o';
+    const modelRef = rawMod.includes('/') ? rawMod : `${prov}/${rawMod}`;
+    const shortModId = rawMod.includes('/') ? rawMod.split('/').slice(1).join('/') : rawMod;
+
+    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+      cleaned.agents = baselineTemplate.agents ? JSON.parse(JSON.stringify(baselineTemplate.agents)) : {};
+    }
+    if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
+      cleaned.agents.defaults = {};
+    }
+    cleaned.agents.defaults.model = modelRef;
+    if (cleaned.agents.entries?.openclaw && typeof cleaned.agents.entries.openclaw === 'object') {
+      cleaned.agents.entries.openclaw.model = modelRef;
+    }
+
+    if (!cleaned.models || typeof cleaned.models !== 'object') {
+      cleaned.models = { mode: 'merge', providers: {} };
+    }
+    if (!cleaned.models.providers || typeof cleaned.models.providers !== 'object') {
+      cleaned.models.providers = {};
+    }
+    const existingProv = cleaned.models.providers[prov] && typeof cleaned.models.providers[prov] === 'object'
+      ? cleaned.models.providers[prov]
+      : {};
+    const resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
+      prov === 'openai' ? 'https://api.openai.com/v1'
+        : prov === 'anthropic' ? 'https://api.anthropic.com/v1'
+          : prov === 'ollama' || prov === 'custom' ? 'http://192.168.1.49:11434/v1'
+            : undefined
+    );
+    cleaned.models.providers[prov] = {
+      ...existingProv,
+      ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
+      api: existingProv.api || (prov === 'anthropic' ? 'anthropic-messages' : 'openai-completions'),
+      ...(src.model.maxTokens ? { maxTokens: Number(src.model.maxTokens) } : {}),
+      ...(src.model.apiKey || src.model.api_key ? { apiKey: src.model.apiKey || src.model.api_key } : {}),
+      models: Array.isArray(existingProv.models) && existingProv.models.length > 0
+        ? existingProv.models
+        : [{
+            id: shortModId,
+            name: shortModId,
+            contextWindow: Number(src.model.contextWindow) || 128000,
+            maxTokens: Number(src.model.maxTokens) || 4096
+          }]
+    };
+  }
+
+  // Map ClawDock system -> agents.entries.openclaw
+  if (src.system && typeof src.system === 'object') {
+    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+      cleaned.agents = baselineTemplate.agents ? JSON.parse(JSON.stringify(baselineTemplate.agents)) : {};
+    }
+    if (!cleaned.agents.entries || typeof cleaned.agents.entries !== 'object') {
+      cleaned.agents.entries = {};
+    }
+    cleaned.agents.entries.openclaw = {
+      ...(cleaned.agents.entries.openclaw || {}),
+      name: src.system.agentName || cleaned.agents.entries.openclaw?.name || 'OpenClaw Gateway',
+      description: src.system.systemPrompt || cleaned.agents.entries.openclaw?.description || 'Multi-channel cooperative assistant gateway and coordinator',
+      workspace: cleaned.agents.entries.openclaw?.workspace || '/workspace'
+    };
+  }
+
+  // Map ClawDock customEnv -> env.vars
+  if (src.customEnv && typeof src.customEnv === 'object') {
+    if (!cleaned.env || typeof cleaned.env !== 'object') {
+      cleaned.env = baselineTemplate.env ? JSON.parse(JSON.stringify(baselineTemplate.env)) : { vars: {} };
+    }
+    cleaned.env.vars = {
+      ...(cleaned.env.vars || {}),
+      ...Object.fromEntries(
+        Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')])
+      )
+    };
+  }
+
+  // Strip disallowed channel keys
+  if (cleaned.channels && typeof cleaned.channels === 'object') {
+    if ('webhook' in cleaned.channels) delete cleaned.channels.webhook;
+    if ('whatsapp' in cleaned.channels && cleaned.channels.whatsapp && 'webhookUrl' in cleaned.channels.whatsapp) {
+      delete cleaned.channels.whatsapp.webhookUrl;
+    }
+  }
+
+  // Normalize gateway without ClawDock-only fields like onboardedAt
+  const mergedGateway: Record<string, any> = {
+    ...(baselineTemplate.gateway || { port: 8082, mode: 'local', bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } }),
+    ...(fallbackGateway && typeof fallbackGateway === 'object' ? fallbackGateway : {}),
+    ...(cleaned.gateway && typeof cleaned.gateway === 'object' ? cleaned.gateway : {})
+  };
+  delete mergedGateway.onboardedAt;
+  if (!mergedGateway.mode || typeof mergedGateway.mode !== 'string' || !mergedGateway.mode.trim()) {
+    mergedGateway.mode = 'local';
+  }
+  cleaned.gateway = mergedGateway;
+
+  if (!cleaned.logging && baselineTemplate.logging) {
+    cleaned.logging = baselineTemplate.logging;
+  }
+
+  return cleaned;
+}
+
 function inspectOpenClawConfigFiles() {
   const checkedFiles: string[] = [];
   const validFiles: string[] = [];
   const missingGatewayFiles: string[] = [];
+  const invalidSchemaFiles: string[] = [];
   let containerLogBlocked = false;
 
   for (const filePath of OPENCLAW_HOST_CONFIG_CANDIDATES) {
@@ -2754,7 +3053,17 @@ function inspectOpenClawConfigFiles() {
       }
       const parsed = JSON.parse(raw);
       const modeVal = typeof parsed?.gateway?.mode === 'string' ? parsed.gateway.mode.trim() : '';
-      if (modeVal) {
+      const hasDisallowedKeys = Boolean(
+        parsed && typeof parsed === 'object' && (
+          Object.keys(parsed).some(k => OPENCLAW_DISALLOWED_ROOT_KEYS_SERVER.has(k)) ||
+          (parsed.channels && typeof parsed.channels === 'object' && 'webhook' in parsed.channels) ||
+          (parsed.gateway && typeof parsed.gateway === 'object' && 'onboardedAt' in parsed.gateway)
+        )
+      );
+      if (hasDisallowedKeys) {
+        invalidSchemaFiles.push(filePath);
+      }
+      if (modeVal && !hasDisallowedKeys) {
         validFiles.push(filePath);
       } else {
         missingGatewayFiles.push(filePath);
@@ -2773,10 +3082,10 @@ function inspectOpenClawConfigFiles() {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: getDockerExecEnv()
       });
-      if (/missing gateway\.mode|Gateway start blocked/i.test(logs || '')) {
+      if (/missing gateway\.mode|Gateway start blocked|Invalid config at|Unrecognized keys/i.test(logs || '')) {
         // Only mark blocked if the latest log lines still show blocked without a subsequent listening/started message
         const lines = (logs || '').split(/\r?\n/);
-        const lastBlockedIdx = lines.reduce((acc, line, idx) => (/missing gateway\.mode|Gateway start blocked/i.test(line) ? idx : acc), -1);
+        const lastBlockedIdx = lines.reduce((acc, line, idx) => (/missing gateway\.mode|Gateway start blocked|Invalid config at|Unrecognized keys/i.test(line) ? idx : acc), -1);
         const lastStartedIdx = lines.reduce((acc, line, idx) => (/listening on|Gateway started|ready on|gateway running/i.test(line) ? idx : acc), -1);
         if (lastBlockedIdx > lastStartedIdx) {
           containerLogBlocked = true;
@@ -2785,7 +3094,7 @@ function inspectOpenClawConfigFiles() {
     } catch {}
   }
 
-  return { checkedFiles, validFiles, missingGatewayFiles, containerLogBlocked };
+  return { checkedFiles, validFiles, missingGatewayFiles, invalidSchemaFiles, containerLogBlocked };
 }
 
 function syncOpenClawGatewayConfig(opts: {
@@ -2811,20 +3120,19 @@ function syncOpenClawGatewayConfig(opts: {
   }
 
   const mergeGatewayIntoObj = (obj: any) => {
-    const base = (obj && typeof obj === 'object' && !Array.isArray(obj)) ? { ...obj } : { ...baselineTemplate };
-    const existingGw = (base.gateway && typeof base.gateway === 'object') ? base.gateway : {};
-    base.gateway = {
-      ...existingGw,
-      port: existingGw.port || port,
+    const cleaned = sanitizeOpenClawNativeObjectServer(
+      (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : baselineTemplate,
+      { port, mode, bind, auth }
+    );
+    cleaned.gateway = {
+      ...(cleaned.gateway || {}),
+      port: opts.port ? port : (cleaned.gateway?.port || port),
       mode,
-      bind: existingGw.bind || bind,
-      auth: existingGw.auth || auth
+      bind: opts.bind ? bind : (cleaned.gateway?.bind || bind),
+      auth: opts.auth ? auth : (cleaned.gateway?.auth || auth)
     };
-    base.gateway.mode = mode;
-    if (opts.port) base.gateway.port = port;
-    if (opts.bind) base.gateway.bind = bind;
-    if (opts.auth) base.gateway.auth = auth;
-    return base;
+    delete cleaned.gateway.onboardedAt;
+    return cleaned;
   };
 
   let bestExistingObj: Record<string, any> | null = null;
@@ -3084,38 +3392,41 @@ app.all(['/api/persistence/commit', '/api/persistence/commit/'], (req, res) => {
   try {
     const { agentId, config, meta, timestamp } = req.body || {};
     const current = loadClawdockPersistence();
+    const commitTs = timestamp || new Date().toISOString();
 
-    if (!current.configs) current.configs = {};
-    if (agentId && config) {
-      current.configs[agentId] = config;
-    }
-
-    if (!current.commitHistory) current.commitHistory = [];
-    current.commitHistory.unshift({
+    const commitHistory = Array.isArray(current.commitHistory) ? [...current.commitHistory] : [];
+    commitHistory.unshift({
       id: `commit-${agentId || 'global'}-${Date.now()}`,
       agentId,
-      timestamp: timestamp || new Date().toISOString(),
+      timestamp: commitTs,
       meta: meta || {}
     });
-    // Keep max 50 commits
-    if (current.commitHistory.length > 50) {
-      current.commitHistory = current.commitHistory.slice(0, 50);
+
+    const patch: Record<string, any> = {
+      commitHistory: commitHistory.slice(0, 50),
+      lastCommitted: {
+        agentId,
+        timestamp: commitTs,
+        meta: meta || {}
+      }
+    };
+    if (agentId && config) {
+      patch.configs = { [agentId]: config };
+      if (agentId === 'openclaw' && config.gateway && typeof config.gateway === 'object') {
+        patch.gateway = config.gateway;
+      }
     }
 
-    current.lastCommitted = {
-      agentId,
-      timestamp: timestamp || new Date().toISOString(),
-      meta: meta || {}
-    };
-
-    saveClawdockPersistence(current);
+    const contextLabel = `${method} /api/persistence/commit (${agentId || 'global'})`;
+    const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, patch, contextLabel);
+    saveClawdockPersistence(next, contextLabel, isGatewayWrite);
 
     return res.json({
       success: true,
       committed: true,
       agentId,
-      timestamp: timestamp || new Date().toISOString(),
-      data: current
+      timestamp: commitTs,
+      data: next
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, committed: false, error: err.message });
@@ -3141,21 +3452,24 @@ app.all('/api/persistence', (req, res, next) => {
       const current = loadClawdockPersistence();
 
       if (data && typeof data === 'object') {
-        Object.assign(current, data);
-        saveClawdockPersistence(current);
-        return res.json({ success: true, data: current });
+        const contextLabel = `${req.method} /api/persistence (data)`;
+        const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, data, contextLabel);
+        saveClawdockPersistence(next, contextLabel, isGatewayWrite);
+        return res.json({ success: true, data: next });
       }
 
       if (key) {
-        current[key] = value;
-        saveClawdockPersistence(current);
-        return res.json({ success: true, key, value, data: current });
+        const contextLabel = `${req.method} /api/persistence (key=${key})`;
+        const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, { [key]: value }, contextLabel);
+        saveClawdockPersistence(next, contextLabel, isGatewayWrite || key === 'gateway' || key === 'configs');
+        return res.json({ success: true, key, value: next[key], data: next });
       }
 
       if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
-        Object.assign(current, req.body);
-        saveClawdockPersistence(current);
-        return res.json({ success: true, data: current });
+        const contextLabel = `${req.method} /api/persistence`;
+        const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, req.body, contextLabel);
+        saveClawdockPersistence(next, contextLabel, isGatewayWrite);
+        return res.json({ success: true, data: next });
       }
 
       return res.json({ success: true, data: current });
@@ -4475,33 +4789,47 @@ app.put('/api/agents/:id/config', (req, res) => {
   let nativeContent = rawNativeContent;
   const ensureOpenClawGateway = (obj: any) => {
     if (agentId !== 'openclaw' || !obj || typeof obj !== 'object') return obj;
-    const persistGw = loadClawdockPersistence()?.gateway;
-    let fileGw: any = {};
-    for (const cand of [relPath, absPath, '/home/openclaw/.openclaw/openclaw.json']) {
+    const persistData = loadClawdockPersistence();
+    const persistGw = persistData?.gateway || persistData?.configs?.openclaw?.gateway;
+    let fileBase: Record<string, any> = {};
+    for (const cand of [relPath, absPath, '/home/openclaw/.openclaw/openclaw.json', '/opt/bots/home/openclaw/openclaw.json']) {
       try {
         if (fs.existsSync(cand)) {
           const existing = JSON.parse(fs.readFileSync(cand, 'utf8'));
-          if (existing?.gateway && typeof existing.gateway === 'object') {
-            fileGw = existing.gateway;
+          if (existing && typeof existing === 'object') {
+            fileBase = existing;
             break;
           }
         }
       } catch {}
     }
-    const mergedGw = {
-      port: 8082,
-      mode: 'local',
-      bind: 'lan',
-      auth: { mode: 'token', token: 'openclaw_hub_token' },
-      ...fileGw,
-      ...(persistGw && typeof persistGw === 'object' ? persistGw : {}),
-      ...(obj.gateway && typeof obj.gateway === 'object' ? obj.gateway : {}),
+    const mergedRaw = {
+      ...fileBase,
+      ...obj,
+      gateway: {
+        port: 8082,
+        mode: 'local',
+        bind: 'lan',
+        auth: { mode: 'token', token: 'openclaw_hub_token' },
+        ...(fileBase.gateway && typeof fileBase.gateway === 'object' ? fileBase.gateway : {}),
+        ...(persistGw && typeof persistGw === 'object' ? persistGw : {}),
+        ...(obj.gateway && typeof obj.gateway === 'object' ? obj.gateway : {})
+      }
     };
-    if (!mergedGw.mode) mergedGw.mode = 'local';
-    return { ...obj, gateway: mergedGw };
+    return sanitizeOpenClawNativeObjectServer(mergedRaw, persistGw);
   };
 
-  if (config) {
+  if (agentId === 'openclaw') {
+    if (typeof nativeContent === 'string' && nativeContent.trim().startsWith('{')) {
+      try {
+        const cleanedNative = ensureOpenClawGateway(JSON.parse(nativeContent));
+        nativeContent = JSON.stringify(cleanedNative, null, 2);
+      } catch {}
+    } else if (config) {
+      const cleanedNative = ensureOpenClawGateway(config);
+      nativeContent = JSON.stringify(cleanedNative, null, 2);
+    }
+  } else if (config) {
     const effectiveConfig = ensureOpenClawGateway(config);
     if (def.format === 'yaml') {
       if (agentId === 'hermes-agent') {
@@ -4607,28 +4935,42 @@ app.put('/api/agents/:id/config', (req, res) => {
       }
     } catch {}
 
-    // Also update persistence store
+    // Also update persistence store (using deep-merge + defensive gateway audit logging)
     try {
       const persist = loadClawdockPersistence();
-      if (!persist.configs) persist.configs = {};
       const parsedConfig = getAgentConfigData(agentId);
       const baseSchema: any = parsedConfig && parsedConfig.configSchema ? parsedConfig.configSchema : {};
       const mergedConfig = config ? {
         ...baseSchema,
         ...config,
+        ...(agentId === 'openclaw' ? {
+          gateway: {
+            port: 8082,
+            mode: 'local',
+            bind: 'lan',
+            auth: { mode: 'token', token: 'openclaw_hub_token' },
+            ...(baseSchema.gateway || {}),
+            ...(persist?.gateway || {}),
+            ...(persist?.configs?.openclaw?.gateway || {}),
+            ...(config.gateway || {})
+          }
+        } : {}),
         fallback: {
           ...(baseSchema.fallback || {}),
           ...(config.fallback || {})
         }
       } : baseSchema;
+      const patch: Record<string, any> = {
+        configs: {
+          [agentId]: mergedConfig
+        }
+      };
       if (agentId === 'openclaw' && mergedConfig?.gateway) {
-        persist.gateway = {
-          ...(persist.gateway || {}),
-          ...mergedConfig.gateway
-        };
+        patch.gateway = mergedConfig.gateway;
       }
-      persist.configs[agentId] = mergedConfig;
-      saveClawdockPersistence(persist);
+      const contextLabel = `${req.method} /api/agents/${agentId}/config`;
+      const { next, isGatewayWrite } = mergePersistenceSafelyServer(persist, patch, contextLabel);
+      saveClawdockPersistence(next, contextLabel, isGatewayWrite);
     } catch (e) {
       console.error('Failed to update persistence store:', e);
     }
@@ -6266,11 +6608,17 @@ app.get('/api/gateway/status', (_req, res) => {
   const persist = loadClawdockPersistence();
   const topGateway = persist?.gateway;
   const openclawGateway = persist?.configs?.openclaw?.gateway;
-  const resolvedGateway = (topGateway && typeof topGateway === 'object' ? topGateway : null)
-    || (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null);
+  const gwCandidates = [topGateway, openclawGateway].filter(g => g && typeof g === 'object' && !Array.isArray(g));
+  const resolvedGateway =
+    gwCandidates.find(g => typeof g.mode === 'string' && g.mode.trim() !== '') ||
+    gwCandidates[0] ||
+    null;
   const modeExistsInPersistence = Boolean(resolvedGateway?.mode && String(resolvedGateway.mode).trim() !== '');
   const fileInspection = inspectOpenClawConfigFiles();
-  const hasClobberedFiles = fileInspection.missingGatewayFiles.length > 0 || fileInspection.containerLogBlocked;
+  const hasClobberedFiles =
+    fileInspection.missingGatewayFiles.length > 0 ||
+    fileInspection.invalidSchemaFiles.length > 0 ||
+    fileInspection.containerLogBlocked;
   const modeExists = modeExistsInPersistence && !hasClobberedFiles;
 
   return res.json({
@@ -6279,12 +6627,13 @@ app.get('/api/gateway/status', (_req, res) => {
     modeExistsInPersistence,
     needsSetup: !modeExists,
     clobbered: !modeExists,
-    gateway: resolvedGateway || null,
+    gateway: resolvedGateway,
     mode: resolvedGateway?.mode || null,
     port: resolvedGateway?.port || 8082,
     bind: resolvedGateway?.bind || 'lan',
     checkedFiles: fileInspection.checkedFiles,
     missingFiles: fileInspection.missingGatewayFiles,
+    invalidSchemaFiles: fileInspection.invalidSchemaFiles,
     containerLogBlocked: fileInspection.containerLogBlocked,
     timestamp: new Date().toISOString()
   });
@@ -6318,22 +6667,21 @@ app.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup'],
       onboardedAt
     };
 
-    persist.gateway = gatewayPayload;
-    if (!persist.configs || typeof persist.configs !== 'object') {
-      persist.configs = {};
-    }
-    const existingOpenClawCfg = (persist.configs.openclaw && typeof persist.configs.openclaw === 'object')
-      ? persist.configs.openclaw
-      : {};
-    persist.configs.openclaw = {
-      ...existingOpenClawCfg,
-      agentId: 'openclaw',
-      gateway: {
-        ...(existingOpenClawCfg.gateway || {}),
-        ...gatewayPayload
-      }
-    };
-    saveClawdockPersistence(persist);
+    const contextLabel = `${req.method} /api/gateway/onboard`;
+    const { next } = mergePersistenceSafelyServer(
+      persist,
+      {
+        gateway: gatewayPayload,
+        configs: {
+          openclaw: {
+            agentId: 'openclaw',
+            gateway: gatewayPayload
+          }
+        }
+      },
+      contextLabel
+    );
+    saveClawdockPersistence(next, contextLabel, true);
     execLogs.push(`Updated persistence.json with gateway.mode="${mode}", port=${port}, bind="${bind}"`);
 
     const syncResult = syncOpenClawGatewayConfig({
@@ -7398,137 +7746,190 @@ app.post('/api/everos/sync', handleEverOSVectorSync);
 // Check updates
 app.post('/api/updates/check', (req, res) => {
   res.status(501).json({ success: false, error: 'Registry update checks are not implemented.' });
-  return;
-  const { id } = req.body || {};
-  res.json({
-    success: true,
-    message: id ? `Scanned registry for ${id}` : 'Registry scan completed across all agents, MCP servers, and skills.',
-    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  });
 });
+
+function toLatestDockerTag(imageRef: string): string {
+  const cleaned = (imageRef || '').trim();
+  const safeImageRe = /^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,255}$/;
+  if (!safeImageRe.test(cleaned)) {
+    throw new Error('Invalid Docker image reference.');
+  }
+  const withoutDigest = cleaned.split('@')[0];
+  const lastSlash = withoutDigest.lastIndexOf('/');
+  const tagColon = withoutDigest.indexOf(':', lastSlash + 1);
+  const repo = tagColon !== -1 ? withoutDigest.slice(0, tagColon) : withoutDigest;
+  const latestTag = `${repo}:latest`;
+  if (!safeImageRe.test(latestTag)) {
+    throw new Error('Derived latest image tag failed validation.');
+  }
+  return latestTag;
+}
 
 // Apply an update
 app.post('/api/updates/apply', (req, res) => {
-  res.status(501).json({ success: false, error: 'Compose updates require the production Python backend.' });
-  return;
-  const { id, targetVersion } = req.body || {};
-  let found = systemUpdatesStore.find(u => u.id === id);
-  if (!found) {
-    found = {
-      id,
-      name: id,
-      targetId: id.replace('update-agent-', '').replace('update-mcp-', 'mcp-').replace('update-skill-', 'skill_'),
-      currentVersion: targetVersion || 'v1.0.0',
-      latestVersion: targetVersion || 'v1.0.0',
-      status: 'up_to_date',
-      lastChecked: 'Just now',
-      packageOrImage: ''
-    };
-    systemUpdatesStore.push(found);
-  } else {
-    found.currentVersion = targetVersion || found.latestVersion;
-    found.status = 'up_to_date';
-    found.lastChecked = 'Just now';
+  const { id, targetVersion = 'latest' } = req.body || {};
+  if (id !== 'update-agent-hermes' || targetVersion !== 'latest') {
+    return res.status(400).json({
+      success: false,
+      error: 'Only the configured Hermes latest image can be updated.'
+    });
   }
-  
-  const targetAgentId = found.targetId || id.replace('update-agent-', '');
-  if (agentStates[targetAgentId]) {
-    const newVersion = found.currentVersion;
-    const newImage = getAgentImageForVersion(targetAgentId, newVersion);
-    const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
-    const oldContainerId = agentStates[targetAgentId].containerId || 'c_prev';
 
-    (agentStates[targetAgentId] as any).version = newVersion;
-    (agentStates[targetAgentId] as any).dockerImage = newImage;
-    agentStates[targetAgentId].containerId = newContainerId;
-    agentStates[targetAgentId].status = 'restarting';
-    
-    agentStates[targetAgentId].logs.push(
-      `[${new Date().toLocaleTimeString()}] [Update Engine] Pulling updated container image ${newImage}...`,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Layer verified sha256:${Math.random().toString(16).substring(2, 10)}. Image ready.`,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Stopping and removing deprecated container ${oldContainerId}...`,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Created container ${newContainerId} using image ${newImage}.`,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Spawning runtime with volume bindings /workspace and persistent memory.`
-    );
-    
-    if (oldContainerId && hasDockerControlChannel()) {
-      try {
-        execSync(`docker restart ${oldContainerId}`, { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-      } catch {}
+  if ((process.env.CLAWDOCK_ENABLE_COMPOSE_UPDATES || '').toLowerCase() !== 'true') {
+    return res.status(501).json({
+      success: false,
+      error: 'Compose updates require the production Python backend or CLAWDOCK_ENABLE_COMPOSE_UPDATES=true.'
+    });
+  }
+
+  const rawDir = (process.env.CLAWDOCK_COMPOSE_DIR || '').trim();
+  const project = (process.env.CLAWDOCK_COMPOSE_PROJECT || '').trim();
+  const safeProjectRe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+  if (!rawDir || !path.isAbsolute(rawDir) || !safeProjectRe.test(project)) {
+    return res.status(503).json({
+      success: false,
+      error: 'Compose directory and project must be configured.'
+    });
+  }
+
+  const composeDir = path.resolve(rawDir);
+  if (composeDir !== path.normalize(rawDir) || rawDir.split(path.sep).includes('..')) {
+    return res.status(400).json({ success: false, error: 'Invalid Compose directory path.' });
+  }
+  const composeFile = path.resolve(composeDir, 'docker-compose.yml');
+  if (!composeFile.startsWith(composeDir + path.sep) || !fs.existsSync(composeFile)) {
+    return res.status(503).json({
+      success: false,
+      error: 'The host Compose file is not mounted inside the orchestrator.'
+    });
+  }
+
+  const execEnv = getDockerExecEnv();
+  const composeBaseArgs = [
+    'compose', '--project-name', project,
+    '--project-directory', composeDir, '-f', composeFile
+  ];
+
+  try {
+    const inspectOut = execFileSync(
+      'docker',
+      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}||{{index .Config.Labels "com.docker.compose.project.working_dir"}}', 'hermes-agent'],
+      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
+    ).trim();
+    const [statusBefore, , , projBefore, svcBefore, dirBefore] = inspectOut.split('||');
+    if (statusBefore !== 'running' || projBefore !== project || svcBefore !== 'hermes' || dirBefore !== composeDir) {
+      return res.status(503).json({
+        success: false,
+        error: 'Hermes is not a running service of this Compose project. Complete the documented migration first.'
+      });
     }
 
-    setTimeout(() => {
-      if (agentStates[targetAgentId]) {
-        agentStates[targetAgentId].status = 'running';
-        agentStates[targetAgentId].logs.push(
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${newContainerId} (${targetAgentId} ${newVersion}) healthy and listening.`
-        );
-        savePersistentState();
+    const configJson = execFileSync(
+      'docker',
+      [...composeBaseArgs, 'config', '--format', 'json', 'hermes'],
+      { env: execEnv, cwd: composeDir, encoding: 'utf-8', timeout: 60000 }
+    );
+    const parsedConfig = JSON.parse(configJson);
+    const service = parsedConfig?.services?.hermes;
+    const acceptedImages = new Set([
+      'docker.io/nousresearch/hermes-agent:latest',
+      'nousresearch/hermes-agent:latest'
+    ]);
+    if (!service || !acceptedImages.has(service.image) || service.container_name !== 'hermes-agent' || 'build' in service) {
+      return res.status(503).json({
+        success: false,
+        error: 'The Compose Hermes service does not use the expected official latest image.'
+      });
+    }
+
+    execFileSync('docker', [...composeBaseArgs, 'pull', 'hermes'], {
+      env: execEnv,
+      cwd: composeDir,
+      timeout: 300000,
+      stdio: 'pipe'
+    });
+
+    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', 'hermes'], {
+      env: execEnv,
+      cwd: composeDir,
+      timeout: 180000,
+      stdio: 'pipe'
+    });
+
+    const afterOut = execFileSync(
+      'docker',
+      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}', 'hermes-agent'],
+      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
+    ).trim();
+    const [statusAfter, containerIdAfter, containerImageId, projAfter, svcAfter] = afterOut.split('||');
+    const pulledImageId = execFileSync(
+      'docker',
+      ['image', 'inspect', '--format', '{{.Id}}', service.image],
+      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
+    ).trim();
+
+    if (
+      statusAfter !== 'running' ||
+      !pulledImageId ||
+      containerImageId !== pulledImageId ||
+      projAfter !== project ||
+      svcAfter !== 'hermes'
+    ) {
+      return res.status(503).json({
+        success: false,
+        error: 'Hermes was recreated but its running image could not be verified. Inspect Docker before retrying.'
+      });
+    }
+
+    // Tag the updated local image as ':latest' and execute `docker-compose up -d`
+    const latestTag = toLatestDockerTag(service.image);
+    execFileSync('docker', ['tag', pulledImageId, latestTag], {
+      env: execEnv,
+      cwd: composeDir,
+      timeout: 60000,
+      stdio: 'pipe'
+    });
+
+    try {
+      execFileSync('docker-compose', ['-p', project, '-f', composeFile, 'up', '-d'], {
+        env: execEnv,
+        cwd: composeDir,
+        timeout: 180000,
+        stdio: 'pipe'
+      });
+    } catch (composeBinErr: any) {
+      if (composeBinErr?.code === 'ENOENT') {
+        execFileSync('docker', [...composeBaseArgs, 'up', '-d'], {
+          env: execEnv,
+          cwd: composeDir,
+          timeout: 180000,
+          stdio: 'pipe'
+        });
+      } else {
+        throw composeBinErr;
       }
-    }, 800);
+    }
+
+    return res.json({
+      success: true,
+      image: service.image,
+      latestTag,
+      containerId: containerIdAfter.slice(0, 12),
+      status: 'running',
+      composeUp: true
+    });
+  } catch (err: any) {
+    console.warn('[Clawdock Updates] Compose update failed:', err?.message || err);
+    return res.status(503).json({
+      success: false,
+      error: 'Compose update failed; inspect Docker and Compose logs.'
+    });
   }
-  savePersistentState();
-  
-  res.json({
-    success: true,
-    id,
-    version: found.currentVersion,
-    item: found,
-    message: `Successfully applied update and recreated container runtime.`
-  });
 });
 
 // Apply all pending updates
 app.post('/api/updates/apply-all', (req, res) => {
   res.status(501).json({ success: false, error: 'Bulk updates are not implemented.' });
-  return;
-  const { items } = req.body || {};
-  const idsToUpdate = Array.isArray(items) && items.length > 0 
-    ? items 
-    : systemUpdatesStore.filter(u => u.status === 'update_available').map(u => u.id);
-  
-  const updatedItems: any[] = [];
-  for (const u of systemUpdatesStore) {
-    if (idsToUpdate.includes(u.id)) {
-      u.currentVersion = u.latestVersion;
-      u.status = 'up_to_date';
-      u.lastChecked = 'Just now';
-      updatedItems.push(u);
-
-      const targetAgentId = u.targetId;
-      if (targetAgentId && agentStates[targetAgentId]) {
-        const newVersion = u.currentVersion;
-        const newImage = getAgentImageForVersion(targetAgentId, newVersion);
-        const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
-        const oldContainerId = agentStates[targetAgentId].containerId || 'c_prev';
-
-        (agentStates[targetAgentId] as any).version = newVersion;
-        (agentStates[targetAgentId] as any).dockerImage = newImage;
-        agentStates[targetAgentId].containerId = newContainerId;
-        agentStates[targetAgentId].status = 'restarting';
-        
-        agentStates[targetAgentId].logs.push(
-          `[${new Date().toLocaleTimeString()}] [Update Engine] Bulk update pulled image ${newImage}`,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${oldContainerId} replaced by ${newContainerId} running ${newImage}`,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Container runtime healthy and operational.`
-        );
-
-        setTimeout(() => {
-          if (agentStates[targetAgentId]) {
-            agentStates[targetAgentId].status = 'running';
-            savePersistentState();
-          }
-        }, 800);
-      }
-    }
-  }
-  savePersistentState();
-  res.json({
-    success: true,
-    updatedCount: updatedItems.length,
-    updates: systemUpdatesStore,
-    message: `Applied ${updatedItems.length} updates successfully and recreated container instances.`
-  });
 });
 
 // Real Git Sync Endpoint

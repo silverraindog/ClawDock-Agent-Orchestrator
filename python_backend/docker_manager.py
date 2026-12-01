@@ -184,7 +184,7 @@ class DockerManager:
     def _resolve_container_candidates(self, agent_id_or_name: str) -> List[str]:
         """Return ordered candidate container names/IDs for a given agent ID or container name."""
         candidates: List[str] = []
-        bound = self.bound_containers.get(agent_id_or_name)
+        bound = getattr(self, "bound_containers", {}).get(agent_id_or_name)
         if bound:
             if bound.get("containerName"):
                 candidates.append(bound["containerName"])
@@ -214,7 +214,7 @@ class DockerManager:
         return None
 
     def _find_bound_agent(self, cid: str, cname: str) -> Optional[str]:
-        for aid, info in self.bound_containers.items():
+        for aid, info in getattr(self, "bound_containers", {}).items():
             b_id = (info.get("containerId") or "").strip()
             b_name = (info.get("containerName") or "").strip()
             if (b_id and (cid.startswith(b_id) or b_id.startswith(cid))) or (b_name and b_name == cname):

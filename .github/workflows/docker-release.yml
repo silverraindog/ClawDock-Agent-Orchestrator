@@ -19,6 +19,10 @@ permissions:
   pull-requests: write
   id-token: write
 
+concurrency:
+  group: docker-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Build, Tag & Publish to GHCR
@@ -74,19 +78,18 @@ jobs:
           if grep -q "LABEL version=" Dockerfile; then
             sed -i "s/LABEL version=\".*\"/LABEL version=\"$NEW_VERSION\"/" Dockerfile
           fi
-          
-          git add package.json package-lock.json Dockerfile || true
-          git commit -m "chore: bump version to $NEW_VERSION [skip ci]" || true
-          git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION" || true
-          
-          if [ -n "${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY }}" ]; then
-            echo "Pushing directly to origin with elevated PAT..."
-            git push origin HEAD:${{ github.ref_name }} --tags || true
-          else
-            git push origin "v$NEW_VERSION" || true
+
+          # Update docker-compose.yml clawdock-orchestrator image tag to the latest release version
+          if [ -f docker-compose.yml ]; then
+            sed -i -E "s|(image:[[:space:]]*ghcr\.io/[^[:space:]:]*clawdock-agent-orchestrator):[^[:space:]]+|\1:${NEW_VERSION}|g" docker-compose.yml
+            sed -i -E "s|(image:[[:space:]]*ghcr\.io/${REPO_LOWER}):[^[:space:]]+|\1:${NEW_VERSION}|g" docker-compose.yml
+            echo "Updated docker-compose.yml image tag to ${NEW_VERSION}:"
+            grep -n "image:" docker-compose.yml || true
           fi
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
+          
+          git add package.json package-lock.json Dockerfile docker-compose.yml || true
+          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml [skip ci]" || true
+          git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION" || true
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -131,3 +134,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Push Release Commit, Updated docker-compose.yml, and Git Tag
+        run: |
+          if [ -n "${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY }}" ]; then
+            echo "Pushing directly to origin with elevated PAT..."
+            git push origin HEAD:${{ github.ref_name }} --tags || true
+          else
+            git push origin HEAD:${{ github.ref_name }} --tags || git push origin "v$NEW_VERSION" || true
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}

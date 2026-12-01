@@ -258,16 +258,27 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
     };
   }
 
-  // OpenClaw v2 schema support (agents.defaults.model)
+  // OpenClaw v2 schema support (agents.defaults.model, agents.entries.openclaw, gateway)
   if (raw.agents?.defaults?.model && !normalized.model?.model) {
-    const primary = raw.agents.defaults.model.primary || '';
-    const slashIdx = primary.indexOf('/');
-    const prov = slashIdx > 0 ? primary.slice(0, slashIdx) : 'custom';
-    const mod = slashIdx > 0 ? primary.slice(slashIdx + 1) : primary;
+    const rawPrimary = typeof raw.agents.defaults.model === 'string'
+      ? raw.agents.defaults.model
+      : (raw.agents.defaults.model.primary || '');
+    const slashIdx = rawPrimary.indexOf('/');
+    const prov = slashIdx > 0 ? rawPrimary.slice(0, slashIdx) : 'custom';
+    const mod = slashIdx > 0 ? rawPrimary.slice(slashIdx + 1) : rawPrimary;
     normalized.model = {
       ...(normalized.model || {}),
       provider: prov,
       model: mod,
+    };
+  }
+  if (raw.gateway && typeof raw.gateway === 'object') {
+    normalized.gateway = { ...raw.gateway };
+  }
+  if (raw.agents?.entries?.openclaw && !normalized.system) {
+    normalized.system = {
+      agentName: raw.agents.entries.openclaw.name || 'OpenClaw Gateway',
+      systemPrompt: raw.agents.entries.openclaw.description || '',
     };
   }
 
@@ -517,3 +528,330 @@ vector_db_url = "${sto.vectorDbUrl || 'http://everos:8080'}"
 
   return tomlStr;
 }
+
+const OPENCLAW_DISALLOWED_ROOT_KEYS = new Set([
+  'agentId',
+  'agent_id',
+  'version',
+  'schemaVersion',
+  'openclawFormatVersion',
+  'model',
+  'system',
+  'security',
+  'storage',
+  'customEnv',
+  'moa',
+  'fallback',
+  'providerMapping',
+  'agent_name',
+  'persona',
+  'name',
+  'port',
+  'logLevel',
+  'mode'
+]);
+
+const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
+  $schema: 'http://json-schema.org/draft-07/schema#',
+  meta: {
+    lastTouchedVersion: '2.0.0',
+    migrations: {
+      modelPolicyAllowlist: true
+    }
+  },
+  env: {
+    shellEnv: {
+      enabled: true,
+      timeoutMs: 5000
+    },
+    vars: {
+      NODE_ENV: 'production',
+      OPENCLAW_ENABLE_PLUGINS: 'true',
+      OPENCLAW_PLUGIN_EVEROS: 'true',
+      EVEROS_ENDPOINT: 'http://everos:8080',
+      OPENCLAW_REMOTE_SKILLS_URL: 'https://openclawvps.io/skills',
+      OPENCLAW_REMOTE_MCP_URL: 'https://openclawvps.io/skills/mcp'
+    }
+  },
+  gateway: {
+    port: 8082,
+    mode: 'local',
+    bind: 'lan',
+    auth: {
+      mode: 'token',
+      token: 'openclaw_hub_token'
+    },
+    controlUi: {
+      enabled: true,
+      basePath: '/control',
+      allowedOrigins: ['*']
+    },
+    http: {
+      endpoints: {
+        chatCompletions: { enabled: true },
+        responses: { enabled: true }
+      }
+    }
+  },
+  models: {
+    mode: 'merge',
+    providers: {}
+  },
+  agents: {
+    ownership: 'explicit',
+    defaults: {
+      model: 'openai/gpt-4o',
+      workspace: '/workspace',
+      contextInjection: 'always',
+      sandbox: {
+        mode: 'non-main',
+        docker: {
+          image: 'openclaw/openclaw:latest',
+          workdir: '/workspace'
+        }
+      },
+      tools: {
+        profile: 'coding',
+        codeMode: {
+          enabled: true
+        }
+      }
+    },
+    entries: {
+      openclaw: {
+        name: 'OpenClaw Gateway',
+        description: 'Multi-channel cooperative assistant gateway and coordinator',
+        workspace: '/workspace',
+        model: 'openai/gpt-4o',
+        runtime: {
+          type: 'embedded'
+        }
+      }
+    }
+  },
+  channels: {
+    defaults: {
+      groupPolicy: 'allowlist',
+      contextVisibility: 'all'
+    },
+    telegram: {
+      enabled: true,
+      botToken: 'env:OPENCLAW_TELEGRAM_TOKEN',
+      dmPolicy: 'open',
+      allowFrom: ['*']
+    },
+    discord: {
+      enabled: true,
+      token: 'env:OPENCLAW_DISCORD_TOKEN',
+      applicationId: '1234567890',
+      dmPolicy: 'allowlist',
+      groupPolicy: 'allowlist'
+    },
+    slack: {
+      enabled: false,
+      mode: 'socket',
+      dmPolicy: 'pairing',
+      groupPolicy: 'allowlist'
+    }
+  },
+  logging: {
+    level: 'info',
+    consoleStyle: 'pretty'
+  }
+};
+
+export function sanitizeOpenClawNativeObject(
+  inputObj: any,
+  fallbackGateway?: Record<string, any>
+): Record<string, any> {
+  const src = (inputObj && typeof inputObj === 'object' && !Array.isArray(inputObj))
+    ? JSON.parse(JSON.stringify(inputObj))
+    : {};
+
+  const cleaned: Record<string, any> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (!OPENCLAW_DISALLOWED_ROOT_KEYS.has(k)) {
+      cleaned[k] = v;
+    }
+  }
+
+  // Ensure baseline v2 metadata
+  if (!cleaned.$schema) cleaned.$schema = DEFAULT_OPENCLAW_V2_TEMPLATE.$schema;
+  if (!cleaned.meta || typeof cleaned.meta !== 'object') {
+    cleaned.meta = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.meta));
+  }
+
+  // Map ClawDock model -> agents.defaults.model & models.providers
+  if (src.model && typeof src.model === 'object') {
+    const prov = String(src.model.provider || 'openai').trim() || 'openai';
+    const rawMod = String(src.model.model || src.model.default || 'gpt-4o').trim() || 'gpt-4o';
+    const modelRef = rawMod.includes('/') ? rawMod : `${prov}/${rawMod}`;
+    const shortModId = rawMod.includes('/') ? rawMod.split('/').slice(1).join('/') : rawMod;
+
+    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+      cleaned.agents = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.agents));
+    }
+    if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
+      cleaned.agents.defaults = {};
+    }
+    cleaned.agents.defaults.model = modelRef;
+    if (cleaned.agents.entries?.openclaw && typeof cleaned.agents.entries.openclaw === 'object') {
+      cleaned.agents.entries.openclaw.model = modelRef;
+    }
+
+    if (!cleaned.models || typeof cleaned.models !== 'object') {
+      cleaned.models = { mode: 'merge', providers: {} };
+    }
+    if (!cleaned.models.providers || typeof cleaned.models.providers !== 'object') {
+      cleaned.models.providers = {};
+    }
+    const existingProv = cleaned.models.providers[prov] && typeof cleaned.models.providers[prov] === 'object'
+      ? cleaned.models.providers[prov]
+      : {};
+    const resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
+      prov === 'openai' ? 'https://api.openai.com/v1'
+        : prov === 'anthropic' ? 'https://api.anthropic.com/v1'
+          : prov === 'ollama' || prov === 'custom' ? 'http://192.168.1.49:11434/v1'
+            : undefined
+    );
+    const provApi = existingProv.api || (prov === 'anthropic' ? 'anthropic-messages' : 'openai-completions');
+    cleaned.models.providers[prov] = {
+      ...existingProv,
+      ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
+      api: provApi,
+      ...(src.model.maxTokens ? { maxTokens: Number(src.model.maxTokens) } : {}),
+      ...(src.model.apiKey || src.model.api_key ? { apiKey: src.model.apiKey || src.model.api_key } : {}),
+      models: Array.isArray(existingProv.models) && existingProv.models.length > 0
+        ? existingProv.models
+        : [{
+            id: shortModId,
+            name: shortModId,
+            contextWindow: Number(src.model.contextWindow) || 128000,
+            maxTokens: Number(src.model.maxTokens) || 4096
+          }]
+    };
+  }
+
+  // Map ClawDock system -> agents.entries.openclaw
+  if (src.system && typeof src.system === 'object') {
+    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+      cleaned.agents = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.agents));
+    }
+    if (!cleaned.agents.entries || typeof cleaned.agents.entries !== 'object') {
+      cleaned.agents.entries = {};
+    }
+    cleaned.agents.entries.openclaw = {
+      ...(cleaned.agents.entries.openclaw || {}),
+      name: src.system.agentName || cleaned.agents.entries.openclaw?.name || 'OpenClaw Gateway',
+      description: src.system.systemPrompt || cleaned.agents.entries.openclaw?.description || 'Multi-channel cooperative assistant gateway and coordinator',
+      workspace: cleaned.agents.entries.openclaw?.workspace || '/workspace'
+    };
+  }
+
+  // Map ClawDock customEnv -> env.vars
+  if (src.customEnv && typeof src.customEnv === 'object') {
+    if (!cleaned.env || typeof cleaned.env !== 'object') {
+      cleaned.env = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.env));
+    }
+    cleaned.env.vars = {
+      ...(cleaned.env.vars || {}),
+      ...Object.fromEntries(
+        Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')])
+      )
+    };
+  }
+
+  // Strip disallowed channels.webhook and sanitize channel objects
+  if (cleaned.channels && typeof cleaned.channels === 'object') {
+    if ('webhook' in cleaned.channels) {
+      delete cleaned.channels.webhook;
+    }
+    if ('whatsapp' in cleaned.channels && cleaned.channels.whatsapp && 'webhookUrl' in cleaned.channels.whatsapp) {
+      delete cleaned.channels.whatsapp.webhookUrl;
+    }
+  }
+
+  // Merge and validate gateway without ClawDock-only fields such as onboardedAt
+  const baseGw = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.gateway));
+  const mergedGateway: Record<string, any> = {
+    ...baseGw,
+    ...(fallbackGateway && typeof fallbackGateway === 'object' ? fallbackGateway : {}),
+    ...(cleaned.gateway && typeof cleaned.gateway === 'object' ? cleaned.gateway : {})
+  };
+  delete mergedGateway.onboardedAt;
+  if (!mergedGateway.mode || typeof mergedGateway.mode !== 'string' || !mergedGateway.mode.trim()) {
+    mergedGateway.mode = 'local';
+  }
+  cleaned.gateway = mergedGateway;
+
+  if (!cleaned.logging || typeof cleaned.logging !== 'object') {
+    cleaned.logging = { level: 'info', consoleStyle: 'pretty' };
+  }
+
+  return cleaned;
+}
+
+export function generateOpenClawJson(
+  cfg: Partial<AgentFullConfig> | any,
+  existingNativeContent?: string
+): string {
+  let baseObj: Record<string, any> = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE));
+  if (existingNativeContent && existingNativeContent.trim().startsWith('{')) {
+    try {
+      const parsedExisting = JSON.parse(existingNativeContent);
+      if (parsedExisting && typeof parsedExisting === 'object' && !Array.isArray(parsedExisting)) {
+        baseObj = {
+          ...baseObj,
+          ...sanitizeOpenClawNativeObject(parsedExisting)
+        };
+      }
+    } catch {}
+  }
+
+  // Merge UI channels cleanly into native v2 channels if provided
+  const uiChannels = cfg?.channels;
+  if (uiChannels && typeof uiChannels === 'object') {
+    const nextChannels = { ...(baseObj.channels || {}) };
+    if (uiChannels.telegram && typeof uiChannels.telegram === 'object') {
+      const rawAllow = uiChannels.telegram.allowedUsers;
+      const allowFrom = Array.isArray(rawAllow)
+        ? rawAllow
+        : typeof rawAllow === 'string' && rawAllow.trim()
+          ? rawAllow.split(',').map((s: string) => s.trim()).filter(Boolean)
+          : (nextChannels.telegram?.allowFrom || ['*']);
+      nextChannels.telegram = {
+        ...(nextChannels.telegram || {}),
+        enabled: uiChannels.telegram.enabled ?? true,
+        botToken: uiChannels.telegram.botToken || nextChannels.telegram?.botToken || 'env:OPENCLAW_TELEGRAM_TOKEN',
+        dmPolicy: 'open',
+        allowFrom
+      };
+    }
+    if (uiChannels.discord && typeof uiChannels.discord === 'object') {
+      nextChannels.discord = {
+        ...(nextChannels.discord || {}),
+        enabled: uiChannels.discord.enabled ?? false,
+        ...(uiChannels.discord.botToken ? { token: uiChannels.discord.botToken } : {}),
+        ...(uiChannels.discord.clientId ? { applicationId: uiChannels.discord.clientId } : {})
+      };
+    }
+    if (uiChannels.slack && typeof uiChannels.slack === 'object') {
+      nextChannels.slack = {
+        ...(nextChannels.slack || {}),
+        enabled: uiChannels.slack.enabled ?? false
+      };
+    }
+    delete nextChannels.webhook;
+    baseObj.channels = nextChannels;
+  }
+
+  const combined = {
+    ...baseObj,
+    ...(cfg && typeof cfg === 'object' ? cfg : {}),
+    channels: baseObj.channels
+  };
+
+  const sanitized = sanitizeOpenClawNativeObject(combined, cfg?.gateway);
+  return JSON.stringify(sanitized, null, 2);
+}
+

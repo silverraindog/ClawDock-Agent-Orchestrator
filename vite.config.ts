@@ -462,10 +462,23 @@ env:
       fileName: 'openclaw.json',
       format: 'json',
       content: `{
-  "agent_id": "openclaw",
-  "version": "1.0.0",
-  "agent_name": "OpenClaw Gateway",
-  "persona": "OpenClaw Assistant",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "meta": {
+    "lastTouchedVersion": "2026.8.1",
+    "migrations": {
+      "modelPolicyAllowlist": true
+    }
+  },
+  "env": {
+    "vars": {
+      "NODE_ENV": "production",
+      "OPENCLAW_ENABLE_PLUGINS": "true",
+      "OPENCLAW_PLUGIN_EVEROS": "true",
+      "EVEROS_ENDPOINT": "http://everos:8080",
+      "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
+      "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
+    }
+  },
   "gateway": {
     "port": 8082,
     "mode": "local",
@@ -475,49 +488,54 @@ env:
       "token": "openclaw_hub_token"
     }
   },
-  "model": {
-    "provider": "openai",
-    "model": "gpt-4o",
-    "temperature": 0.5,
-    "max_tokens": 4096,
-    "context_window": 128000,
-    "reasoning_effort": "high"
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "openai": {
+        "baseUrl": "https://api.openai.com/v1",
+        "api": "openai-completions",
+        "models": [
+          {
+            "id": "gpt-4o",
+            "name": "GPT-4o",
+            "contextWindow": 128000,
+            "maxTokens": 4096
+          }
+        ]
+      }
+    }
   },
-  "system": {
-    "system_prompt": "You are OpenClaw, a multi-channel cooperative assistant gateway. You bridge communication between humans across multiple platforms and coordinate autonomous tools and agents.",
-    "preset": "researcher",
-    "language": "en-US"
+  "agents": {
+    "defaults": {
+      "model": "openai/gpt-4o",
+      "workspace": "/workspace"
+    },
+    "entries": {
+      "openclaw": {
+        "name": "OpenClaw Gateway",
+        "workspace": "/workspace",
+        "model": "openai/gpt-4o"
+      }
+    }
   },
   "channels": {
     "telegram": {
       "enabled": true,
-      "bot_token": "env:TELEGRAM_BOT_TOKEN",
-      "allowed_users": "@developer"
+      "botToken": "env:OPENCLAW_TELEGRAM_TOKEN",
+      "dmPolicy": "open",
+      "allowFrom": ["*"]
     },
     "discord": {
       "enabled": false,
-      "bot_token": ""
+      "token": "env:OPENCLAW_DISCORD_TOKEN"
     },
     "slack": {
       "enabled": false
-    },
-    "webhook": {
-      "enabled": true,
-      "port": 8080,
-      "auth_token": "secure_bearer_token"
     }
   },
-  "security": {
-    "sandbox_mode": "docker_isolated",
-    "allowed_directories": ["/workspace", "/data"],
-    "block_network_access": false,
-    "max_execution_time_sec": 120
-  },
-  "storage": {
-    "memory_backend": "everos",
-    "db_path": "/data/everos/memories/openclaw",
-    "auto_summarize_interval": 25,
-    "vector_db_url": "http://everos:8080"
+  "logging": {
+    "level": "info",
+    "consoleStyle": "pretty"
   }
 }`
     },
@@ -631,6 +649,280 @@ vector_db_url = "http://everos:8080"
         fs.mkdirSync('/data/clawdock', { recursive: true });
       }
     } catch {}
+  }
+
+  function getPersistencePaths(): string[] {
+    ensureDataDir();
+    const localP = path.resolve(path.join(dataDir, 'persistence.json'));
+    const mountP = path.resolve('/data/clawdock/persistence.json');
+    const paths = [localP];
+    if (mountP !== localP && fs.existsSync('/data/clawdock')) {
+      paths.push(mountP);
+    }
+    return paths;
+  }
+
+  function readPersistenceJson(): Record<string, any> {
+    for (const pFile of getPersistencePaths()) {
+      try {
+        if (fs.existsSync(pFile)) {
+          const parsed = JSON.parse(fs.readFileSync(pFile, 'utf8'));
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch {}
+    }
+    return {};
+  }
+
+  function logPersistenceGatewayAudit(
+    phase: 'PRE_WRITE' | 'POST_WRITE' | 'CLOBBER_PREVENTED',
+    contextLabel: string,
+    persistState: Record<string, any>,
+    targetPaths: string[]
+  ) {
+    const topGw = persistState?.gateway;
+    const ocGw = persistState?.configs?.openclaw?.gateway;
+    const topMode = typeof topGw?.mode === 'string' ? topGw.mode : undefined;
+    const ocMode = typeof ocGw?.mode === 'string' ? ocGw.mode : undefined;
+    const exactJson = JSON.stringify(persistState, null, 2);
+
+    const logger = phase === 'CLOBBER_PREVENTED' || (!topMode && !ocMode) ? console.warn : console.log;
+    logger(
+      `[Vite API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode ?? null)} openclawConfigGatewayMode=${JSON.stringify(ocMode ?? null)}\nExact persistence.json state:\n${exactJson}`
+    );
+  }
+
+  function mergePersistenceSafely(
+    existingInput: Record<string, any>,
+    patchInput: Record<string, any>,
+    contextLabel: string
+  ): { next: Record<string, any>; isGatewayWrite: boolean; clobberPrevented: boolean } {
+    const existing = existingInput && typeof existingInput === 'object' ? JSON.parse(JSON.stringify(existingInput)) : {};
+    const patch = patchInput && typeof patchInput === 'object' ? JSON.parse(JSON.stringify(patchInput)) : {};
+
+    const prevTopGw = (existing.gateway && typeof existing.gateway === 'object') ? existing.gateway : null;
+    const prevOcGw = (existing.configs?.openclaw?.gateway && typeof existing.configs.openclaw.gateway === 'object')
+      ? existing.configs.openclaw.gateway
+      : null;
+    const prevValidMode =
+      (typeof prevTopGw?.mode === 'string' && prevTopGw.mode.trim())
+        ? prevTopGw.mode.trim()
+        : (typeof prevOcGw?.mode === 'string' && prevOcGw.mode.trim())
+          ? prevOcGw.mode.trim()
+          : '';
+
+    const next: Record<string, any> = { ...existing, ...patch };
+    let clobberPrevented = false;
+
+    // Deep-merge configs so updating one agent or sending partial configs does not clobber openclaw.gateway
+    if (patch.configs && typeof patch.configs === 'object') {
+      next.configs = {
+        ...(existing.configs && typeof existing.configs === 'object' ? existing.configs : {}),
+        ...patch.configs
+      };
+      if (existing.configs?.openclaw && next.configs.openclaw && typeof next.configs.openclaw === 'object') {
+        const mergedOc = {
+          ...existing.configs.openclaw,
+          ...next.configs.openclaw
+        };
+        const incomingOcGw = next.configs.openclaw.gateway;
+        if (!incomingOcGw || typeof incomingOcGw !== 'object' || !String(incomingOcGw.mode || '').trim()) {
+          if (prevOcGw || prevTopGw) {
+            mergedOc.gateway = {
+              ...(prevTopGw || {}),
+              ...(prevOcGw || {}),
+              ...(incomingOcGw && typeof incomingOcGw === 'object' ? incomingOcGw : {}),
+              mode: prevValidMode || 'local'
+            };
+            clobberPrevented = true;
+          }
+        }
+        next.configs.openclaw = mergedOc;
+      }
+    }
+
+    // Protect top-level gateway.mode against empty/partial overwrite
+    const incomingTopGw = patch.gateway;
+    if (incomingTopGw !== undefined) {
+      if (!incomingTopGw || typeof incomingTopGw !== 'object' || !String(incomingTopGw.mode || '').trim()) {
+        if (prevTopGw || prevOcGw) {
+          next.gateway = {
+            ...(prevOcGw || {}),
+            ...(prevTopGw || {}),
+            ...(incomingTopGw && typeof incomingTopGw === 'object' ? incomingTopGw : {}),
+            mode: prevValidMode || 'local'
+          };
+          clobberPrevented = true;
+        }
+      } else {
+        next.gateway = {
+          ...(prevTopGw || {}),
+          ...incomingTopGw
+        };
+      }
+    } else if (!next.gateway && (next.configs?.openclaw?.gateway || prevTopGw)) {
+      next.gateway = next.configs?.openclaw?.gateway || prevTopGw;
+    }
+
+    // Keep top-level gateway and configs.openclaw.gateway synchronized
+    const authoritativeGw =
+      (next.gateway && typeof next.gateway === 'object' && String(next.gateway.mode || '').trim() ? next.gateway : null) ||
+      (next.configs?.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' && String(next.configs.openclaw.gateway.mode || '').trim() ? next.configs.openclaw.gateway : null);
+
+    if (authoritativeGw) {
+      next.gateway = authoritativeGw;
+      if (!next.configs || typeof next.configs !== 'object') next.configs = {};
+      next.configs.openclaw = {
+        ...(next.configs.openclaw && typeof next.configs.openclaw === 'object' ? next.configs.openclaw : { agentId: 'openclaw' }),
+        agentId: 'openclaw',
+        gateway: {
+          ...(next.configs.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' ? next.configs.openclaw.gateway : {}),
+          ...authoritativeGw
+        }
+      };
+    }
+
+    const isGatewayWrite = Boolean(
+      patch.gateway !== undefined ||
+      patch.configs?.openclaw !== undefined ||
+      contextLabel.toLowerCase().includes('gateway') ||
+      contextLabel.toLowerCase().includes('openclaw')
+    );
+
+    if (clobberPrevented) {
+      logPersistenceGatewayAudit('CLOBBER_PREVENTED', contextLabel, next, getPersistencePaths());
+    }
+
+    return { next, isGatewayWrite, clobberPrevented };
+  }
+
+  function writePersistenceJson(data: Record<string, any>, contextLabel: string, forceGatewayAudit = false) {
+    const targetPaths = getPersistencePaths();
+    const shouldAudit = forceGatewayAudit || Boolean(data?.gateway || data?.configs?.openclaw?.gateway);
+    if (shouldAudit) {
+      const currentBefore = readPersistenceJson();
+      logPersistenceGatewayAudit('PRE_WRITE', contextLabel, currentBefore, targetPaths);
+    }
+    const serialized = JSON.stringify(data, null, 2);
+    for (const pFile of targetPaths) {
+      try {
+        fs.mkdirSync(path.dirname(pFile), { recursive: true });
+        fs.writeFileSync(pFile, serialized, 'utf8');
+      } catch (err: any) {
+        console.warn(`[Vite API Server] Failed writing persistence.json to ${pFile}:`, err?.message || err);
+      }
+    }
+    if (shouldAudit) {
+      const verifiedAfter = readPersistenceJson();
+      logPersistenceGatewayAudit('POST_WRITE', contextLabel, verifiedAfter, targetPaths);
+    }
+  }
+
+  function inspectOpenClawFilesVite() {
+    const candidates = Array.from(new Set([
+      path.join(dataDir, 'openclaw.json'),
+      '/data/clawdock/openclaw.json',
+      '/data/configs/openclaw.json',
+      '/home/openclaw/.openclaw/openclaw.json',
+      '/home/openclaw/.openclaw/config.json',
+      '/home/openclaw/openclaw.json',
+      '/home/openclaw/config.json',
+      '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+      '/opt/bots/home/openclaw/openclaw.json'
+    ]));
+    const checkedFiles: string[] = [];
+    const missingFiles: string[] = [];
+    for (const filePath of candidates) {
+      try {
+        if (!fs.existsSync(filePath)) continue;
+        checkedFiles.push(filePath);
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const mode = typeof parsed?.gateway?.mode === 'string' ? parsed.gateway.mode.trim() : '';
+        if (!mode) missingFiles.push(filePath);
+      } catch {
+        missingFiles.push(filePath);
+      }
+    }
+    return { checkedFiles, missingFiles };
+  }
+
+  function sanitizeOpenClawNativeObject(inputObj: Record<string, any>, fallbackGateway?: Record<string, any>): Record<string, any> {
+    const src = (inputObj && typeof inputObj === 'object') ? JSON.parse(JSON.stringify(inputObj)) : {};
+    const DISALLOWED_ROOT_KEYS = [
+      'agentId', 'agent_id', 'version', 'schemaVersion', 'openclawFormatVersion',
+      'model', 'system', 'security', 'storage', 'customEnv', 'moa', 'fallback',
+      'providerMapping', 'agent_name', 'persona', 'name'
+    ];
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(src)) {
+      if (!DISALLOWED_ROOT_KEYS.includes(k)) {
+        cleaned[k] = v;
+      }
+    }
+
+    // Map ClawDock model -> agents.defaults.model & models.providers if provided
+    if (src.model && typeof src.model === 'object') {
+      const prov = String(src.model.provider || 'openai').trim() || 'openai';
+      const mod = String(src.model.model || src.model.default || 'gpt-4o').trim() || 'gpt-4o';
+      const primaryRef = mod.includes('/') ? mod : `${prov}/${mod}`;
+      if (!cleaned.agents || typeof cleaned.agents !== 'object') cleaned.agents = {};
+      if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') cleaned.agents.defaults = {};
+      cleaned.agents.defaults.model = primaryRef;
+      if (src.model.baseUrl || src.model.base_url) {
+        if (!cleaned.models || typeof cleaned.models !== 'object') cleaned.models = { mode: 'merge', providers: {} };
+        if (!cleaned.models.providers || typeof cleaned.models.providers !== 'object') cleaned.models.providers = {};
+        const prevProv = cleaned.models.providers[prov] || {};
+        cleaned.models.providers[prov] = {
+          ...prevProv,
+          baseUrl: src.model.baseUrl || src.model.base_url,
+          ...(src.model.apiKey || src.model.api_key ? { apiKey: src.model.apiKey || src.model.api_key } : {})
+        };
+      }
+    }
+
+    // Strip disallowed channels.webhook
+    if (cleaned.channels && typeof cleaned.channels === 'object' && 'webhook' in cleaned.channels) {
+      delete cleaned.channels.webhook;
+    }
+
+    // Normalize gateway without custom ClawDock-only fields like onboardedAt
+    const rawGw = {
+      port: 8082,
+      mode: 'local',
+      bind: 'lan',
+      auth: { mode: 'token', token: 'openclaw_hub_token' },
+      ...(fallbackGateway && typeof fallbackGateway === 'object' ? fallbackGateway : {}),
+      ...(cleaned.gateway && typeof cleaned.gateway === 'object' ? cleaned.gateway : {})
+    };
+    delete rawGw.onboardedAt;
+    if (!rawGw.mode || !String(rawGw.mode).trim()) rawGw.mode = 'local';
+    cleaned.gateway = rawGw;
+
+    return cleaned;
+  }
+
+  function syncOpenClawGatewayFilesVite(gatewayObj: Record<string, any>) {
+    const targets = Array.from(new Set([
+      path.join(dataDir, 'openclaw.json'),
+      '/data/clawdock/openclaw.json',
+      '/home/openclaw/.openclaw/openclaw.json',
+      '/home/openclaw/openclaw.json',
+      '/home/openclaw/.openclaw/config.json'
+    ]));
+    for (const target of targets) {
+      try {
+        if (target.startsWith('/home/openclaw') && !fs.existsSync('/home/openclaw')) continue;
+        let parsed: Record<string, any> = {};
+        if (fs.existsSync(target)) {
+          try { parsed = JSON.parse(fs.readFileSync(target, 'utf8')); } catch {}
+        } else {
+          try { parsed = JSON.parse(defaultNativeFiles['openclaw'].content); } catch {}
+        }
+        const cleaned = sanitizeOpenClawNativeObject(parsed, gatewayObj);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, JSON.stringify(cleaned, null, 2), 'utf8');
+      } catch {}
+    }
   }
 
   function convertConfigToNativeContent(agentId: string, cfg: any, format: string): string {
@@ -789,6 +1081,9 @@ fallback:
     let parsedAggregatorModel = '';
     let parsedProposerModels: string[] | null = null;
     let parsedMoaEnabled = agentId === 'hermes-agent';
+    let parsedGateway: any = agentId === 'openclaw'
+      ? { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } }
+      : undefined;
 
     let parsedFallback: any = {
       enabled: agentId === 'hermes-agent' || agentId === 'openclaw',
@@ -805,14 +1100,21 @@ fallback:
     };
 
     try {
-      const pFile = path.join(dataDir, 'persistence.json');
-      if (fs.existsSync(pFile)) {
-        const pObj = JSON.parse(fs.readFileSync(pFile, 'utf8'));
-        const stored = pObj?.configs?.[agentId];
-        if (stored?.fallback) {
-          parsedFallback = {
-            ...parsedFallback,
-            ...stored.fallback
+      const pObj = readPersistenceJson();
+      const stored = pObj?.configs?.[agentId];
+      if (stored?.fallback) {
+        parsedFallback = {
+          ...parsedFallback,
+          ...stored.fallback
+        };
+      }
+      if (agentId === 'openclaw') {
+        const persistedGw = (pObj?.gateway && typeof pObj.gateway === 'object' ? pObj.gateway : null)
+          || (stored?.gateway && typeof stored.gateway === 'object' ? stored.gateway : null);
+        if (persistedGw) {
+          parsedGateway = {
+            ...parsedGateway,
+            ...persistedGw
           };
         }
       }
@@ -822,6 +1124,12 @@ fallback:
       if (format === 'json') {
         const json = JSON.parse(nativeContent);
         if (json.agent_name || json.agentName) parsedAgentName = json.agent_name || json.agentName;
+        if (agentId === 'openclaw' && json.gateway && typeof json.gateway === 'object') {
+          parsedGateway = {
+            ...(parsedGateway || {}),
+            ...json.gateway
+          };
+        }
         if (json.model) {
           const m = json.model;
           if (m.provider) parsedModelProvider = m.provider;
@@ -1118,7 +1426,8 @@ fallback:
         CONTAINER_MOUNT_DIR: `/workspace/${agentId}`,
         LOG_LEVEL: 'info'
       },
-      fallback: parsedFallback
+      fallback: parsedFallback,
+      ...(agentId === 'openclaw' ? { gateway: parsedGateway } : {})
     };
   }
 
@@ -1141,30 +1450,37 @@ fallback:
       }
     } catch {}
 
-    const configSchema = parseConfigSchema(agentId, content, fallback.format);
+    const configSchema: any = parseConfigSchema(agentId, content, fallback.format);
 
     // Merge persistent overrides from persistence.json if available
     try {
-      const pFile = path.join(dataDir, 'persistence.json');
-      if (fs.existsSync(pFile)) {
-        const pObj = JSON.parse(fs.readFileSync(pFile, 'utf8'));
-        const stored = pObj?.configs?.[agentId];
-        if (stored) {
-          if (stored.model) {
-            configSchema.model = {
-              ...(configSchema.model || {}),
-              ...stored.model
-            };
-          }
-          if (stored.fallback) {
-            configSchema.fallback = {
-              ...(configSchema.fallback || {}),
-              ...stored.fallback,
-              apiKey: stored.fallback.apiKey || configSchema.fallback?.apiKey || '',
-              baseUrl: stored.fallback.baseUrl || configSchema.fallback?.baseUrl || '',
-              useProxy: stored.fallback.useProxy !== undefined ? stored.fallback.useProxy : (configSchema.fallback?.useProxy !== false)
-            };
-          }
+      const pObj = readPersistenceJson();
+      const stored = pObj?.configs?.[agentId];
+      if (stored) {
+        if (stored.model) {
+          configSchema.model = {
+            ...(configSchema.model || {}),
+            ...stored.model
+          };
+        }
+        if (stored.fallback) {
+          configSchema.fallback = {
+            ...(configSchema.fallback || {}),
+            ...stored.fallback,
+            apiKey: stored.fallback.apiKey || configSchema.fallback?.apiKey || '',
+            baseUrl: stored.fallback.baseUrl || configSchema.fallback?.baseUrl || '',
+            useProxy: stored.fallback.useProxy !== undefined ? stored.fallback.useProxy : (configSchema.fallback?.useProxy !== false)
+          };
+        }
+      }
+      if (agentId === 'openclaw') {
+        const persistedGw = (pObj?.gateway && typeof pObj.gateway === 'object' ? pObj.gateway : null)
+          || (stored?.gateway && typeof stored.gateway === 'object' ? stored.gateway : null);
+        if (persistedGw) {
+          configSchema.gateway = {
+            ...(configSchema.gateway || {}),
+            ...persistedGw
+          };
         }
       }
     } catch {}
@@ -1735,12 +2051,7 @@ fallback:
             }
 
             if (method === 'GET') {
-              let current: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
+              const current = readPersistenceJson();
               return res.end(JSON.stringify({
                 success: true,
                 data: current,
@@ -1750,47 +2061,42 @@ fallback:
             }
 
             const body = await readRequestBody(req);
-            const { agentId, config, meta, timestamp } = body || {};
+            const { agentId, config, meta, timestamp: bodyTimestamp } = body || {};
             console.log(`[Vite API Server] [${new Date().toISOString()}] Persistence commit received with method: ${method} for agent: ${agentId || 'global'}`);
-            let current: any = {};
-            try {
-              if (fs.existsSync(persistenceFile)) {
-                current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-              }
-            } catch {}
-
-            if (!current.configs) current.configs = {};
-            if (agentId && config) {
-              current.configs[agentId] = config;
-            }
-
-            if (!current.commitHistory) current.commitHistory = [];
-            current.commitHistory.unshift({
+            const current = readPersistenceJson();
+            const commitTs = bodyTimestamp || new Date().toISOString();
+            const commitHistory = Array.isArray(current.commitHistory) ? [...current.commitHistory] : [];
+            commitHistory.unshift({
               id: `commit-${agentId || 'global'}-${Date.now()}`,
               agentId,
-              timestamp: timestamp || new Date().toISOString(),
+              timestamp: commitTs,
               meta: meta || {}
             });
-            if (current.commitHistory.length > 50) {
-              current.commitHistory = current.commitHistory.slice(0, 50);
+
+            const patch: Record<string, any> = {
+              commitHistory: commitHistory.slice(0, 50),
+              lastCommitted: {
+                agentId,
+                timestamp: commitTs,
+                meta: meta || {}
+              }
+            };
+            if (agentId && config) {
+              patch.configs = { [agentId]: config };
+              if (agentId === 'openclaw' && config.gateway && typeof config.gateway === 'object') {
+                patch.gateway = config.gateway;
+              }
             }
 
-            current.lastCommitted = {
-              agentId,
-              timestamp: timestamp || new Date().toISOString(),
-              meta: meta || {}
-            };
-
-            try {
-              fs.writeFileSync(persistenceFile, JSON.stringify(current, null, 2), 'utf8');
-            } catch {}
+            const { next, isGatewayWrite } = mergePersistenceSafely(current, patch, `${method} /api/persistence/commit (${agentId || 'global'})`);
+            writePersistenceJson(next, `${method} /api/persistence/commit (${agentId || 'global'})`, isGatewayWrite);
 
             return res.end(JSON.stringify({
               success: true,
               committed: true,
               agentId,
-              timestamp: timestamp || new Date().toISOString(),
-              data: current
+              timestamp: commitTs,
+              data: next
             }));
           },
           handlers: {
@@ -1800,13 +2106,7 @@ fallback:
             },
             GET: async () => {
               res.setHeader('Content-Type', 'application/json');
-              const persistenceFile = path.join(dataDir, 'persistence.json');
-              let current: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
+              const current = readPersistenceJson();
               return res.end(JSON.stringify({
                 success: true,
                 data: current,
@@ -1816,140 +2116,101 @@ fallback:
             },
             POST: async () => {
               ensureDataDir();
-              const persistenceFile = path.join(dataDir, 'persistence.json');
               const body = await readRequestBody(req);
-              const { agentId, config, meta, timestamp } = body || {};
-              let current: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
-
-              if (!current.configs) current.configs = {};
-              if (agentId && config) {
-                current.configs[agentId] = config;
-              }
-
-              if (!current.commitHistory) current.commitHistory = [];
-              current.commitHistory.unshift({
+              const { agentId, config, meta, timestamp: bodyTimestamp } = body || {};
+              const current = readPersistenceJson();
+              const commitTs = bodyTimestamp || new Date().toISOString();
+              const commitHistory = Array.isArray(current.commitHistory) ? [...current.commitHistory] : [];
+              commitHistory.unshift({
                 id: `commit-${agentId || 'global'}-${Date.now()}`,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
+                timestamp: commitTs,
                 meta: meta || {}
               });
-              if (current.commitHistory.length > 50) {
-                current.commitHistory = current.commitHistory.slice(0, 50);
-              }
-
-              current.lastCommitted = {
-                agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                meta: meta || {}
+              const patch: Record<string, any> = {
+                commitHistory: commitHistory.slice(0, 50),
+                lastCommitted: { agentId, timestamp: commitTs, meta: meta || {} }
               };
-
-              try {
-                fs.writeFileSync(persistenceFile, JSON.stringify(current, null, 2), 'utf8');
-              } catch {}
-
+              if (agentId && config) {
+                patch.configs = { [agentId]: config };
+                if (agentId === 'openclaw' && config.gateway && typeof config.gateway === 'object') {
+                  patch.gateway = config.gateway;
+                }
+              }
+              const { next, isGatewayWrite } = mergePersistenceSafely(current, patch, `POST /api/persistence/commit (${agentId || 'global'})`);
+              writePersistenceJson(next, `POST /api/persistence/commit (${agentId || 'global'})`, isGatewayWrite);
               return res.end(JSON.stringify({
                 success: true,
                 committed: true,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                data: current
+                timestamp: commitTs,
+                data: next
               }));
             },
             PUT: async () => {
               ensureDataDir();
-              const persistenceFile = path.join(dataDir, 'persistence.json');
               const body = await readRequestBody(req);
-              const { agentId, config, meta, timestamp } = body || {};
-              let current: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
-
-              if (!current.configs) current.configs = {};
-              if (agentId && config) {
-                current.configs[agentId] = config;
-              }
-
-              if (!current.commitHistory) current.commitHistory = [];
-              current.commitHistory.unshift({
+              const { agentId, config, meta, timestamp: bodyTimestamp } = body || {};
+              const current = readPersistenceJson();
+              const commitTs = bodyTimestamp || new Date().toISOString();
+              const commitHistory = Array.isArray(current.commitHistory) ? [...current.commitHistory] : [];
+              commitHistory.unshift({
                 id: `commit-${agentId || 'global'}-${Date.now()}`,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
+                timestamp: commitTs,
                 meta: meta || {}
               });
-              if (current.commitHistory.length > 50) {
-                current.commitHistory = current.commitHistory.slice(0, 50);
-              }
-
-              current.lastCommitted = {
-                agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                meta: meta || {}
+              const patch: Record<string, any> = {
+                commitHistory: commitHistory.slice(0, 50),
+                lastCommitted: { agentId, timestamp: commitTs, meta: meta || {} }
               };
-
-              try {
-                fs.writeFileSync(persistenceFile, JSON.stringify(current, null, 2), 'utf8');
-              } catch {}
-
+              if (agentId && config) {
+                patch.configs = { [agentId]: config };
+                if (agentId === 'openclaw' && config.gateway && typeof config.gateway === 'object') {
+                  patch.gateway = config.gateway;
+                }
+              }
+              const { next, isGatewayWrite } = mergePersistenceSafely(current, patch, `PUT /api/persistence/commit (${agentId || 'global'})`);
+              writePersistenceJson(next, `PUT /api/persistence/commit (${agentId || 'global'})`, isGatewayWrite);
               return res.end(JSON.stringify({
                 success: true,
                 committed: true,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                data: current
+                timestamp: commitTs,
+                data: next
               }));
             },
             PATCH: async () => {
               ensureDataDir();
-              const persistenceFile = path.join(dataDir, 'persistence.json');
               const body = await readRequestBody(req);
-              const { agentId, config, meta, timestamp } = body || {};
-              let current: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  current = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
-
-              if (!current.configs) current.configs = {};
-              if (agentId && config) {
-                current.configs[agentId] = config;
-              }
-
-              if (!current.commitHistory) current.commitHistory = [];
-              current.commitHistory.unshift({
+              const { agentId, config, meta, timestamp: bodyTimestamp } = body || {};
+              const current = readPersistenceJson();
+              const commitTs = bodyTimestamp || new Date().toISOString();
+              const commitHistory = Array.isArray(current.commitHistory) ? [...current.commitHistory] : [];
+              commitHistory.unshift({
                 id: `commit-${agentId || 'global'}-${Date.now()}`,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
+                timestamp: commitTs,
                 meta: meta || {}
               });
-              if (current.commitHistory.length > 50) {
-                current.commitHistory = current.commitHistory.slice(0, 50);
-              }
-
-              current.lastCommitted = {
-                agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                meta: meta || {}
+              const patch: Record<string, any> = {
+                commitHistory: commitHistory.slice(0, 50),
+                lastCommitted: { agentId, timestamp: commitTs, meta: meta || {} }
               };
-
-              try {
-                fs.writeFileSync(persistenceFile, JSON.stringify(current, null, 2), 'utf8');
-              } catch {}
-
+              if (agentId && config) {
+                patch.configs = { [agentId]: config };
+                if (agentId === 'openclaw' && config.gateway && typeof config.gateway === 'object') {
+                  patch.gateway = config.gateway;
+                }
+              }
+              const { next, isGatewayWrite } = mergePersistenceSafely(current, patch, `PATCH /api/persistence/commit (${agentId || 'global'})`);
+              writePersistenceJson(next, `PATCH /api/persistence/commit (${agentId || 'global'})`, isGatewayWrite);
               return res.end(JSON.stringify({
                 success: true,
                 committed: true,
                 agentId,
-                timestamp: timestamp || new Date().toISOString(),
-                data: current
+                timestamp: commitTs,
+                data: next
               }));
             }
           }
@@ -2788,34 +3049,23 @@ fallback:
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
             res.setHeader('Content-Type', 'application/json');
-            const persistenceFile = path.join(dataDir, 'persistence.json');
             if (method === 'GET') {
-              let data: any = {};
-              try {
-                if (fs.existsSync(persistenceFile)) {
-                  data = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-                }
-              } catch {}
+              const data = readPersistenceJson();
               return res.end(JSON.stringify({ success: true, data }));
             }
             const body = await readRequestBody(req);
-            let existing: any = {};
-            try {
-              if (fs.existsSync(persistenceFile)) {
-                existing = JSON.parse(fs.readFileSync(persistenceFile, 'utf8'));
-              }
-            } catch {}
+            const existing = readPersistenceJson();
+            let patch: Record<string, any> = {};
             if (body && body.key && body.value !== undefined) {
-              existing[body.key] = body.value;
+              patch[body.key] = body.value;
             } else if (body && body.data && typeof body.data === 'object') {
-              existing = { ...existing, ...body.data };
+              patch = body.data;
             } else if (body && typeof body === 'object') {
-              existing = { ...existing, ...body };
+              patch = body;
             }
-            try {
-              fs.writeFileSync(persistenceFile, JSON.stringify(existing, null, 2), 'utf8');
-            } catch {}
-            return res.end(JSON.stringify({ success: true, data: existing }));
+            const { next, isGatewayWrite } = mergePersistenceSafely(existing, patch, `${method} /api/persistence`);
+            writePersistenceJson(next, `${method} /api/persistence`, isGatewayWrite);
+            return res.end(JSON.stringify({ success: true, data: next }));
           }
         },
         {
@@ -3040,6 +3290,92 @@ fallback:
           }
         },
         {
+          pattern: /^\/api\/gateway\/status(\/)?$/i,
+          allowedMethods: ['GET', 'OPTIONS'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            const persist = readPersistenceJson();
+            const topGateway = (persist?.gateway && typeof persist.gateway === 'object') ? persist.gateway : null;
+            const openclawGateway = (persist?.configs?.openclaw?.gateway && typeof persist.configs.openclaw.gateway === 'object')
+              ? persist.configs.openclaw.gateway
+              : null;
+            const resolvedGateway =
+              (topGateway && String(topGateway.mode || '').trim() ? topGateway : null) ||
+              (openclawGateway && String(openclawGateway.mode || '').trim() ? openclawGateway : null) ||
+              topGateway ||
+              openclawGateway;
+            const modeExistsInPersistence = Boolean(resolvedGateway?.mode && String(resolvedGateway.mode).trim() !== '');
+            const fileInspection = inspectOpenClawFilesVite();
+            const modeExists = modeExistsInPersistence && fileInspection.missingFiles.length === 0;
+            return res.end(JSON.stringify({
+              success: true,
+              modeExists,
+              modeExistsInPersistence,
+              needsSetup: !modeExists,
+              clobbered: !modeExists,
+              gateway: resolvedGateway || null,
+              mode: resolvedGateway?.mode || null,
+              port: resolvedGateway?.port || 8082,
+              bind: resolvedGateway?.bind || 'lan',
+              checkedFiles: fileInspection.checkedFiles,
+              missingFiles: fileInspection.missingFiles,
+              containerLogBlocked: false,
+              timestamp: new Date().toISOString()
+            }));
+          }
+        },
+        {
+          pattern: /^\/api\/gateway\/(onboard|setup)(\/)?$/i,
+          allowedMethods: ['GET', 'POST', 'PUT', 'OPTIONS', 'PATCH'],
+          handler: async () => {
+            res.setHeader('Content-Type', 'application/json');
+            const body = await readRequestBody(req);
+            const mode = (typeof body?.mode === 'string' && body.mode.trim()) ? body.mode.trim() : 'local';
+            const port = Number(body?.port) || 8082;
+            const bind = (typeof body?.bind === 'string' && body.bind.trim()) ? body.bind.trim() : 'lan';
+            const auth = (body?.auth && typeof body.auth === 'object')
+              ? body.auth
+              : { mode: 'token', token: 'openclaw_hub_token' };
+            const auto = Boolean(body?.auto);
+            const onboardedAt = new Date().toISOString();
+
+            const persist = readPersistenceJson();
+            const existingGw = (persist?.gateway && typeof persist.gateway === 'object') ? persist.gateway : {};
+            const gatewayPayload = {
+              ...existingGw,
+              mode,
+              port,
+              bind,
+              auth,
+              onboardedAt
+            };
+            const { next } = mergePersistenceSafely(
+              persist,
+              {
+                gateway: gatewayPayload,
+                configs: {
+                  openclaw: {
+                    agentId: 'openclaw',
+                    gateway: gatewayPayload
+                  }
+                }
+              },
+              `${method} /api/gateway/onboard`
+            );
+            writePersistenceJson(next, `${method} /api/gateway/onboard`, true);
+            syncOpenClawGatewayFilesVite(gatewayPayload);
+
+            return res.end(JSON.stringify({
+              success: true,
+              modeExists: true,
+              auto,
+              gateway: gatewayPayload,
+              message: `Gateway initialized with mode="${mode}" in persistence.json and OpenClaw configuration.`,
+              timestamp: onboardedAt
+            }));
+          }
+        },
+        {
           pattern: /^\/api\/agents\/([^/]+)\/config(\/)?$/i,
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
@@ -3056,21 +3392,50 @@ fallback:
             }
             const body = await readRequestBody(req);
             let nativeContent = body.nativeContent;
-            if (agentId === 'openclaw' && typeof nativeContent === 'string' && nativeContent.trim().startsWith('{')) {
-              try {
-                const parsedOc = JSON.parse(nativeContent);
-                if (parsedOc && typeof parsedOc === 'object') {
-                  parsedOc.gateway = {
-                    port: 8082,
-                    mode: 'local',
-                    bind: 'lan',
-                    auth: { mode: 'token', token: 'openclaw_hub_token' },
-                    ...(parsedOc.gateway && typeof parsedOc.gateway === 'object' ? parsedOc.gateway : {})
-                  };
-                  if (!parsedOc.gateway.mode) parsedOc.gateway.mode = 'local';
-                  nativeContent = JSON.stringify(parsedOc, null, 2);
-                }
-              } catch {}
+            let resolvedGatewayObj: Record<string, any> | null = null;
+            if (agentId === 'openclaw') {
+              const persistBefore = readPersistenceJson();
+              const persistedGw = (persistBefore?.gateway && typeof persistBefore.gateway === 'object' ? persistBefore.gateway : null)
+                || (persistBefore?.configs?.openclaw?.gateway && typeof persistBefore.configs.openclaw.gateway === 'object' ? persistBefore.configs.openclaw.gateway : null);
+              if (typeof nativeContent === 'string' && nativeContent.trim().startsWith('{')) {
+                try {
+                  const parsedOc = JSON.parse(nativeContent);
+                  if (parsedOc && typeof parsedOc === 'object') {
+                    const cleanedOc = sanitizeOpenClawNativeObject(parsedOc, persistedGw || undefined);
+                    resolvedGatewayObj = cleanedOc.gateway;
+                    nativeContent = JSON.stringify(cleanedOc, null, 2);
+                  }
+                } catch {}
+              } else if (body?.config && typeof body.config === 'object') {
+                const cleanedOc = sanitizeOpenClawNativeObject(body.config, persistedGw || undefined);
+                resolvedGatewayObj = cleanedOc.gateway;
+                nativeContent = JSON.stringify(cleanedOc, null, 2);
+              }
+              if (!resolvedGatewayObj && body?.config?.gateway && typeof body.config.gateway === 'object') {
+                resolvedGatewayObj = {
+                  port: 8082,
+                  mode: 'local',
+                  bind: 'lan',
+                  auth: { mode: 'token', token: 'openclaw_hub_token' },
+                  ...body.config.gateway
+                };
+              }
+              if (resolvedGatewayObj) {
+                const { next } = mergePersistenceSafely(
+                  persistBefore,
+                  {
+                    gateway: resolvedGatewayObj,
+                    configs: {
+                      openclaw: {
+                        ...(body?.config && typeof body.config === 'object' ? body.config : { agentId: 'openclaw' }),
+                        gateway: resolvedGatewayObj
+                      }
+                    }
+                  },
+                  `${method} /api/agents/openclaw/config`
+                );
+                writePersistenceJson(next, `${method} /api/agents/openclaw/config`, true);
+              }
             }
             const shouldRestart = body.restartContainer !== false;
             const fallback = defaultNativeFiles[agentId] || defaultNativeFiles['hermes-agent'];

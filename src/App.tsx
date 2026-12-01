@@ -105,7 +105,7 @@ import {
   SchemaValidationError, 
   NetworkTransportError 
 } from './utils/configValidator';
-import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml } from './utils/configParser';
+import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, sanitizeOpenClawNativeObject } from './utils/configParser';
 
 type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
@@ -395,6 +395,12 @@ export default function App() {
             merged[key] = {
               ...(prevCfg || {}),
               ...cfg,
+              ...((prevCfg?.gateway || cfg.gateway) ? {
+                gateway: {
+                  ...(prevCfg?.gateway || {}),
+                  ...(cfg.gateway || {})
+                }
+              } : {}),
               fallback: {
                 ...(prevCfg?.fallback || {}),
                 ...(cfg.fallback || {}),
@@ -965,6 +971,46 @@ export default function App() {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
+  const logPersistenceStateForGatewayWrite = async (
+    contextLabel: string,
+    attemptedPayload?: any
+  ): Promise<Record<string, any> | null> => {
+    let backendPersistence: Record<string, any> | null = null;
+    try {
+      const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        backendPersistence = json?.data ?? json ?? {};
+      }
+    } catch (err) {
+      console.warn(`[Gateway Defensive Check] [${contextLabel}] Failed to fetch /api/persistence:`, err);
+    }
+
+    const localSnapshot = getLocalPersistence();
+    const topMode = backendPersistence?.gateway?.mode;
+    const ocMode = backendPersistence?.configs?.openclaw?.gateway?.mode;
+    const isMissingOrClobbered =
+      !backendPersistence ||
+      (typeof topMode !== 'string' || !topMode.trim()) &&
+      (typeof ocMode !== 'string' || !ocMode.trim());
+
+    const logFn = isMissingOrClobbered ? console.warn : console.log;
+    console.groupCollapsed(
+      `[Gateway Defensive Check] ${contextLabel} | topGateway.mode=${JSON.stringify(topMode ?? null)} | openclaw.gateway.mode=${JSON.stringify(ocMode ?? null)}`
+    );
+    logFn('[Gateway Defensive Check] Exact persistence.json state from backend:', JSON.stringify(backendPersistence, null, 2));
+    if (attemptedPayload !== undefined) {
+      logFn('[Gateway Defensive Check] Attempted gateway write payload:', JSON.stringify(attemptedPayload, null, 2));
+    }
+    logFn('[Gateway Defensive Check] LocalStorage gateway snapshot:', JSON.stringify({
+      gateway: localSnapshot?.gateway ?? null,
+      openclawGateway: localSnapshot?.configs?.openclaw?.gateway ?? null
+    }, null, 2));
+    console.groupEnd();
+
+    return backendPersistence;
+  };
+
   const handleSetupGateway = async (options?: {
     mode?: string;
     port?: number;
@@ -988,6 +1034,8 @@ export default function App() {
         onboardedAt: new Date().toISOString()
       };
 
+      await logPersistenceStateForGatewayWrite('handleSetupGateway (BEFORE write)', gatewayPayload);
+
       const res = await fetch('/api/gateway/onboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1001,12 +1049,28 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       const savedGateway = data?.gateway || gatewayPayload;
 
-      // Sync gateway metadata into persistence.json as well
-      await fetch('/api/persistence', {
+      // Sync gateway metadata into persistence.json (both top-level gateway and configs.openclaw.gateway)
+      const nextOpenClawCfg: AgentFullConfig = {
+        ...(configs.openclaw || DEFAULT_CONFIGS.openclaw),
+        gateway: {
+          ...((configs.openclaw as AgentFullConfig)?.gateway || {}),
+          ...savedGateway
+        }
+      };
+      const nextConfigsSnapshot = { ...configs, openclaw: nextOpenClawCfg };
+      const persistSyncRes = await fetch('/api/persistence', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gateway: savedGateway })
-      }).catch(() => {});
+        body: JSON.stringify({
+          gateway: savedGateway,
+          configs: nextConfigsSnapshot
+        })
+      });
+      if (!persistSyncRes.ok) {
+        console.warn(`[handleSetupGateway] /api/persistence PUT returned HTTP ${persistSyncRes.status}`);
+      }
+
+      await logPersistenceStateForGatewayWrite('handleSetupGateway (AFTER write)', savedGateway);
 
       setConfigs(prev => {
         const nextOpenClaw: AgentFullConfig = {
@@ -1086,10 +1150,11 @@ export default function App() {
       const openclawGateway = persistedData?.configs?.openclaw?.gateway;
       const statusPayload = statusRes && statusRes.ok ? await statusRes.json().catch(() => null) : null;
 
-      const resolvedGateway =
-        (topGateway && typeof topGateway === 'object' ? topGateway : null) ||
-        (openclawGateway && typeof openclawGateway === 'object' ? openclawGateway : null) ||
-        (statusPayload?.gateway && typeof statusPayload.gateway === 'object' ? statusPayload.gateway : null);
+      const pickGatewayWithMode = (...candidates: any[]) => {
+        const objects = candidates.filter(c => c && typeof c === 'object' && !Array.isArray(c));
+        return objects.find(c => typeof c.mode === 'string' && c.mode.trim().length > 0) || objects[0] || null;
+      };
+      const resolvedGateway = pickGatewayWithMode(topGateway, openclawGateway, statusPayload?.gateway);
 
       const modeValue = typeof resolvedGateway?.mode === 'string' ? resolvedGateway.mode.trim() : '';
       const hasMode = modeValue.length > 0;
@@ -1745,6 +1810,21 @@ export default function App() {
       delete normalizedConfig.providerMapping['latest'];
       delete normalizedConfig.providerMapping['16b'];
 
+      // Preserve OpenClaw gateway metadata across saves so gateway.mode is never clobbered
+      if (selectedAgentId === 'openclaw') {
+        const fallbackGw =
+          (currentConfig as AgentFullConfig)?.gateway ||
+          (configs.openclaw as AgentFullConfig)?.gateway ||
+          getLocalPersistence()?.gateway ||
+          DEFAULT_CONFIGS.openclaw.gateway ||
+          { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } };
+        normalizedConfig.gateway = {
+          ...fallbackGw,
+          ...(normalizedConfig.gateway || {}),
+          mode: String(normalizedConfig.gateway?.mode || fallbackGw?.mode || 'local').trim() || 'local'
+        };
+      }
+
       // Sanitize JSON representation of normalizedConfig
       let sanitizedConfigJson = JSON.stringify(normalizedConfig);
       sanitizedConfigJson = sanitizeJsonEndpoints(sanitizedConfigJson);
@@ -1765,17 +1845,43 @@ export default function App() {
           }
         } else if (nativeInfo.format === 'toml') {
           nativeContent = generateZeroClawToml(normalizedConfig);
+        } else if (selectedAgentId === 'openclaw') {
+          const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
+          nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);
         } else {
           nativeContent = JSON.stringify(normalizedConfig, null, 2);
         }
+      } else if (selectedAgentId === 'openclaw' && nativeContent.trim().startsWith('{')) {
+        try {
+          const parsedManual = JSON.parse(nativeContent);
+          nativeContent = JSON.stringify(sanitizeOpenClawNativeObject(parsedManual, normalizedConfig.gateway), null, 2);
+        } catch {}
       }
 
       // Explicitly sanitize the native content string (whether manual or generated)
       nativeContent = sanitizeJsonEndpoints(nativeContent);
 
-      // Save locally immediately to guarantee session persistence
-      const updatedConfigs = { ...configs, [selectedAgentId]: normalizedConfig };
+      // Save locally immediately to guarantee session persistence (preserving OpenClaw gateway.mode)
+      const preservedOpenClawGateway =
+        (selectedAgentId === 'openclaw' ? normalizedConfig.gateway : null) ||
+        (configs.openclaw as AgentFullConfig)?.gateway ||
+        getLocalPersistence()?.gateway ||
+        DEFAULT_CONFIGS.openclaw.gateway;
+      const updatedConfigs = {
+        ...configs,
+        [selectedAgentId]: normalizedConfig,
+        ...(configs.openclaw || preservedOpenClawGateway ? {
+          openclaw: {
+            ...(configs.openclaw || DEFAULT_CONFIGS.openclaw),
+            ...(selectedAgentId === 'openclaw' ? normalizedConfig : {}),
+            ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {})
+          }
+        } : {})
+      };
       saveLocalPersistence('configs', updatedConfigs);
+      if (preservedOpenClawGateway) {
+        saveLocalPersistence('gateway', preservedOpenClawGateway);
+      }
       setConfigs(updatedConfigs);
 
       // ALSO save the nativeContent string in localStorage nativeFiles to keep them completely synchronized
@@ -1788,15 +1894,33 @@ export default function App() {
         console.warn('[handleSaveConfig] Failed to sync local storage nativeFiles:', e);
       }
 
-      // Sync explicitly with backend persistence.json
+      const isGatewayRelatedWrite =
+        selectedAgentId === 'openclaw' ||
+        Boolean((normalizedConfig as any)?.gateway) ||
+        Boolean(preservedOpenClawGateway);
+
+      // Sync explicitly with backend persistence.json (with defensive gateway audit logging)
       try {
-        let persistencePayload = JSON.stringify({ configs: updatedConfigs });
+        const persistBodyObj: Record<string, any> = {
+          configs: updatedConfigs,
+          ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {})
+        };
+        if (isGatewayRelatedWrite) {
+          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) BEFORE /api/persistence PUT`, persistBodyObj.gateway || persistBodyObj.configs?.openclaw?.gateway);
+        }
+        let persistencePayload = JSON.stringify(persistBodyObj);
         persistencePayload = sanitizeJsonEndpoints(persistencePayload);
-        await fetch('/api/persistence', {
+        const persistPutRes = await fetch('/api/persistence', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: persistencePayload
         });
+        if (!persistPutRes.ok) {
+          console.warn(`[handleSaveConfig] /api/persistence PUT returned HTTP ${persistPutRes.status}`);
+        }
+        if (isGatewayRelatedWrite) {
+          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) AFTER /api/persistence PUT`);
+        }
       } catch (err) {
         console.warn('[handleSaveConfig] Persistence sync failed:', err);
       }
@@ -1873,6 +1997,9 @@ export default function App() {
           console.warn('[handleSaveConfig] State commit to /api/persistence/commit returned warning:', commitResult.error);
         } else {
           console.info(`[handleSaveConfig] State commit to /api/persistence/commit succeeded via HTTP PUT for agent "${selectedAgentId}".`);
+        }
+        if (isGatewayRelatedWrite) {
+          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) AFTER /api/persistence/commit`);
         }
       } catch (commitErr) {
         console.warn('[handleSaveConfig] Non-fatal commitState warning:', commitErr);

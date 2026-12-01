@@ -688,7 +688,10 @@ def docker_exec_config(agent_id: str):
         elif ffmt == "toml":
             native_content = f'[agent]\nname = "{schema.get("system", {}).get("agentName", agent_id)}"\n\n[model]\nprovider = "{schema.get("model", {}).get("provider", "deepseek")}"\nmodel = "{schema.get("model", {}).get("model", "deepseek-r1")}"\ntemperature = {schema.get("model", {}).get("temperature", 0.1)}\n\n[system]\nsystem_prompt = "{schema.get("system", {}).get("systemPrompt", "You are an autonomous agent.")}"\n'
         else:
-            native_content = json.dumps(schema, indent=2)
+            if agent_id == "openclaw":
+                native_content = json.dumps(sanitize_openclaw_native_obj(schema), indent=2)
+            else:
+                native_content = json.dumps(schema, indent=2)
 
     return {
         "success": True,
@@ -721,17 +724,30 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
 
     if cfg and isinstance(cfg, dict) and ("model" in cfg or "system" in cfg or "channels" in cfg or "gateway" in cfg):
         if agent_id == "openclaw":
+            persist_before = read_persistence_all()
+            prev_gw = (
+                (persist_before.get("gateway") if isinstance(persist_before.get("gateway"), dict) else None)
+                or ((persist_before.get("configs") or {}).get("openclaw") or {}).get("gateway")
+                or {}
+            )
             gw = cfg.get("gateway") if isinstance(cfg.get("gateway"), dict) else {}
-            if not gw.get("mode"):
-                gw = {
-                    "port": 8082,
-                    "mode": "local",
-                    "bind": "lan",
-                    "auth": {"mode": "token", "token": "openclaw_hub_token"},
-                    **gw,
-                    "mode": "local",
-                }
-                cfg["gateway"] = gw
+            merged_gw = {
+                "port": 8082,
+                "mode": "local",
+                "bind": "lan",
+                "auth": {"mode": "token", "token": "openclaw_hub_token"},
+                **prev_gw,
+                **gw,
+            }
+            if not str(merged_gw.get("mode") or "").strip():
+                merged_gw["mode"] = str(prev_gw.get("mode") or "local").strip() or "local"
+            cfg["gateway"] = merged_gw
+            merged_persist, is_gw_write, _ = merge_persistence_safely(
+                persist_before,
+                {"gateway": merged_gw, "configs": {"openclaw": cfg}},
+                f"POST/PUT /api/agents/{agent_id}/config",
+            )
+            write_persistence_all(merged_persist, f"POST/PUT /api/agents/{agent_id}/config", force_gateway_audit=True)
         config_file = os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json")
         try:
             with open(config_file, "w") as f:
@@ -740,22 +756,19 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             logger.exception("Failed to save schema config for %s", agent_id)
             raise HTTPException(status_code=500, detail="Failed to save schema config.") from exc
 
+    if agent_id == "openclaw" and not has_native_content and isinstance(cfg, dict):
+        persist_gw = read_persistence_all().get("gateway")
+        native_content = json.dumps(sanitize_openclaw_native_obj(cfg, persist_gw), indent=2)
+        has_native_content = True
+
     if has_native_content:
         if agent_id == "openclaw":
             try:
+                persist_gw = read_persistence_all().get("gateway")
                 parsed_native = json.loads(native_content)
                 if isinstance(parsed_native, dict):
-                    gw = parsed_native.get("gateway") if isinstance(parsed_native.get("gateway"), dict) else {}
-                    if not gw.get("mode"):
-                        parsed_native["gateway"] = {
-                            "port": 8082,
-                            "mode": "local",
-                            "bind": "lan",
-                            "auth": {"mode": "token", "token": "openclaw_hub_token"},
-                            **gw,
-                            "mode": "local",
-                        }
-                        native_content = json.dumps(parsed_native, indent=2)
+                    cleaned_native = sanitize_openclaw_native_obj(parsed_native, persist_gw)
+                    native_content = json.dumps(cleaned_native, indent=2)
             except Exception:
                 pass
         file_map = {
@@ -963,29 +976,281 @@ def get_agent_logs(agent_id: str):
 
 PERSISTENCE_FILE = os.path.join(CONFIG_STORE_DIR, "clawdock_persistence.json")
 
-@app.api_route("/api/persistence", methods=["GET", "POST", "PUT"])
-def handle_persistence(payload: Dict[str, Any] = Body(default={})):
-    data = {}
-    if os.path.exists(PERSISTENCE_FILE):
-        try:
-            with open(PERSISTENCE_FILE, "r") as f:
-                data = json.load(f)
-        except Exception:
-            data = {}
-    
-    if payload:
-        if "data" in payload and isinstance(payload["data"], dict):
-            data.update(payload["data"])
-        elif "key" in payload:
-            data[payload["key"]] = payload.get("value")
+
+def get_persistence_target_paths() -> List[str]:
+    paths = [os.path.abspath(PERSISTENCE_FILE)]
+    for extra_dir in ["/data/clawdock", os.path.join("data", "clawdock")]:
+        candidate = os.path.abspath(os.path.join(extra_dir, "persistence.json"))
+        if candidate not in paths and (os.path.isdir(extra_dir) or extra_dir.startswith("data")):
+            paths.append(candidate)
+    return paths
+
+
+def read_persistence_all() -> Dict[str, Any]:
+    for p_file in get_persistence_target_paths():
+        if os.path.isfile(p_file):
+            try:
+                with open(p_file, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    return loaded
+            except Exception:
+                pass
+    return {}
+
+
+def log_persistence_gateway_audit(phase: str, context_label: str, state: Dict[str, Any], paths: List[str]) -> None:
+    top_gw = state.get("gateway") if isinstance(state.get("gateway"), dict) else {}
+    oc_gw = ((state.get("configs") or {}).get("openclaw") or {}).get("gateway")
+    oc_gw = oc_gw if isinstance(oc_gw, dict) else {}
+    top_mode = top_gw.get("mode")
+    oc_mode = oc_gw.get("mode")
+    exact_json = json.dumps(state, indent=2)
+    msg = (
+        f'[Python Backend][Gateway Defensive Audit][{phase}] context="{context_label}" '
+        f'paths={paths} topLevelGatewayMode={json.dumps(top_mode)} openclawConfigGatewayMode={json.dumps(oc_mode)}\n'
+        f'Exact persistence.json state:\n{exact_json}'
+    )
+    if phase == "CLOBBER_PREVENTED" or (not top_mode and not oc_mode):
+        logger.warning(msg)
+    else:
+        logger.info(msg)
+
+
+def merge_persistence_safely(existing_input: Dict[str, Any], patch_input: Dict[str, Any], context_label: str):
+    existing = json.loads(json.dumps(existing_input or {})) if isinstance(existing_input, dict) else {}
+    patch = json.loads(json.dumps(patch_input or {})) if isinstance(patch_input, dict) else {}
+
+    prev_top_gw = existing.get("gateway") if isinstance(existing.get("gateway"), dict) else None
+    prev_oc_gw = ((existing.get("configs") or {}).get("openclaw") or {}).get("gateway")
+    prev_oc_gw = prev_oc_gw if isinstance(prev_oc_gw, dict) else None
+
+    prev_valid_mode = ""
+    if prev_top_gw and isinstance(prev_top_gw.get("mode"), str) and prev_top_gw["mode"].strip():
+        prev_valid_mode = prev_top_gw["mode"].strip()
+    elif prev_oc_gw and isinstance(prev_oc_gw.get("mode"), str) and prev_oc_gw["mode"].strip():
+        prev_valid_mode = prev_oc_gw["mode"].strip()
+
+    next_data: Dict[str, Any] = {**existing, **patch}
+    clobber_prevented = False
+
+    if isinstance(patch.get("configs"), dict):
+        existing_configs = existing.get("configs") if isinstance(existing.get("configs"), dict) else {}
+        next_configs = {**existing_configs, **patch["configs"]}
+        if isinstance(existing_configs.get("openclaw"), dict) and isinstance(next_configs.get("openclaw"), dict):
+            merged_oc = {**existing_configs["openclaw"], **next_configs["openclaw"]}
+            incoming_oc_gw = next_configs["openclaw"].get("gateway")
+            if not isinstance(incoming_oc_gw, dict) or not str(incoming_oc_gw.get("mode") or "").strip():
+                if prev_oc_gw or prev_top_gw:
+                    merged_oc["gateway"] = {
+                        **(prev_top_gw or {}),
+                        **(prev_oc_gw or {}),
+                        **(incoming_oc_gw if isinstance(incoming_oc_gw, dict) else {}),
+                        "mode": prev_valid_mode or "local",
+                    }
+                    clobber_prevented = True
+            next_configs["openclaw"] = merged_oc
+        next_data["configs"] = next_configs
+
+    if "gateway" in patch:
+        incoming_top_gw = patch.get("gateway")
+        if not isinstance(incoming_top_gw, dict) or not str(incoming_top_gw.get("mode") or "").strip():
+            if prev_top_gw or prev_oc_gw:
+                next_data["gateway"] = {
+                    **(prev_oc_gw or {}),
+                    **(prev_top_gw or {}),
+                    **(incoming_top_gw if isinstance(incoming_top_gw, dict) else {}),
+                    "mode": prev_valid_mode or "local",
+                }
+                clobber_prevented = True
         else:
-            data.update(payload)
+            next_data["gateway"] = {**(prev_top_gw or {}), **incoming_top_gw}
+    elif not next_data.get("gateway") and (prev_top_gw or ((next_data.get("configs") or {}).get("openclaw") or {}).get("gateway")):
+        next_data["gateway"] = ((next_data.get("configs") or {}).get("openclaw") or {}).get("gateway") or prev_top_gw
+
+    top_candidate = next_data.get("gateway") if isinstance(next_data.get("gateway"), dict) else None
+    oc_candidate = ((next_data.get("configs") or {}).get("openclaw") or {}).get("gateway")
+    oc_candidate = oc_candidate if isinstance(oc_candidate, dict) else None
+    auth_gw = (
+        (top_candidate if top_candidate and str(top_candidate.get("mode") or "").strip() else None)
+        or (oc_candidate if oc_candidate and str(oc_candidate.get("mode") or "").strip() else None)
+    )
+    if auth_gw:
+        next_data["gateway"] = auth_gw
+        if not isinstance(next_data.get("configs"), dict):
+            next_data["configs"] = {}
+        existing_oc = next_data["configs"].get("openclaw") if isinstance(next_data["configs"].get("openclaw"), dict) else {"agentId": "openclaw"}
+        next_data["configs"]["openclaw"] = {
+            **existing_oc,
+            "agentId": "openclaw",
+            "gateway": {**(existing_oc.get("gateway") if isinstance(existing_oc.get("gateway"), dict) else {}), **auth_gw},
+        }
+
+    is_gw_write = bool(
+        "gateway" in patch
+        or isinstance(patch.get("configs"), dict) and "openclaw" in patch["configs"]
+        or "gateway" in context_label.lower()
+        or "openclaw" in context_label.lower()
+    )
+    if clobber_prevented:
+        log_persistence_gateway_audit("CLOBBER_PREVENTED", context_label, next_data, get_persistence_target_paths())
+
+    return next_data, is_gw_write, clobber_prevented
+
+
+def write_persistence_all(data: Dict[str, Any], context_label: str = "write_persistence_all", force_gateway_audit: bool = False) -> None:
+    target_paths = get_persistence_target_paths()
+    should_audit = (
+        force_gateway_audit
+        or bool(data.get("gateway") or ((data.get("configs") or {}).get("openclaw") or {}).get("gateway"))
+        or "gateway" in context_label.lower()
+        or "openclaw" in context_label.lower()
+    )
+    if should_audit:
+        log_persistence_gateway_audit("PRE_WRITE", context_label, read_persistence_all(), target_paths)
+    serialized = json.dumps(data, indent=2)
+    for p_file in target_paths:
         try:
-            with open(PERSISTENCE_FILE, "w") as f:
-                json.dump(data, f, indent=2)
-        except Exception:
-            pass
-            
+            os.makedirs(os.path.dirname(p_file), exist_ok=True)
+            with open(p_file, "w", encoding="utf-8") as f:
+                f.write(serialized)
+        except Exception as exc:
+            logger.warning("Failed writing persistence.json to %s: %s", p_file, exc)
+    if should_audit:
+        log_persistence_gateway_audit("POST_WRITE", context_label, read_persistence_all(), target_paths)
+
+
+OPENCLAW_DISALLOWED_ROOT_KEYS_PY = {
+    "agentId", "agent_id", "version", "schemaVersion", "openclawFormatVersion",
+    "model", "system", "security", "storage", "customEnv", "moa", "fallback",
+    "providerMapping", "agent_name", "persona", "name", "port", "logLevel", "mode",
+}
+
+
+def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    src = json.loads(json.dumps(input_obj)) if isinstance(input_obj, dict) else {}
+    cleaned: Dict[str, Any] = {k: v for k, v in src.items() if k not in OPENCLAW_DISALLOWED_ROOT_KEYS_PY}
+
+    if "$schema" not in cleaned:
+        cleaned["$schema"] = "http://json-schema.org/draft-07/schema#"
+    if "meta" not in cleaned or not isinstance(cleaned.get("meta"), dict):
+        cleaned["meta"] = {"lastTouchedVersion": "2.0.0", "migrations": {"modelPolicyAllowlist": True}}
+
+    # Map ClawDock UI model -> agents.defaults.model & models.providers
+    if isinstance(src.get("model"), dict):
+        m = src["model"]
+        prov = str(m.get("provider") or "openai").strip() or "openai"
+        raw_mod = str(m.get("model") or m.get("default") or "gpt-4o").strip() or "gpt-4o"
+        model_ref = raw_mod if "/" in raw_mod else f"{prov}/{raw_mod}"
+        short_mod_id = raw_mod.split("/", 1)[1] if "/" in raw_mod else raw_mod
+        agents_obj = cleaned.setdefault("agents", {})
+        if not isinstance(agents_obj, dict):
+            agents_obj = {}
+            cleaned["agents"] = agents_obj
+        defaults_obj = agents_obj.setdefault("defaults", {})
+        if not isinstance(defaults_obj, dict):
+            defaults_obj = {}
+            agents_obj["defaults"] = defaults_obj
+        defaults_obj["model"] = model_ref
+        if isinstance(agents_obj.get("entries"), dict) and isinstance(agents_obj["entries"].get("openclaw"), dict):
+            agents_obj["entries"]["openclaw"]["model"] = model_ref
+
+        models_obj = cleaned.setdefault("models", {"mode": "merge", "providers": {}})
+        providers_obj = models_obj.setdefault("providers", {})
+        prev_prov = providers_obj.get(prov) if isinstance(providers_obj.get(prov), dict) else {}
+        base_url = m.get("baseUrl") or m.get("base_url") or prev_prov.get("baseUrl")
+        if not base_url:
+            if prov == "openai":
+                base_url = "https://api.openai.com/v1"
+            elif prov == "anthropic":
+                base_url = "https://api.anthropic.com/v1"
+            elif prov in ("ollama", "custom"):
+                base_url = "http://192.168.1.49:11434/v1"
+        prov_entry = {
+            **prev_prov,
+            "api": prev_prov.get("api") or ("anthropic-messages" if prov == "anthropic" else "openai-completions"),
+        }
+        if base_url:
+            prov_entry["baseUrl"] = base_url
+        if m.get("maxTokens"):
+            prov_entry["maxTokens"] = int(m["maxTokens"])
+        if m.get("apiKey") or m.get("api_key"):
+            prov_entry["apiKey"] = m.get("apiKey") or m.get("api_key")
+        if not isinstance(prov_entry.get("models"), list) or not prov_entry["models"]:
+            prov_entry["models"] = [{
+                "id": short_mod_id,
+                "name": short_mod_id,
+                "contextWindow": int(m.get("contextWindow") or 128000),
+                "maxTokens": int(m.get("maxTokens") or 4096),
+            }]
+        providers_obj[prov] = prov_entry
+
+    # Map system -> agents.entries.openclaw
+    if isinstance(src.get("system"), dict):
+        s = src["system"]
+        agents_obj = cleaned.setdefault("agents", {})
+        entries_obj = agents_obj.setdefault("entries", {})
+        prev_oc = entries_obj.get("openclaw") if isinstance(entries_obj.get("openclaw"), dict) else {}
+        entries_obj["openclaw"] = {
+            **prev_oc,
+            "name": s.get("agentName") or prev_oc.get("name") or "OpenClaw Gateway",
+            "description": s.get("systemPrompt") or prev_oc.get("description") or "Multi-channel cooperative assistant gateway and coordinator",
+            "workspace": prev_oc.get("workspace") or "/workspace",
+        }
+
+    # Map customEnv -> env.vars
+    if isinstance(src.get("customEnv"), dict):
+        env_obj = cleaned.setdefault("env", {"shellEnv": {"enabled": True, "timeoutMs": 5000}, "vars": {}})
+        vars_obj = env_obj.setdefault("vars", {})
+        for k, v in src["customEnv"].items():
+            vars_obj[k] = str(v if v is not None else "")
+
+    # Strip disallowed channel keys
+    if isinstance(cleaned.get("channels"), dict):
+        cleaned["channels"].pop("webhook", None)
+        if isinstance(cleaned["channels"].get("whatsapp"), dict):
+            cleaned["channels"]["whatsapp"].pop("webhookUrl", None)
+
+    # Normalize gateway without ClawDock-only fields such as onboardedAt
+    merged_gw = {
+        "port": 8082,
+        "mode": "local",
+        "bind": "lan",
+        "auth": {"mode": "token", "token": "openclaw_hub_token"},
+        **(fallback_gateway if isinstance(fallback_gateway, dict) else {}),
+        **(cleaned.get("gateway") if isinstance(cleaned.get("gateway"), dict) else {}),
+    }
+    merged_gw.pop("onboardedAt", None)
+    if not str(merged_gw.get("mode") or "").strip():
+        merged_gw["mode"] = "local"
+    cleaned["gateway"] = merged_gw
+
+    if not isinstance(cleaned.get("logging"), dict):
+        cleaned["logging"] = {"level": "info", "consoleStyle": "pretty"}
+
+    return cleaned
+
+
+@app.api_route("/api/persistence", methods=["GET", "POST", "PUT"])
+def handle_persistence(request: Request, payload: Dict[str, Any] = Body(default={})):
+    data = read_persistence_all()
+
+    if payload:
+        context_label = f"{request.method} /api/persistence"
+        if "data" in payload and isinstance(payload["data"], dict):
+            next_data, is_gw_write, _ = merge_persistence_safely(data, payload["data"], f"{context_label} (data)")
+            write_persistence_all(next_data, f"{context_label} (data)", force_gateway_audit=is_gw_write)
+            data = next_data
+        elif "key" in payload:
+            k = payload["key"]
+            next_data, is_gw_write, _ = merge_persistence_safely(data, {k: payload.get("value")}, f"{context_label} (key={k})")
+            write_persistence_all(next_data, f"{context_label} (key={k})", force_gateway_audit=is_gw_write or k in ("gateway", "configs"))
+            data = next_data
+        else:
+            next_data, is_gw_write, _ = merge_persistence_safely(data, payload, context_label)
+            write_persistence_all(next_data, context_label, force_gateway_audit=is_gw_write)
+            data = next_data
+
     return {"success": True, "data": data}
 
 
@@ -1056,6 +1321,7 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
     checked_files: List[str] = []
     valid_files: List[str] = []
     missing_gateway_files: List[str] = []
+    invalid_schema_files: List[str] = []
     container_log_blocked = False
 
     for file_path in OPENCLAW_HOST_CONFIG_CANDIDATES:
@@ -1071,7 +1337,16 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
             parsed = json.loads(raw)
             gw = parsed.get("gateway") if isinstance(parsed, dict) else None
             mode_val = gw.get("mode") if isinstance(gw, dict) else None
-            if isinstance(mode_val, str) and mode_val.strip():
+            has_disallowed = bool(
+                isinstance(parsed, dict) and (
+                    any(k in OPENCLAW_DISALLOWED_ROOT_KEYS_PY for k in parsed.keys())
+                    or (isinstance(parsed.get("channels"), dict) and "webhook" in parsed["channels"])
+                    or (isinstance(gw, dict) and "onboardedAt" in gw)
+                )
+            )
+            if has_disallowed:
+                invalid_schema_files.append(file_path)
+            if isinstance(mode_val, str) and mode_val.strip() and not has_disallowed:
                 valid_files.append(file_path)
             else:
                 missing_gateway_files.append(file_path)
@@ -1093,7 +1368,7 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
             last_started = -1
             for idx, line in enumerate(lines):
                 low = line.lower()
-                if "missing gateway.mode" in low or "gateway start blocked" in low:
+                if "missing gateway.mode" in low or "gateway start blocked" in low or "invalid config at" in low or "unrecognized keys" in low:
                     last_blocked = idx
                 if "listening on" in low or "gateway started" in low or "gateway running" in low:
                     last_started = idx
@@ -1106,6 +1381,7 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
         "checkedFiles": checked_files,
         "validFiles": valid_files,
         "missingGatewayFiles": missing_gateway_files,
+        "invalidSchemaFiles": invalid_schema_files,
         "containerLogBlocked": container_log_blocked,
     }
 
@@ -1123,16 +1399,17 @@ def sync_openclaw_gateway_config(
     exec_logs: List[str] = []
 
     def merge_gw(obj: Any) -> Dict[str, Any]:
-        base = dict(obj) if isinstance(obj, dict) else {}
-        existing_gw = base.get("gateway") if isinstance(base.get("gateway"), dict) else {}
-        base["gateway"] = {
+        cleaned = sanitize_openclaw_native_obj(obj, {"port": port, "mode": mode_val, "bind": bind_val, "auth": auth_val})
+        existing_gw = cleaned.get("gateway") if isinstance(cleaned.get("gateway"), dict) else {}
+        cleaned["gateway"] = {
             **existing_gw,
             "port": port,
             "mode": mode_val,
             "bind": bind_val,
             "auth": auth_val,
         }
-        return base
+        cleaned["gateway"].pop("onboardedAt", None)
+        return cleaned
 
     best_existing: Dict[str, Any] = {}
     for cand in [
@@ -1181,7 +1458,7 @@ def sync_openclaw_gateway_config(
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "w", encoding="utf-8") as f:
                 json.dump(target_obj, f, indent=2)
-            exec_logs.append(f'Synced gateway.mode="{mode_val}" to {target}')
+            exec_logs.append(f'Synced sanitized openclaw.json with gateway.mode="{mode_val}" to {target}')
         except OSError:
             pass
 
@@ -1327,25 +1604,22 @@ def sync_openclaw_gateway_config(
 
 @app.get("/api/gateway/status")
 def get_gateway_status():
-    data: Dict[str, Any] = {}
-    if os.path.exists(PERSISTENCE_FILE):
-        try:
-            with open(PERSISTENCE_FILE, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    data = loaded
-        except Exception:
-            data = {}
+    data: Dict[str, Any] = read_persistence_all()
 
     top_gw = data.get("gateway") if isinstance(data.get("gateway"), dict) else None
     configs = data.get("configs") if isinstance(data.get("configs"), dict) else {}
     oc_cfg = configs.get("openclaw") if isinstance(configs.get("openclaw"), dict) else {}
     oc_gw = oc_cfg.get("gateway") if isinstance(oc_cfg.get("gateway"), dict) else None
-    resolved = top_gw or oc_gw
+    gw_candidates = [g for g in (top_gw, oc_gw) if isinstance(g, dict)]
+    resolved = next((g for g in gw_candidates if isinstance(g.get("mode"), str) and g["mode"].strip()), gw_candidates[0] if gw_candidates else None)
     mode = (resolved or {}).get("mode")
     mode_in_persistence = bool(isinstance(mode, str) and mode.strip())
     inspection = inspect_openclaw_config_files()
-    has_clobbered_files = bool(inspection["missingGatewayFiles"] or inspection["containerLogBlocked"])
+    has_clobbered_files = bool(
+        inspection["missingGatewayFiles"]
+        or inspection.get("invalidSchemaFiles")
+        or inspection["containerLogBlocked"]
+    )
     mode_exists = mode_in_persistence and not has_clobbered_files
 
     return {
@@ -1360,6 +1634,7 @@ def get_gateway_status():
         "bind": (resolved or {}).get("bind", "lan"),
         "checkedFiles": inspection["checkedFiles"],
         "missingFiles": inspection["missingGatewayFiles"],
+        "invalidSchemaFiles": inspection.get("invalidSchemaFiles", []),
         "containerLogBlocked": inspection["containerLogBlocked"],
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
@@ -1382,16 +1657,7 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
     onboarded_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     exec_logs: List[str] = []
 
-    data: Dict[str, Any] = {}
-    if os.path.exists(PERSISTENCE_FILE):
-        try:
-            with open(PERSISTENCE_FILE, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    data = loaded
-        except Exception:
-            data = {}
-
+    data: Dict[str, Any] = read_persistence_all()
     existing_gw = data.get("gateway") if isinstance(data.get("gateway"), dict) else {}
     gateway_payload = {
         **existing_gw,
@@ -1401,20 +1667,12 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
         "auth": auth,
         "onboardedAt": onboarded_at,
     }
-    data["gateway"] = gateway_payload
-    if not isinstance(data.get("configs"), dict):
-        data["configs"] = {}
-    oc_cfg = data["configs"].get("openclaw") if isinstance(data["configs"].get("openclaw"), dict) else {}
-    oc_cfg["agentId"] = "openclaw"
-    oc_cfg["gateway"] = {
-        **(oc_cfg.get("gateway") if isinstance(oc_cfg.get("gateway"), dict) else {}),
-        **gateway_payload,
-    }
-    data["configs"]["openclaw"] = oc_cfg
-
-    os.makedirs(os.path.dirname(PERSISTENCE_FILE), exist_ok=True)
-    with open(PERSISTENCE_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    next_data, _, _ = merge_persistence_safely(
+        data,
+        {"gateway": gateway_payload, "configs": {"openclaw": {"agentId": "openclaw", "gateway": gateway_payload}}},
+        "POST /api/gateway/onboard",
+    )
+    write_persistence_all(next_data, "POST /api/gateway/onboard", force_gateway_audit=True)
     exec_logs.append(f'Updated persistence store with gateway.mode="{mode}", port={port}, bind="{bind}"')
 
     sync_res = sync_openclaw_gateway_config(
@@ -1458,17 +1716,7 @@ async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = 
             headers={"Allow": "GET, POST, PUT, DELETE, OPTIONS, PATCH"}
         )
 
-    data: Dict[str, Any] = {}
-    if os.path.exists(PERSISTENCE_FILE):
-        try:
-            with open(PERSISTENCE_FILE, "r") as f:
-                data = json.load(f)
-        except Exception as e:
-            logger.warning(f"[Persistence Commit] Failed to read {PERSISTENCE_FILE}: {e}")
-            data = {}
-
-    if not isinstance(data, dict):
-        data = {}
+    data: Dict[str, Any] = read_persistence_all()
 
     if request.method == "GET":
         return {
@@ -1479,43 +1727,39 @@ async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = 
         }
 
     # For POST, PUT, PATCH
-    if not isinstance(data.get("configs"), dict):
-        data["configs"] = {}
-
     agent_id = payload.get("agentId")
     config = payload.get("config")
     meta = payload.get("meta", {})
     timestamp = payload.get("timestamp") or datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    if agent_id and config:
-        data["configs"][agent_id] = config
-    elif "configs" in payload and isinstance(payload["configs"], dict):
-        data["configs"].update(payload["configs"])
-
-    if not isinstance(data.get("commitHistory"), list):
-        data["commitHistory"] = []
-
+    commit_history = list(data.get("commitHistory") or []) if isinstance(data.get("commitHistory"), list) else []
     commit_entry = {
         "id": f"commit-{agent_id or 'global'}-{int(time.time() * 1000)}",
         "agentId": agent_id,
         "timestamp": timestamp,
         "meta": meta
     }
-    data["commitHistory"].insert(0, commit_entry)
-    data["commitHistory"] = data["commitHistory"][:50]
-    data["lastCommitted"] = {
-        "agentId": agent_id,
-        "timestamp": timestamp,
-        "meta": meta
-    }
+    commit_history.insert(0, commit_entry)
 
-    try:
-        os.makedirs(os.path.dirname(PERSISTENCE_FILE), exist_ok=True)
-        with open(PERSISTENCE_FILE, "w") as f:
-            json.dump(data, f, indent=2)
-        logger.info(f"[Persistence Commit] Successfully committed state for agent '{agent_id}' via HTTP {request.method}")
-    except Exception as e:
-        logger.error(f"[Persistence Commit] Error writing to {PERSISTENCE_FILE}: {e}")
+    patch: Dict[str, Any] = {
+        "commitHistory": commit_history[:50],
+        "lastCommitted": {
+            "agentId": agent_id,
+            "timestamp": timestamp,
+            "meta": meta
+        },
+    }
+    if agent_id and config:
+        patch["configs"] = {agent_id: config}
+        if agent_id == "openclaw" and isinstance(config, dict) and isinstance(config.get("gateway"), dict):
+            patch["gateway"] = config["gateway"]
+    elif "configs" in payload and isinstance(payload["configs"], dict):
+        patch["configs"] = payload["configs"]
+
+    context_label = f"{request.method} /api/persistence/commit ({agent_id or 'global'})"
+    next_data, is_gw_write, _ = merge_persistence_safely(data, patch, context_label)
+    write_persistence_all(next_data, context_label, force_gateway_audit=is_gw_write)
+    logger.info(f"[Persistence Commit] Successfully committed state for agent '{agent_id}' via HTTP {request.method}")
 
     return {
         "success": True,
@@ -1523,7 +1767,7 @@ async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = 
         "method": request.method,
         "agentId": agent_id,
         "timestamp": timestamp,
-        "data": data
+        "data": next_data
     }
 
 @app.get("/api/diagnostics/request-logs")
