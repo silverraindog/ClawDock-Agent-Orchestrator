@@ -1407,7 +1407,6 @@ export default function App() {
     };
     addBulkLog(bulkLog);
     
-    setAgents(prev => prev.map(a => ({ ...a, status: 'restarting' })));
     setContainerLogs(prev => [
       ...prev,
       `[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart sequence triggered across all containers.`
@@ -1415,22 +1414,25 @@ export default function App() {
     addToast('info', 'Restarting All Containers', 'Triggered batch restart for all agent containers...');
 
     try {
-      await restartAllAgentContainers();
-      setTimeout(() => {
-        setAgents(prev => prev.map(a => ({ ...a, status: 'running' })));
-        setContainerLogs(prev => [
-          ...prev,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] All containers successfully restarted and operational.`
-        ]);
-        addToast('success', 'All Containers Running', 'Successfully restarted all Docker agent containers.');
-        updateBulkLog(bulkLog.id, 'completed');
-      }, 800);
-    } catch {
-      setTimeout(() => {
-        setAgents(prev => prev.map(a => ({ ...a, status: 'running' })));
-        addToast('success', 'All Containers Running', 'All containers restarted.');
-        updateBulkLog(bulkLog.id, 'completed');
-      }, 800);
+      const result = await restartAllAgentContainers();
+      setAgents(prev => prev.map(agent => {
+        const item = result.results?.find(entry => entry.agentId === agent.id);
+        return item?.success && item.status === 'running' ? { ...agent, status: 'running' } : agent;
+      }));
+      if (!result.success) {
+        const failures = result.results?.filter(item => !item.success)
+          .map(item => `${item.agentId}: ${item.error || 'restart failed'}`).join('; ');
+        throw new Error(failures || result.error || 'One or more containers could not be restarted.');
+      }
+      setContainerLogs(prev => [
+        ...prev,
+        `[${new Date().toLocaleTimeString()}] [Docker Engine] All containers restarted.`
+      ]);
+      addToast('success', 'Containers Restarted', 'All Docker agent containers were restarted.');
+      updateBulkLog(bulkLog.id, 'completed');
+    } catch (err) {
+      addToast('error', 'Restart Failed', err instanceof Error ? err.message : 'Could not restart all containers.');
+      updateBulkLog(bulkLog.id, 'failed');
     }
   };
 
@@ -2561,12 +2563,13 @@ export default function App() {
   const handleFixOpenClaw = async () => {
     try {
       const res = await fetch('/api/agents/openclaw/doctor-fix', { method: 'POST' });
-      if (res.ok) {
-        addToast('success', 'OpenClaw Repaired', 'Database schema migrated and gateway restarted successfully.');
+      const result = await res.json();
+      if (res.ok && result.success) {
+        addToast('success', 'OpenClaw Repaired', result.message);
         // Refresh agent states to reflect gateway restart
         handleDetectAgents();
       } else {
-        addToast('error', 'Repair Failed', 'Could not repair OpenClaw gateway. Check server logs.');
+        addToast('error', 'Repair Failed', result.detail || result.error || 'Could not repair OpenClaw gateway.');
       }
     } catch (err) {
       addToast('error', 'Repair Error', 'Failed to communicate with doctor-fix endpoint.');

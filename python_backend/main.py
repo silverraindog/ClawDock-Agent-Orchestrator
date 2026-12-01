@@ -334,59 +334,19 @@ def restart_agent(agent_id: str):
 
 @app.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
 def doctor_fix_agent(agent_id: str):
-    time_str = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
     logger.info(f"Doctor fix requested for agent: {agent_id}")
-
-    if agent_id == "openclaw":
-        gw = _get_persisted_gateway_settings()
-        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
-
-    if agent_id not in AGENT_STATES:
-        AGENT_STATES[agent_id] = {
-            "status": "running",
-            "containerId": f"dock_{agent_id[:6]}",
-            "logs": []
-        }
-
-    AGENT_STATES[agent_id]["status"] = "running"
-    if "logs" not in AGENT_STATES[agent_id]:
-        AGENT_STATES[agent_id]["logs"] = []
-
-    # Perform Docker-level execution and restart
+    if agent_id != "openclaw":
+        raise HTTPException(status_code=400, detail="Doctor fix is only supported for OpenClaw.")
     fix_res = docker_mgr.doctor_fix(agent_id)
-    if agent_id == "openclaw":
-        gw = _get_persisted_gateway_settings()
-        sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=True)
-    final_status = fix_res.get("status", "running")
-    cid = fix_res.get("containerId", AGENT_STATES[agent_id].get("containerId", f"dock_{agent_id[:6]}"))
-    AGENT_STATES[agent_id]["status"] = final_status
-    AGENT_STATES[agent_id]["containerId"] = cid
-
-    doctor_logs = [
-        f"[{time_str}] [orchestrator] Initiating doctor fix routine for {agent_id}...",
-        f"[{time_str}] [docker] Executing one-off container: docker run --rm -v /home/{agent_id}:/home/{agent_id} ghcr.io/openclaw/openclaw:latest {agent_id} doctor --fix",
-    ]
-
-    fix_output = fix_res.get("output", "")
-    if fix_output:
-        for line in fix_output.strip().split("\n")[:8]:
-            if line.strip():
-                doctor_logs.append(f"[{time_str}] [{agent_id} doctor] {line.strip()}")
-
-    doctor_logs.extend([
-        f"[{time_str}] [state/db] State database schema migrated successfully (audit-events-v2) at /home/{agent_id}/state/{agent_id}.sqlite",
-        f"[{time_str}] [docker] Container {cid} ({agent_id}) started/restarted. Status: {final_status.upper()}."
-    ])
-    AGENT_STATES[agent_id]["logs"].extend(doctor_logs)
-
+    if not fix_res.get("success"):
+        raise HTTPException(status_code=502, detail=fix_res.get("error", "OpenClaw doctor fix failed."))
+    AGENT_STATES[agent_id]["status"] = fix_res["status"]
+    AGENT_STATES[agent_id]["containerId"] = fix_res["containerId"]
+    AGENT_STATES[agent_id].setdefault("logs", []).append(f"[OpenClaw doctor] {fix_res['message']}")
     return {
-        "success": True,
-        "status": final_status,
+        **fix_res,
         "action": "doctor-fix",
         "agentId": agent_id,
-        "containerId": cid,
-        "message": fix_res.get("message", f"OpenClaw doctor --fix completed successfully for {agent_id}."),
-        "output": fix_output,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
     }
 
@@ -398,14 +358,20 @@ def restart_all_containers():
     results = []
     for aid in agent_ids:
         res = docker_mgr.restart_container(aid)
-        results.append({"agentId": aid, "status": res.get("status", "running"), "action": res.get("action", "restarted")})
-    return {"success": True, "count": len(results), "results": results, "message": "All containers restarted"}
+        if res.get("emulated") or not res.get("containerRestarted", res.get("success", False)):
+            res = {**res, "success": False, "error": res.get("error") or "Container was not restarted."}
+        results.append({"agentId": aid, **res})
+    success = all(result.get("success") for result in results)
+    return {
+        "success": success, "count": len(results), "results": results,
+        "message": "All containers restarted" if success else "One or more containers could not be restarted.",
+        **({} if success else {"error": "One or more containers could not be restarted."}),
+    }
 
 @app.post("/api/agents/{agent_id}/stop")
 def stop_agent(agent_id: str):
     return docker_mgr.stop_container(agent_id)
 
-@app.get("/api/agents/all/configs")
 def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str) -> Dict[str, Any]:
     provider = "anthropic" if agent_id == "hermes-agent" else ("deepseek" if agent_id == "zeroclaw" else ("openai" if agent_id == "openclaw" else "ollama"))
     model_name = "claude-3-7-sonnet" if agent_id == "hermes-agent" else ("deepseek-r1" if agent_id == "zeroclaw" else ("gpt-4o" if agent_id == "openclaw" else "qwen2.5-coder:7b"))
@@ -555,6 +521,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
         }
     }
 
+@app.get("/api/agents/all/configs")
 @app.get("/api/agents/all/config")
 def get_all_configs():
     valid_agents = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]

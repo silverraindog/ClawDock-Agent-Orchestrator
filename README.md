@@ -49,6 +49,15 @@ docker compose up -d --build clawdock-orchestrator
 
 Access the web interface at **http://localhost:3000**.
 
+Pull requests run tests and a non-publishing Docker build. Pushes to the main
+release branch publish a versioned GHCR image and update the Compose image tag
+in a release commit; the workflow needs permission to push that commit and its
+Git tag. The `latest` image tag is promoted after that push succeeds.
+
+OpenClaw's doctor action runs `openclaw doctor --fix` inside the running
+container, then restarts it. If the container is stopped or Docker is
+unavailable, the action reports an error instead of claiming a repair.
+
 ### Migrating the athena bot containers
 
 The `bots` profile is opt-in. The service definitions are tailored to athena's

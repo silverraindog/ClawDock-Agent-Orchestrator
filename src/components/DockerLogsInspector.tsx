@@ -104,33 +104,22 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
         body: JSON.stringify({ action: 'doctor-fix' })
       });
 
-      // If server returns 405 Method Not Allowed or 404, fallback gracefully
-      if (res.status === 405 || res.status === 404) {
-        try {
-          const getRes = await fetch(`/api/agents/${agentId}/doctor-fix`);
-          if (getRes.ok) {
-            res = getRes;
-          } else {
-            res = await fetch(`/api/agents/${agentId}/restart`, { method: 'POST' });
-          }
-        } catch {
-          res = await fetch(`/api/agents/${agentId}/restart`, { method: 'POST' });
-        }
+      if (res.status === 405) {
+        res = await fetch(`/api/agents/${agentId}/doctor-fix`);
       }
 
       let data: any = null;
       try {
         data = await res.json();
       } catch {
-        data = { success: res.ok };
+        data = { success: false };
       }
 
-      if (res.ok && (data?.success || data?.status === 'running')) {
-        if (onAddToast) onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Database migrated to audit-events-v2 successfully.');
+      if (res.ok && data?.success === true) {
+        if (onAddToast) onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Doctor completed and the container was restarted.');
         fetchLogs(true);
-        if (onRestartContainer) onRestartContainer();
       } else {
-        if (onAddToast) onAddToast('error', 'Doctor Fix Failed', data?.error || data?.message || 'Failed to run openclaw doctor --fix');
+        if (onAddToast) onAddToast('error', 'Doctor Fix Failed', data?.detail || data?.error || data?.message || 'Failed to run openclaw doctor --fix');
       }
     } catch (e: any) {
       if (onAddToast) onAddToast('error', 'Doctor Fix Failed', e.message);

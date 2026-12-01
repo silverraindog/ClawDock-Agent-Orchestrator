@@ -3498,7 +3498,8 @@ fallback:
           allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
           handler: async () => {
             res.setHeader('Content-Type', 'application/json');
-            return res.end(JSON.stringify({ success: true, message: 'All agent containers restart sequence initiated.' }));
+            res.statusCode = 501;
+            return res.end(JSON.stringify({ success: false, error: 'Bulk restart is unavailable in the Vite-only backend.' }));
           }
         },
         {
@@ -3697,18 +3698,10 @@ fallback:
             }
 
             if (action === 'doctor-fix') {
-              if (agentStates[agentId]) {
-                agentStates[agentId].status = 'running';
-                agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [${agentId}-gateway] Executing openclaw doctor --fix...`);
-                agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [state/db] State database schema migrated successfully (audit-events-v2) at /home/openclaw/state/openclaw.sqlite`);
-                agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [lifecycle] Workspace setup state migration completed for /home/openclaw/workspace`);
-                agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [gateway] Gateway started successfully. Status: RUNNING on port 8082.`);
-              }
+              res.statusCode = 501;
               return res.end(JSON.stringify({
-                success: true,
-                status: 'running',
-                action: 'doctor-fix',
-                message: `OpenClaw doctor --fix completed successfully for ${agentId}. Database migrated to audit-events-v2 and gateway restarted.`
+                success: false,
+                error: 'Doctor fix is unavailable in the Vite-only backend.'
               }));
             }
 

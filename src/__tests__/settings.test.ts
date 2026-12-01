@@ -1,8 +1,24 @@
-import { describe, it, expect } from 'vitest';
-import { validatePersistenceSchema } from '../utils/apiBridge';
+import { describe, it, expect, vi } from 'vitest';
+import { restartAllAgentContainers, validatePersistenceSchema } from '../utils/apiBridge';
 import { validateModelAgainstCatalog } from '../utils/modelValidation';
 
 describe('Agent Settings & Persistence Unit Tests', () => {
+  it('preserves partial restart failures and rejects HTTP errors', async () => {
+    const partial = {
+      success: false,
+      results: [{ agentId: 'zeroclaw', success: false, error: 'restart failed' }],
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => partial })
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) }));
+    try {
+      expect(await restartAllAgentContainers()).toEqual(partial);
+      await expect(restartAllAgentContainers()).rejects.toThrow('HTTP 503');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('should validate persistence schema correctly and catch mismatches', () => {
     const mockPersistence = {
       configs: {

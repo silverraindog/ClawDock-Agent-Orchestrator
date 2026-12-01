@@ -6533,74 +6533,41 @@ app.post('/api/agents/:id/restart', (req, res) => {
 // Run doctor fix for agent (e.g. OpenClaw state database schema migration and gateway restart)
 app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res) => {
   const agentId = req.params.id;
-  const timestamp = new Date().toLocaleTimeString();
-  console.log(`[Express API Server] [${timestamp}] ${req.method} /api/agents/${agentId}/doctor-fix invoked`);
-
-  if (!agentStates[agentId]) {
-    agentStates[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+  if (agentId !== 'openclaw') {
+    return res.status(400).json({ success: false, error: 'Doctor fix is only supported for OpenClaw.' });
   }
-
-  if (agentId === 'openclaw') {
-    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
-    syncOpenClawGatewayConfig({
-      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
-      port: Number(persistGw?.port) || 8082,
-      bind: persistGw?.bind || 'lan',
-      auth: persistGw?.auth,
-      restartIfNeeded: false
-    });
+  if (!hasDockerControlChannel()) {
+    return res.status(503).json({ success: false, error: 'Docker is unavailable; doctor fix was not run.' });
   }
-
-  agentStates[agentId].status = 'running';
-
-  agentStates[agentId].logs.push(
-    `[${timestamp}] [orchestrator] Initiating doctor fix routine for ${agentId}...`,
-    `[${timestamp}] [docker] Executing one-off container: docker run --rm -v /home/${agentId}:/home/${agentId} ghcr.io/openclaw/openclaw:latest ${agentId} doctor --fix`
-  );
-
-  // If Docker control channel is active, execute one-off fix container and start/restart agent
-  if (hasDockerControlChannel()) {
-    const hostMountDir = fs.existsSync(`/opt/bots/home/${agentId}`) ? `/opt/bots/home/${agentId}` : `/home/${agentId}`;
+  const candidates = [
+    agentStates[agentId]?.containerName, agentStates[agentId]?.containerId,
+    ...AGENT_CONTAINER_MAPPING[agentId]
+  ].filter((value): value is string => Boolean(value && !value.startsWith('c_')));
+  let container: string | undefined;
+  for (const candidate of candidates) {
     try {
-      const fixCmd = `docker run --rm -v ${hostMountDir}:/home/${agentId} ghcr.io/openclaw/openclaw:latest openclaw doctor --fix`;
-      execSync(fixCmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
-      agentStates[agentId].logs.push(`[${timestamp}] [openclaw doctor] Database schema migrated successfully (audit-events-v2).`);
-    } catch (err: any) {
-      console.log(`[Doctor Fix] One-off container execution note: ${err.message}`);
-    }
-
-    if (agentId === 'openclaw') {
-      const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
-      syncOpenClawGatewayConfig({
-        mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
-        port: Number(persistGw?.port) || 8082,
-        bind: persistGw?.bind || 'lan',
-        auth: persistGw?.auth,
-        restartIfNeeded: true
-      });
-    } else if (agentStates[agentId].containerId) {
-      try {
-        execSync(`docker start ${agentStates[agentId].containerId} || docker restart ${agentStates[agentId].containerId}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-      } catch {}
+      const running = execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', candidate],
+        { timeout: 5000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+      if (running.trim() === 'true') container = candidate;
+      break;
+    } catch (err) {
+      console.warn(`[Doctor Fix] Could not inspect ${candidate}:`, err);
     }
   }
-
-  agentStates[agentId].logs.push(
-    `[${timestamp}] [state/db] State database schema migrated successfully (audit-events-v2) at /home/${agentId}/state/${agentId}.sqlite`,
-    `[${timestamp}] [gateway] Gateway daemon restarted successfully. Status: RUNNING on port 8082.`
-  );
-
-  savePersistentState();
-
-  res.setHeader('Content-Type', 'application/json');
-  return res.json({
-    success: true,
-    status: 'running',
-    action: 'doctor-fix',
-    agentId,
-    message: `OpenClaw doctor --fix completed successfully for ${agentId}. Database migrated to audit-events-v2 and gateway restarted.`,
-    timestamp
-  });
+  if (!container) {
+    return res.status(502).json({ success: false, error: 'OpenClaw container was not found or is not running.' });
+  }
+  try {
+    const output = execFileSync('docker', ['exec', container, 'openclaw', 'doctor', '--fix'],
+      { timeout: 120000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('docker', ['restart', '-t', '5', container],
+      { timeout: 15000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    return res.json({ success: true, action: 'doctor-fix', agentId, containerName: container, output,
+      message: 'OpenClaw doctor completed and the container was restarted.' });
+  } catch (err) {
+    console.error('[Doctor Fix] Doctor or restart failed:', err);
+    return res.status(502).json({ success: false, error: err instanceof Error ? err.message : 'Doctor or restart failed.' });
+  }
 });
 
 // Gateway Onboarding & persistence.json gateway.mode Status / Setup Endpoints
@@ -6725,52 +6692,33 @@ app.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup'],
 // Bulk restart all agent containers
 app.post('/api/containers/restart-all', (req, res) => {
   const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
-  const results: any[] = [];
-  const hasControl = hasDockerControlChannel();
-
-  const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
-  syncOpenClawGatewayConfig({
-    mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
-    port: Number(persistGw?.port) || 8082,
-    bind: persistGw?.bind || 'lan',
-    auth: persistGw?.auth,
-    restartIfNeeded: false
-  });
-
-  agentIds.forEach(id => {
-    if (!agentStates[id]) {
-      agentStates[id] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+  const results = agentIds.map(id => {
+    if (!hasDockerControlChannel()) {
+      return { agentId: id, success: false, error: 'Docker is unavailable.' };
     }
-    const wasStopped = agentStates[id].status === 'stopped';
-    agentStates[id].status = 'restarting';
-    agentStates[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart invoked. Restarting runtime for ${id}...`);
-    if (hasControl) {
-      const candidates = [agentStates[id].containerName, agentStates[id].containerId, ...(AGENT_CONTAINER_MAPPING[id] || [id])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
-      for (const target of candidates) {
-        try {
-          execSync(`docker ${wasStopped ? 'start' : 'restart'} ${target}`, { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+    const candidates = [agentStates[id]?.containerName, agentStates[id]?.containerId, ...AGENT_CONTAINER_MAPPING[id]]
+      .filter((value): value is string => Boolean(value && !value.startsWith('c_')));
+    let lastError = 'Container not found.';
+    for (const target of candidates) {
+      try {
+        execFileSync('docker', ['restart', '-t', '5', target],
+          { timeout: 15000, env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+        if (agentStates[id]) {
+          agentStates[id].status = 'running';
           agentStates[id].containerId = target;
-          break;
-        } catch {}
+          agentStates[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container restarted.`);
+        }
+        return { agentId: id, success: true, status: 'running', action: 'restarted' };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Docker restart failed.';
       }
     }
-    setTimeout(() => {
-      if (agentStates[id]) {
-        agentStates[id].status = 'running';
-        agentStates[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart completed. Container active.`);
-        savePersistentState();
-      }
-    }, 800);
-    results.push({ agentId: id, action: wasStopped ? 'started' : 'restarted' });
+    return { agentId: id, success: false, error: lastError };
   });
-
   savePersistentState();
-  res.json({
-    success: true,
-    count: agentIds.length,
-    results,
-    message: 'All agent containers restart sequence initiated.'
-  });
+  const success = results.every(result => result.success);
+  res.json({ success, count: results.length, results,
+    message: success ? 'All containers restarted.' : 'One or more containers could not be restarted.' });
 });
 
 // Stop agent

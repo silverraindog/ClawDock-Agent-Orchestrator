@@ -27,7 +27,9 @@ jobs:
   release:
     name: Build, Tag & Publish to GHCR
     runs-on: ubuntu-latest
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: >-
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
+      !contains(github.event.head_commit.message, '[skip ci]')
     
     steps:
       - name: Checkout Repository
@@ -49,23 +51,44 @@ jobs:
 
       - name: Determine Version & Sync Package Manifest
         id: versioning
+        env:
+          INPUT_VER: ${{ inputs.version }}
         run: |
           # Fetch all tags from remote repository
           git fetch --tags --force
-          
-          INPUT_VER="${{ github.event.inputs.version }}"
+          HIGHEST_VERSION=$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const current = require("./package.json").version;
+            const tags = execFileSync("git", ["tag", "--list"], { encoding: "utf8" }).split("\n");
+            const versions = [current, ...tags.map(tag => tag.replace(/^v/, ""))]
+              .filter(version => /^\d+\.\d+\.\d+$/.test(version))
+              .map(version => version.split(".").map(Number))
+              .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+            if (!versions.length) throw new Error("No stable version found");
+            console.log(versions[0].join("."));
+          ')
+
           if [ -n "$INPUT_VER" ]; then
             NEW_VERSION="${INPUT_VER#v}"
-            npm version "$NEW_VERSION" --no-git-tag-version || true
+            node -e '
+              const [requested, highest] = process.argv.slice(1);
+              if (!/^\d+\.\d+\.\d+$/.test(requested)) throw new Error("Version must be a stable major.minor.patch");
+              const a = requested.split(".").map(Number);
+              const b = highest.split(".").map(Number);
+              const comparison = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+              if (comparison <= 0) throw new Error(`Version must be newer than ${highest}`);
+            ' "$NEW_VERSION" "$HIGHEST_VERSION"
+            if git rev-parse "refs/tags/v$NEW_VERSION" >/dev/null 2>&1; then
+              echo "Release tag v$NEW_VERSION already exists" >&2
+              exit 1
+            fi
           else
-            npm version patch --no-git-tag-version
-            while git rev-parse "v$(node -p "require('./package.json').version")" >/dev/null 2>&1 || \
-                  git ls-remote --tags origin "refs/tags/v$(node -p "require('./package.json').version")" | grep -q "refs/tags/"; do
-              echo "Tag v$(node -p "require('./package.json').version") already exists, incrementing patch version..."
-              npm version patch --no-git-tag-version
-            done
-            NEW_VERSION=$(node -p "require('./package.json').version")
+            NEW_VERSION=$(node -e '
+              const [major, minor, patch] = process.argv[1].split(".").map(Number);
+              console.log(`${major}.${minor}.${patch + 1}`);
+            ' "$HIGHEST_VERSION")
           fi
+          npm version "$NEW_VERSION" --no-git-tag-version
           
           echo "Target Release Version: $NEW_VERSION"
           echo "NEW_VERSION=$NEW_VERSION" >> $GITHUB_ENV
@@ -80,16 +103,17 @@ jobs:
           fi
 
           # Update docker-compose.yml clawdock-orchestrator image tag to the latest release version
-          if [ -f docker-compose.yml ]; then
-            sed -i -E "s|(image:[[:space:]]*ghcr\.io/[^[:space:]:]*clawdock-agent-orchestrator):[^[:space:]]+|\1:${NEW_VERSION}|g" docker-compose.yml
-            sed -i -E "s|(image:[[:space:]]*ghcr\.io/${REPO_LOWER}):[^[:space:]]+|\1:${NEW_VERSION}|g" docker-compose.yml
-            echo "Updated docker-compose.yml image tag to ${NEW_VERSION}:"
-            grep -n "image:" docker-compose.yml || true
+          IMAGE_PATTERN='ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
+          if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
+            echo "Expected exactly one orchestrator image in docker-compose.yml" >&2
+            exit 1
           fi
+          sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${NEW_VERSION}|" docker-compose.yml
+          echo "Updated docker-compose.yml image tag to ${NEW_VERSION}"
           
-          git add package.json package-lock.json Dockerfile docker-compose.yml || true
-          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml [skip ci]" || true
-          git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION" || true
+          git add package.json package-lock.json Dockerfile docker-compose.yml
+          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml [skip ci]"
+          git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -112,16 +136,13 @@ jobs:
           tags: |
             type=raw,value=${{ env.NEW_VERSION }}
             type=raw,value=v${{ env.NEW_VERSION }}
-            type=raw,value=latest
             type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
-            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=${{ github.event.repository.name || 'clawdock' }}
             org.opencontainers.image.description=ClawDock Multi-Agent Docker Orchestrator
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
-            org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.vendor=ClawDock
 
       - name: Build and Push Docker Image to GHCR
@@ -136,12 +157,13 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Push Release Commit, Updated docker-compose.yml, and Git Tag
-        run: |
-          if [ -n "${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY }}" ]; then
-            echo "Pushing directly to origin with elevated PAT..."
-            git push origin HEAD:${{ github.ref_name }} --tags || true
-          else
-            git push origin HEAD:${{ github.ref_name }} --tags || git push origin "v$NEW_VERSION" || true
-          fi
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          git push --atomic origin "HEAD:refs/heads/$RELEASE_BRANCH" "refs/tags/v$NEW_VERSION"
+
+      - name: Promote Published Image to Latest
+        run: |
+          docker buildx imagetools create \
+            --tag "ghcr.io/$REPO_LOWER:latest" \
+            "ghcr.io/$REPO_LOWER:$NEW_VERSION"

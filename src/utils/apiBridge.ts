@@ -372,12 +372,19 @@ export async function restartAgentContainer(
   return res.json();
 }
 
-export async function restartAllAgentContainers(): Promise<{ success: boolean; error?: string }> {
+export async function restartAllAgentContainers(): Promise<{
+  success: boolean;
+  error?: string;
+  results?: Array<{ agentId: AgentId; success: boolean; status?: string; error?: string }>;
+}> {
   const res = await fetch('/api/containers/restart-all', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' }
   });
-  return res.json();
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.detail || data?.error || `Restart request failed (HTTP ${res.status})`);
+  if (typeof data?.success !== 'boolean') throw new Error('Invalid restart response from the server.');
+  return data;
 }
 
 export async function fetchSystemUpdates(): Promise<SystemUpdateItem[]> {

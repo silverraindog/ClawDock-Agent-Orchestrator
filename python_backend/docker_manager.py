@@ -606,12 +606,32 @@ class DockerManager:
         return self.stop_agent(agent_id_or_name)
 
     def doctor_fix(self, agent_id: str) -> Dict[str, Any]:
-        """Perform doctor fix routine."""
+        """Run OpenClaw's doctor in its running container and restart it."""
+        if agent_id != "openclaw":
+            return {"success": False, "error": "Doctor fix is only supported for OpenClaw."}
+        if not self._validate_docker_client() or not self.client:
+            return {"success": False, "error": "Docker is unavailable; doctor fix was not run."}
+        container = self._find_sdk_container(agent_id)
+        if container is None:
+            return {"success": False, "error": "OpenClaw container was not found."}
+        if container.status != "running":
+            return {"success": False, "error": "OpenClaw must be running to execute doctor fix in its container."}
+        try:
+            exit_code, raw_output = container.exec_run(["openclaw", "doctor", "--fix"])
+        except Exception as exc:
+            logger.exception("OpenClaw doctor execution failed")
+            return {"success": False, "error": f"Could not execute OpenClaw doctor: {exc}"}
+        output = raw_output.decode("utf-8", errors="replace") if isinstance(raw_output, bytes) else str(raw_output or "")
+        if exit_code != 0:
+            return {"success": False, "error": f"OpenClaw doctor failed (exit {exit_code}): {output}", "output": output}
+        restart = self.restart_container(agent_id)
+        if not restart.get("success") or not restart.get("containerRestarted"):
+            error = restart.get("error") or "Docker did not restart the container."
+            return {"success": False, "error": f"Doctor completed, but restart failed: {error}", "output": output}
         return {
-            "success": True,
-            "status": "running",
-            "containerId": f"doc_{agent_id[:6]}",
-            "message": f"Doctor fix completed successfully for {agent_id}."
+            **restart,
+            "output": output,
+            "message": "OpenClaw doctor completed and the container was restarted.",
         }
 
     def restart_container(self, agent_id_or_name: str) -> Dict[str, Any]:

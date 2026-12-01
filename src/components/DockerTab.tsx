@@ -271,32 +271,22 @@ export const DockerTab: React.FC<DockerTabProps> = ({
         body: JSON.stringify({ action: 'doctor-fix' })
       });
 
-      // If older container or proxy returns 405 Method Not Allowed or 404, fallback gracefully
-      if (res.status === 405 || res.status === 404) {
-        try {
-          const getRes = await fetch(`/api/agents/${agentId}/doctor-fix`);
-          if (getRes.ok) {
-            res = getRes;
-          } else {
-            res = await fetch(`/api/agents/${agentId}/restart`, { method: 'POST' });
-          }
-        } catch {
-          res = await fetch(`/api/agents/${agentId}/restart`, { method: 'POST' });
-        }
+      if (res.status === 405) {
+        res = await fetch(`/api/agents/${agentId}/doctor-fix`);
       }
 
       let data: any = null;
       try {
         data = await res.json();
       } catch {
-        data = { success: res.ok };
+        data = { success: false };
       }
 
-      if (res.ok && (data?.success || data?.status === 'running')) {
-        onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Database schema migration completed successfully (audit-events-v2) and container restarted.');
-        if (onRestartAgent) onRestartAgent(agentId);
+      if (res.ok && data?.success === true) {
+        onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Doctor completed and the container was restarted.');
+        onRefreshDetect();
       } else {
-        onAddToast('error', 'Doctor Fix Failed', data?.error || data?.message || 'Could not run doctor fix');
+        onAddToast('error', 'Doctor Fix Failed', data?.detail || data?.error || data?.message || 'Could not run doctor fix');
       }
     } catch (e: any) {
       onAddToast('error', 'Doctor Fix Failed', e.message);
