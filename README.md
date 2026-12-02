@@ -50,9 +50,15 @@ docker compose up -d --build clawdock-orchestrator
 Access the web interface at **http://localhost:3000**.
 
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
-release branch publish a versioned GHCR image and update the Compose image tag
-in a release commit; the workflow needs permission to push that commit and its
-Git tag. The `latest` image tag is promoted after that push succeeds.
+release branch publish a versioned GHCR image, tag its release commit, and open
+or update a pull request for the package version and Compose image tag. Merge
+that pull request to update the release branch. Its merge does not publish
+another image. The `latest` image tag is promoted after the Git tag is pushed.
+The workflow needs permission to push tags and branches and create pull
+requests; enable **Allow GitHub Actions to create and approve pull requests**
+in repository settings. Configure `GH_PAT` with contents and pull-request
+write permissions if the automated pull request should trigger CI: the default
+`GITHUB_TOKEN` does not trigger ordinary push or pull-request workflows.
 
 OpenClaw's doctor action runs `openclaw doctor --fix` inside the running
 container, then restarts it. If the container is stopped or Docker is

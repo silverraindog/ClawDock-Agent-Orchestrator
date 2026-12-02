@@ -5,6 +5,7 @@ on:
     branches-ignore:
       - main
       - master
+      - 'automation/release-version-*'
 
 jobs:
   create-pr:
