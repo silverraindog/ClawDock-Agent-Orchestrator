@@ -52,17 +52,18 @@ Access the web interface at **http://localhost:3000**.
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
 release branch publish a versioned GHCR image, tag its release commit, and open
 or update a pull request for the package version and Compose image tag. After
-publication the workflow immediately merges and closes that pull request if
-GitHub permits it; required branch protection checks and approvals still apply.
-The workflow fails if the merge is blocked; it does not wait or bypass protection.
+publication the workflow attempts to immediately merge and close that pull
+request using administrator bypass. This can bypass required checks and
+approvals; it does not wait for them. The workflow fails if its token lacks
+bypass permission or GitHub otherwise blocks the merge.
 Its merge does not publish another image. The `latest` image tag is promoted
 after the Git tag is pushed.
 The workflow needs permission to push tags and branches and create pull
 requests; enable **Allow GitHub Actions to create and approve pull requests**
-in repository settings. Configure `GH_PAT` with contents and pull-request
-write permissions if the automated pull request should trigger CI: the default
-`GITHUB_TOKEN` does not trigger ordinary push or pull-request workflows. Without
-required checks, immediate merging does not wait for PR CI.
+in repository settings. Configure `GH_PAT` with contents and pull-request write
+permissions and a principal permitted to bypass the relevant branch rules.
+The default `GITHUB_TOKEN` does not trigger ordinary push or pull-request
+workflows and may not have bypass permission.
 
 OpenClaw's doctor action asks for confirmation, then runs
 `openclaw doctor --fix` inside the running container and restarts it; it can

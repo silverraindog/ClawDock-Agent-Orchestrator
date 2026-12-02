@@ -71,7 +71,7 @@ class ReleaseGuardTests(unittest.TestCase):
 
 
 class ReleaseMergeTests(unittest.TestCase):
-    def test_merge_uses_created_pull_request_and_expected_head(self):
+    def test_admin_merge_uses_created_pull_request_and_expected_head(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         steps = workflow["jobs"]["release"]["steps"]
         create = next(step for step in steps if step.get("id") == "release-pr")
@@ -98,7 +98,7 @@ class ReleaseMergeTests(unittest.TestCase):
             subprocess.run(["bash", "-eo", "pipefail", "-c", merge["run"]], env=env, check=True)
             self.assertEqual(output.read_text().splitlines(), [
                 "pr", "merge", "42", "--repo", "owner/repo",
-                "--merge", "--match-head-commit", "abc123",
+                "--admin", "--merge", "--match-head-commit", "abc123",
             ])
             env["PR_HEAD_SHA"] = ""
             self.assertNotEqual(subprocess.run(
