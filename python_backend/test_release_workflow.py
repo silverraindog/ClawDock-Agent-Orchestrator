@@ -71,15 +71,64 @@ class ReleaseGuardTests(unittest.TestCase):
 
 
 class ReleaseMetadataTests(unittest.TestCase):
-    def test_release_metadata_pull_request_is_left_for_review(self):
+    def setUp(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        steps = workflow["jobs"]["release"]["steps"]
-        create = next(step for step in steps if step.get("id") == "release-pr")
-        self.assertIn("Review and merge", create["with"]["body"])
+        self.steps = workflow["jobs"]["release"]["steps"]
+        self.create = next(step for step in self.steps if step.get("id") == "release-pr")
+        self.merge = next(step for step in self.steps if step.get("name") == "Approve and Merge Release Metadata Pull Request")
+
+    def test_uses_separate_tokens_and_merges_after_publication(self):
+        create = self.create
+        merge = self.merge
+        self.assertEqual(create["with"]["token"], "${{ secrets.GITHUB_TOKEN }}")
         self.assertEqual(create["with"]["branch"], "automation/release-version-${{ github.ref_name }}")
-        self.assertTrue(any(step["name"] == "Push Release Git Tag" for step in steps))
-        self.assertTrue(any(step["name"] == "Promote Published Image to Latest" for step in steps))
-        self.assertFalse(any("gh pr merge" in step.get("run", "") for step in steps))
+        self.assertEqual(merge["env"]["GH_TOKEN"], "${{ secrets.GH_PAT }}")
+        self.assertIn("steps.release-pr.outputs.pull-request-number", merge["if"])
+        self.assertIn("steps.release-pr.outputs.pull-request-head-sha", merge["env"]["PR_HEAD_SHA"])
+        self.assertLess(self.steps.index(create), self.steps.index(merge))
+        self.assertLess(next(i for i, step in enumerate(self.steps) if step["name"] == "Promote Published Image to Latest"), self.steps.index(merge))
+        check = next(step for step in self.steps if step.get("name") == "Check Release Approval Token")
+        self.assertEqual(check["env"]["GH_TOKEN"], "${{ secrets.GH_PAT }}")
+        self.assertLess(self.steps.index(check), next(i for i, step in enumerate(self.steps) if step["name"] == "Build and Push Docker Image to GHCR"))
+
+    def test_approval_and_merge_are_pinned_to_created_head(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$ARGUMENTS_FILE"\n[ "$1" != api ] || [ "${FAIL_APPROVAL:-0}" = 0 ]\n')
+            gh.chmod(0o700)
+            output = root / "arguments"
+            env = {
+                **os.environ,
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "ARGUMENTS_FILE": str(output),
+                "GITHUB_REPOSITORY": "owner/repo",
+                "PR_NUMBER": "42",
+                "PR_HEAD_SHA": "abc123",
+            }
+            command = ["bash", "-eo", "pipefail", "-c", self.merge["run"]]
+            subprocess.run(command, env=env, check=True)
+            self.assertEqual(output.read_text().splitlines(), [
+                "api --method POST repos/owner/repo/pulls/42/reviews -f event=APPROVE -f commit_id=abc123",
+                "pr merge 42 --repo owner/repo --admin --merge --match-head-commit abc123",
+            ])
+            output.unlink()
+            env["PR_HEAD_SHA"] = ""
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            self.assertFalse(output.exists())
+            env["PR_HEAD_SHA"] = "abc123"
+            env["FAIL_APPROVAL"] = "1"
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(len(output.read_text().splitlines()), 1)
+
+    def test_missing_approval_token_stops_release(self):
+        check = next(step for step in self.steps if step.get("name") == "Check Release Approval Token")
+        for token, expected in [("", False), ("test-token", True)]:
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", check["run"]],
+                env={**os.environ, "GH_TOKEN": token}, capture_output=True,
+            )
+            self.assertEqual(result.returncode == 0, expected)
 
 
 if __name__ == "__main__":
