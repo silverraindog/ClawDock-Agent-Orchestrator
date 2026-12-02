@@ -8,13 +8,37 @@ class DockerManagerWithoutDockerTests(unittest.TestCase):
     def test_restart_returns_a_result_in_emulation_mode(self):
         manager = DockerManager.__new__(DockerManager)
         manager.client = None
+        manager.socket_path = "/nonexistent/docker.sock"
 
-        result = manager.restart_container("hermes-agent")
+        with patch.object(manager, "_validate_docker_client", return_value=False), \
+             patch.object(manager, "_has_control_channel", return_value=False), \
+             patch("docker_manager.subprocess.run") as run:
+            result = manager.restart_container("hermes-agent")
 
         self.assertTrue(result["success"])
+        self.assertTrue(result["emulated"])
+        self.assertFalse(result["containerRestarted"])
         self.assertEqual(result["status"], "running")
         self.assertEqual(result["action"], "restarted")
         self.assertTrue(result["containerId"])
+        run.assert_not_called()
+
+    def test_restart_reports_cli_failure_when_control_channel_exists(self):
+        manager = DockerManager.__new__(DockerManager)
+        manager.client = None
+
+        with patch.object(manager, "_validate_docker_client", return_value=False), \
+             patch.object(manager, "_has_control_channel", return_value=True), \
+             patch.object(manager, "_list_containers_via_cli", return_value=[]), \
+             patch("docker_manager.subprocess.run", return_value=Mock(
+                 returncode=1, stderr="No such container", stdout=""
+             )) as run:
+            result = manager.restart_container("hermes-agent")
+
+        self.assertFalse(result["success"])
+        self.assertFalse(result["containerRestarted"])
+        self.assertIn("No such container", result["error"])
+        self.assertEqual(run.call_count, 3)
 
 
 class DoctorFixTests(unittest.TestCase):
