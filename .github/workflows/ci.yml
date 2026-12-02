@@ -202,6 +202,11 @@ jobs:
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
       !contains(github.event.head_commit.message, '[skip ci]')
     steps:
+      - name: Check Release Approval Token
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: ': "${GH_TOKEN:?Set the GH_PAT secret to an eligible release reviewer token}"'
+
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
@@ -326,7 +331,7 @@ jobs:
         id: release-pr
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
           branch: automation/release-version-${{ github.ref_name }}
           base: ${{ github.ref_name }}
           delete-branch: true
@@ -334,7 +339,7 @@ jobs:
           body: |
             Updates the package version and Compose image tag for the published
             `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` image.
-            This pull request will be merged automatically after publication.
+            This pull request will be approved and merged after publication.
 
       - name: Push Release Git Tag
         run: git push origin "refs/tags/v$NEW_VERSION"
@@ -345,13 +350,15 @@ jobs:
             --tag "ghcr.io/$REPO_LOWER:latest" \
             "ghcr.io/$REPO_LOWER:$NEW_VERSION"
 
-      - name: Merge Release Metadata Pull Request
+      - name: Approve and Merge Release Metadata Pull Request
         if: steps.release-pr.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
           PR_NUMBER: ${{ steps.release-pr.outputs.pull-request-number }}
           PR_HEAD_SHA: ${{ steps.release-pr.outputs.pull-request-head-sha }}
         run: |
           : "${PR_HEAD_SHA:?Missing release pull request head SHA}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            -f event=APPROVE -f "commit_id=$PR_HEAD_SHA"
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
             --admin --merge --match-head-commit "$PR_HEAD_SHA"

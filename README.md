@@ -52,18 +52,20 @@ Access the web interface at **http://localhost:3000**.
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
 release branch publish a versioned GHCR image, tag its release commit, and open
 or update a pull request for the package version and Compose image tag. After
-publication the workflow attempts to immediately merge and close that pull
-request using administrator bypass. This can bypass required checks and
-approvals; it does not wait for them. The workflow fails if its token lacks
-bypass permission or GitHub otherwise blocks the merge.
-Its merge does not publish another image. The `latest` image tag is promoted
-after the Git tag is pushed.
+publication, the workflow approves and admin-merges that pull request. Its
+merge does not publish another image. The `latest` image tag is promoted after
+the Git tag is pushed.
 The workflow needs permission to push tags and branches and create pull
 requests; enable **Allow GitHub Actions to create and approve pull requests**
-in repository settings. Configure `GH_PAT` with contents and pull-request write
-permissions and a principal permitted to bypass the relevant branch rules.
-The default `GITHUB_TOKEN` does not trigger ordinary push or pull-request
-workflows and may not have bypass permission.
+in repository settings. Configure the `GH_PAT` secret with contents and
+pull-request write permissions for a repository administrator who can approve
+the bot-authored PR and bypass the applicable branch rules. GitHub does not
+allow a PR author to approve their own PR. Existing PRs created using that
+account must be closed and recreated by the bot before they can be approved.
+The workflow fails if approval or admin merge is rejected. This automated
+approval is not a human review, and admin merge can bypass required checks and
+reviews. Events created by `GITHUB_TOKEN` may not trigger the usual workflows,
+and pull-request events that do run can require approval.
 
 OpenClaw's doctor action asks for confirmation, then runs
 `openclaw doctor --fix` inside the running container and restarts it; it can
