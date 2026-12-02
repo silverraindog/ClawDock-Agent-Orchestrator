@@ -609,12 +609,6 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
           image: 'openclaw/openclaw:latest',
           workdir: '/workspace'
         }
-      },
-      tools: {
-        profile: 'coding',
-        codeMode: {
-          enabled: true
-        }
       }
     },
     entries: {

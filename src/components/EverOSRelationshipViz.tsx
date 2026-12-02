@@ -330,18 +330,18 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       .attr('fill', 'none')
       .attr('stroke-dasharray', d => d.weight >= 0.9 ? '4,3' : 'none')
       .style('cursor', 'pointer')
-      .on('mouseenter', (event, d) => {
+      .on('mouseenter', function (this: SVGPathElement, _event, d) {
         setHoveredLink(d);
-        d3.select(event.currentTarget)
+        d3.select(this)
           .attr('stroke-opacity', 1)
-          .attr('stroke-width', (d: any) => Math.max(3, d.weight * 6.5))
+          .attr('stroke-width', Math.max(3, d.weight * 6.5))
           .attr('filter', 'url(#glow)');
       })
-      .on('mouseleave', (event) => {
+      .on('mouseleave', function (this: SVGPathElement, _event, d) {
         setHoveredLink(null);
-        d3.select(event.currentTarget)
-          .attr('stroke-opacity', (d: any) => 0.25 + (d.weight * 0.55))
-          .attr('stroke-width', (d: any) => Math.max(1.5, Math.min(5.5, d.weight * 5)))
+        d3.select(this)
+          .attr('stroke-opacity', 0.25 + (d.weight * 0.55))
+          .attr('stroke-width', Math.max(1.5, Math.min(5.5, d.weight * 5)))
           .attr('filter', null);
       });
 

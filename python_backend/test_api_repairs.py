@@ -91,3 +91,20 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"], "migration rejected")
 
+    def test_openclaw_repair_requires_confirmation_and_blocks_cross_origin(self):
+        with patch.object(main.openclaw_repair, "apply") as apply:
+            response = self.client.post("/api/openclaw/repair/apply", json={"token": "token"})
+        self.assertEqual(response.status_code, 400)
+        apply.assert_not_called()
+        response = self.client.get("/api/openclaw/repair/sources", headers={"Origin": "https://other.example"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_openclaw_native_save_rejects_invalid_nested_tools(self):
+        response = self.client.put("/api/agents/openclaw/config", json={
+            "config": {"model": {"model": "example"}},
+            "nativeContent": json.dumps({"agents": {"defaults": {"tools": {"profile": "coding"}}}}),
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("repair preview", response.json()["detail"])
+

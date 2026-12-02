@@ -323,6 +323,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Create or Update Release Metadata Pull Request
+        id: release-pr
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
@@ -333,7 +334,7 @@ jobs:
           body: |
             Updates the package version and Compose image tag for the published
             `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` image.
-            Review and merge this pull request to update the release branch.
+            This pull request will be merged automatically after publication.
 
       - name: Push Release Git Tag
         run: git push origin "refs/tags/v$NEW_VERSION"
@@ -343,3 +344,14 @@ jobs:
           docker buildx imagetools create \
             --tag "ghcr.io/$REPO_LOWER:latest" \
             "ghcr.io/$REPO_LOWER:$NEW_VERSION"
+
+      - name: Merge Release Metadata Pull Request
+        if: steps.release-pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.DEPLOYMENT_KEY || secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.release-pr.outputs.pull-request-number }}
+          PR_HEAD_SHA: ${{ steps.release-pr.outputs.pull-request-head-sha }}
+        run: |
+          : "${PR_HEAD_SHA:?Missing release pull request head SHA}"
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --merge --match-head-commit "$PR_HEAD_SHA"

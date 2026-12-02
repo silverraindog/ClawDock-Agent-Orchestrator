@@ -96,6 +96,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   };
 
   const handleRunDoctorFix = async () => {
+    if (!window.confirm('Run OpenClaw doctor on the live container? It may change configuration or state and will restart the container. For configuration changes, use the Native tab repair preview instead.')) return;
     setIsFixingDoctor(true);
     try {
       let res = await fetch(`/api/agents/${agentId}/doctor-fix`, { 
@@ -382,7 +383,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
         <div className="p-3.5 bg-amber-500/10 border-b border-amber-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-2.5 text-amber-300 text-xs font-medium">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>OpenClaw database schema migration required (audit-events-v2) at <code className="font-mono text-amber-200">/home/openclaw/state/openclaw.sqlite</code>.</span>
+            <span>OpenClaw logs suggest running doctor. For configuration errors, first use the Native tab repair preview; doctor modifies the live container and restarts it.</span>
           </div>
           <button
             id="openclaw-doctor-fix-btn"

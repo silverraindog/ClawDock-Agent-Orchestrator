@@ -1161,7 +1161,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
       {/* 5. NATIVE CONFIG & DIAGNOSTICS */}
       {subTab === 'native' && (
         <div className="space-y-4">
-          {agentId === 'zeroclaw' && <ZeroClawRepair />}
+          {(agentId === 'zeroclaw' || agentId === 'openclaw') && <ZeroClawRepair key={agentId} agent={agentId} />}
           {agentId !== 'zeroclaw' && <>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="text-xs text-slate-400">

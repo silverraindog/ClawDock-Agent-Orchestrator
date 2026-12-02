@@ -70,5 +70,42 @@ class ReleaseGuardTests(unittest.TestCase):
         self.assertEqual(self.check_guard([], event="workflow_dispatch"), "release=true")
 
 
+class ReleaseMergeTests(unittest.TestCase):
+    def test_merge_uses_created_pull_request_and_expected_head(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        steps = workflow["jobs"]["release"]["steps"]
+        create = next(step for step in steps if step.get("id") == "release-pr")
+        merge = next(step for step in steps if step["name"] == "Merge Release Metadata Pull Request")
+        self.assertIn("steps.release-pr.outputs.pull-request-number", merge["if"])
+        self.assertIn("steps.release-pr.outputs.pull-request-head-sha", merge["env"]["PR_HEAD_SHA"])
+        self.assertLess(steps.index(create), steps.index(merge))
+        self.assertLess(next(i for i, step in enumerate(steps) if step["name"] == "Promote Published Image to Latest"), steps.index(merge))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGUMENTS_FILE"\n')
+            gh.chmod(0o700)
+            output = root / "arguments"
+            env = {
+                **os.environ,
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "ARGUMENTS_FILE": str(output),
+                "GITHUB_REPOSITORY": "owner/repo",
+                "PR_NUMBER": "42",
+                "PR_HEAD_SHA": "abc123",
+            }
+            subprocess.run(["bash", "-eo", "pipefail", "-c", merge["run"]], env=env, check=True)
+            self.assertEqual(output.read_text().splitlines(), [
+                "pr", "merge", "42", "--repo", "owner/repo",
+                "--merge", "--match-head-commit", "abc123",
+            ])
+            env["PR_HEAD_SHA"] = ""
+            self.assertNotEqual(subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", merge["run"]],
+                env=env, capture_output=True,
+            ).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

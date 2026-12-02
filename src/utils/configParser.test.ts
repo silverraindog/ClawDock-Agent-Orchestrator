@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { isLocalDeployment, parseNativeConfigToSchema, detectOpenClawConfigFormat, enhanceConfigWithNative, sanitizeConfigString } from './configParser';
+import { isLocalDeployment, parseNativeConfigToSchema, detectOpenClawConfigFormat, enhanceConfigWithNative, sanitizeConfigString, sanitizeOpenClawNativeObject, generateOpenClawJson } from './configParser';
 import { AgentFullConfig } from '../types';
 
 describe('Config Parser Utilities', () => {
+  it('does not generate unsupported agents.defaults.tools', () => {
+    const config = sanitizeOpenClawNativeObject({ model: { provider: 'openai', model: 'gpt-4o' } });
+    expect(config.agents.defaults).not.toHaveProperty('tools');
+    expect(JSON.parse(generateOpenClawJson({})).agents.defaults).not.toHaveProperty('tools');
+  });
   it('correctly identifies local deployments based on provider', () => {
     expect(isLocalDeployment('ollama', '', '')).toBe(true);
     expect(isLocalDeployment('custom', '', '')).toBe(true);

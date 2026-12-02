@@ -1,0 +1,151 @@
+import json
+import os
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import openclaw_repair as repair
+
+
+class OpenClawRepairTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.path = self.root / "openclaw.json"
+        self.original = json.dumps({
+            "agents": {"defaults": {"tools": {"profile": "coding"}}},
+            "tools": {"web": {"search": {"enabled": True}}},
+        }, indent=2).encode()
+        self.path.write_bytes(self.original)
+        self.config_dir = patch.object(repair, "CONFIG_DIR", self.root)
+        self.config_dir.start()
+        self.addCleanup(self.config_dir.stop)
+        self.addCleanup(self.clear_previews)
+
+    def clear_previews(self):
+        for saved in repair._previews.values():
+            saved["timer"].cancel()
+        repair._previews.clear()
+
+    def preview(self):
+        with patch.object(repair, "_validate_isolated") as validate:
+            result = repair.preview(None, self.original.decode())
+        candidate = json.loads(validate.call_args.args[1])
+        self.assertNotIn("tools", candidate["agents"]["defaults"])
+        self.assertEqual(candidate["tools"]["profile"], "coding")
+        self.assertTrue(candidate["tools"]["web"]["search"]["enabled"])
+        return result
+
+    def test_preview_apply_and_private_backup(self):
+        result = self.preview()
+        self.assertIn('"profile": "coding"', result["diff"])
+        self.assertEqual(self.path.read_bytes(), self.original)
+        applied = repair.apply(result["token"])
+        backup = Path(applied["backup"])
+        self.assertEqual(backup.read_bytes(), self.original)
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(self.path.read_bytes())["tools"]["profile"], "coding")
+        with self.assertRaisesRegex(repair.RepairError, "already used"):
+            repair.apply(result["token"])
+
+    def test_conflicts_and_validation_failures_do_not_modify_live_file(self):
+        conflicting = json.loads(self.original)
+        conflicting["tools"]["profile"] = "minimal"
+        with self.assertRaisesRegex(repair.RepairError, "Conflicting tools settings"):
+            repair.preview(None, json.dumps(conflicting))
+        with patch.object(repair, "_validate_isolated", side_effect=repair.RepairError("invalid channels", 422)):
+            with self.assertRaisesRegex(repair.RepairError, "invalid channels"):
+                repair.preview(None, self.original.decode())
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_stale_preview_is_rejected(self):
+        result = self.preview()
+        self.path.write_text('{"external":true}')
+        with self.assertRaisesRegex(repair.RepairError, "changed since preview"):
+            repair.apply(result["token"])
+        self.assertEqual(self.path.read_text(), '{"external":true}')
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_external_change_during_apply_preserves_backup(self):
+        result = self.preview()
+        read_file = repair._read_file
+        reads = 0
+
+        def concurrent_read(path):
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                self.path.write_bytes(b"concurrent edit")
+            return read_file(path)
+
+        with patch.object(repair, "_read_file", side_effect=concurrent_read):
+            with self.assertRaisesRegex(repair.RepairError, "changed during apply"):
+                repair.apply(result["token"])
+        self.assertEqual(self.path.read_bytes(), b"concurrent edit")
+        backups = list(self.root.glob("openclaw.json.clawdock-*.backup"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), self.original)
+
+    def test_rejects_missing_and_symlinked_sources(self):
+        self.assertRaises(repair.RepairError, repair.read_source, "../openclaw.json")
+        os.symlink(self.path, self.root / "openclaw.json.link")
+        self.assertRaises(repair.RepairError, repair.read_source, "openclaw.json.link")
+
+    def test_validation_uses_image_even_when_container_is_stopped(self):
+        live = Mock()
+        live.status = "exited"
+        live.id = "live-id"
+        live.image.id = "image-id"
+        live.attrs = {
+            "Mounts": [{"Destination": str(self.root), "Source": str(self.root)}],
+            "Config": {"WorkingDir": "/app", "Cmd": ["node", "openclaw.mjs", "gateway"],
+                       "Env": [f"OPENCLAW_CONFIG_PATH={self.path}"]},
+        }
+        container = Mock()
+        container.wait.return_value = {"StatusCode": 0}
+        container.logs.return_value = b'{"valid":true}'
+        manager = Mock()
+        manager._validate_docker_client.return_value = True
+        manager._find_sdk_container.return_value = live
+        manager.client.api.diff.return_value = []
+        manager.client.containers.create.return_value = container
+        with patch.object(repair, "HOST_CONFIG_DIR", self.root):
+            repair._validate_isolated(manager, b"{}")
+        kwargs = manager.client.containers.create.call_args.kwargs
+        self.assertEqual(kwargs["image"], "image-id")
+        self.assertTrue(kwargs["network_disabled"])
+        self.assertTrue(kwargs["read_only"])
+        self.assertEqual(next(iter(kwargs["volumes"].values()))["mode"], "ro")
+        container.remove.assert_called_once_with(force=True)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_validation_failure_cleans_up_container_and_stage(self):
+        live = Mock()
+        live.id = "live-id"
+        live.image.id = "image-id"
+        live.attrs = {
+            "Mounts": [{"Destination": str(self.root), "Source": str(self.root)}],
+            "Config": {"WorkingDir": "/app", "Cmd": ["node", "openclaw.mjs", "gateway"],
+                       "Env": [f"OPENCLAW_CONFIG_PATH={self.path}"]},
+        }
+        container = Mock()
+        container.wait.return_value = {"StatusCode": 1}
+        container.logs.return_value = b'{"valid":false,"issues":[{"path":"channels"}]}'
+        manager = Mock()
+        manager._validate_docker_client.return_value = True
+        manager._find_sdk_container.return_value = live
+        manager.client.api.diff.return_value = []
+        manager.client.containers.create.return_value = container
+        with patch.object(repair, "HOST_CONFIG_DIR", self.root):
+            with self.assertRaisesRegex(repair.RepairError, "channels"):
+                repair._validate_isolated(manager, b"{}")
+        container.remove.assert_called_once_with(force=True)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+
+if __name__ == "__main__":
+    unittest.main()

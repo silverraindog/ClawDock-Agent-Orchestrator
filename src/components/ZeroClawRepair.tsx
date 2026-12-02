@@ -7,16 +7,19 @@ interface Preview {
   warning: string | null;
 }
 
-async function repairRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/zeroclaw/repair/${path}`, { ...init, cache: 'no-store' });
+async function repairRequest<T>(agent: 'zeroclaw' | 'openclaw', path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/${agent}/repair/${path}`, { ...init, cache: 'no-store' });
   const body = await response.json();
-  if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'ZeroClaw repair request failed.');
+  if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Repair request failed.');
   return body as T;
 }
 
-export const ZeroClawRepair: React.FC = () => {
+export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ agent: selectedAgent }) => {
+  const agent: 'zeroclaw' | 'openclaw' = selectedAgent ?? 'zeroclaw';
+  const agentName = agent === 'zeroclaw' ? 'ZeroClaw' : 'OpenClaw';
+  const defaultFile = agent === 'zeroclaw' ? 'config.toml' : 'openclaw.json';
   const [sources, setSources] = useState<string[]>([]);
-  const [source, setSource] = useState('config.toml');
+  const [source, setSource] = useState(defaultFile);
   const [content, setContent] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [loadedName, setLoadedName] = useState('');
@@ -30,9 +33,9 @@ export const ZeroClawRepair: React.FC = () => {
     setError('');
     setMessage('');
     try {
-      const result = await repairRequest<{ sources: string[] }>('sources');
+      const result = await repairRequest<{ sources: string[] }>(agent, 'sources');
       setSources(result.sources);
-      if (!result.sources.length) setError('No ZeroClaw config.toml or backup was found.');
+      if (!result.sources.length) setError(`No ${agentName} ${defaultFile} or backup was found.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not list configuration files.');
     } finally {
@@ -46,7 +49,7 @@ export const ZeroClawRepair: React.FC = () => {
     setMessage('');
     setPreview(null);
     try {
-      const result = await repairRequest<{ content: string }>(`source?name=${encodeURIComponent(source)}`);
+      const result = await repairRequest<{ content: string }>(agent, `source?name=${encodeURIComponent(source)}`);
       setContent(result.content);
       setLoaded(true);
       setLoadedName(source);
@@ -63,7 +66,7 @@ export const ZeroClawRepair: React.FC = () => {
     setMessage('');
     setPreview(null);
     try {
-      const result = await repairRequest<Preview>('preview', {
+      const result = await repairRequest<Preview>(agent, 'preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
@@ -77,12 +80,12 @@ export const ZeroClawRepair: React.FC = () => {
   };
 
   const applyPreview = async () => {
-    if (!preview?.token || !window.confirm('Apply the reviewed preview? A private backup will be created. ZeroClaw will not restart.')) return;
+    if (!preview?.token || !window.confirm(`Apply the reviewed preview? A private backup will be created. ${agentName} will not restart.`)) return;
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      const result = await repairRequest<{ backup: string; message: string }>('apply', {
+      const result = await repairRequest<{ backup: string; message: string }>(agent, 'apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: preview.token, confirmed: true }),
@@ -99,11 +102,12 @@ export const ZeroClawRepair: React.FC = () => {
 
   return (
     <section className="p-4 rounded-xl border border-amber-500/30 bg-slate-900 space-y-3">
-      <h3 className="text-sm font-bold text-amber-300">ZeroClaw repair preview</h3>
+      <h3 className="text-sm font-bold text-amber-300">{agentName} repair preview</h3>
       <p className="text-xs text-slate-300">
-        Load the live file or a backup, edit it if needed, and preview migration using the installed ZeroClaw version.
-        Set the original schema_version yourself if it is missing; do not guess. Preview and backups can contain secrets.
-        Stop other configuration writers while applying.
+        {agent === 'zeroclaw'
+          ? 'Load the live file or a backup, edit it if needed, and preview migration using the installed ZeroClaw version. Set the original schema_version yourself if it is missing; do not guess.'
+          : 'Load the live file or a backup and preview a repair validated by the OpenClaw container image. Conflicting tools settings and other validation errors require manual review. Validation does not resolve restart-loop or database errors.'}
+        {' '}Preview and backups can contain secrets. Stop other configuration writers while applying.
       </p>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={loadSources} className="px-3 py-1.5 rounded-lg bg-slate-700 text-xs text-white disabled:opacity-50">Find files</button>
@@ -117,13 +121,13 @@ export const ZeroClawRepair: React.FC = () => {
         <>
           <p className="text-xs text-slate-400">Editing: {loadedName}</p>
           <textarea
-            aria-label="ZeroClaw configuration to repair"
+            aria-label={`${agentName} configuration to repair`}
             className="w-full min-h-64 rounded-lg bg-slate-950 text-slate-200 text-xs font-mono p-3"
             value={content}
             disabled={busy}
             onChange={event => { setContent(event.target.value); setPreview(null); }}
           />
-          <button type="button" disabled={busy} onClick={createPreview} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-xs text-white disabled:opacity-50">Preview migration</button>
+          <button type="button" disabled={busy} onClick={createPreview} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-xs text-white disabled:opacity-50">{agent === 'zeroclaw' ? 'Preview migration' : 'Preview repair'}</button>
         </>
       )}
       {preview && (

@@ -2169,12 +2169,6 @@ env:
               "image": "openclaw/openclaw:latest",
               "workdir": "/workspace"
             }
-          },
-          "tools": {
-            "profile": "coding",
-            "codeMode": {
-              "enabled": true
-            }
           }
         },
         "entries": {
@@ -2423,12 +2417,6 @@ env:
             "docker": {
               "image": "openclaw/openclaw:latest",
               "workdir": "/workspace"
-            }
-          },
-          "tools": {
-            "profile": "coding",
-            "codeMode": {
-              "enabled": true
             }
           }
         },

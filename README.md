@@ -51,18 +51,41 @@ Access the web interface at **http://localhost:3000**.
 
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
 release branch publish a versioned GHCR image, tag its release commit, and open
-or update a pull request for the package version and Compose image tag. Merge
-that pull request to update the release branch. Its merge does not publish
-another image. The `latest` image tag is promoted after the Git tag is pushed.
+or update a pull request for the package version and Compose image tag. After
+publication the workflow immediately merges and closes that pull request if
+GitHub permits it; required branch protection checks and approvals still apply.
+The workflow fails if the merge is blocked; it does not wait or bypass protection.
+Its merge does not publish another image. The `latest` image tag is promoted
+after the Git tag is pushed.
 The workflow needs permission to push tags and branches and create pull
 requests; enable **Allow GitHub Actions to create and approve pull requests**
 in repository settings. Configure `GH_PAT` with contents and pull-request
 write permissions if the automated pull request should trigger CI: the default
-`GITHUB_TOKEN` does not trigger ordinary push or pull-request workflows.
+`GITHUB_TOKEN` does not trigger ordinary push or pull-request workflows. Without
+required checks, immediate merging does not wait for PR CI.
 
-OpenClaw's doctor action runs `openclaw doctor --fix` inside the running
-container, then restarts it. If the container is stopped or Docker is
+OpenClaw's doctor action asks for confirmation, then runs
+`openclaw doctor --fix` inside the running container and restarts it; it can
+change live configuration and state without a preview. If the container is stopped or Docker is
 unavailable, the action reports an error instead of claiming a repair.
+
+### OpenClaw configuration repair
+
+In the Native configuration tab, use **OpenClaw repair preview** to load
+`openclaw.json` or a backup. It moves `agents.defaults.tools` to root `tools`
+only when the settings do not conflict; conflicting values and other schema
+errors must be resolved in the editor. The preview validates the candidate
+with the container's image in a network-isolated, read-only container, even
+when the gateway is stopped. It requires the shared home mount and an explicit
+`OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json` in the gateway container.
+It refuses an externally mounted or modified application.
+
+Review the diff, then explicitly confirm to apply it. ClawDock checks for
+changes since preview, creates an owner-only backup, and does not restart
+OpenClaw. Stop other configuration writers during apply. Previews and backups
+can contain secrets; use a trusted connection. After an unclean shutdown,
+check for leftover `.clawdock-openclaw-repair-*` directories. Validation does
+not fix database migrations, the restart-loop breaker, or provider credentials.
 
 ### ZeroClaw configuration repair
 

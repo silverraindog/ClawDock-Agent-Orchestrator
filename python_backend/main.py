@@ -24,6 +24,7 @@ from config_schema import AgentFullConfigSchema
 from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
 from compose_updates import UpdateError, update_hermes
 import zeroclaw_repair
+import openclaw_repair
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -47,7 +48,8 @@ REQUEST_LOGS: List[Dict[str, Any]] = []
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
-    if request.url.path.startswith("/api/zeroclaw/repair/"):
+    repair_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/"))
+    if repair_request:
         origin = request.headers.get("origin")
         if origin:
             try:
@@ -62,10 +64,10 @@ async def log_requests(request, call_next):
             except ValueError:
                 allowed_origin = False
             if not allowed_origin:
-                return JSONResponse(status_code=403, content={"detail": "Cross-origin ZeroClaw repair requests are not allowed."}, headers={"Cache-Control": "no-store"})
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin repair requests are not allowed."}, headers={"Cache-Control": "no-store"})
     try:
         response = await call_next(request)
-        if request.url.path.startswith("/api/zeroclaw/repair/"):
+        if repair_request:
             response.headers["Cache-Control"] = "no-store"
         duration_ms = round((time.time() - start_time) * 1000, 2)
         entry = {
@@ -424,6 +426,49 @@ def zeroclaw_repair_apply(payload: Dict[str, Any] = Body(...)):
     except zeroclaw_repair.RepairError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
+
+@app.get("/api/openclaw/repair/sources")
+def openclaw_repair_sources():
+    try:
+        return {"sources": openclaw_repair.list_sources()}
+    except openclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.get("/api/openclaw/repair/source")
+def openclaw_repair_source(name: str = "openclaw.json"):
+    try:
+        return openclaw_repair.read_source(name)
+    except openclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.post("/api/openclaw/repair/preview")
+def openclaw_repair_preview(payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("content"), str):
+        raise HTTPException(status_code=400, detail="Configuration content is required.")
+    try:
+        return openclaw_repair.preview(docker_mgr, payload["content"])
+    except openclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.post("/api/openclaw/repair/apply")
+def openclaw_repair_apply(payload: Dict[str, Any] = Body(...)):
+    if payload.get("confirmed") is not True or not isinstance(payload.get("token"), str):
+        raise HTTPException(status_code=400, detail="A preview token and explicit confirmation are required.")
+    try:
+        return openclaw_repair.apply(payload["token"])
+    except openclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+def _has_invalid_openclaw_default_tools(value: Any) -> bool:
+    agents = value.get("agents") if isinstance(value, dict) else None
+    defaults = agents.get("defaults") if isinstance(agents, dict) else None
+    return isinstance(defaults, dict) and "tools" in defaults
+
+
 @app.post("/api/agents/{agent_id}/stop")
 def stop_agent(agent_id: str):
     return docker_mgr.stop_container(agent_id)
@@ -743,6 +788,16 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     has_native_content = isinstance(native_content, str) and bool(native_content)
     if agent_id == "zeroclaw" and has_native_content:
         raise HTTPException(status_code=409, detail="Use ZeroClaw repair preview to review and apply native configuration changes.")
+    if agent_id == "openclaw":
+        if _has_invalid_openclaw_default_tools(cfg):
+            raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools.")
+        if has_native_content:
+            try:
+                parsed_openclaw = json.loads(native_content)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid OpenClaw JSON: {exc}") from exc
+            if _has_invalid_openclaw_default_tools(parsed_openclaw):
+                raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools.")
     has_config = isinstance(cfg, dict) and any(key in cfg for key in ("model", "system", "channels"))
     if not has_config and not has_native_content:
         raise HTTPException(status_code=400, detail="A config object or non-empty nativeContent is required.")
@@ -1438,10 +1493,10 @@ def sync_openclaw_gateway_config(
 
     best_existing: Dict[str, Any] = {}
     for cand in [
-        "/home/openclaw/.openclaw/openclaw.json",
-        "/opt/bots/home/openclaw/.openclaw/openclaw.json",
         "/home/openclaw/openclaw.json",
         "/opt/bots/home/openclaw/openclaw.json",
+        "/home/openclaw/.openclaw/openclaw.json",
+        "/opt/bots/home/openclaw/.openclaw/openclaw.json",
         "/data/clawdock/openclaw.json",
         os.path.join("data", "clawdock", "openclaw.json"),
     ]:
@@ -1455,6 +1510,8 @@ def sync_openclaw_gateway_config(
             except Exception:
                 pass
 
+    if _has_invalid_openclaw_default_tools(best_existing):
+        raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools before starting.")
     merged_baseline = merge_gw(best_existing)
 
     for target in OPENCLAW_HOST_CONFIG_CANDIDATES:
@@ -1494,6 +1551,7 @@ def sync_openclaw_gateway_config(
     for c in _discover_openclaw_containers():
         container_name = c["name"]
         env_targets: List[str] = []
+        explicit_config_targets: List[str] = []
         try:
             env_res = subprocess.run(
                 ["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container_name],
@@ -1511,7 +1569,7 @@ def sync_openclaw_gateway_config(
                     if not v:
                         continue
                     if k == "OPENCLAW_CONFIG_PATH":
-                        env_targets.append(v)
+                        explicit_config_targets.append(v)
                     elif k == "OPENCLAW_STATE_DIR":
                         env_targets.append(f"{v.rstrip('/')}/openclaw.json")
                     elif k in ("OPENCLAW_HOME", "HOME"):
@@ -1521,13 +1579,15 @@ def sync_openclaw_gateway_config(
             pass
 
         all_container_targets = list(dict.fromkeys([
+            *explicit_config_targets,
+            *env_targets,
             "/home/openclaw/.openclaw/openclaw.json",
             "/home/openclaw/.openclaw/config.json",
             "/home/openclaw/openclaw.json",
             "/root/.openclaw/openclaw.json",
             "/root/.openclaw/config.json",
-            *env_targets,
         ]))
+        env_targets = list(dict.fromkeys([*explicit_config_targets, *env_targets]))
 
         container_obj = merged_baseline
         tmp_probe = f"/tmp/openclaw_inspect_{os.getpid()}.json"

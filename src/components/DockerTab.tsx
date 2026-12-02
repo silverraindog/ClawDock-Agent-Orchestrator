@@ -263,6 +263,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   };
 
   const handleDoctorFix = async (agentId: AgentId) => {
+    if (!window.confirm('Run OpenClaw doctor on the live container? It may change configuration or state and will restart the container. For configuration changes, use the Native tab repair preview instead.')) return;
     setIsDoctorFixing(agentId);
     try {
       let res = await fetch(`/api/agents/${agentId}/doctor-fix`, { 
@@ -518,10 +519,10 @@ volumes:
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
             <AlertTriangle className="w-4 h-4 text-amber-400" />
-            OpenClaw Database Schema Migration Required (audit-events-v2)
+            OpenClaw doctor
           </div>
           <p className="text-xs text-slate-300 max-w-xl">
-            OpenClaw gateway exited with code 78 due to pending state database migration at <code className="font-mono text-amber-200">/home/openclaw/state/openclaw.sqlite</code>. Click <strong>Doctor Fix</strong> to run <code className="font-mono text-amber-200">openclaw doctor --fix</code>.
+            Check the logs to diagnose startup errors. For configuration errors, use the Native tab repair preview. Doctor modifies the live container and restarts it; use it only after reviewing the logs.
           </p>
         </div>
         <button
@@ -718,7 +719,7 @@ volumes:
                         onClick={() => handleDoctorFix(agent.id)}
                         disabled={isDoctorFixing === agent.id}
                         className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
-                        title="Run openclaw doctor --fix to migrate state database schema (audit-events-v2)"
+                        title="Run doctor on the live OpenClaw container and restart it"
                       >
                         <RotateCw className={`w-3.5 h-3.5 ${isDoctorFixing === agent.id ? 'animate-spin' : ''}`} />
                         <span>{isDoctorFixing === agent.id ? 'Fixing...' : 'Doctor Fix'}</span>
