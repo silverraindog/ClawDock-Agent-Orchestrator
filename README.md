@@ -58,6 +58,31 @@ OpenClaw's doctor action runs `openclaw doctor --fix` inside the running
 container, then restarts it. If the container is stopped or Docker is
 unavailable, the action reports an error instead of claiming a repair.
 
+### ZeroClaw configuration repair
+
+In ZeroClaw's Native configuration tab, use **ZeroClaw repair preview** to
+load the live `config.toml` or a backup from its home directory. Edit the
+selected file if necessary, then preview the migration and review the full
+diff before confirming. The preview runs the matching executable in a
+network-isolated container and validates the migrated file a second time.
+The running ZeroClaw container, shared home mount and Docker control channel
+must be available.
+
+An unversioned file can be diagnosed, but cannot be applied until its original
+`schema_version` has been established and added. Do not guess the version: a
+newer file read as V1 may have providers and channels reshaped. Stop other
+configuration writers during apply; ClawDock checks for changes since the
+preview, but cannot lock external editors. Applying creates an owner-only
+backup and does not restart ZeroClaw. Configuration files, previews and
+backups can contain secrets; use the interface only on a trusted connection.
+ZeroClaw native saves through the older generated-config editor are disabled
+to prevent overwriting the live file without this review. The repair API is
+provided by the Python backend.
+Preview uses a private temporary directory in the shared ZeroClaw home; after
+an unclean shutdown, check for leftover `.clawdock-repair-*` directories
+before removing them. Validation checks the configuration schema, not whether
+credentials or external services work.
+
 ### Migrating the athena bot containers
 
 The `bots` profile is opt-in. The service definitions are tailored to athena's

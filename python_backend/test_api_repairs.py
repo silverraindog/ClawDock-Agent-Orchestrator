@@ -62,3 +62,32 @@ class ApiRepairTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertTrue(all(not item["success"] for item in result["results"]))
 
+    def test_zeroclaw_apply_requires_explicit_confirmation(self):
+        with patch.object(main.zeroclaw_repair, "apply") as apply:
+            response = self.client.post("/api/zeroclaw/repair/apply", json={"token": "token"})
+        self.assertEqual(response.status_code, 400)
+        apply.assert_not_called()
+
+    def test_zeroclaw_repair_blocks_cross_origin_access(self):
+        response = self.client.get("/api/zeroclaw/repair/sources", headers={"Origin": "https://other.example"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        with patch.object(main.zeroclaw_repair, "list_sources", return_value=["config.toml"]):
+            response = self.client.get("/api/zeroclaw/repair/sources", headers={"Origin": "http://testserver"})
+        self.assertEqual(response.status_code, 200)
+
+    def test_zeroclaw_normal_native_save_cannot_bypass_preview(self):
+        response = self.client.put("/api/agents/zeroclaw/config", json={
+            "config": {"model": {"model": "example"}},
+            "nativeContent": "[model]\nmodel = 'example'\n",
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("preview", response.json()["detail"])
+
+    def test_zeroclaw_preview_surfaces_migration_errors(self):
+        error = main.zeroclaw_repair.RepairError("migration rejected", 422)
+        with patch.object(main.zeroclaw_repair, "preview", side_effect=error):
+            response = self.client.post("/api/zeroclaw/repair/preview", json={"content": "schema_version = 3"})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], "migration rejected")
+

@@ -51,6 +51,7 @@ import {
 import { ConfigInjectionAlert, InjectionStatusInfo } from './ConfigInjectionAlert';
 import { VerboseLogInspector, VerboseLogData } from './VerboseLogInspector';
 import { InlineDiagnosticsEditor } from './InlineDiagnosticsEditor';
+import { ZeroClawRepair } from './ZeroClawRepair';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -319,6 +320,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           <p className="text-xs text-slate-400 mt-1">
             Configure LLM provider, Mixture-of-Agents routing, chat channels, sandbox security, and native files.
           </p>
+          {agentId === 'zeroclaw' && (
+            <p className="text-xs text-amber-300 mt-1">
+              ZeroClaw saves require review in the Native tab&apos;s repair preview.
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -356,7 +362,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
           <button
             type="button"
             onClick={() => onSaveConfig(false, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving}
+            disabled={isSaving || agentId === 'zeroclaw'}
+            title={agentId === 'zeroclaw' ? 'Use ZeroClaw repair preview in the Native tab.' : undefined}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-indigo-400" />
@@ -367,7 +374,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             type="button"
             id="save-and-apply-config-btn"
             onClick={() => onSaveConfig(true, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving}
+            disabled={isSaving || agentId === 'zeroclaw'}
+            title={agentId === 'zeroclaw' ? 'Use ZeroClaw repair preview in the Native tab.' : undefined}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -1153,6 +1161,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
       {/* 5. NATIVE CONFIG & DIAGNOSTICS */}
       {subTab === 'native' && (
         <div className="space-y-4">
+          {agentId === 'zeroclaw' && <ZeroClawRepair />}
+          {agentId !== 'zeroclaw' && <>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="text-xs text-slate-400">
               Live editing <code className="text-indigo-300 font-mono">{nativeMeta?.fileName}</code> ({nativeFormat.toUpperCase()})
@@ -1216,6 +1226,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
             lastKnownGoodSnapshot={lastKnownGoodSnapshot}
             onRestoreLastKnownGood={() => onRestoreLastKnownGood?.(agentId)}
           />
+          </>}
         </div>
       )}
 

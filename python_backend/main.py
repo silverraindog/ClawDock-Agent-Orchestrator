@@ -18,10 +18,12 @@ import datetime
 import subprocess
 import time
 import re
+from urllib.parse import urlsplit
 
 from config_schema import AgentFullConfigSchema
 from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
 from compose_updates import UpdateError, update_hermes
+import zeroclaw_repair
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -45,8 +47,26 @@ REQUEST_LOGS: List[Dict[str, Any]] = []
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
+    if request.url.path.startswith("/api/zeroclaw/repair/"):
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                parsed_origin = urlsplit(origin)
+                allowed_origin = (
+                    parsed_origin.scheme in ("http", "https")
+                    and parsed_origin.netloc.lower() == request.headers.get("host", "").lower()
+                    and parsed_origin.path in ("", "/")
+                    and not parsed_origin.query
+                    and not parsed_origin.fragment
+                )
+            except ValueError:
+                allowed_origin = False
+            if not allowed_origin:
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin ZeroClaw repair requests are not allowed."}, headers={"Cache-Control": "no-store"})
     try:
         response = await call_next(request)
+        if request.url.path.startswith("/api/zeroclaw/repair/"):
+            response.headers["Cache-Control"] = "no-store"
         duration_ms = round((time.time() - start_time) * 1000, 2)
         entry = {
             "id": "req_" + str(int(time.time() * 1000))[-6:],
@@ -368,6 +388,42 @@ def restart_all_containers():
         **({} if success else {"error": "One or more containers could not be restarted."}),
     }
 
+
+@app.get("/api/zeroclaw/repair/sources")
+def zeroclaw_repair_sources():
+    try:
+        return {"sources": zeroclaw_repair.list_sources()}
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.get("/api/zeroclaw/repair/source")
+def zeroclaw_repair_source(name: str = "config.toml"):
+    try:
+        return zeroclaw_repair.read_source(name)
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.post("/api/zeroclaw/repair/preview")
+def zeroclaw_repair_preview(payload: Dict[str, Any] = Body(...)):
+    if not isinstance(payload.get("content"), str):
+        raise HTTPException(status_code=400, detail="Configuration content is required.")
+    try:
+        return zeroclaw_repair.preview(docker_mgr, payload["content"])
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.post("/api/zeroclaw/repair/apply")
+def zeroclaw_repair_apply(payload: Dict[str, Any] = Body(...)):
+    if payload.get("confirmed") is not True or not isinstance(payload.get("token"), str):
+        raise HTTPException(status_code=400, detail="A preview token and explicit confirmation are required.")
+    try:
+        return zeroclaw_repair.apply(payload["token"])
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
 @app.post("/api/agents/{agent_id}/stop")
 def stop_agent(agent_id: str):
     return docker_mgr.stop_container(agent_id)
@@ -685,6 +741,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
 
     native_content = payload.get("nativeContent")
     has_native_content = isinstance(native_content, str) and bool(native_content)
+    if agent_id == "zeroclaw" and has_native_content:
+        raise HTTPException(status_code=409, detail="Use ZeroClaw repair preview to review and apply native configuration changes.")
     has_config = isinstance(cfg, dict) and any(key in cfg for key in ("model", "system", "channels"))
     if not has_config and not has_native_content:
         raise HTTPException(status_code=400, detail="A config object or non-empty nativeContent is required.")

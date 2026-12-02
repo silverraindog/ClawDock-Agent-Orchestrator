@@ -1605,6 +1605,10 @@ export default function App() {
     manualNativeContent?: string,
     skipConfirm: boolean = false
   ) => {
+    if (selectedAgentId === 'zeroclaw') {
+      addToast('error', 'Preview required', 'Use ZeroClaw repair preview in the Native configuration tab to apply changes.');
+      return;
+    }
     // If container restart/execution is requested on an active running container, prompt for confirmation first
     if (restartContainer && !skipConfirm) {
       let isRunning = currentAgent.status === 'running';

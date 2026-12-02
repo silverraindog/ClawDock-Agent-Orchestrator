@@ -4777,6 +4777,10 @@ app.put('/api/agents/:id/config', (req, res) => {
   const agentId = req.params.id;
   const { nativeContent: rawNativeContent, restartContainer, config } = req.body;
 
+  if (agentId === 'zeroclaw') {
+    return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview in the Python backend to apply native configuration changes.' });
+  }
+
   if (typeof rawNativeContent !== 'string' && !config) {
     return res.status(400).json({ success: false, error: 'nativeContent string or config object is required' });
   }

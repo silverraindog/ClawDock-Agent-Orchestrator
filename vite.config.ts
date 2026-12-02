@@ -3390,6 +3390,10 @@ fallback:
             if (method === 'GET') {
               return res.end(JSON.stringify(getAgentConfig(agentId)));
             }
+            if (agentId === 'zeroclaw') {
+              res.statusCode = 409;
+              return res.end(JSON.stringify({ success: false, error: 'Use ZeroClaw repair preview in the Python backend to apply native configuration changes.' }));
+            }
             const body = await readRequestBody(req);
             let nativeContent = body.nativeContent;
             let resolvedGatewayObj: Record<string, any> | null = null;
