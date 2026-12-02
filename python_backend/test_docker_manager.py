@@ -8,10 +8,15 @@ class DockerManagerWithoutDockerTests(unittest.TestCase):
     def test_restart_returns_a_result_in_emulation_mode(self):
         manager = DockerManager.__new__(DockerManager)
         manager.client = None
+        manager.socket_path = "/nonexistent/docker.sock"
 
-        result = manager.restart_container("hermes-agent")
+        with patch.object(manager, "_validate_docker_client", return_value=False), \
+             patch.object(manager, "_has_control_channel", return_value=False):
+            result = manager.restart_container("hermes-agent")
 
         self.assertTrue(result["success"])
+        self.assertTrue(result["emulated"])
+        self.assertFalse(result["containerRestarted"])
         self.assertEqual(result["status"], "running")
         self.assertEqual(result["action"], "restarted")
         self.assertTrue(result["containerId"])

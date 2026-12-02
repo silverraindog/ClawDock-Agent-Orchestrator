@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class ReleaseGuardTests(unittest.TestCase):
     def setUp(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/docker-release.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         self.script = workflow["jobs"]["release-guard"]["steps"][1]["run"]
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
