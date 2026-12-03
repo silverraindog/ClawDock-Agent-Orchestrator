@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import tempfile
@@ -45,7 +46,7 @@ def read_source(name: str) -> Dict[str, str]:
         raise RepairError("The configuration is not UTF-8.") from exc
 
 
-def _candidate(text: str) -> bytes:
+def _candidate(text: str) -> tuple[bytes, list[str]]:
     try:
         content = text.encode("utf-8")
         data = json.loads(text)
@@ -57,21 +58,107 @@ def _candidate(text: str) -> bytes:
         raise RepairError("The configuration must be a JSON object.")
     agents = data.get("agents")
     defaults = agents.get("defaults") if isinstance(agents, dict) else None
-    if not isinstance(defaults, dict) or "tools" not in defaults:
-        return content
-    nested = defaults["tools"]
-    root = data.get("tools", {})
-    if not isinstance(nested, dict) or not isinstance(root, dict):
-        raise RepairError("Both tools sections must be objects; edit the configuration before previewing.")
-    conflicts = [key for key, value in nested.items() if key in root and root[key] != value]
-    if conflicts:
-        raise RepairError(
-            "Conflicting tools settings need manual review before preview: " + ", ".join(sorted(conflicts)),
-            409,
-        )
-    data["tools"] = {**root, **nested}
-    del defaults["tools"]
-    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    changed = False
+    warnings = []
+    if isinstance(defaults, dict) and "tools" in defaults:
+        nested = defaults["tools"]
+        root = data.get("tools", {})
+        if not isinstance(nested, dict) or not isinstance(root, dict):
+            raise RepairError("Both tools sections must be objects; edit the configuration before previewing.")
+        conflicts = [key for key, value in nested.items() if key in root and root[key] != value]
+        if conflicts:
+            raise RepairError(
+                "Conflicting tools settings need manual review before preview: " + ", ".join(sorted(conflicts)),
+                409,
+            )
+        data["tools"] = {**root, **nested}
+        del defaults["tools"]
+        changed = True
+
+    def conflict(path: str) -> None:
+        raise RepairError(f"{path} needs manual review in the editor before preview.", 409)
+
+    def migrate_value(channel: dict, source: str, target: str, value: Any, path: str) -> None:
+        if target in channel and (type(channel[target]) is not type(value) or channel[target] != value):
+            conflict(path)
+        channel[target] = value
+        del channel[source]
+
+    channels = data.get("channels")
+    if isinstance(channels, dict):
+        telegram = channels.get("telegram")
+        if isinstance(telegram, dict):
+            if "allowedUsers" in telegram:
+                raw = telegram["allowedUsers"]
+                if not isinstance(raw, str):
+                    conflict("channels.telegram.allowedUsers")
+                users = [user.strip() for user in raw.split(",") if user.strip()]
+                if any(user != "*" and not re.fullmatch(r"[0-9]+", user) for user in users):
+                    conflict("channels.telegram.allowedUsers")
+                if users:
+                    migrate_value(telegram, "allowedUsers", "allowFrom", users, "channels.telegram.allowedUsers and allowFrom")
+                else:
+                    del telegram["allowedUsers"]
+                changed = True
+            if "mode" in telegram:
+                if telegram["mode"] != "polling" or telegram.get("webhookUrl"):
+                    conflict("channels.telegram.mode and webhookUrl")
+                del telegram["mode"]
+                changed = True
+
+        discord = channels.get("discord")
+        if isinstance(discord, dict):
+            for source, target in (("botToken", "token"), ("clientId", "applicationId")):
+                if source in discord:
+                    value = discord[source]
+                    if not isinstance(value, str):
+                        conflict(f"channels.discord.{source}")
+                    if value:
+                        migrate_value(discord, source, target, value, f"channels.discord.{source} and {target}")
+                    else:
+                        del discord[source]
+                    changed = True
+            if "guildIds" in discord:
+                raw = discord["guildIds"]
+                if not isinstance(raw, str):
+                    conflict("channels.discord.guildIds")
+                ids = [part for part in re.split(r"[,\s]+", raw.strip()) if part]
+                if any(not re.fullmatch(r"[0-9]+", guild) for guild in ids):
+                    conflict("channels.discord.guildIds")
+                if ids:
+                    guilds = discord.get("guilds")
+                    if (discord.get("groupPolicy", "allowlist") != "allowlist"
+                            or ("guilds" in discord and
+                                (not isinstance(guilds, dict) or set(guilds) != set(ids)))):
+                        conflict("channels.discord.guildIds, guilds and groupPolicy")
+                    if guilds is None:
+                        discord["guilds"] = {guild: {} for guild in ids}
+                    discord["groupPolicy"] = "allowlist"
+                    warnings.append(
+                        "Discord guild entries without channel restrictions allow all channels in those guilds "
+                        "subject to OpenClaw's mention and sender policies; review access before applying."
+                    )
+                del discord["guildIds"]
+                changed = True
+
+        slack = channels.get("slack")
+        if isinstance(slack, dict) and "socketMode" in slack:
+            if not isinstance(slack["socketMode"], bool):
+                conflict("channels.slack.socketMode")
+            mode = "socket" if slack["socketMode"] else "http"
+            migrate_value(slack, "socketMode", "mode", mode, "channels.slack.socketMode and mode")
+            changed = True
+
+        for name, field in (("whatsapp", "sessionId"), ("matrix", "roomIds")):
+            channel = channels.get(name)
+            if isinstance(channel, dict) and field in channel:
+                if channel[field] != "":
+                    conflict(f"channels.{name}.{field}")
+                del channel[field]
+                changed = True
+
+    candidate = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8") if changed else content
+    return candidate, warnings
 
 
 def _validate_isolated(manager: Any, content: bytes) -> None:
@@ -135,7 +222,7 @@ def _validate_isolated(manager: Any, content: bytes) -> None:
 
 
 def preview(manager: Any, text: str) -> Dict[str, Any]:
-    candidate = _candidate(text)
+    candidate, warnings = _candidate(text)
     original = _read_file(CONFIG_DIR / CONFIG_NAME)
     try:
         _validate_isolated(manager, candidate)
@@ -171,7 +258,7 @@ def preview(manager: Any, text: str) -> Dict[str, Any]:
             fromfile="live/openclaw.json", tofile="preview/openclaw.json",
         )),
         "changed": original != candidate,
-        "warning": None,
+        "warning": " ".join(warnings) if warnings else None,
         "expiresInSeconds": PREVIEW_TTL,
     }
 

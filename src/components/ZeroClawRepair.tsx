@@ -106,7 +106,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
       <p className="text-xs text-slate-300">
         {agent === 'zeroclaw'
           ? 'Load the live file or a backup, edit it if needed, and preview migration using the installed ZeroClaw version. Set the original schema_version yourself if it is missing; do not guess.'
-          : 'Load the live file or a backup and preview a repair validated by the OpenClaw container image. Conflicting tools settings and other validation errors require manual review. Validation does not resolve restart-loop or database errors.'}
+          : 'Load the live file or a backup and preview a repair validated by the OpenClaw container image. Conflicting channel or tools settings and other validation errors require manual review in the editor. Validation does not resolve restart-loop or database errors.'}
         {' '}Preview and backups can contain secrets. Stop other configuration writers while applying.
       </p>
       <div className="flex flex-wrap gap-2">

@@ -62,6 +62,79 @@ class OpenClawRepairTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.original)
         self.assertEqual(list(self.root.iterdir()), [self.path])
 
+    def test_channel_migration_preserves_credentials_and_discord_allowlist(self):
+        source = {
+            "agents": {"defaults": {"tools": {"profile": "coding"}}},
+            "channels": {
+                "telegram": {"enabled": False, "allowedUsers": "123, 456", "mode": "polling"},
+                "discord": {"enabled": True, "botToken": "token", "clientId": "123",
+                            "guildIds": "111,222"},
+                "slack": {"enabled": False, "socketMode": True},
+                "whatsapp": {"enabled": False, "sessionId": ""},
+                "matrix": {"enabled": False, "roomIds": ""},
+            },
+        }
+        self.path.write_text(json.dumps(source))
+        with patch.object(repair, "_validate_isolated") as validate:
+            result = repair.preview(None, json.dumps(source))
+        candidate = json.loads(validate.call_args.args[1])
+        channels = candidate["channels"]
+        self.assertEqual(channels["telegram"]["allowFrom"], ["123", "456"])
+        self.assertNotIn("allowedUsers", channels["telegram"])
+        self.assertNotIn("mode", channels["telegram"])
+        self.assertEqual(channels["discord"], {
+            "enabled": True, "token": "token", "applicationId": "123",
+            "groupPolicy": "allowlist", "guilds": {"111": {}, "222": {}},
+        })
+        self.assertEqual(channels["slack"]["mode"], "socket")
+        self.assertNotIn("sessionId", channels["whatsapp"])
+        self.assertNotIn("roomIds", channels["matrix"])
+        self.assertEqual(candidate["tools"]["profile"], "coding")
+        self.assertTrue(result["changed"])
+        self.assertIn("all channels", result["warning"])
+        self.assertEqual(json.loads(self.path.read_text()), source)
+        applied = repair.apply(result["token"])
+        self.assertEqual(json.loads(Path(applied["backup"]).read_text()), source)
+        self.assertEqual(json.loads(self.path.read_text()), candidate)
+
+    def test_ambiguous_channel_settings_require_manual_review(self):
+        cases = [
+            {"telegram": {"allowedUsers": "123", "allowFrom": ["*"]}},
+            {"telegram": {"allowedUsers": "@name"}},
+            {"telegram": {"mode": "polling", "webhookUrl": "https://example.test"}},
+            {"discord": {"botToken": "one", "token": "other"}},
+            {"discord": {"guildIds": "123", "groupPolicy": "open"}},
+            {"discord": {"guildIds": "123", "guilds": {"456": {}}}},
+            {"discord": {"guildIds": "123", "guilds": None}},
+            {"discord": {"guildIds": "not-an-id"}},
+            {"slack": {"socketMode": True, "mode": "http"}},
+            {"matrix": {"roomIds": "!room:example.test"}},
+            {"whatsapp": {"sessionId": "session"}},
+        ]
+        for channels in cases:
+            with self.subTest(channels=list(channels)):
+                with patch.object(repair, "_validate_isolated") as validate:
+                    with self.assertRaisesRegex(repair.RepairError, "manual review"):
+                        repair.preview(None, json.dumps({"channels": channels}))
+                    validate.assert_not_called()
+                self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_no_migration_preserves_original_format(self):
+        text = '{"channels":{"discord":{"enabled":false}}}'
+        self.assertEqual(repair._candidate(text), (text.encode(), []))
+
+    def test_existing_matching_guild_restrictions_are_preserved(self):
+        source = {"channels": {"discord": {
+            "guildIds": "123", "groupPolicy": "allowlist",
+            "guilds": {"123": {"channels": {"456": {"enabled": True}}}},
+            "token": "token", "botToken": "token",
+        }}}
+        candidate, _ = repair._candidate(json.dumps(source))
+        discord = json.loads(candidate)["channels"]["discord"]
+        self.assertEqual(discord["guilds"], source["channels"]["discord"]["guilds"])
+        self.assertEqual(discord["token"], "token")
+        self.assertNotIn("botToken", discord)
+
     def test_stale_preview_is_rejected(self):
         result = self.preview()
         self.path.write_text('{"external":true}')

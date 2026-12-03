@@ -1861,7 +1861,9 @@ export default function App() {
         try {
           const parsedManual = JSON.parse(nativeContent);
           nativeContent = JSON.stringify(sanitizeOpenClawNativeObject(parsedManual, normalizedConfig.gateway), null, 2);
-        } catch {}
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
       }
 
       // Explicitly sanitize the native content string (whether manual or generated)

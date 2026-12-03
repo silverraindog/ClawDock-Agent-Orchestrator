@@ -662,6 +662,24 @@ export function sanitizeOpenClawNativeObject(
     ? JSON.parse(JSON.stringify(inputObj))
     : {};
 
+  const legacyChannels: Record<string, string[]> = {
+    telegram: ['allowedUsers', 'mode'],
+    discord: ['botToken', 'clientId', 'guildIds'],
+    slack: ['socketMode'],
+    whatsapp: ['sessionId'],
+    matrix: ['roomIds']
+  };
+  for (const [channel, fields] of Object.entries(legacyChannels)) {
+    for (const field of fields) {
+      if (Object.prototype.hasOwnProperty.call(src.channels?.[channel] ?? {}, field)) {
+        throw new Error(`Unsupported channels.${channel}.${field}; use OpenClaw repair preview before saving.`);
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(src.agents?.defaults ?? {}, 'tools')) {
+    throw new Error('Unsupported agents.defaults.tools; use OpenClaw repair preview before saving.');
+  }
+
   const cleaned: Record<string, any> = {};
   for (const [k, v] of Object.entries(src)) {
     if (!OPENCLAW_DISALLOWED_ROOT_KEYS.has(k)) {
@@ -799,7 +817,9 @@ export function generateOpenClawJson(
           ...sanitizeOpenClawNativeObject(parsedExisting)
         };
       }
-    } catch {}
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
 
   // Merge UI channels cleanly into native v2 channels if provided
@@ -822,11 +842,33 @@ export function generateOpenClawJson(
       };
     }
     if (uiChannels.discord && typeof uiChannels.discord === 'object') {
+      const rawGuildIds = uiChannels.discord.guildIds;
+      if (rawGuildIds != null && typeof rawGuildIds !== 'string') {
+        throw new Error('Discord guild IDs must be a comma-separated list of numeric IDs.');
+      }
+      const guildIds: string[] = (rawGuildIds || '').split(/[,\s]+/).filter(Boolean);
+      if (guildIds.some(id => !/^[0-9]+$/.test(id))) {
+        throw new Error('Discord guild IDs must be a comma-separated list of numeric IDs.');
+      }
+      const existingDiscord = nextChannels.discord || {};
+      if (guildIds.length) {
+        const guilds = existingDiscord.guilds;
+        if ((existingDiscord.groupPolicy !== undefined && existingDiscord.groupPolicy !== 'allowlist') ||
+            (guilds !== undefined && (!guilds || typeof guilds !== 'object' || Array.isArray(guilds) ||
+              Object.keys(guilds).length !== new Set(guildIds).size ||
+              guildIds.some(id => !Object.prototype.hasOwnProperty.call(guilds, id))))) {
+          throw new Error('Discord guild IDs conflict with native guild settings; review them before saving.');
+        }
+      }
       nextChannels.discord = {
-        ...(nextChannels.discord || {}),
+        ...existingDiscord,
         enabled: uiChannels.discord.enabled ?? false,
         ...(uiChannels.discord.botToken ? { token: uiChannels.discord.botToken } : {}),
-        ...(uiChannels.discord.clientId ? { applicationId: uiChannels.discord.clientId } : {})
+        ...(uiChannels.discord.clientId ? { applicationId: uiChannels.discord.clientId } : {}),
+        ...(guildIds.length ? {
+          groupPolicy: 'allowlist',
+          guilds: existingDiscord.guilds ?? Object.fromEntries(guildIds.map(id => [id, {}]))
+        } : {})
       };
     }
     if (uiChannels.slack && typeof uiChannels.slack === 'object') {

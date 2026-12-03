@@ -889,6 +889,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               placeholder="Guild IDs"
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
             />
+            {agentId === 'openclaw' && (
+              <p className="text-xs text-slate-400">
+                Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention and sender policies.
+              </p>
+            )}
           </div>
 
           {/* Slack */}

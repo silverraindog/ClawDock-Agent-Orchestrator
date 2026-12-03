@@ -77,8 +77,13 @@ unavailable, the action reports an error instead of claiming a repair.
 
 In the Native configuration tab, use **OpenClaw repair preview** to load
 `openclaw.json` or a backup. It moves `agents.defaults.tools` to root `tools`
-only when the settings do not conflict; conflicting values and other schema
-errors must be resolved in the editor. The preview validates the candidate
+and migrates supported legacy channel fields when their values do not conflict.
+Discord guild IDs become an explicit guild allowlist; review its channel access
+before applying. Conflicting values, unrecognized IDs, and unsupported
+nonempty WhatsApp session or Matrix room settings require manual review in the
+editor. The ClawDock OpenClaw editor rejects these legacy native fields and
+directs you to the repair preview rather than silently discarding them. The
+preview validates the candidate
 with the container's image in a network-isolated, read-only container, even
 when the gateway is stopped. It requires the shared home mount and an explicit
 `OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json` in the gateway container.

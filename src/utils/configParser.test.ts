@@ -8,6 +8,27 @@ describe('Config Parser Utilities', () => {
     expect(config.agents.defaults).not.toHaveProperty('tools');
     expect(JSON.parse(generateOpenClawJson({})).agents.defaults).not.toHaveProperty('tools');
   });
+  it('refuses to regenerate native configs containing legacy channel fields', () => {
+    const native = JSON.stringify({ channels: { discord: { enabled: true, guildIds: '123' } } });
+    expect(() => generateOpenClawJson({}, native)).toThrow(/OpenClaw repair preview/);
+    expect(() => sanitizeOpenClawNativeObject(JSON.parse(native))).toThrow(/channels\.discord\.guildIds/);
+    expect(JSON.parse(generateOpenClawJson({})).channels.discord).not.toHaveProperty('guildIds');
+  });
+  it('generates a Discord guild allowlist without losing existing restrictions', () => {
+    const config = { channels: { discord: { enabled: true, guildIds: '123, 456' } } };
+    const result = JSON.parse(generateOpenClawJson(config));
+    expect(result.channels.discord.groupPolicy).toBe('allowlist');
+    expect(result.channels.discord.guilds).toEqual({ '123': {}, '456': {} });
+    expect(result.channels.discord).not.toHaveProperty('guildIds');
+    const existing = JSON.stringify({ channels: { discord: {
+      groupPolicy: 'allowlist', guilds: { '123': { users: ['789'] }, '456': {} }
+    } } });
+    expect(JSON.parse(generateOpenClawJson(config, existing)).channels.discord.guilds['123'].users).toEqual(['789']);
+    expect(() => generateOpenClawJson({ channels: { discord: { guildIds: '123' } } }, existing))
+      .toThrow(/conflict/);
+    expect(() => generateOpenClawJson({ channels: { discord: { guildIds: 'env:DISCORD_GUILD_ID' } } }))
+      .toThrow(/numeric IDs/);
+  });
   it('correctly identifies local deployments based on provider', () => {
     expect(isLocalDeployment('ollama', '', '')).toBe(true);
     expect(isLocalDeployment('custom', '', '')).toBe(true);
