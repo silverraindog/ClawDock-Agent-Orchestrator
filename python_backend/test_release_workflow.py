@@ -80,6 +80,8 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_uses_separate_tokens_and_merges_after_publication(self):
         create = self.create
         merge = self.merge
+        checkout = next(step for step in self.steps if step.get("name") == "Checkout Repository")
+        self.assertEqual(checkout["with"]["token"], "${{ secrets.GITHUB_TOKEN }}")
         self.assertEqual(create["with"]["token"], "${{ secrets.GITHUB_TOKEN }}")
         self.assertEqual(create["with"]["branch"], "automation/release-version-${{ github.ref_name }}")
         self.assertEqual(merge["env"]["GH_TOKEN"], "${{ secrets.GH_PAT }}")
