@@ -85,7 +85,9 @@ editor. The ClawDock OpenClaw editor rejects these legacy native fields and
 directs you to the repair preview rather than silently discarding them. The
 preview validates the candidate
 with the container's image in a network-isolated, read-only container, even
-when the gateway is stopped. It requires the shared home mount and an explicit
+when the gateway is stopped. Docker's filesystem safety check can take several
+minutes on large or busy containers; a timeout aborts the preview. It requires
+the shared home mount and an explicit
 `OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json` in the gateway container.
 It refuses an externally mounted or modified application.
 

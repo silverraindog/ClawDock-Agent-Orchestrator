@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import Any, Dict
 
 from docker.errors import DockerException
-from requests.exceptions import RequestException
+from requests.exceptions import RequestException, Timeout
 
 from zeroclaw_repair import MAX_CONFIG_BYTES, PREVIEW_TTL, RepairError, _read_file, _sync_directory
 
 CONFIG_DIR = Path("/home/openclaw")
 HOST_CONFIG_DIR = Path("/opt/bots/home/openclaw")
 CONFIG_NAME = "openclaw.json"
+FILESYSTEM_CHECK_TIMEOUT = 300
 _previews: Dict[str, Dict[str, Any]] = {}
 _lock = threading.Lock()
 
@@ -161,6 +162,22 @@ def _candidate(text: str) -> tuple[bytes, list[str]]:
     return candidate, warnings
 
 
+def _filesystem_changes(api: Any, container_id: str) -> list:
+    # Docker SDK's diff() has no per-request timeout argument.
+    try:
+        response = api._get(
+            api._url("/containers/{0}/changes", container_id),
+            timeout=FILESYSTEM_CHECK_TIMEOUT,
+        )
+        return api._result(response, True)
+    except Timeout as exc:
+        raise RepairError(
+            "The OpenClaw filesystem safety check timed out after 300 seconds; "
+            "check Docker storage and try again. No validation was run.",
+            504,
+        ) from exc
+
+
 def _validate_isolated(manager: Any, content: bytes) -> None:
     if not manager._validate_docker_client() or not manager.client:
         raise RepairError("Docker is unavailable; no validation was run.", 503)
@@ -185,7 +202,7 @@ def _validate_isolated(manager: Any, content: bytes) -> None:
             raise RepairError("ClawDock cannot verify that it shares OpenClaw's home mount.")
     except OSError as exc:
         raise RepairError(f"Cannot verify the shared OpenClaw home mount: {exc}", 500) from exc
-    changes = manager.client.api.diff(live.id)
+    changes = _filesystem_changes(manager.client.api, live.id)
     if any(item.get("Path", "") == "/app" or item.get("Path", "").startswith("/app/") for item in changes):
         raise RepairError("The OpenClaw application differs from its image; no validation was run.", 409)
 

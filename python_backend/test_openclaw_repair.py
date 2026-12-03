@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from requests.exceptions import ReadTimeout
+
 import openclaw_repair as repair
 
 
@@ -184,10 +186,14 @@ class OpenClawRepairTests(unittest.TestCase):
         manager = Mock()
         manager._validate_docker_client.return_value = True
         manager._find_sdk_container.return_value = live
-        manager.client.api.diff.return_value = []
+        manager.client.api._result.return_value = []
         manager.client.containers.create.return_value = container
         with patch.object(repair, "HOST_CONFIG_DIR", self.root):
             repair._validate_isolated(manager, b"{}")
+        manager.client.api._url.assert_called_once_with("/containers/{0}/changes", live.id)
+        manager.client.api._get.assert_called_once_with(
+            manager.client.api._url.return_value, timeout=300
+        )
         kwargs = manager.client.containers.create.call_args.kwargs
         self.assertEqual(kwargs["image"], "image-id")
         self.assertTrue(kwargs["network_disabled"])
@@ -211,13 +217,49 @@ class OpenClawRepairTests(unittest.TestCase):
         manager = Mock()
         manager._validate_docker_client.return_value = True
         manager._find_sdk_container.return_value = live
-        manager.client.api.diff.return_value = []
+        manager.client.api._result.return_value = []
         manager.client.containers.create.return_value = container
         with patch.object(repair, "HOST_CONFIG_DIR", self.root):
             with self.assertRaisesRegex(repair.RepairError, "channels"):
                 repair._validate_isolated(manager, b"{}")
         container.remove.assert_called_once_with(force=True)
         self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_slow_diff_timeout_fails_closed_before_container_creation(self):
+        live = Mock()
+        live.id = "live-id"
+        live.attrs = {
+            "Mounts": [{"Destination": str(self.root), "Source": str(self.root)}],
+            "Config": {"WorkingDir": "/app", "Cmd": ["node", "openclaw.mjs", "gateway"],
+                       "Env": [f"OPENCLAW_CONFIG_PATH={self.path}"]},
+        }
+        manager = Mock()
+        manager._validate_docker_client.return_value = True
+        manager._find_sdk_container.return_value = live
+        manager.client.api._get.side_effect = ReadTimeout("timed out")
+        with patch.object(repair, "HOST_CONFIG_DIR", self.root):
+            with self.assertRaisesRegex(repair.RepairError, "filesystem.*timed out") as caught:
+                repair._validate_isolated(manager, b"{}")
+        self.assertEqual(caught.exception.status, 504)
+        manager.client.containers.create.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_application_changes_fail_closed_before_container_creation(self):
+        live = Mock()
+        live.id = "live-id"
+        live.attrs = {
+            "Mounts": [{"Destination": str(self.root), "Source": str(self.root)}],
+            "Config": {"WorkingDir": "/app", "Cmd": ["node", "openclaw.mjs", "gateway"],
+                       "Env": [f"OPENCLAW_CONFIG_PATH={self.path}"]},
+        }
+        manager = Mock()
+        manager._validate_docker_client.return_value = True
+        manager._find_sdk_container.return_value = live
+        manager.client.api._result.return_value = [{"Path": "/app/openclaw.mjs", "Kind": 0}]
+        with patch.object(repair, "HOST_CONFIG_DIR", self.root):
+            with self.assertRaisesRegex(repair.RepairError, "differs from its image"):
+                repair._validate_isolated(manager, b"{}")
+        manager.client.containers.create.assert_not_called()
 
 
 if __name__ == "__main__":
