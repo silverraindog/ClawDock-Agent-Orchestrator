@@ -1,10 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface Preview {
   token: string | null;
   diff: string;
   changed: boolean;
   warning: string | null;
+}
+
+interface DoctorPreview {
+  token: string;
+  backup: string;
+  output: string;
 }
 
 async function repairRequest<T>(agent: 'zeroclaw' | 'openclaw', path: string, init?: RequestInit): Promise<T> {
@@ -27,6 +33,25 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [doctor, setDoctor] = useState<DoctorPreview | null>(null);
+  const [doctorOutput, setDoctorOutput] = useState('');
+
+  useEffect(() => {
+    if (agent !== 'openclaw') return;
+    let active = true;
+    repairRequest<{ review: DoctorPreview | null }>('openclaw', 'doctor/current')
+      .then(({ review }) => {
+        if (active && review) {
+          setDoctor(review);
+          setDoctorOutput(review.output);
+          setMessage(`Backup: ${review.backup}. The gateway is stopped while you review the report.`);
+        }
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : 'Could not load the doctor review.');
+      });
+    return () => { active = false; };
+  }, [agent]);
 
   const loadSources = async () => {
     setBusy(true);
@@ -100,8 +125,73 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
     }
   };
 
+  const runDoctor = async () => {
+    if (!window.confirm('Stop the OpenClaw gateway, back up its home, and run a read-only doctor report in a temporary container? The gateway stays stopped while you review it. Stop other writers first.')) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    setDoctorOutput('');
+    try {
+      const result = await repairRequest<DoctorPreview>('openclaw', 'doctor/preview', { method: 'POST' });
+      setDoctor(result);
+      setDoctorOutput(result.output);
+      setMessage(`Backup: ${result.backup}. The gateway is stopped while you review the report.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not run OpenClaw doctor.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishDoctor = async (apply: boolean) => {
+    if (!doctor) return;
+    if (apply && !window.confirm('Approve openclaw doctor --fix? It can change live configuration and state. A failed fix leaves the gateway stopped.')) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await repairRequest<{ output?: string; message: string; backup: string }>(
+        'openclaw', `doctor/${apply ? 'apply' : 'cancel'}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: doctor.token, confirmed: apply }),
+        },
+      );
+      setDoctor(null);
+      if (result.output) setDoctorOutput(result.output);
+      setMessage(`${result.message} Backup: ${result.backup}`);
+    } catch (err) {
+      if (apply) setDoctor(null);
+      setError(err instanceof Error ? err.message : 'Could not complete the doctor operation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="p-4 rounded-xl border border-amber-500/30 bg-slate-900 space-y-3">
+      {agent === 'openclaw' && (
+        <div className="space-y-2 border-b border-slate-700 pb-4">
+          <h3 className="text-sm font-bold text-amber-300">OpenClaw doctor</h3>
+          <p className="text-xs text-slate-300">
+            Back up OpenClaw home and review a read-only doctor report before approving fixes.
+            The report does not preview every change that doctor --fix may make.
+            The gateway stays stopped during review and on failure. Stop other writers first.
+            External mounts and symbolic-link targets are not backed up. Reports and backups may contain secrets.
+          </p>
+          {!doctor ? (
+            <button type="button" disabled={busy} onClick={runDoctor} className="px-3 py-1.5 rounded-lg bg-amber-600 text-xs text-white disabled:opacity-50">
+              {busy ? 'Running...' : 'Back up and run OpenClaw doctor'}
+            </button>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => finishDoctor(true)} className="px-3 py-1.5 rounded-lg bg-amber-600 text-xs text-white disabled:opacity-50">Approve and run doctor --fix</button>
+              <button type="button" disabled={busy} onClick={() => finishDoctor(false)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-xs text-white disabled:opacity-50">Cancel and restore gateway</button>
+            </div>
+          )}
+          {doctorOutput && <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-200">{doctorOutput}</pre>}
+        </div>
+      )}
       <h3 className="text-sm font-bold text-amber-300">{agentName} repair preview</h3>
       <p className="text-xs text-slate-300">
         {agent === 'zeroclaw'

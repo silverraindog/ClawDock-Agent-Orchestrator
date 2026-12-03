@@ -132,6 +132,7 @@ export const useFailoverVisualStatus = (
 
 export interface ConfigTabProps {
   agentId: AgentId;
+  initialNative?: boolean;
   config: AgentFullConfig;
   onChangeConfig: (newConfig: AgentFullConfig) => void;
   onSaveConfig: (restartContainer?: boolean, manualNativeContent?: string, skipConfirm?: boolean) => void | Promise<void>;
@@ -160,6 +161,7 @@ type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkp
 
 export const ConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
+  initialNative = false,
   config,
   onChangeConfig,
   onSaveConfig,
@@ -186,7 +188,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   const nativeMeta = DEFAULT_NATIVE_FILES[agentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
   const nativeFormat = (nativeMeta?.format === 'toml' ? 'toml' : nativeMeta?.format === 'json' ? 'json' : 'yaml') as 'yaml' | 'toml' | 'json';
 
-  const [subTab, setSubTab] = useState<ConfigSubTab>('model');
+  const [subTab, setSubTab] = useState<ConfigSubTab>(initialNative ? 'native' : 'model');
   const [showApiKey, setShowApiKey] = useState(false);
   const [showVerboseLog, setShowVerboseLog] = useState(false);
   const [probedModels, setProbedModels] = useState<ModelOptionItem[]>([]);

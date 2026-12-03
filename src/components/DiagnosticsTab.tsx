@@ -1366,10 +1366,10 @@ export const DiagnosticsTab = ({
               type="button"
               onClick={onFixOpenClaw}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer"
-              title="Run openclaw doctor --fix"
+              title="Review the OpenClaw doctor report"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>Doctor Fix</span>
+              <span>Open OpenClaw doctor</span>
             </button>
           )}
         </div>

@@ -28,6 +28,7 @@ interface DockerLogsInspectorProps {
   containerId?: string;
   isContainerRunning?: boolean;
   onRestartContainer?: () => void;
+  onOpenOpenClawDoctor?: () => void;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -39,6 +40,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   containerId,
   isContainerRunning = true,
   onRestartContainer,
+  onOpenOpenClawDoctor,
   onAddToast
 }) => {
   const [logs, setLogs] = useState<string[]>([]);
@@ -52,7 +54,6 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [lastFetchedTime, setLastFetchedTime] = useState<string>('');
   const [fetchLatencyMs, setFetchLatencyMs] = useState<number | null>(null);
-  const [isFixingDoctor, setIsFixingDoctor] = useState(false);
 
   const logsContainerRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
@@ -92,40 +93,6 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       if (isMountedRef.current) {
         setIsLoading(false);
       }
-    }
-  };
-
-  const handleRunDoctorFix = async () => {
-    if (!window.confirm('Run OpenClaw doctor on the live container? It may change configuration or state and will restart the container. For configuration changes, use the Native tab repair preview instead.')) return;
-    setIsFixingDoctor(true);
-    try {
-      let res = await fetch(`/api/agents/${agentId}/doctor-fix`, { 
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'doctor-fix' })
-      });
-
-      if (res.status === 405) {
-        res = await fetch(`/api/agents/${agentId}/doctor-fix`);
-      }
-
-      let data: any = null;
-      try {
-        data = await res.json();
-      } catch {
-        data = { success: false };
-      }
-
-      if (res.ok && data?.success === true) {
-        if (onAddToast) onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Doctor completed and the container was restarted.');
-        fetchLogs(true);
-      } else {
-        if (onAddToast) onAddToast('error', 'Doctor Fix Failed', data?.detail || data?.error || data?.message || 'Failed to run openclaw doctor --fix');
-      }
-    } catch (e: any) {
-      if (onAddToast) onAddToast('error', 'Doctor Fix Failed', e.message);
-    } finally {
-      setIsFixingDoctor(false);
     }
   };
 
@@ -383,16 +350,16 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
         <div className="p-3.5 bg-amber-500/10 border-b border-amber-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-2.5 text-amber-300 text-xs font-medium">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>OpenClaw logs suggest running doctor. For configuration errors, first use the Native tab repair preview; doctor modifies the live container and restarts it.</span>
+            <span>OpenClaw logs suggest running doctor. Review the report and approve fixes in the Native configuration tab.</span>
           </div>
           <button
             id="openclaw-doctor-fix-btn"
-            onClick={handleRunDoctorFix}
-            disabled={isFixingDoctor}
+            onClick={onOpenOpenClawDoctor}
+            disabled={!onOpenOpenClawDoctor}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-sm transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
           >
-            <RotateCw className={`w-3.5 h-3.5 ${isFixingDoctor ? 'animate-spin' : ''}`} />
-            <span>{isFixingDoctor ? 'Running openclaw doctor --fix...' : 'Run openclaw doctor --fix'}</span>
+            <RotateCw className="w-3.5 h-3.5" />
+            <span>Open OpenClaw doctor</span>
           </button>
         </div>
       )}

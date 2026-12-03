@@ -21,22 +21,20 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["configs"]["openclaw"]["model"]["model"], "saved-model")
 
-    def test_doctor_error_is_not_reported_as_success(self):
-        with patch.object(main.docker_mgr, "doctor_fix", return_value={"success": False, "error": "doctor failed"}):
-            response = self.client.post("/api/agents/openclaw/doctor-fix")
-        self.assertEqual(response.status_code, 502)
-        self.assertIn("doctor failed", response.json()["detail"])
+    def test_legacy_doctor_cannot_bypass_review(self):
+        response = self.client.post("/api/agents/openclaw/doctor-fix")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("review", response.json()["detail"])
 
-    def test_doctor_success_reports_actual_result(self):
-        fix_result = {
-            "success": True, "status": "running", "containerId": "real-id",
-            "message": "Doctor completed and the container was restarted.", "output": "done",
-        }
-        with patch.object(main.docker_mgr, "doctor_fix", return_value=fix_result):
-            response = self.client.post("/api/agents/openclaw/doctor-fix")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["containerId"], "real-id")
-        self.assertEqual(response.json()["output"], "done")
+    def test_doctor_requires_approval_and_rejects_cross_origin(self):
+        with patch.object(main.openclaw_doctor, "apply") as apply:
+            response = self.client.post("/api/openclaw/repair/doctor/apply", json={"token": "token"})
+            self.assertEqual(response.status_code, 400)
+            response = self.client.post("/api/openclaw/repair/doctor/apply",
+                                        json={"token": "token", "confirmed": True},
+                                        headers={"Origin": "https://other.example"})
+            self.assertEqual(response.status_code, 403)
+            apply.assert_not_called()
 
     def test_bulk_restart_reports_each_failure(self):
         def restart(agent_id):

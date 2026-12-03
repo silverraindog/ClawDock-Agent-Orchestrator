@@ -6524,43 +6524,14 @@ app.post('/api/agents/:id/restart', (req, res) => {
 
 // Run doctor fix for agent (e.g. OpenClaw state database schema migration and gateway restart)
 app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res) => {
-  const agentId = req.params.id;
-  if (agentId !== 'openclaw') {
+  if (req.params.id !== 'openclaw') {
     return res.status(400).json({ success: false, error: 'Doctor fix is only supported for OpenClaw.' });
   }
-  if (!hasDockerControlChannel()) {
-    return res.status(503).json({ success: false, error: 'Docker is unavailable; doctor fix was not run.' });
-  }
-  const candidates = [
-    agentStates[agentId]?.containerName, agentStates[agentId]?.containerId,
-    ...AGENT_CONTAINER_MAPPING[agentId]
-  ].filter((value): value is string => Boolean(value && !value.startsWith('c_')));
-  let container: string | undefined;
-  for (const candidate of candidates) {
-    try {
-      const running = execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', candidate],
-        { timeout: 5000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-      if (running.trim() === 'true') container = candidate;
-      break;
-    } catch (err) {
-      console.warn(`[Doctor Fix] Could not inspect ${candidate}:`, err);
-    }
-  }
-  if (!container) {
-    return res.status(502).json({ success: false, error: 'OpenClaw container was not found or is not running.' });
-  }
-  try {
-    const output = execFileSync('docker', ['exec', container, 'openclaw', 'doctor', '--fix'],
-      { timeout: 120000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-    execFileSync('docker', ['restart', '-t', '5', container],
-      { timeout: 15000, encoding: 'utf8', env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-    return res.json({ success: true, action: 'doctor-fix', agentId, containerName: container, output,
-      message: 'OpenClaw doctor completed and the container was restarted.' });
-  } catch (err) {
-    console.error('[Doctor Fix] Doctor or restart failed:', err);
-    return res.status(502).json({ success: false, error: err instanceof Error ? err.message : 'Doctor or restart failed.' });
-  }
+  return res.status(409).json({ success: false, error: 'Use OpenClaw Native configuration > OpenClaw doctor to review and approve the repair with the Python backend.' });
 });
+
+app.all('/api/openclaw/repair/doctor/*', (_req, res) =>
+  res.status(503).json({ detail: 'OpenClaw doctor requires the Python backend.' }));
 
 // Gateway Onboarding & persistence.json gateway.mode Status / Setup Endpoints
 app.get('/api/gateway/status', (_req, res) => {

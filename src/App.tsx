@@ -196,6 +196,10 @@ export default function App() {
   };
   
   const [currentTab, setCurrentTab] = useState<MainTab>('dashboard');
+  const [openDoctorInConfig, setOpenDoctorInConfig] = useState(false);
+  useEffect(() => {
+    if (currentTab !== 'config') setOpenDoctorInConfig(false);
+  }, [currentTab]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [gatewayStatus, setGatewayStatus] = useState<GatewayOnboardingStatus>({
     checked: false,
@@ -2565,21 +2569,10 @@ export default function App() {
     }
   };
 
-  // Run doctor fix for OpenClaw
-  const handleFixOpenClaw = async () => {
-    try {
-      const res = await fetch('/api/agents/openclaw/doctor-fix', { method: 'POST' });
-      const result = await res.json();
-      if (res.ok && result.success) {
-        addToast('success', 'OpenClaw Repaired', result.message);
-        // Refresh agent states to reflect gateway restart
-        handleDetectAgents();
-      } else {
-        addToast('error', 'Repair Failed', result.detail || result.error || 'Could not repair OpenClaw gateway.');
-      }
-    } catch (err) {
-      addToast('error', 'Repair Error', 'Failed to communicate with doctor-fix endpoint.');
-    }
+  const handleFixOpenClaw = () => {
+    setSelectedAgentId('openclaw');
+    setOpenDoctorInConfig(true);
+    setCurrentTab('config');
   };
 
   // Chat message submit
@@ -3410,6 +3403,7 @@ export default function App() {
           {currentTab === 'config' && (
             <ConfigTab
               agentId={selectedAgentId}
+              initialNative={openDoctorInConfig}
               config={currentConfig}
               onChangeConfig={(newCfg) => {
                 setConfigs(prev => {
@@ -3509,6 +3503,7 @@ export default function App() {
               onInstallAgent={handleInstallAgent}
               onRefreshDetect={handleDetectAgents}
               onOpenDiscovery={() => setIsDiscoveryOpen(true)}
+              onOpenOpenClawDoctor={handleFixOpenClaw}
               onAddToast={addToast}
             />
           )}

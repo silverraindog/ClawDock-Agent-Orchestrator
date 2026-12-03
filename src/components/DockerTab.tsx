@@ -133,6 +133,7 @@ interface DockerTabProps {
   onInstallAgent: (agentId: AgentId) => void;
   onRefreshDetect: () => void;
   onOpenDiscovery: () => void;
+  onOpenOpenClawDoctor: () => void;
   onAddToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -148,6 +149,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   onInstallAgent,
   onRefreshDetect,
   onOpenDiscovery,
+  onOpenOpenClawDoctor,
   onAddToast
 }) => {
   const [copiedCompose, setCopiedCompose] = useState(false);
@@ -161,7 +163,6 @@ export const DockerTab: React.FC<DockerTabProps> = ({
     message?: string;
     timestamp: string;
   } | null>(null);
-  const [isDoctorFixing, setIsDoctorFixing] = useState<string | null>(null);
   const [isDiscoveryScanning, setIsDiscoveryScanning] = useState(false);
   const [lastDiscoveryScan, setLastDiscoveryScan] = useState<string>(new Date().toLocaleTimeString());
   const [discoveredContainersCount, setDiscoveredContainersCount] = useState<number>(agents.length);
@@ -259,40 +260,6 @@ export const DockerTab: React.FC<DockerTabProps> = ({
       onAddToast('error', 'Docker Cleanup Failed', e.message);
     } finally {
       setIsCleaningUp(false);
-    }
-  };
-
-  const handleDoctorFix = async (agentId: AgentId) => {
-    if (!window.confirm('Run OpenClaw doctor on the live container? It may change configuration or state and will restart the container. For configuration changes, use the Native tab repair preview instead.')) return;
-    setIsDoctorFixing(agentId);
-    try {
-      let res = await fetch(`/api/agents/${agentId}/doctor-fix`, { 
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'doctor-fix' })
-      });
-
-      if (res.status === 405) {
-        res = await fetch(`/api/agents/${agentId}/doctor-fix`);
-      }
-
-      let data: any = null;
-      try {
-        data = await res.json();
-      } catch {
-        data = { success: false };
-      }
-
-      if (res.ok && data?.success === true) {
-        onAddToast('success', 'OpenClaw Doctor Fixed', data?.message || 'Doctor completed and the container was restarted.');
-        onRefreshDetect();
-      } else {
-        onAddToast('error', 'Doctor Fix Failed', data?.detail || data?.error || data?.message || 'Could not run doctor fix');
-      }
-    } catch (e: any) {
-      onAddToast('error', 'Doctor Fix Failed', e.message);
-    } finally {
-      setIsDoctorFixing(null);
     }
   };
 
@@ -522,17 +489,16 @@ volumes:
             OpenClaw doctor
           </div>
           <p className="text-xs text-slate-300 max-w-xl">
-            Check the logs to diagnose startup errors. For configuration errors, use the Native tab repair preview. Doctor modifies the live container and restarts it; use it only after reviewing the logs.
+            Review the doctor report and approve fixes in OpenClaw&apos;s Native configuration tab.
           </p>
         </div>
         <button
           id="top-openclaw-doctor-fix-btn"
-          onClick={() => handleDoctorFix('openclaw')}
-          disabled={isDoctorFixing === 'openclaw'}
+          onClick={onOpenOpenClawDoctor}
           className="shrink-0 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-md transition-all cursor-pointer disabled:opacity-50"
         >
-          <RotateCw className={`w-4 h-4 ${isDoctorFixing === 'openclaw' ? 'animate-spin' : ''}`} />
-          <span>{isDoctorFixing === 'openclaw' ? 'Running openclaw doctor --fix...' : 'Run openclaw doctor --fix'}</span>
+          <RotateCw className="w-4 h-4" />
+          <span>Open OpenClaw doctor</span>
         </button>
       </div>
 
@@ -716,13 +682,12 @@ volumes:
                     {agent.id === 'openclaw' && (
                       <button
                         id="openclaw-card-doctor-fix-btn"
-                        onClick={() => handleDoctorFix(agent.id)}
-                        disabled={isDoctorFixing === agent.id}
+                        onClick={onOpenOpenClawDoctor}
                         className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
-                        title="Run doctor on the live OpenClaw container and restart it"
+                        title="Review OpenClaw doctor"
                       >
-                        <RotateCw className={`w-3.5 h-3.5 ${isDoctorFixing === agent.id ? 'animate-spin' : ''}`} />
-                        <span>{isDoctorFixing === agent.id ? 'Fixing...' : 'Doctor Fix'}</span>
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Open doctor</span>
                       </button>
                     )}
                   </div>
@@ -741,6 +706,7 @@ volumes:
         isContainerRunning={currentAgent?.status === 'running'}
         onRestartContainer={() => onRestartAgent(selectedAgentId)}
         onAddToast={onAddToast}
+        onOpenOpenClawDoctor={onOpenOpenClawDoctor}
       />
 
       {/* Docker Compose File Viewer */}

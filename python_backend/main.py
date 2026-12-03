@@ -25,6 +25,7 @@ from docker_manager import DockerManager, resolve_docker_socket_path, get_docker
 from compose_updates import UpdateError, update_hermes
 import zeroclaw_repair
 import openclaw_repair
+import openclaw_doctor
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -356,21 +357,45 @@ def restart_agent(agent_id: str):
 
 @app.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
 def doctor_fix_agent(agent_id: str):
-    logger.info(f"Doctor fix requested for agent: {agent_id}")
     if agent_id != "openclaw":
         raise HTTPException(status_code=400, detail="Doctor fix is only supported for OpenClaw.")
-    fix_res = docker_mgr.doctor_fix(agent_id)
-    if not fix_res.get("success"):
-        raise HTTPException(status_code=502, detail=fix_res.get("error", "OpenClaw doctor fix failed."))
-    AGENT_STATES[agent_id]["status"] = fix_res["status"]
-    AGENT_STATES[agent_id]["containerId"] = fix_res["containerId"]
-    AGENT_STATES[agent_id].setdefault("logs", []).append(f"[OpenClaw doctor] {fix_res['message']}")
-    return {
-        **fix_res,
-        "action": "doctor-fix",
-        "agentId": agent_id,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
-    }
+    raise HTTPException(status_code=409, detail="Use OpenClaw Native configuration > OpenClaw doctor to review and approve the repair.")
+
+
+@app.post("/api/openclaw/repair/doctor/preview")
+def preview_openclaw_doctor():
+    try:
+        return openclaw_doctor.preview(docker_mgr, CONFIG_STORE_DIR)
+    except Exception as exc:
+        logger.error("OpenClaw doctor preview failed (%s); details returned to caller", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/openclaw/repair/doctor/current")
+def current_openclaw_doctor():
+    return {"review": openclaw_doctor.current()}
+
+
+@app.post("/api/openclaw/repair/doctor/apply")
+def apply_openclaw_doctor(body: Dict[str, Any] = Body(...)):
+    if body.get("confirmed") is not True or not isinstance(body.get("token"), str):
+        raise HTTPException(status_code=400, detail="Explicit approval of the doctor report is required.")
+    try:
+        return openclaw_doctor.apply(docker_mgr, body["token"], True)
+    except Exception as exc:
+        logger.error("OpenClaw doctor fix failed (%s); details returned to caller", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/openclaw/repair/doctor/cancel")
+def cancel_openclaw_doctor(body: Dict[str, Any] = Body(...)):
+    if not isinstance(body.get("token"), str):
+        raise HTTPException(status_code=400, detail="The doctor review token is required.")
+    try:
+        return openclaw_doctor.cancel(docker_mgr, body["token"])
+    except Exception as exc:
+        logger.error("OpenClaw doctor cancellation failed (%s); details returned to caller", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 @app.post("/api/containers/restart-all")
 def restart_all_containers():

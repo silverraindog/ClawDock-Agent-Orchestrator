@@ -68,10 +68,21 @@ approval is not a human review, and admin merge can bypass required checks and
 reviews. Events created by `GITHUB_TOKEN` may not trigger the usual workflows,
 and pull-request events that do run can require approval.
 
-OpenClaw's doctor action asks for confirmation, then runs
-`openclaw doctor --fix` inside the running container and restarts it; it can
-change live configuration and state without a preview. If the container is stopped or Docker is
-unavailable, the action reports an error instead of claiming a repair.
+In OpenClaw's **Native** configuration tab, **OpenClaw doctor** stops the
+gateway and backs up the shared OpenClaw home to an owner-only archive in
+`CONFIG_STORE_DIR/openclaw-doctor-backups`. Stop other writers first. External
+mounts and symbolic-link targets are not backed up. It runs a read-only
+`openclaw doctor --json` in a temporary container using the same image and
+mounts, with networking disabled. Review the output and approve before running
+`openclaw doctor --fix --non-interactive` in another temporary container.
+The read-only report does not preview every change the fix may make.
+Failed commands are tried once more. On failure the gateway remains stopped;
+on success or cancellation it is started only if it was running before.
+Doctor may modify live configuration and state. Output and backups can contain
+secrets. If ClawDock restarts during review, the review is lost and the gateway
+remains stopped; inspect the backup before starting it. This workflow requires
+the Python backend and an explicitly configured shared OpenClaw home for state
+and configuration.
 
 ### OpenClaw configuration repair
 
