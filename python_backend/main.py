@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from config_schema import AgentFullConfigSchema
 from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
-from compose_updates import UpdateError, update_hermes
+from compose_updates import UpdateError, update_hermes, update_openclaw
 import zeroclaw_repair
 import openclaw_repair
 import openclaw_doctor
@@ -2389,13 +2389,17 @@ def check_updates(payload: Dict[str, Any] = Body(...)):
 
 @app.post("/api/updates/apply")
 def apply_update(payload: Dict[str, Any] = Body(...)):
-    if payload.get("id") != "update-agent-hermes" or payload.get("targetVersion", "latest") != "latest":
-        raise HTTPException(status_code=400, detail="Only the configured Hermes latest image can be updated.")
+    update_id = payload.get("id")
+    if update_id not in ("update-agent-hermes", "update-agent-openclaw") or payload.get("targetVersion", "latest") != "latest":
+        raise HTTPException(status_code=400, detail="Only the configured Hermes or OpenClaw latest image can be updated.")
     try:
-        return update_hermes(docker_mgr.client)
+        operation = update_openclaw if update_id == "update-agent-openclaw" else update_hermes
+        return openclaw_doctor.run_without_pending_review(lambda: operation(docker_mgr.client))
     except UpdateError as exc:
-        logger.warning("Hermes update failed: %s", exc)
+        logger.warning("Agent update failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except openclaw_doctor.PendingDoctorReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 # ==============================================================================
 # EverOS Memory Layer API (EverMind AI)

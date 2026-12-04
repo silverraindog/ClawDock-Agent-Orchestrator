@@ -7679,12 +7679,16 @@ function toLatestDockerTag(imageRef: string): string {
 // Apply an update
 app.post('/api/updates/apply', (req, res) => {
   const { id, targetVersion = 'latest' } = req.body || {};
-  if (id !== 'update-agent-hermes' || targetVersion !== 'latest') {
+  if (!['update-agent-hermes', 'update-agent-openclaw'].includes(id) || targetVersion !== 'latest') {
     return res.status(400).json({
       success: false,
-      error: 'Only the configured Hermes latest image can be updated.'
+      error: 'Only the configured Hermes or OpenClaw latest image can be updated.'
     });
   }
+  const isOpenClaw = id === 'update-agent-openclaw';
+  const name = isOpenClaw ? 'OpenClaw' : 'Hermes';
+  const serviceName = isOpenClaw ? 'openclaw' : 'hermes';
+  const containerName = isOpenClaw ? 'openclaw-gateway' : 'hermes-agent';
 
   if ((process.env.CLAWDOCK_ENABLE_COMPOSE_UPDATES || '').toLowerCase() !== 'true') {
     return res.status(501).json({
@@ -7724,43 +7728,44 @@ app.post('/api/updates/apply', (req, res) => {
   try {
     const inspectOut = execFileSync(
       'docker',
-      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}||{{index .Config.Labels "com.docker.compose.project.working_dir"}}', 'hermes-agent'],
+      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}||{{index .Config.Labels "com.docker.compose.project.working_dir"}}', containerName],
       { env: execEnv, encoding: 'utf-8', timeout: 15000 }
     ).trim();
     const [statusBefore, , , projBefore, svcBefore, dirBefore] = inspectOut.split('||');
-    if (statusBefore !== 'running' || projBefore !== project || svcBefore !== 'hermes' || dirBefore !== composeDir) {
+    const allowedStatuses = isOpenClaw ? ['running', 'restarting', 'exited', 'created'] : ['running'];
+    if (!allowedStatuses.includes(statusBefore) || projBefore !== project || svcBefore !== serviceName || dirBefore !== composeDir) {
       return res.status(503).json({
         success: false,
-        error: 'Hermes is not a running service of this Compose project. Complete the documented migration first.'
+        error: `${name} is not an eligible service of this Compose project. Complete the documented migration first.`
       });
     }
 
     const configJson = execFileSync(
       'docker',
-      [...composeBaseArgs, 'config', '--format', 'json', 'hermes'],
+      [...composeBaseArgs, 'config', '--format', 'json', serviceName],
       { env: execEnv, cwd: composeDir, encoding: 'utf-8', timeout: 60000 }
     );
     const parsedConfig = JSON.parse(configJson);
-    const service = parsedConfig?.services?.hermes;
-    const acceptedImages = new Set([
+    const service = parsedConfig?.services?.[serviceName];
+    const acceptedImages = new Set(isOpenClaw ? ['ghcr.io/openclaw/openclaw:latest'] : [
       'docker.io/nousresearch/hermes-agent:latest',
       'nousresearch/hermes-agent:latest'
     ]);
-    if (!service || !acceptedImages.has(service.image) || service.container_name !== 'hermes-agent' || 'build' in service) {
+    if (!service || !acceptedImages.has(service.image) || service.container_name !== containerName || 'build' in service) {
       return res.status(503).json({
         success: false,
-        error: 'The Compose Hermes service does not use the expected official latest image.'
+        error: `The Compose ${name} service does not use the expected official latest image.`
       });
     }
 
-    execFileSync('docker', [...composeBaseArgs, 'pull', 'hermes'], {
+    execFileSync('docker', [...composeBaseArgs, 'pull', serviceName], {
       env: execEnv,
       cwd: composeDir,
       timeout: 300000,
       stdio: 'pipe'
     });
 
-    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', 'hermes'], {
+    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', ...(isOpenClaw ? ['--no-deps'] : []), serviceName], {
       env: execEnv,
       cwd: composeDir,
       timeout: 180000,
@@ -7769,7 +7774,7 @@ app.post('/api/updates/apply', (req, res) => {
 
     const afterOut = execFileSync(
       'docker',
-      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}', 'hermes-agent'],
+      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}', containerName],
       { env: execEnv, encoding: 'utf-8', timeout: 15000 }
     ).trim();
     const [statusAfter, containerIdAfter, containerImageId, projAfter, svcAfter] = afterOut.split('||');
@@ -7784,11 +7789,17 @@ app.post('/api/updates/apply', (req, res) => {
       !pulledImageId ||
       containerImageId !== pulledImageId ||
       projAfter !== project ||
-      svcAfter !== 'hermes'
+      svcAfter !== serviceName
     ) {
       return res.status(503).json({
         success: false,
-        error: 'Hermes was recreated but its running image could not be verified. Inspect Docker before retrying.'
+        error: `${name} was recreated but its running image could not be verified. Inspect Docker before retrying.`
+      });
+    }
+
+    if (isOpenClaw) {
+      return res.json({
+        success: true, image: service.image, containerId: containerIdAfter.slice(0, 12), status: 'running'
       });
     }
 

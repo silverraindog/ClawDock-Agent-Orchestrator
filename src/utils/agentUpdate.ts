@@ -1,8 +1,8 @@
-export async function applyHermesUpdate(): Promise<string> {
+export async function applyAgentUpdate(agent: 'hermes' | 'openclaw'): Promise<string> {
   const response = await fetch('/api/updates/apply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: 'update-agent-hermes', targetVersion: 'latest' })
+    body: JSON.stringify({ id: `update-agent-${agent}`, targetVersion: 'latest' })
   });
   const result = await response.json();
   if (!response.ok || result.success !== true) {

@@ -172,23 +172,23 @@ overwriting it. Back up the Compose files and bot data before proceeding.
    configuration has been reviewed. Verify each container, its mounts and
    logs before retiring the old setup. Service recreation interrupts agents.
 
-Hermes and the PicoClaw launcher use their official images directly; their
-separate Dockerfiles are provided for optional customization. ZeroClaw and
-OpenClaw use the separate custom Dockerfiles in `docker/`. If customizing the
-official-image services, adjust the update workflow accordingly.
+The update workflow requires the official image reference and refuses a
+service with a custom build; review any local Compose customizations first.
 
 Once migration is verified and access to the orchestrator is restricted to
 trusted users, export `CLAWDOCK_ENABLE_COMPOSE_UPDATES=true` on the host (or
 add it to the private Compose `.env` file), then run
 `docker compose up -d clawdock-orchestrator`. The update API can interrupt
-Hermes, so it is disabled by default.
+agents, so it is disabled by default.
 
-The production Python backend can update **migrated, running** Hermes by
-pulling the official `latest` tag and recreating that service. It verifies
-Compose ownership and the running container image, but does not check
-application health or automatically roll back. Registry scans, other
-component updates, and bulk updates are not implemented. The development
-Express backend rejects update requests rather than simulating success.
+The Updates page targets the selected agent. It can update a migrated, running
+Hermes or a migrated OpenClaw service using the official `latest` image, with
+no custom build. OpenClaw is started if it was stopped; back up its data
+before updating because the new version may migrate state. A pending OpenClaw
+doctor review must be completed or cancelled first. Updates verify Compose
+ownership and the running container image but do not check application health
+or automatically roll back. Registry scans, other component updates, and
+bulk updates are not implemented.
 
 ### Troubleshooting: `failed to read dockerfile: open Dockerfile: no such file or directory`
 If you encounter this error, `docker-compose.yml` is attempting to build the `clawdock-orchestrator` service using `context: .` and `dockerfile: Dockerfile`, but the `Dockerfile` is missing from your working directory.

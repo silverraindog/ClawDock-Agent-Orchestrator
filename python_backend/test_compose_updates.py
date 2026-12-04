@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-from compose_updates import HERMES_IMAGE, UpdateError, update_hermes
+from compose_updates import HERMES_IMAGE, OPENCLAW_IMAGE, UpdateError, update_hermes, update_openclaw
 
 
 class ComposeUpdateTests(unittest.TestCase):
@@ -164,6 +164,70 @@ class ComposeUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(UpdateError, "disabled"):
                 update_hermes(self.client)
         self.client.containers.get.assert_not_called()
+
+
+class OpenClawComposeUpdateTests(unittest.TestCase):
+    def setUp(self):
+        ComposeUpdateTests.setUp(self)
+        self.container.attrs["Config"]["Labels"]["com.docker.compose.service"] = "openclaw"
+        self.config = json.dumps({"services": {"openclaw": {
+            "image": OPENCLAW_IMAGE, "container_name": "openclaw-gateway",
+        }}}).encode()
+
+    @patch("compose_updates.subprocess.run")
+    def test_stopped_openclaw_is_pulled_and_started_without_other_services(self, run):
+        before = Mock()
+        before.status = "exited"
+        before.attrs = self.container.attrs
+        self.client.containers.get.side_effect = [before, self.container]
+        run.return_value.stdout = self.config
+        result = update_openclaw(self.client)
+        self.assertEqual(result["containerId"], "0123456789ab")
+        self.assertEqual(result["image"], OPENCLAW_IMAGE)
+        self.assertEqual([call.args[0][-2:] for call in run.call_args_list], [
+            ["json", "openclaw"], ["pull", "openclaw"], ["--no-deps", "openclaw"],
+        ])
+        self.assertIn("--force-recreate", run.call_args_list[2].args[0])
+
+    @patch("compose_updates.subprocess.run")
+    def test_openclaw_rejects_wrong_image_before_pull(self, run):
+        run.return_value.stdout = json.dumps({"services": {"openclaw": {
+            "image": "example/other:latest", "container_name": "openclaw-gateway",
+        }}}).encode()
+        with self.assertRaisesRegex(UpdateError, "expected official"):
+            update_openclaw(self.client)
+        self.assertEqual(run.call_count, 1)
+
+    @patch("compose_updates.subprocess.run")
+    def test_openclaw_rejects_custom_build(self, run):
+        run.return_value.stdout = json.dumps({"services": {"openclaw": {
+            "image": OPENCLAW_IMAGE, "container_name": "openclaw-gateway", "build": {"context": "."},
+        }}}).encode()
+        with self.assertRaisesRegex(UpdateError, "expected official"):
+            update_openclaw(self.client)
+        self.assertEqual(run.call_count, 1)
+
+    @patch("compose_updates.subprocess.run")
+    def test_openclaw_rejects_wrong_compose_project(self, run):
+        self.container.attrs["Config"]["Labels"]["com.docker.compose.project"] = "other"
+        with self.assertRaisesRegex(UpdateError, "migration"):
+            update_openclaw(self.client)
+        run.assert_not_called()
+
+    @patch("compose_updates.subprocess.run")
+    def test_openclaw_does_not_report_success_for_wrong_image(self, run):
+        run.return_value.stdout = self.config
+        self.container.image.id = "sha256:old"
+        with self.assertRaisesRegex(UpdateError, "could not be verified"):
+            update_openclaw(self.client)
+        self.assertEqual(run.call_count, 3)
+
+    @patch("compose_updates.subprocess.run")
+    def test_openclaw_pull_failure_does_not_start_container(self, run):
+        run.side_effect = [Mock(stdout=self.config), subprocess.CalledProcessError(1, ["docker"])]
+        with self.assertRaisesRegex(UpdateError, "pull failed"):
+            update_openclaw(self.client)
+        self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":

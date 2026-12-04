@@ -3555,7 +3555,7 @@ export default function App() {
           )}
 
           {currentTab === 'updates' && (
-            <VerifiedUpdatesTab />
+            <VerifiedUpdatesTab selectedAgentId={selectedAgentId} />
           )}
         </main>
 

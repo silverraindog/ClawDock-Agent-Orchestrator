@@ -8,7 +8,7 @@ import tarfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from docker.types import Mount
 
@@ -17,6 +17,10 @@ from openclaw_repair import CONFIG_DIR, CONFIG_NAME, HOST_CONFIG_DIR, _filesyste
 
 _lock = threading.Lock()
 _pending: dict[str, Any] | None = None
+
+
+class PendingDoctorReviewError(Exception):
+    pass
 
 
 def _environment(config: dict) -> dict[str, str]:
@@ -145,6 +149,17 @@ def current() -> dict | None:
         if _pending is None:
             return None
         return {key: _pending[key] for key in ("token", "backup", "output")}
+
+
+def run_without_pending_review(operation: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    if not _lock.acquire(blocking=False):
+        raise PendingDoctorReviewError("An OpenClaw doctor or update operation is already in progress.")
+    try:
+        if _pending is not None:
+            raise PendingDoctorReviewError("Finish or cancel the pending OpenClaw doctor review before updating.")
+        return operation()
+    finally:
+        _lock.release()
 
 
 def apply(manager: Any, token: str, confirmed: bool) -> dict:

@@ -36,6 +36,27 @@ class ApiRepairTests(unittest.TestCase):
             self.assertEqual(response.status_code, 403)
             apply.assert_not_called()
 
+    def test_openclaw_update_dispatches_and_blocks_pending_doctor(self):
+        with patch.object(main, "update_openclaw", return_value={"success": True, "containerId": "id"}) as update:
+            response = self.client.post("/api/updates/apply", json={"id": "update-agent-openclaw", "targetVersion": "latest"})
+            self.assertEqual(response.status_code, 200)
+            update.assert_called_once_with(main.docker_mgr.client)
+            with patch.object(main.openclaw_doctor, "_pending", {"token": "pending"}):
+                response = self.client.post("/api/updates/apply", json={"id": "update-agent-openclaw"})
+                self.assertEqual(response.status_code, 409)
+                self.assertIn("doctor review", response.json()["detail"])
+                self.assertEqual(update.call_count, 1)
+                with patch.object(main, "update_hermes") as hermes:
+                    response = self.client.post("/api/updates/apply", json={"id": "update-agent-hermes"})
+                    self.assertEqual(response.status_code, 409)
+                    hermes.assert_not_called()
+
+    def test_openclaw_update_rejects_unverified_versions(self):
+        with patch.object(main, "update_openclaw") as update:
+            response = self.client.post("/api/updates/apply", json={"id": "update-agent-openclaw", "targetVersion": "v1"})
+        self.assertEqual(response.status_code, 400)
+        update.assert_not_called()
+
     def test_bulk_restart_reports_each_failure(self):
         def restart(agent_id):
             if agent_id == "zeroclaw":

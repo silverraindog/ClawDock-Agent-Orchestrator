@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - fallback when run standalone
 
 HERMES_IMAGE = "docker.io/nousresearch/hermes-agent:latest"
 ACCEPTED_HERMES_IMAGES = {HERMES_IMAGE, "nousresearch/hermes-agent:latest"}
+OPENCLAW_IMAGE = "ghcr.io/openclaw/openclaw:latest"
 _SAFE_IMAGE_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,255}$")
 _SAFE_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _update_lock = threading.Lock()
@@ -146,10 +147,19 @@ def run_compose_up_detached(
 
 
 def update_hermes(client: Any, directory: Optional[str] = None, project: Optional[str] = None) -> Dict[str, Any]:
-    """
-    Update the Hermes agent container using Docker Compose, then tag ':latest'
-    on the local Docker image and run `docker-compose up -d`.
-    """
+    return _update_service(client, "Hermes", "hermes", "hermes-agent",
+                           ACCEPTED_HERMES_IMAGES, {"running"}, directory, project)
+
+
+def update_openclaw(client: Any, directory: Optional[str] = None, project: Optional[str] = None) -> Dict[str, Any]:
+    return _update_service(client, "OpenClaw", "openclaw", "openclaw-gateway",
+                           {OPENCLAW_IMAGE}, {"running", "restarting", "exited", "created"},
+                           directory, project)
+
+
+def _update_service(client: Any, name: str, service_name: str, container_name: str,
+                    accepted_images: set, allowed_statuses: set,
+                    directory: Optional[str], project: Optional[str]) -> Dict[str, Any]:
     if not directory:
         directory = os.environ.get("CLAWDOCK_COMPOSE_DIR")
     if not project:
@@ -187,23 +197,23 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
 
     try:
         try:
-            container = client.containers.get("hermes-agent")
+            container = client.containers.get(container_name)
             labels = container.attrs["Config"].get("Labels") or {}
 
             if (
                 labels.get("com.docker.compose.project") != project or
-                labels.get("com.docker.compose.service") != "hermes" or
+                labels.get("com.docker.compose.service") != service_name or
                 labels.get("com.docker.compose.project.working_dir") != norm_directory or
-                container.status != "running"
+                container.status not in allowed_statuses
             ):
                 raise ComposeUpdateError(
-                    "Hermes is not a running service of this Compose project. "
+                    f"{name} is not an eligible service of this Compose project. "
                     "Complete the documented migration first."
                 )
 
             try:
                 config = subprocess.run(
-                    command + ["config", "--format", "json", "hermes"],
+                    command + ["config", "--format", "json", service_name],
                     check=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -211,35 +221,35 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
                     env=docker_env,
                     cwd=norm_directory,
                 )
-                service = json.loads(config.stdout)["services"]["hermes"]
+                service = json.loads(config.stdout)["services"][service_name]
                 service_image = service.get("image")
 
                 if (
-                    service_image not in ACCEPTED_HERMES_IMAGES or
-                    service.get("container_name") != "hermes-agent" or
+                    service_image not in accepted_images or
+                    service.get("container_name") != container_name or
                     "build" in service
                 ):
                     raise ComposeUpdateError(
-                        "The Compose Hermes service does not use the expected official latest image."
+                        f"The Compose {name} service does not use the expected official latest image."
                     )
             except ComposeUpdateError:
                 raise
             except subprocess.TimeoutExpired as exc:
                 raise ComposeUpdateError(
-                    "Hermes compose config timed out. Check Docker and network connectivity."
+                    f"{name} compose config timed out. Check Docker and network connectivity."
                 ) from exc
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise ComposeUpdateError(
-                    f"Hermes compose config failed (exit {getattr(exc, 'returncode', 'unknown')}). "
+                    f"{name} compose config failed (exit {getattr(exc, 'returncode', 'unknown')}). "
                     "Inspect Docker and Compose logs."
                 ) from exc
             except (ValueError, KeyError, TypeError) as exc:
-                raise ComposeUpdateError("Could not validate the Hermes Compose configuration.") from exc
+                raise ComposeUpdateError(f"Could not validate the {name} Compose configuration.") from exc
 
             # Pull latest image
             try:
                 subprocess.run(
-                    command + ["pull", "hermes"],
+                    command + ["pull", service_name],
                     check=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -248,16 +258,17 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
                     cwd=norm_directory,
                 )
             except subprocess.TimeoutExpired as exc:
-                raise ComposeUpdateError("Hermes pull failed: timed out.") from exc
+                raise ComposeUpdateError(f"{name} pull failed: timed out.") from exc
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise ComposeUpdateError(
-                    f"Hermes pull failed ({getattr(exc, 'returncode', 'error')}). Inspect Docker and registry logs."
+                    f"{name} pull failed ({getattr(exc, 'returncode', 'error')}). Inspect Docker and registry logs."
                 ) from exc
 
             # Recreate Hermes container
             try:
                 subprocess.run(
-                    command + ["up", "-d", "--force-recreate", "hermes"],
+                    command + ["up", "-d", "--force-recreate"] +
+                    (["--no-deps"] if service_name == "openclaw" else []) + [service_name],
                     check=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -266,14 +277,14 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
                     cwd=norm_directory,
                 )
             except subprocess.TimeoutExpired as exc:
-                raise ComposeUpdateError("Hermes compose up failed: timed out.") from exc
+                raise ComposeUpdateError(f"{name} compose up failed: timed out.") from exc
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise ComposeUpdateError(
-                    f"Hermes compose up failed ({getattr(exc, 'returncode', 'error')}). Inspect Docker and Compose logs."
+                    f"{name} compose up failed ({getattr(exc, 'returncode', 'error')}). Inspect Docker and Compose logs."
                 ) from exc
 
             # Reload and verify the updated container image
-            updated = client.containers.get("hermes-agent")
+            updated = client.containers.get(container_name)
             updated.reload()
 
             image = client.images.get(service_image)
@@ -283,14 +294,18 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
                 updated.status != "running" or
                 updated.image.id != image.id or
                 updated_labels.get("com.docker.compose.project") != project or
-                updated_labels.get("com.docker.compose.service") != "hermes"
+                updated_labels.get("com.docker.compose.service") != service_name
             ):
                 raise ComposeUpdateError(
-                    "Hermes was recreated but its running image could not be verified. "
+                    f"{name} was recreated but its running image could not be verified. "
                     "Inspect Docker before retrying."
                 )
 
-            # Successful update verified: tag local image as ':latest' and run `docker-compose up -d`
+            if service_name == "openclaw":
+                return {"success": True, "image": service_image,
+                        "containerId": updated.id[:12], "status": "running"}
+
+            # Preserve the existing Hermes post-update steps.
             raw_image_id = getattr(image, "id", None)
             source_image = (
                 raw_image_id.strip()
@@ -310,7 +325,7 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
             }
         except NotFound as exc:
             raise ComposeUpdateError(
-                "Hermes container was not found. Complete the documented migration first."
+                f"{name} container was not found. Complete the documented migration first."
             ) from exc
     except DockerException as exc:
         raise ComposeUpdateError("Docker inspection failed; check the Docker daemon and permissions.") from exc
