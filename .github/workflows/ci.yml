@@ -137,6 +137,15 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build EverOS Docker Image for PR
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.evermind
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
   release-guard:
     name: Detect release metadata merge
     runs-on: ubuntu-latest
@@ -331,6 +340,34 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Extract EverOS Docker Metadata & OCI Labels
+        id: everos-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/silverraindog/everos
+          tags: |
+            type=raw,value=${{ env.NEW_VERSION }}
+            type=raw,value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=EverOS Memory Hub
+            org.opencontainers.image.description=EverOS Memory & Hybrid MRAG Engine for ClawDock
+            org.opencontainers.image.version=${{ env.NEW_VERSION }}
+            org.opencontainers.image.vendor=ClawDock
+
+      - name: Build and Push EverOS Docker Image to GHCR
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.evermind
+          push: true
+          tags: ${{ steps.everos-meta.outputs.tags }}
+          labels: ${{ steps.everos-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
         uses: peter-evans/create-pull-request@v7
@@ -342,17 +379,20 @@ jobs:
           title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
             Updates the package version and Compose image tag for the published
-            `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` image.
+            `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` and `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}` images.
             This pull request will be approved and merged after publication.
 
       - name: Push Release Git Tag
         run: git push origin "refs/tags/v$NEW_VERSION"
 
-      - name: Promote Published Image to Latest
+      - name: Promote Published Images to Latest
         run: |
           docker buildx imagetools create \
             --tag "ghcr.io/$REPO_LOWER:latest" \
             "ghcr.io/$REPO_LOWER:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/everos:latest" \
+            "ghcr.io/silverraindog/everos:$NEW_VERSION"
 
       - name: Approve and Merge Release Metadata Pull Request
         if: steps.release-pr.outputs.pull-request-number != ''

@@ -2400,10 +2400,16 @@ def check_updates(payload: Dict[str, Any] = Body(...)):
 @app.post("/api/updates/apply")
 def apply_update(payload: Dict[str, Any] = Body(...)):
     update_id = payload.get("id")
-    if update_id not in ("update-agent-hermes", "update-agent-openclaw") or payload.get("targetVersion", "latest") != "latest":
-        raise HTTPException(status_code=400, detail="Only the configured Hermes or OpenClaw latest image can be updated.")
+    valid_ids = {
+        "update-agent-hermes": update_hermes,
+        "update-agent-zeroclaw": update_zeroclaw,
+        "update-agent-openclaw": update_openclaw,
+        "update-agent-picoclaw": update_picoclaw,
+    }
+    if update_id not in valid_ids or payload.get("targetVersion", "latest") != "latest":
+        raise HTTPException(status_code=400, detail="Only configured AI agent latest images can be updated.")
     try:
-        operation = update_openclaw if update_id == "update-agent-openclaw" else update_hermes
+        operation = valid_ids[update_id]
         return openclaw_doctor.run_without_pending_review(lambda: operation(docker_mgr.client))
     except UpdateError as exc:
         logger.warning("Agent update failed: %s", exc)

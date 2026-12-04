@@ -25,6 +25,9 @@ except ImportError:  # pragma: no cover - fallback when run standalone
 HERMES_IMAGE = "docker.io/nousresearch/hermes-agent:latest"
 ACCEPTED_HERMES_IMAGES = {HERMES_IMAGE, "nousresearch/hermes-agent:latest"}
 OPENCLAW_IMAGE = "ghcr.io/openclaw/openclaw:latest"
+ZEROCLAW_IMAGE = "ghcr.io/zeroclaw-labs/zeroclaw:latest"
+PICOCLAW_IMAGE = "sipeed/picoclaw:launcher"
+ACCEPTED_PICOCLAW_IMAGES = {PICOCLAW_IMAGE, "sipeed/picoclaw:latest"}
 _SAFE_IMAGE_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,255}$")
 _SAFE_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _update_lock = threading.Lock()
@@ -154,6 +157,18 @@ def update_hermes(client: Any, directory: Optional[str] = None, project: Optiona
 def update_openclaw(client: Any, directory: Optional[str] = None, project: Optional[str] = None) -> Dict[str, Any]:
     return _update_service(client, "OpenClaw", "openclaw", "openclaw-gateway",
                            {OPENCLAW_IMAGE}, {"running", "restarting", "exited", "created"},
+                           directory, project)
+
+
+def update_zeroclaw(client: Any, directory: Optional[str] = None, project: Optional[str] = None) -> Dict[str, Any]:
+    return _update_service(client, "ZeroClaw", "zeroclaw", "zeroclaw",
+                           {ZEROCLAW_IMAGE}, {"running", "restarting", "exited", "created"},
+                           directory, project)
+
+
+def update_picoclaw(client: Any, directory: Optional[str] = None, project: Optional[str] = None) -> Dict[str, Any]:
+    return _update_service(client, "PicoClaw", "picoclaw-launcher", "picoclaw-launcher",
+                           ACCEPTED_PICOCLAW_IMAGES, {"running", "restarting", "exited", "created"},
                            directory, project)
 
 

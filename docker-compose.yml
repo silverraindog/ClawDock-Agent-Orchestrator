@@ -88,9 +88,7 @@ services:
       retries: 3
 
   everos:
-    build:
-      context: .
-      dockerfile: Dockerfile.evermind
+    image: ghcr.io/silverraindog/everos:latest
     container_name: everos-memory-hub
     restart: unless-stopped
     ports:

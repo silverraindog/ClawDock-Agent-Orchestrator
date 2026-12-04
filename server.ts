@@ -7679,16 +7679,21 @@ function toLatestDockerTag(imageRef: string): string {
 // Apply an update
 app.post('/api/updates/apply', (req, res) => {
   const { id, targetVersion = 'latest' } = req.body || {};
-  if (!['update-agent-hermes', 'update-agent-openclaw'].includes(id) || targetVersion !== 'latest') {
+  const validIds = ['update-agent-hermes', 'update-agent-zeroclaw', 'update-agent-openclaw', 'update-agent-picoclaw'];
+  if (!validIds.includes(id) || targetVersion !== 'latest') {
     return res.status(400).json({
       success: false,
-      error: 'Only the configured Hermes or OpenClaw latest image can be updated.'
+      error: 'Only configured AI agent latest images can be updated.'
     });
   }
-  const isOpenClaw = id === 'update-agent-openclaw';
-  const name = isOpenClaw ? 'OpenClaw' : 'Hermes';
-  const serviceName = isOpenClaw ? 'openclaw' : 'hermes';
-  const containerName = isOpenClaw ? 'openclaw-gateway' : 'hermes-agent';
+  const agentMap: Record<string, { name: string; serviceName: string; containerName: string; acceptedImages: string[]; isHermes: boolean }> = {
+    'update-agent-hermes': { name: 'Hermes', serviceName: 'hermes', containerName: 'hermes-agent', acceptedImages: ['docker.io/nousresearch/hermes-agent:latest', 'nousresearch/hermes-agent:latest'], isHermes: true },
+    'update-agent-zeroclaw': { name: 'ZeroClaw', serviceName: 'zeroclaw', containerName: 'zeroclaw', acceptedImages: ['ghcr.io/zeroclaw-labs/zeroclaw:latest'], isHermes: false },
+    'update-agent-openclaw': { name: 'OpenClaw', serviceName: 'openclaw', containerName: 'openclaw-gateway', acceptedImages: ['ghcr.io/openclaw/openclaw:latest'], isHermes: false },
+    'update-agent-picoclaw': { name: 'PicoClaw', serviceName: 'picoclaw-launcher', containerName: 'picoclaw-launcher', acceptedImages: ['sipeed/picoclaw:launcher', 'sipeed/picoclaw:latest'], isHermes: false }
+  };
+  const configInfo = agentMap[id];
+  const { name, serviceName, containerName, acceptedImages, isHermes } = configInfo;
 
   if ((process.env.CLAWDOCK_ENABLE_COMPOSE_UPDATES || '').toLowerCase() !== 'true') {
     return res.status(501).json({
@@ -7732,7 +7737,7 @@ app.post('/api/updates/apply', (req, res) => {
       { env: execEnv, encoding: 'utf-8', timeout: 15000 }
     ).trim();
     const [statusBefore, , , projBefore, svcBefore, dirBefore] = inspectOut.split('||');
-    const allowedStatuses = isOpenClaw ? ['running', 'restarting', 'exited', 'created'] : ['running'];
+    const allowedStatuses = isHermes ? ['running'] : ['running', 'restarting', 'exited', 'created'];
     if (!allowedStatuses.includes(statusBefore) || projBefore !== project || svcBefore !== serviceName || dirBefore !== composeDir) {
       return res.status(503).json({
         success: false,
@@ -7747,17 +7752,14 @@ app.post('/api/updates/apply', (req, res) => {
     );
     const parsedConfig = JSON.parse(configJson);
     const service = parsedConfig?.services?.[serviceName];
-    const acceptedImages = new Set(isOpenClaw ? ['ghcr.io/openclaw/openclaw:latest'] : [
-      'docker.io/nousresearch/hermes-agent:latest',
-      'nousresearch/hermes-agent:latest'
-    ]);
-    if (!service || !acceptedImages.has(service.image) || service.container_name !== containerName || 'build' in service) {
+    const acceptedSet = new Set(acceptedImages);
+    if (!service || !acceptedSet.has(service.image) || service.container_name !== containerName || 'build' in service) {
       return res.status(503).json({
         success: false,
         error: `The Compose ${name} service does not use the expected official latest image.`
       });
     }
-    if (!isOpenClaw && service.user != null && service.user !== '' && !['0', 'root'].includes(String(service.user).split(':', 1)[0])) {
+    if (isHermes && service.user != null && service.user !== '' && !['0', 'root'].includes(String(service.user).split(':', 1)[0])) {
       return res.status(503).json({
         success: false,
         error: 'The Hermes Compose service must start as root; remove its user setting and configure HERMES_UID/HERMES_GID before updating.'
@@ -7771,7 +7773,7 @@ app.post('/api/updates/apply', (req, res) => {
       stdio: 'pipe'
     });
 
-    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', ...(isOpenClaw ? ['--no-deps'] : []), serviceName], {
+    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', ...(isHermes ? [] : ['--no-deps']), serviceName], {
       env: execEnv,
       cwd: composeDir,
       timeout: 180000,
@@ -7803,7 +7805,7 @@ app.post('/api/updates/apply', (req, res) => {
       });
     }
 
-    if (isOpenClaw) {
+    if (!isHermes) {
       return res.json({
         success: true, image: service.image, containerId: containerIdAfter.slice(0, 12), status: 'running'
       });

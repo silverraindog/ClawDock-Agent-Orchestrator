@@ -1,4 +1,4 @@
-export async function applyAgentUpdate(agent: 'hermes' | 'openclaw'): Promise<string> {
+export async function applyAgentUpdate(agent: 'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw'): Promise<string> {
   const response = await fetch('/api/updates/apply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

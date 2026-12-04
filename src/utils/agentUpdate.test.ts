@@ -4,7 +4,7 @@ import { applyAgentUpdate } from './agentUpdate';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('applyAgentUpdate', () => {
-  it('only reports a backend-confirmed container', async () => {
+  it('updates the Hermes agent container', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true, json: async () => ({ success: true, containerId: '0123456789ab' })
     });
@@ -16,7 +16,18 @@ describe('applyAgentUpdate', () => {
     }));
   });
 
-  it('updates the selected OpenClaw agent', async () => {
+  it('updates the ZeroClaw agent container', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ success: true, containerId: 'abcdef012345' })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(applyAgentUpdate('zeroclaw')).resolves.toBe('abcdef012345');
+    expect(fetchMock).toHaveBeenCalledWith('/api/updates/apply', expect.objectContaining({
+      body: JSON.stringify({ id: 'update-agent-zeroclaw', targetVersion: 'latest' })
+    }));
+  });
+
+  it('updates the OpenClaw agent container', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true, json: async () => ({ success: true, containerId: '0123456789ab' })
     });
@@ -24,6 +35,17 @@ describe('applyAgentUpdate', () => {
     await expect(applyAgentUpdate('openclaw')).resolves.toBe('0123456789ab');
     expect(fetchMock).toHaveBeenCalledWith('/api/updates/apply', expect.objectContaining({
       body: JSON.stringify({ id: 'update-agent-openclaw', targetVersion: 'latest' })
+    }));
+  });
+
+  it('updates the PicoClaw agent container', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ success: true, containerId: 'fedcba987654' })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(applyAgentUpdate('picoclaw')).resolves.toBe('fedcba987654');
+    expect(fetchMock).toHaveBeenCalledWith('/api/updates/apply', expect.objectContaining({
+      body: JSON.stringify({ id: 'update-agent-picoclaw', targetVersion: 'latest' })
     }));
   });
 
