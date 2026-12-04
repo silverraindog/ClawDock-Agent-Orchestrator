@@ -126,9 +126,16 @@ configuration writers during apply; ClawDock checks for changes since the
 preview, but cannot lock external editors. Applying creates an owner-only
 backup and does not restart ZeroClaw. Configuration files, previews and
 backups can contain secrets; use the interface only on a trusted connection.
-ZeroClaw native saves through the older generated-config editor are disabled
-to prevent overwriting the live file without this review. The repair API is
-provided by the Python backend.
+The ZeroClaw Configuration tab also supports direct saves for existing
+model profiles and supported linked channel fields when exactly one agent and an
+unambiguous set of linked channels exist. It preserves other native settings
+and comments, validates both the live file and the edited file with the
+running executable, rejects migrations, and creates a private backup.
+Changes requiring migration or involving ambiguous targets must use repair
+preview. Credentials and unsupported settings are edited in Native repair
+preview. **Save File** does not restart; **Save & Apply to Agent** restarts.
+Stop other configuration writers during saves. The repair API is provided by
+the Python backend.
 Preview uses a private temporary directory in the shared ZeroClaw home; after
 an unclean shutdown, check for leftover `.clawdock-repair-*` directories
 before removing them. Validation checks the configuration schema, not whether

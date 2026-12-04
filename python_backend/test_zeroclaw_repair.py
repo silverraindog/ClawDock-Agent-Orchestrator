@@ -102,6 +102,94 @@ class ZeroClawRepairTests(unittest.TestCase):
         with self.assertRaises(repair.RepairError):
             repair.read_source("config.toml.link")
 
+    def test_form_save_preserves_other_profiles_comments_and_creates_backup(self):
+        original = b'''schema_version = 4
+# Keep this comment
+[agents.worker]
+model_provider = "ollama.home"
+channels = ["discord.main"]
+[providers.models.ollama.home]
+model = "old"
+api_key = "secret"
+[providers.models.openrouter.other]
+model = "untouched"
+[channels.discord.main]
+enabled = true
+guild_ids = ["123"]
+'''
+        self.path.write_bytes(original)
+        form = repair.form()
+        def validate(_manager, content, require_current=False):
+            self.assertTrue(require_current)
+            return content
+        with patch.object(repair, "_run_isolated", side_effect=validate) as isolated:
+            result = repair.save_form(None, form["revision"], {
+                "model.model": "new",
+                "channel.discord.main.guild_ids": ["456", "789"],
+            })
+        self.assertEqual(isolated.call_count, 2)
+        saved = self.path.read_text()
+        self.assertIn('# Keep this comment', saved)
+        parsed = repair.tomllib.loads(saved)
+        self.assertEqual(parsed["providers"]["models"]["ollama"]["home"]["model"], "new")
+        self.assertEqual(parsed["providers"]["models"]["ollama"]["home"]["api_key"], "secret")
+        self.assertEqual(parsed["providers"]["models"]["openrouter"]["other"]["model"], "untouched")
+        self.assertEqual(parsed["channels"]["discord"]["main"]["guild_ids"], ["456", "789"])
+        self.assertEqual(Path(result["backup"]).read_bytes(), original)
+        self.assertEqual(stat.S_IMODE(Path(result["backup"]).stat().st_mode), 0o600)
+
+    def test_form_rejects_ambiguous_stale_and_unsupported_edits(self):
+        content = b'''schema_version = 4
+[agents.worker]
+model_provider = "ollama.home"
+[providers.models.ollama.home]
+model = "old"
+'''
+        self.path.write_bytes(content)
+        form = repair.form()
+        with self.assertRaisesRegex(repair.RepairError, "Unsupported"):
+            repair.save_form(None, form["revision"], {"model.api_key": "new"})
+        self.path.write_bytes(content + b'\n# external edit\n')
+        with self.assertRaisesRegex(repair.RepairError, "changed"):
+            repair.save_form(None, form["revision"], {"model.model": "new"})
+        self.path.write_bytes(content + b'\n[agents.other]\nmodel_provider = "ollama.home"\n')
+        with self.assertRaisesRegex(repair.RepairError, "exactly one agent"):
+            repair.form()
+
+    def test_form_save_requires_current_schema_before_applying(self):
+        content = b'''schema_version = 3
+[agents.worker]
+model_provider = "ollama.home"
+[providers.models.ollama.home]
+model = "old"
+'''
+        self.path.write_bytes(content)
+        form = repair.form()
+        with patch.object(repair, "_run_isolated", side_effect=repair.RepairError("needs migration", 409)):
+            with self.assertRaisesRegex(repair.RepairError, "needs migration"):
+                repair.save_form(None, form["revision"], {"model.model": "new"})
+        self.assertEqual(self.path.read_bytes(), content)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_form_can_switch_to_existing_profile_without_rewriting_other_profile(self):
+        content = b'''schema_version = 4
+[agents.worker]
+model_provider = "ollama.home"
+[providers.models.ollama.home]
+model = "local"
+[providers.models.openrouter.default]
+model = "remote"
+'''
+        self.path.write_bytes(content)
+        form = repair.form()
+        self.assertEqual(set(form["profiles"]), {"ollama.home", "openrouter.default"})
+        with patch.object(repair, "_run_isolated", side_effect=lambda _manager, data, **_: data):
+            repair.save_form(None, form["revision"], {"model.model": "remote-new"}, "openrouter.default")
+        parsed = repair.tomllib.loads(self.path.read_text())
+        self.assertEqual(parsed["agents"]["worker"]["model_provider"], "openrouter.default")
+        self.assertEqual(parsed["providers"]["models"]["ollama"]["home"]["model"], "local")
+        self.assertEqual(parsed["providers"]["models"]["openrouter"]["default"]["model"], "remote-new")
+
     def test_isolated_migration_requires_strict_second_validation(self):
         archive_data = io.BytesIO()
         with tarfile.open(fileobj=archive_data, mode="w") as archive:
@@ -141,6 +229,16 @@ class ZeroClawRepairTests(unittest.TestCase):
                 repair._run_isolated(manager, self.original)
         self.assertTrue(all(item.remove.called for item in created))
         self.assertEqual(list(self.root.iterdir()), [self.path])
+        created = [
+            container(b"zeroclaw test\n"),
+            container(json.dumps({"migrated": True, "schema_version": 4}).encode()),
+        ]
+        manager.client.containers.create.side_effect = created
+        with patch.object(repair, "HOST_CONFIG_DIR", self.root):
+            with self.assertRaisesRegex(repair.RepairError, "migration or repair"):
+                repair._run_isolated(manager, self.original, require_current=True)
+        self.assertTrue(all(item.remove.called for item in created))
+        self.assertEqual(self.path.read_bytes(), self.original)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -91,6 +92,9 @@ class ApiRepairTests(unittest.TestCase):
         response = self.client.get("/api/zeroclaw/repair/sources", headers={"Origin": "https://other.example"})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.headers["cache-control"], "no-store")
+        response = self.client.post("/api/zeroclaw/repair/form", json={},
+                                    headers={"Origin": "https://other.example"})
+        self.assertEqual(response.status_code, 403)
         with patch.object(main.zeroclaw_repair, "list_sources", return_value=["config.toml"]):
             response = self.client.get("/api/zeroclaw/repair/sources", headers={"Origin": "http://testserver"})
         self.assertEqual(response.status_code, 200)
@@ -109,6 +113,57 @@ class ApiRepairTests(unittest.TestCase):
             response = self.client.post("/api/zeroclaw/repair/preview", json={"content": "schema_version = 3"})
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"], "migration rejected")
+
+    def test_zeroclaw_form_save_restarts_only_after_success(self):
+        body = {"revision": "revision", "changes": {"model.model": "new"}, "restart": True}
+        with patch.object(main.zeroclaw_repair, "save_form", return_value={"backup": "backup", "message": "saved"}) as save, \
+             patch.object(main.docker_mgr, "restart_container", return_value={"success": True, "containerRestarted": True}) as restart:
+            response = self.client.post("/api/zeroclaw/repair/form", json=body)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("restarted", response.json()["message"])
+            save.assert_called_once_with(main.docker_mgr, "revision", body["changes"], None)
+            restart.assert_called_once_with("zeroclaw")
+        with patch.object(main.zeroclaw_repair, "save_form", side_effect=main.zeroclaw_repair.RepairError("needs migration", 409)), \
+             patch.object(main.docker_mgr, "restart_container") as restart:
+            response = self.client.post("/api/zeroclaw/repair/form", json=body)
+            self.assertEqual(response.status_code, 409)
+            restart.assert_not_called()
+
+    def test_zeroclaw_form_reports_failed_restart_after_save(self):
+        with patch.object(main.zeroclaw_repair, "save_form", return_value={"backup": "backup", "message": "saved"}), \
+             patch.object(main.docker_mgr, "restart_container", return_value={"success": True, "containerRestarted": False, "emulated": True}):
+            response = self.client.post("/api/zeroclaw/repair/form", json={
+                "revision": "revision", "changes": {"model.model": "new"}, "restart": True,
+            })
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("was saved", response.json()["detail"])
+
+    def test_zeroclaw_form_round_trip_saves_only_changed_fields(self):
+        content = '''schema_version = 4
+[agents.worker]
+model_provider = "ollama.home"
+[providers.models.ollama.home]
+model = "old"
+api_key = "private"
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "config.toml")
+            with open(path, "w") as config:
+                config.write(content)
+            with patch.object(main.zeroclaw_repair, "CONFIG_DIR", main.zeroclaw_repair.Path(directory)), \
+                 patch.object(main.zeroclaw_repair, "_run_isolated", side_effect=lambda _manager, data, **_: data):
+                loaded = self.client.get("/api/zeroclaw/repair/form")
+                self.assertEqual(loaded.status_code, 200)
+                self.assertNotIn("api_key", str(loaded.json()))
+                saved = self.client.post("/api/zeroclaw/repair/form", json={
+                    "revision": loaded.json()["revision"], "provider": "ollama.home",
+                    "changes": {"model.model": "new"}, "restart": False,
+                })
+                self.assertEqual(saved.status_code, 200)
+                with open(path) as config:
+                    updated = main.zeroclaw_repair.tomllib.loads(config.read())
+                self.assertEqual(updated["providers"]["models"]["ollama"]["home"]["model"], "new")
+                self.assertEqual(updated["providers"]["models"]["ollama"]["home"]["api_key"], "private")
 
     def test_openclaw_repair_requires_confirmation_and_blocks_cross_origin(self):
         with patch.object(main.openclaw_repair, "apply") as apply:

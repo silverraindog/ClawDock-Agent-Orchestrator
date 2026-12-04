@@ -15,6 +15,7 @@ from typing import Any, Dict
 
 from docker.errors import DockerException
 from requests.exceptions import RequestException
+import tomlkit
 
 try:
     import tomllib
@@ -79,7 +80,7 @@ def list_sources() -> list:
         raise RepairError(f"Cannot list ZeroClaw configuration files: {exc}", 500) from exc
 
 
-def _run_isolated(manager: Any, content: bytes) -> bytes:
+def _run_isolated(manager: Any, content: bytes, require_current: bool = False) -> bytes:
     if not manager._validate_docker_client() or not manager.client:
         raise RepairError("Docker is unavailable; no migration was run.", 503)
     live = manager._find_sdk_container("zeroclaw")
@@ -169,14 +170,21 @@ def _run_isolated(manager: Any, content: bytes) -> bytes:
                 raise RepairError("ZeroClaw returned an unexpected migration report.", 502)
             return result
 
-        migrate()
+        try:
+            first = migrate()
+        except RepairError as exc:
+            if require_current and exc.status == 422:
+                raise RepairError(f"ZeroClaw configuration needs repair; use the Native tab's repair preview. {exc}", 409) from exc
+            raise
+        if require_current and (first.get("migrated") is not False or first.get("valid") is not True):
+            raise RepairError("ZeroClaw configuration needs migration or repair. Use the Native tab's repair preview.", 409)
         validation = migrate()
         if validation.get("migrated") is not False or validation.get("valid") is not True:
             raise RepairError(f"ZeroClaw did not validate the migrated configuration: {validation.get('error') or 'unexpected report'}", 422)
         return _read_file(stage / "config.toml")
 
 
-def preview(manager: Any, text: str) -> Dict[str, Any]:
+def preview(manager: Any, text: str, expected_hash: str | None = None, require_current: bool = False) -> Dict[str, Any]:
     try:
         content = text.encode("utf-8")
         parsed = tomllib.loads(text)
@@ -189,8 +197,14 @@ def preview(manager: Any, text: str) -> Dict[str, Any]:
         raise RepairError("schema_version must be a positive integer.")
 
     original = _read_file(CONFIG_DIR / "config.toml")
+    if expected_hash is not None and hashlib.sha256(original).hexdigest() != expected_hash:
+        raise RepairError("The live configuration changed; reload it before saving.", 409)
     try:
-        candidate = _run_isolated(manager, content)
+        if require_current:
+            _run_isolated(manager, original, require_current=True)
+            candidate = _run_isolated(manager, content, require_current=True)
+        else:
+            candidate = _run_isolated(manager, content)
     except (DockerException, RequestException, OSError, tarfile.TarError) as exc:
         raise RepairError(f"Could not run isolated ZeroClaw preview: {exc}", 502) from exc
     try:
@@ -236,6 +250,150 @@ def preview(manager: Any, text: str) -> Dict[str, Any]:
             if version is None else None
         ),
     }
+
+
+_MODEL_FIELDS = {
+    "model": ("string", "Model identifier"),
+    "uri": ("string", "Base URL / endpoint"),
+    "temperature": ("number", "Temperature"),
+    "max_tokens": ("integer", "Max tokens"),
+    "context_window": ("integer", "Context window"),
+}
+_CHANNEL_FIELDS = {
+    "telegram": {"enabled": ("boolean", "Enabled")},
+    "discord": {"enabled": ("boolean", "Enabled"), "guild_ids": ("strings", "Guild IDs")},
+    "slack": {"enabled": ("boolean", "Enabled")},
+}
+
+
+def _form_document(content: bytes) -> tuple:
+    try:
+        text = content.decode("utf-8")
+        document = tomlkit.parse(text)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RepairError(f"Invalid ZeroClaw TOML: {exc}; use repair preview.", 409) from exc
+    version = document.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise RepairError("ZeroClaw configuration has no valid schema_version; use repair preview.", 409)
+    agents = document.get("agents")
+    if not isinstance(agents, dict) or len(agents) != 1:
+        raise RepairError("ZeroClaw must have exactly one agent for form saves; use repair preview.", 409)
+    agent_name = next(iter(agents))
+    agent = agents[agent_name]
+    reference = agent.get("model_provider") if isinstance(agent, dict) else None
+    if not isinstance(reference, str) or len(reference.split(".")) != 2:
+        raise RepairError("The agent's model provider is ambiguous; use repair preview.", 409)
+    family, alias = reference.split(".")
+    try:
+        profile = document["providers"]["models"][family][alias]
+    except (KeyError, TypeError):
+        raise RepairError("The agent's model provider profile was not found; use repair preview.", 409)
+    if not isinstance(profile, dict):
+        raise RepairError("The agent's model provider profile is malformed; use repair preview.", 409)
+
+    fields = {}
+    for key, (kind, label) in _MODEL_FIELDS.items():
+        fields[f"model.{key}"] = {"label": label, "type": kind, "value": profile.get(key)}
+    channel_refs = agent.get("channels", [])
+    if not isinstance(channel_refs, list):
+        raise RepairError("The agent's channel references are malformed; use repair preview.", 409)
+    seen = set()
+    for ref in channel_refs:
+        if not isinstance(ref, str) or len(ref.split(".")) != 2:
+            raise RepairError("A channel reference is malformed; use repair preview.", 409)
+        channel_type, channel_alias = ref.split(".")
+        if channel_type not in _CHANNEL_FIELDS:
+            continue
+        if channel_type in seen:
+            raise RepairError(f"Multiple {channel_type} channels are linked; use repair preview.", 409)
+        seen.add(channel_type)
+        try:
+            channel = document["channels"][channel_type][channel_alias]
+        except (KeyError, TypeError):
+            raise RepairError(f"The linked {channel_type} channel was not found; use repair preview.", 409)
+        if not isinstance(channel, dict):
+            raise RepairError(f"The linked {channel_type} channel is malformed; use repair preview.", 409)
+        for key, (kind, label) in _CHANNEL_FIELDS[channel_type].items():
+            default = False if kind == "boolean" else []
+            fields[f"channel.{channel_type}.{channel_alias}.{key}"] = {
+                "label": f"{channel_type.title()} {label}", "type": kind,
+                "value": channel.get(key, default),
+            }
+    return document, agent_name, reference, fields
+
+
+def form() -> Dict[str, Any]:
+    content = _read_file(CONFIG_DIR / "config.toml")
+    document, agent, provider, fields = _form_document(content)
+    profiles = {}
+    for family, aliases in document["providers"]["models"].items():
+        if not isinstance(aliases, dict):
+            continue
+        for alias, profile in aliases.items():
+            if not isinstance(profile, dict) or "." in family or "." in alias:
+                continue
+            profiles[f"{family}.{alias}"] = {
+                f"model.{key}": {"label": label, "type": kind, "value": profile.get(key)}
+                for key, (kind, label) in _MODEL_FIELDS.items()
+            }
+    return {"revision": hashlib.sha256(content).hexdigest(), "agent": agent, "provider": provider,
+            "fields": {key: value for key, value in fields.items() if not key.startswith("model.")},
+            "profiles": profiles}
+
+
+def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: str | None = None) -> Dict[str, str]:
+    content = _read_file(CONFIG_DIR / "config.toml")
+    if hashlib.sha256(content).hexdigest() != revision:
+        raise RepairError("The live configuration changed; reload it before saving.", 409)
+    document, agent, current_provider, fields = _form_document(content)
+    provider = current_provider if provider is None else provider
+    if not isinstance(provider, str) or len(provider.split(".")) != 2:
+        raise RepairError("Invalid model provider profile.")
+    family, alias = provider.split(".")
+    try:
+        target_profile = document["providers"]["models"][family][alias]
+    except (KeyError, TypeError):
+        raise RepairError("The selected model provider profile was not found.")
+    if not isinstance(target_profile, dict):
+        raise RepairError("The selected model provider profile is malformed.")
+    if not changes and provider == current_provider:
+        raise RepairError("No changes to save.")
+    if provider != current_provider:
+        document["agents"][agent]["model_provider"] = provider
+    for key, value in changes.items():
+        if key not in fields:
+            raise RepairError(f"Unsupported ZeroClaw field: {key}")
+        kind = fields[key]["type"]
+        valid = (
+            (kind == "boolean" and isinstance(value, bool))
+            or (kind == "string" and isinstance(value, str))
+            or (kind == "integer" and (value is None or (type(value) is int and value > 0)))
+            or (kind == "number" and (value is None or (type(value) in (int, float) and 0 <= value <= 2)))
+            or (kind == "strings" and isinstance(value, list) and all(isinstance(item, str) and item for item in value))
+        )
+        if not valid or (key == "model.model" and not value.strip()):
+            raise RepairError(f"Invalid value for {fields[key]['label']}.")
+        parts = key.split(".")
+        if parts[0] == "model":
+            target = target_profile
+        else:
+            target = document["channels"][parts[1]][parts[2]]
+        field = parts[-1]
+        if value is None or (kind == "string" and value == "" and field != "model"):
+            target.pop(field, None)
+        else:
+            target[field] = value
+    edited = tomlkit.dumps(document)
+    if edited.encode("utf-8") == content:
+        raise RepairError("No changes to save.")
+    result = preview(manager, edited, expected_hash=revision, require_current=True)
+    if not result["changed"]:
+        with _lock:
+            saved = _previews.pop(result["token"], None)
+            if saved:
+                saved["timer"].cancel()
+        raise RepairError("No changes to save.")
+    return apply(result["token"])
 
 
 def apply(token: str) -> Dict[str, str]:

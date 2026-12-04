@@ -462,6 +462,34 @@ def zeroclaw_repair_apply(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+@app.get("/api/zeroclaw/repair/form")
+def zeroclaw_config_form():
+    try:
+        return zeroclaw_repair.form()
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+@app.post("/api/zeroclaw/repair/form")
+def zeroclaw_config_form_save(payload: Dict[str, Any] = Body(...)):
+    revision = payload.get("revision")
+    changes = payload.get("changes")
+    provider = payload.get("provider")
+    restart = payload.get("restart", False)
+    if not isinstance(revision, str) or not isinstance(changes, dict) or not isinstance(restart, bool) or (provider is not None and not isinstance(provider, str)):
+        raise HTTPException(status_code=400, detail="A revision, changes object and boolean restart are required.")
+    try:
+        result = zeroclaw_repair.save_form(docker_mgr, revision, changes, provider)
+    except zeroclaw_repair.RepairError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if restart:
+        restart_result = docker_mgr.restart_container("zeroclaw")
+        if not restart_result.get("success") or not restart_result.get("containerRestarted", restart_result.get("restarted", False)):
+            raise HTTPException(status_code=502, detail="Configuration was saved, but ZeroClaw did not restart. Reload before retrying.")
+        result["message"] = "Configuration saved and ZeroClaw restarted."
+    return result
+
+
 @app.get("/api/openclaw/repair/sources")
 def openclaw_repair_sources():
     try:
