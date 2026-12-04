@@ -7757,6 +7757,12 @@ app.post('/api/updates/apply', (req, res) => {
         error: `The Compose ${name} service does not use the expected official latest image.`
       });
     }
+    if (!isOpenClaw && service.user != null && service.user !== '' && !['0', 'root'].includes(String(service.user).split(':', 1)[0])) {
+      return res.status(503).json({
+        success: false,
+        error: 'The Hermes Compose service must start as root; remove its user setting and configure HERMES_UID/HERMES_GID before updating.'
+      });
+    }
 
     execFileSync('docker', [...composeBaseArgs, 'pull', serviceName], {
       env: execEnv,

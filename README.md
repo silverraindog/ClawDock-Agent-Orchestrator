@@ -175,6 +175,18 @@ overwriting it. Back up the Compose files and bot data before proceeding.
 The update workflow requires the official image reference and refuses a
 service with a custom build; review any local Compose customizations first.
 
+Hermes must start as root so its image can initialize s6 and remap its runtime
+user. Do not set Docker Compose `user` for Hermes. Set `HERMES_UID` and
+`HERMES_GID` in the Compose project environment to the host data owner's
+numeric IDs; the supplied Compose file defaults both to `1000`. The image may
+adjust ownership of its state directories during startup. After changing an
+existing deployment, recreate the Hermes service (a restart alone keeps the
+old container settings):
+
+```bash
+docker compose up -d --no-deps --force-recreate hermes
+```
+
 Once migration is verified and access to the orchestrator is restricted to
 trusted users, export `CLAWDOCK_ENABLE_COMPOSE_UPDATES=true` on the host (or
 add it to the private Compose `.env` file), then run

@@ -308,6 +308,16 @@ def list_agents():
         a.update(status_info)
     return agents
 
+@app.get("/api/agents/{agent_id}/version")
+def agent_version(agent_id: str):
+    info = docker_mgr.detect_agent(agent_id)
+    payload = {"success": True, "agentId": agent_id}
+    if info.get("status"):
+        payload["status"] = info["status"]
+    if info.get("image") and info["image"] != "unknown":
+        payload["dockerImage"] = info["image"]
+    return payload
+
 @app.get("/api/agents/{agent_id}/detect")
 def detect_agent(agent_id: str):
     return docker_mgr.detect_agent(agent_id)

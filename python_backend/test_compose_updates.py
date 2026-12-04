@@ -100,6 +100,15 @@ class ComposeUpdateTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     @patch("compose_updates.subprocess.run")
+    def test_rejects_non_root_hermes_before_pull(self, run):
+        run.return_value.stdout = json.dumps({"services": {"hermes": {
+            "image": HERMES_IMAGE, "container_name": "hermes-agent", "user": "1000:1000",
+        }}}).encode()
+        with self.assertRaisesRegex(UpdateError, "must start as root"):
+            update_hermes(self.client)
+        self.assertEqual(run.call_count, 1)
+
+    @patch("compose_updates.subprocess.run")
     def test_pull_failure_never_recreates(self, run):
         run.side_effect = [Mock(stdout=self.config), subprocess.CalledProcessError(1, ["docker"])]
         with self.assertRaisesRegex(UpdateError, "pull failed"):

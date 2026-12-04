@@ -232,6 +232,13 @@ def _update_service(client: Any, name: str, service_name: str, container_name: s
                     raise ComposeUpdateError(
                         f"The Compose {name} service does not use the expected official latest image."
                     )
+                if service_name == "hermes":
+                    configured_user = service.get("user")
+                    if configured_user not in (None, "") and str(configured_user).split(":", 1)[0] not in ("0", "root"):
+                        raise ComposeUpdateError(
+                            "The Hermes Compose service must start as root; remove its user setting "
+                            "and configure HERMES_UID/HERMES_GID before updating."
+                        )
             except ComposeUpdateError:
                 raise
             except subprocess.TimeoutExpired as exc:

@@ -119,7 +119,6 @@ services:
   hermes:
     image: nousresearch/hermes-agent:latest
     container_name: hermes-agent
-    user: "1000:1000"
     command: gateway run
     restart: unless-stopped
     env_file:
@@ -133,6 +132,8 @@ services:
     environment:
       - HOME=/home/hermes-agent
       - HERMES_HOME=/home/hermes-agent
+      - HERMES_UID=${HERMES_UID:-1000}
+      - HERMES_GID=${HERMES_GID:-1000}
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
