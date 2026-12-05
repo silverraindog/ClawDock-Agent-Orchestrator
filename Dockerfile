@@ -29,6 +29,7 @@ RUN npm install --legacy-peer-deps
 
 # Copy source code and build Vite bundle
 COPY tsconfig.json vite.config.ts index.html server.ts ./
+COPY picoclaw-schema.json openclaw-schema.json zeroclaw-schema.json ./
 COPY src/ ./src/
 RUN mkdir -p public
 COPY public/ ./public/

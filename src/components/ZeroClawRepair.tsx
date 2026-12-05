@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { NativeSchemaEditor } from './NativeSchemaEditor';
 
 interface Preview {
   token: string | null;
@@ -210,12 +211,11 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
       {loaded && (
         <>
           <p className="text-xs text-slate-400">Editing: {loadedName}</p>
-          <textarea
-            aria-label={`${agentName} configuration to repair`}
-            className="w-full min-h-64 rounded-lg bg-slate-950 text-slate-200 text-xs font-mono p-3"
+          <NativeSchemaEditor
+            agent={agent}
             value={content}
             disabled={busy}
-            onChange={event => { setContent(event.target.value); setPreview(null); }}
+            onChange={value => { setContent(value); setPreview(null); }}
           />
           <button type="button" disabled={busy} onClick={createPreview} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-xs text-white disabled:opacity-50">{busy ? 'Working...' : agent === 'zeroclaw' ? 'Preview migration' : 'Preview repair'}</button>
         </>

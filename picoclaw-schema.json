@@ -1,0 +1,104 @@
+{
+  "version": 3,
+  "agents": {
+    "defaults": {
+      "workspace": "~/.picoclaw/workspace",
+      "restrict_to_workspace": true,
+      "model_name": "gpt-5.4",
+      "max_tokens": 8192,
+      "context_window": 131072,
+      "temperature": 0.7,
+      "max_tool_iterations": 20,
+      "summarize_message_threshold": 20,
+      "summarize_token_percent": 75,
+      "split_on_marker": false,
+      "max_llm_retries": 2,
+      "llm_retry_backoff_secs": 2,
+      "tool_feedback": {
+        "enabled": false,
+        "max_args_length": 300,
+        "separate_messages": false
+      }
+    },
+    "list": [],
+    "dispatch": {
+      "rules": []
+    }
+  },
+  "session": {
+    "dimensions": ["chat"]
+  },
+  "evolution": {
+    "enabled": false,
+    "mode": "observe",
+    "state_dir": "",
+    "min_task_count": 2,
+    "min_success_ratio": 0.7,
+    "cold_path_trigger": "after_turn",
+    "cold_path_times": []
+  },
+  "model_list": [
+    {
+      "model_name": "gpt-5.4",
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "api_keys": ["sk-your-openai-key"],
+      "api_base": "https://api.openai.com/v1"
+    }
+  ],
+  "channel_list": {
+    "telegram": {
+      "enabled": false,
+      "type": "telegram",
+      "allow_from": ["YOUR_USER_ID"],
+      "reasoning_channel_id": "",
+      "settings": {
+        "token": "YOUR_TELEGRAM_BOT_TOKEN",
+        "streaming": { "enabled": true }
+      }
+    }
+  },
+  "tools": {
+    "allow_read_paths": null,
+    "allow_write_paths": null,
+    "web": { "enabled": true, "provider": "auto" },
+    "cron": { "enabled": true, "exec_timeout_minutes": 5, "allow_command": true },
+    "mcp": { "enabled": false, "servers": {} },
+    "exec": { "enabled": true, "enable_deny_patterns": true },
+    "skills": { "enabled": true },
+    "read_file": { "enabled": true, "mode": "bytes" }
+  },
+  "heartbeat": {
+    "enabled": true,
+    "interval": 30
+  },
+  "devices": {
+    "enabled": false,
+    "monitor_usb": true
+  },
+  "voice": {
+    "model_name": "",
+    "echo_transcription": false
+  },
+  "hooks": {
+    "enabled": true,
+    "defaults": {
+      "observer_timeout_ms": 500,
+      "interceptor_timeout_ms": 5000,
+      "approval_timeout_ms": 60000
+    }
+  },
+  "events": {
+    "logging": {
+      "enabled": true,
+      "include": ["agent.*"],
+      "min_severity": "info"
+    }
+  },
+  "gateway": {
+    "host": "localhost",
+    "port": 18790,
+    "hot_reload": false,
+    "log_level": "fatal"
+  }
+}

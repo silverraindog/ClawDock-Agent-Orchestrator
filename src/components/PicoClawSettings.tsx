@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { NativeSchemaEditor } from './NativeSchemaEditor';
+import { loadNativeSchema, picoClawSchema } from '../utils/nativeSchema';
 
 const BASE = '/api/picoclaw/launcher';
 type Section = 'config' | 'models' | 'channels' | 'tools' | 'gateway' | 'skills' | 'credentials';
@@ -61,6 +63,7 @@ export const PicoClawSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [exampleSections, setExampleSections] = useState<string[]>([]);
 
   const status = async () => {
     const result = await request<{ authenticated: boolean; initialized: boolean }>('auth/status');
@@ -68,6 +71,13 @@ export const PicoClawSettings: React.FC = () => {
     setInitialized(result.initialized);
   };
   useEffect(() => { void status().catch(err => setError(err instanceof Error ? err.message : 'Launcher unavailable.')); }, []);
+  useEffect(() => {
+    loadNativeSchema('picoclaw').then(example => {
+      const schema = picoClawSchema(example);
+      setExampleSections(object(schema.properties) ? Object.keys(schema.properties) : []);
+    })
+      .catch(err => setError(err instanceof Error ? err.message : 'Could not load PicoClaw example.'));
+  }, []);
 
   const paths: Record<Section, string> = {
     config: 'config', models: 'models', channels: 'channels/catalog', tools: 'tools',
@@ -175,14 +185,14 @@ export const PicoClawSettings: React.FC = () => {
           <select className={input} value={selected} onChange={event => {
             const key = event.target.value;
             setSelected(key);
-            setDraft(key ? JSON.stringify(data[key], null, 2) : '');
+            setDraft(key ? JSON.stringify(data[key] === undefined ? {} : data[key], null, 2) : '');
           }}>
             <option value="">Select a section</option>
-            {Object.keys(data).filter(key => key !== 'model_list').sort().map(key => <option key={key} value={key}>{key}</option>)}
+            {[...new Set([...Object.keys(data), ...exampleSections])].filter(key => key !== 'model_list').sort().map(key => <option key={key} value={key}>{key}</option>)}
           </select>
         </label>
         {selected && <>
-          <textarea aria-label="Native configuration section JSON" className={`${input} min-h-80 font-mono`} value={draft} onChange={event => setDraft(event.target.value)} />
+          <NativeSchemaEditor key={selected} agent="picoclaw" section={selected} value={draft} onChange={setDraft} disabled={busy} />
           <button className={button} disabled={busy} onClick={() => void saveConfig()}>Save section</button>
         </>}
       </>}

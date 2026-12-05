@@ -86,6 +86,10 @@ and configuration.
 
 ### OpenClaw configuration repair
 
+The Native editor offers suggestions and advisory checks from the supplied
+OpenClaw schema. Schema versions can differ from the installed agent; the
+container's preview validation remains authoritative.
+
 In the Native configuration tab, use **OpenClaw repair preview** to load
 `openclaw.json` or a backup. It moves `agents.defaults.tools` to root `tools`
 and migrates supported legacy channel fields when their values do not conflict.
@@ -110,6 +114,10 @@ check for leftover `.clawdock-openclaw-repair-*` directories. Validation does
 not fix database migrations, the restart-loop breaker, or provider credentials.
 
 ### ZeroClaw configuration repair
+
+The Native TOML editor offers schema-based suggestions and an optional
+**Check schema** action. These checks are advisory; preview validation uses
+the installed ZeroClaw version.
 
 In ZeroClaw's Native configuration tab, use **ZeroClaw repair preview** to
 load the live `config.toml` or a backup from its home directory. Edit the
@@ -151,6 +159,11 @@ Existing models must be edited in the launcher. Gateway controls operate on
 the launcher-managed gateway, not the Docker container. The old generic save
 endpoint remains disabled. Stop other configuration writers while saving;
 merge patches treat JSON null as removal.
+The section editor suggests fields from the supplied PicoClaw example and
+selected upstream configuration definitions, including `heartbeat`. The
+example is not a complete schema and its values are not applied as defaults.
+Schema guidance is advisory and may not match the installed launcher version.
+The native editors also offer a plain-text fallback if the editor cannot load.
 
 Access is disabled until `CLAWDOCK_PICOCLAW_CLIENT_CIDRS` is set on the
 ClawDock service to a comma-separated list of trusted client networks, for

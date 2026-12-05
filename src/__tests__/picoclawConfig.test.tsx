@@ -23,6 +23,7 @@ describe('PicoClaw configuration', () => {
     const after = { telegram: { enabled: true, token: '[NOT_HERE]', nested: { a: 1 } } };
     expect(configPatch(before, after)).toEqual({ telegram: { enabled: true, nested: { b: null } } });
     expect(configPatch({ allowed: ['old'] }, { allowed: ['new'] })).toEqual({ allowed: ['new'] });
+    expect(configPatch(undefined, { enabled: true, interval: 30 })).toEqual({ enabled: true, interval: 30 });
     expect(() => configPatch({ accounts: [{ token: '[NOT_HERE]' }] }, { accounts: [] })).toThrow('masked secrets');
   });
 });
