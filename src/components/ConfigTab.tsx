@@ -360,7 +360,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           <button
             type="button"
             onClick={() => onSaveConfig(false, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving}
+            disabled={isSaving || agentId === 'picoclaw'}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-indigo-400" />
@@ -371,7 +371,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             type="button"
             id="save-and-apply-config-btn"
             onClick={() => onSaveConfig(true, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving}
+            disabled={isSaving || agentId === 'picoclaw'}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -379,6 +379,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           </button>
         </div>
       </div>
+
+      {agentId === 'picoclaw' && (
+        <div role="alert" className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/20 text-xs text-amber-200">
+          PicoClaw saves are disabled because ClawDock cannot validate its native configuration.
+          Edit the native configuration outside ClawDock; changes here cannot be applied.
+        </div>
+      )}
 
       {/* Injection Alert & Optional Verbose Log Toggle */}
       {injectionStatus && onDismissInjectionStatus && (

@@ -141,6 +141,14 @@ an unclean shutdown, check for leftover `.clawdock-repair-*` directories
 before removing them. Validation checks the configuration schema, not whether
 credentials or external services work.
 
+### PicoClaw configuration
+
+ClawDock currently disables PicoClaw saves, including native saves, because it
+cannot validate PicoClaw's native schema. The Configuration tab's generic
+fields are not a PicoClaw config file. Back up the existing file privately
+and edit or restore a native config outside ClawDock using the installed
+PicoClaw version's instructions.
+
 ### Migrating the athena bot containers
 
 The `bots` profile is opt-in. The service definitions are tailored to athena's

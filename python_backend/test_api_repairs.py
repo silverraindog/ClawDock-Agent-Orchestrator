@@ -141,6 +141,25 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("preview", response.json()["detail"])
 
+    def test_picoclaw_saves_are_rejected_before_writing_or_restarting(self):
+        payloads = (
+            {"config": {"model": {"model": "example"}}},
+            {"config": {"model": {"model": "example"}},
+             "nativeContent": json.dumps({"agentId": "picoclaw", "version": "1.0.0"})},
+            {"nativeContent": json.dumps({"version": 3, "agents": {"defaults": {}}, "model_list": []})},
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(main, "CONFIG_STORE_DIR", directory), \
+             patch.object(main.docker_mgr, "restart_container") as restart:
+            for method in (self.client.post, self.client.put):
+                for payload in payloads:
+                    with self.subTest(method=method.__name__, payload=payload):
+                        response = method("/api/agents/picoclaw/config", json=payload)
+                        self.assertEqual(response.status_code, 409)
+                        self.assertIn("disabled", response.json()["detail"])
+            self.assertEqual(os.listdir(directory), [])
+            restart.assert_not_called()
+
     def test_zeroclaw_preview_surfaces_migration_errors(self):
         error = main.zeroclaw_repair.RepairError("migration rejected", 422)
         with patch.object(main.zeroclaw_repair, "preview", side_effect=error):

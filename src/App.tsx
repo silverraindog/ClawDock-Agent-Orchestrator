@@ -1609,6 +1609,10 @@ export default function App() {
     manualNativeContent?: string,
     skipConfirm: boolean = false
   ) => {
+    if (selectedAgentId === 'picoclaw') {
+      addToast('error', 'PicoClaw saves disabled', 'ClawDock cannot validate PicoClaw native configuration. Edit it outside ClawDock.');
+      return;
+    }
     if (selectedAgentId === 'zeroclaw') {
       addToast('error', 'Preview required', 'Use ZeroClaw repair preview in the Native configuration tab to apply changes.');
       return;

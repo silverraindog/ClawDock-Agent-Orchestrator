@@ -864,6 +864,11 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     valid_agents = {"hermes-agent", "zeroclaw", "openclaw", "picoclaw"}
     if agent_id not in valid_agents:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found.")
+    if agent_id == "picoclaw":
+        raise HTTPException(
+            status_code=409,
+            detail="PicoClaw saves are disabled because ClawDock cannot validate its native configuration. Edit the native configuration outside ClawDock.",
+        )
 
     cfg = payload.get("config")
     if not cfg or not isinstance(cfg, dict):
