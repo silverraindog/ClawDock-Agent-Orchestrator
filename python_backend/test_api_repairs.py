@@ -58,6 +58,13 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         update.assert_not_called()
 
+    def test_other_agent_updates_dispatch(self):
+        for agent in ("hermes", "zeroclaw", "picoclaw"):
+            with self.subTest(agent=agent), patch.object(main, f"update_{agent}", return_value={"success": True}) as update:
+                response = self.client.post("/api/updates/apply", json={"id": f"update-agent-{agent}"})
+                self.assertEqual(response.status_code, 200)
+                update.assert_called_once_with(main.docker_mgr.client)
+
     def test_bulk_restart_reports_each_failure(self):
         def restart(agent_id):
             if agent_id == "zeroclaw":
@@ -181,4 +188,3 @@ api_key = "private"
         })
         self.assertEqual(response.status_code, 409)
         self.assertIn("repair preview", response.json()["detail"])
-
