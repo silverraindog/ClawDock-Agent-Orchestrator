@@ -53,6 +53,7 @@ import { VerboseLogInspector, VerboseLogData } from './VerboseLogInspector';
 import { InlineDiagnosticsEditor } from './InlineDiagnosticsEditor';
 import { ZeroClawRepair } from './ZeroClawRepair';
 import { ZeroClawSettings } from './ZeroClawSettings';
+import { PicoClawSettings } from './PicoClawSettings';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -1319,6 +1320,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 export const ConfigTab: React.FC<ConfigTabProps> = props =>
   props.agentId === 'zeroclaw'
     ? <ZeroClawSettings key={props.agentId} initialNative={props.initialNative} />
+    : props.agentId === 'picoclaw'
+    ? <PicoClawSettings key={props.agentId} />
     : <GenericConfigTab {...props} />;
 
 export default ConfigTab;

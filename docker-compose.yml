@@ -77,6 +77,8 @@ services:
       - CLAWDOCK_COMPOSE_DIR=/opt/bots/ClawDock-Agent-Orchestrator
       - CLAWDOCK_COMPOSE_PROJECT=clawdock-agent-orchestrator
       - CLAWDOCK_ENABLE_COMPOSE_UPDATES=true
+      - CLAWDOCK_PICOCLAW_LAUNCHER_URL=http://picoclaw-launcher:18800
+      - CLAWDOCK_PICOCLAW_CLIENT_CIDRS=${CLAWDOCK_PICOCLAW_CLIENT_CIDRS:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

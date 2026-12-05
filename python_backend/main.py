@@ -28,6 +28,7 @@ from compose_updates import UpdateError, update_hermes, update_openclaw, update_
 import zeroclaw_repair
 import openclaw_repair
 import openclaw_doctor
+import picoclaw_launcher
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -37,6 +38,7 @@ app = FastAPI(
     description="Docker orchestrator and full schema manager for Hermes Agent, ZeroClaw, OpenClaw, and PicoClaw",
     version="1.0.0"
 )
+app.include_router(picoclaw_launcher.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,8 +53,8 @@ REQUEST_LOGS: List[Dict[str, Any]] = []
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
-    repair_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/"))
-    if repair_request:
+    sensitive_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/", "/api/picoclaw/launcher/"))
+    if sensitive_request:
         origin = request.headers.get("origin")
         if origin:
             try:
@@ -67,10 +69,10 @@ async def log_requests(request, call_next):
             except ValueError:
                 allowed_origin = False
             if not allowed_origin:
-                return JSONResponse(status_code=403, content={"detail": "Cross-origin repair requests are not allowed."}, headers={"Cache-Control": "no-store"})
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin configuration requests are not allowed."}, headers={"Cache-Control": "no-store"})
     try:
         response = await call_next(request)
-        if repair_request:
+        if sensitive_request:
             response.headers["Cache-Control"] = "no-store"
         duration_ms = round((time.time() - start_time) * 1000, 2)
         entry = {

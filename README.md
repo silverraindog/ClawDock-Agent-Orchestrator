@@ -143,11 +143,29 @@ credentials or external services work.
 
 ### PicoClaw configuration
 
-ClawDock currently disables PicoClaw saves, including native saves, because it
-cannot validate PicoClaw's native schema. The Configuration tab's generic
-fields are not a PicoClaw config file. Back up the existing file privately
-and edit or restore a native config outside ClawDock using the installed
-PicoClaw version's instructions.
+The PicoClaw Configuration tab uses the launcher's password authentication and
+native configuration API. It displays native configuration sections and sends
+only changed fields as a merge patch, which the launcher validates. Model
+additions, default selection and deletion use the launcher's model API.
+Existing models must be edited in the launcher. Gateway controls operate on
+the launcher-managed gateway, not the Docker container. The old generic save
+endpoint remains disabled. Stop other configuration writers while saving;
+merge patches treat JSON null as removal.
+
+Access is disabled until `CLAWDOCK_PICOCLAW_CLIENT_CIDRS` is set on the
+ClawDock service to a comma-separated list of trusted client networks, for
+example `192.168.1.0/24`. The launcher address defaults to
+`http://picoclaw-launcher:18800`; override it with
+`CLAWDOCK_PICOCLAW_LAUNCHER_URL` if necessary. Only configure this for trusted
+networks, and use HTTPS to protect the launcher password in transit. The
+launcher sees ClawDock as its network peer, so configure its trusted proxy
+CIDRs and allowlist appropriately; otherwise its client IP restrictions may
+not reflect the actual user. ClawDock checks the direct peer address, not
+untrusted forwarding headers; if it is behind another proxy, configure Uvicorn
+to trust only that proxy. Restart the ClawDock service after changing settings.
+
+This integration does not yet include chat, OAuth login flows, skill
+installation, or channel QR binding. Use the launcher for those operations.
 
 ### Migrating the athena bot containers
 

@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { DEFAULT_CONFIGS } from '../data/defaults';
+import { configPatch } from '../components/PicoClawSettings';
 
 describe('PicoClaw configuration', () => {
-  it('explains why both save actions are disabled', () => {
+  it('uses the launcher sign-in instead of the generic config editor', () => {
     const html = renderToStaticMarkup(<ConfigTab
       agentId="picoclaw"
       config={DEFAULT_CONFIGS.picoclaw}
@@ -13,8 +14,15 @@ describe('PicoClaw configuration', () => {
       onSaveConfig={vi.fn()}
       onResetDefaults={vi.fn()}
     />);
-    expect(html).toContain('PicoClaw saves are disabled');
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*Save File<\/span><\/button>/);
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*Save &amp; Apply to Agent<\/span><\/button>/);
+    expect(html).toContain('Sign in to the PicoClaw launcher');
+    expect(html).not.toContain('Save &amp; Apply to Agent');
+  });
+
+  it('sends only changed fields, preserving unchanged masked secrets', () => {
+    const before = { telegram: { enabled: false, token: '[NOT_HERE]', nested: { a: 1, b: 2 } } };
+    const after = { telegram: { enabled: true, token: '[NOT_HERE]', nested: { a: 1 } } };
+    expect(configPatch(before, after)).toEqual({ telegram: { enabled: true, nested: { b: null } } });
+    expect(configPatch({ allowed: ['old'] }, { allowed: ['new'] })).toEqual({ allowed: ['new'] });
+    expect(() => configPatch({ accounts: [{ token: '[NOT_HERE]' }] }, { accounts: [] })).toThrow('masked secrets');
   });
 });

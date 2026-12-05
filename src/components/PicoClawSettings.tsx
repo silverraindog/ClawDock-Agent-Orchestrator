@@ -1,0 +1,219 @@
+import React, { useEffect, useState } from 'react';
+
+const BASE = '/api/picoclaw/launcher';
+type Section = 'config' | 'models' | 'channels' | 'tools' | 'gateway' | 'skills' | 'credentials';
+type JsonObject = Record<string, unknown>;
+
+function object(value: unknown): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function containsMaskedSecret(value: unknown): boolean {
+  if (value === '[NOT_HERE]') return true;
+  if (Array.isArray(value)) return value.some(containsMaskedSecret);
+  return object(value) && Object.values(value).some(containsMaskedSecret);
+}
+
+export function configPatch(before: unknown, after: unknown): unknown {
+  if (Array.isArray(before) && containsMaskedSecret(before) &&
+      JSON.stringify(before) !== JSON.stringify(after)) {
+    throw new Error('Arrays containing masked secrets must be edited in the PicoClaw launcher.');
+  }
+  if (!object(before) || !object(after)) return after;
+  const patch: JsonObject = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (!(key in after)) patch[key] = null;
+    else if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) {
+      patch[key] = configPatch(before[key], after[key]);
+    }
+  }
+  return patch;
+}
+
+async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(`${BASE}/${path}`, {
+    method,
+    cache: 'no-store',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let result: unknown;
+  try { result = text ? JSON.parse(text) : null; } catch { result = text; }
+  if (!response.ok) {
+    const data = result && typeof result === 'object' ? result as JsonObject : {};
+    const errors = Array.isArray(data.errors) ? data.errors.join('; ') : undefined;
+    throw new Error(errors || String(data.detail || data.error || text || `Request failed (${response.status})`));
+  }
+  return result as T;
+}
+
+export const PicoClawSettings: React.FC = () => {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [initialized, setInitialized] = useState(true);
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [section, setSection] = useState<Section>('config');
+  const [data, setData] = useState<JsonObject | null>(null);
+  const [selected, setSelected] = useState('');
+  const [draft, setDraft] = useState('');
+  const [modelDraft, setModelDraft] = useState('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const status = async () => {
+    const result = await request<{ authenticated: boolean; initialized: boolean }>('auth/status');
+    setAuthenticated(result.authenticated);
+    setInitialized(result.initialized);
+  };
+  useEffect(() => { void status().catch(err => setError(err instanceof Error ? err.message : 'Launcher unavailable.')); }, []);
+
+  const paths: Record<Section, string> = {
+    config: 'config', models: 'models', channels: 'channels/catalog', tools: 'tools',
+    gateway: 'gateway/status', skills: 'skills', credentials: 'oauth/providers',
+  };
+  const load = async (target: Section) => {
+    setBusy(true);
+    setError('');
+    setData(null);
+    try {
+      const result = await request<JsonObject>(paths[target]);
+      setData(result);
+      setSelected('');
+      setDraft('');
+    } catch (err) {
+      setData(null);
+      setError(err instanceof Error ? err.message : 'Could not load PicoClaw.');
+    } finally { setBusy(false); }
+  };
+  useEffect(() => { if (authenticated) void load(section); }, [authenticated, section]);
+
+  const authenticate = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!initialized) await request('auth/setup', 'POST', { password, confirm: confirmation });
+      await request('auth/login', 'POST', { password });
+      setPassword('');
+      setConfirmation('');
+      await status();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed.');
+    } finally { setBusy(false); }
+  };
+  const action = async (path: string, method: string, body?: unknown) => {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await request(path, method, body);
+      setMessage('PicoClaw accepted the change. A gateway restart may be required.');
+      await load(section);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PicoClaw request failed.');
+      return false;
+    } finally { setBusy(false); }
+  };
+  const saveConfig = async () => {
+    if (!selected) return;
+    try {
+      const value: unknown = JSON.parse(draft);
+      if (value === null) throw new Error('Deleting entire configuration sections is not supported.');
+      if (JSON.stringify(data?.[selected]) === JSON.stringify(value)) throw new Error('No changes to save.');
+      if (!window.confirm(`Apply changes to the PicoClaw ${selected} section?`)) return;
+      setBusy(true);
+      const current = await request<JsonObject>('config');
+      if (JSON.stringify(current[selected]) !== JSON.stringify(data?.[selected])) {
+        throw new Error('This section changed since it was loaded. Refresh before editing again.');
+      }
+      await action('config', 'PATCH', { [selected]: configPatch(data?.[selected], value) });
+    } catch (err) { setError(err instanceof Error ? err.message : 'Invalid JSON.'); }
+    finally { setBusy(false); }
+  };
+  const saveModel = () => {
+    try {
+      const model: unknown = JSON.parse(modelDraft);
+      if (!object(model)) throw new Error('Model must be a JSON object.');
+      if (!window.confirm('Add this model?')) return;
+      void action('models', 'POST', model).then(saved => {
+        if (saved) {
+          setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
+        }
+      });
+    } catch (err) { setError(err instanceof Error ? err.message : 'Invalid model JSON.'); }
+  };
+  const button = 'rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50';
+  const input = 'w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm text-white';
+
+  return <div className="space-y-4 rounded-xl bg-slate-900 p-4 text-slate-200">
+    <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
+    <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
+    {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+    {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
+    {!authenticated ? <div className="max-w-md space-y-3">
+      <p className="text-sm">{initialized ? 'Sign in to the PicoClaw launcher.' : 'Set up the PicoClaw launcher password.'}</p>
+      <label className="block text-xs">Password<input className={input} type="password" autoComplete={initialized ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} /></label>
+      {!initialized && <label className="block text-xs">Confirm password<input className={input} type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>}
+      <button className={button} disabled={busy || !password} onClick={() => void authenticate()}>{initialized ? 'Sign in' : 'Set password and sign in'}</button>
+    </div> : <>
+      <div className="flex flex-wrap gap-2">
+        {(['config', 'models', 'channels', 'tools', 'gateway', 'skills', 'credentials'] as Section[]).map(item =>
+          <button key={item} className={button} disabled={busy} aria-pressed={section === item} onClick={() => setSection(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
+        <button className={button} disabled={busy} onClick={() => void load(section)}>Refresh</button>
+        <button className={button} disabled={busy} onClick={() => void request('auth/logout', 'POST', {}).then(() => {
+          setAuthenticated(false);
+          setData(null);
+          setDraft('');
+          setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
+        }).catch(err => setError(err instanceof Error ? err.message : 'Logout failed.'))}>Sign out</button>
+      </div>
+      {section === 'config' && data && <>
+        <p className="text-xs text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
+        <label className="block text-xs">Configuration section
+          <select className={input} value={selected} onChange={event => {
+            const key = event.target.value;
+            setSelected(key);
+            setDraft(key ? JSON.stringify(data[key], null, 2) : '');
+          }}>
+            <option value="">Select a section</option>
+            {Object.keys(data).filter(key => key !== 'model_list').sort().map(key => <option key={key} value={key}>{key}</option>)}
+          </select>
+        </label>
+        {selected && <>
+          <textarea aria-label="Native configuration section JSON" className={`${input} min-h-80 font-mono`} value={draft} onChange={event => setDraft(event.target.value)} />
+          <button className={button} disabled={busy} onClick={() => void saveConfig()}>Save section</button>
+        </>}
+      </>}
+      {section === 'models' && data && <>
+        <p className="text-xs text-slate-400">Model identifiers use PicoClaw's native format. Edit existing models in the launcher to preserve all model fields and keys.</p>
+        {Array.isArray(data.models) && data.models.filter(object).map(model =>
+          <div className="flex flex-wrap items-center gap-2" key={String(model.index)}>
+            <span className="text-sm">{String(model.model_name)} ({String(model.model)}){model.is_default ? ' — default' : ''}</span>
+            <button className={button} disabled={busy || model.default_model_allowed === false} onClick={() => void action('models/default', 'POST', { model_name: model.model_name })}>Set default</button>
+            <button className={button} disabled={busy || model.is_virtual === true || typeof model.index !== 'number' || model.index < 0} onClick={() => {
+              if (window.confirm(`Delete model ${String(model.model_name)}?`)) void action(`models/${Number(model.index)}`, 'DELETE');
+            }}>Delete</button>
+          </div>)}
+        <label className="block text-xs">Add model JSON
+          <textarea className={`${input} min-h-48 font-mono`} value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
+        </label>
+        <button className={button} disabled={busy} onClick={saveModel}>Add model</button>
+      </>}
+      {section === 'tools' && data && Array.isArray(data.tools) && data.tools.filter(object).map(tool =>
+        <div className="flex items-center gap-2" key={String(tool.name)}>
+          <span className="text-sm">{String(tool.name)}: {String(tool.status)}</span>
+          <button className={button} disabled={busy || tool.status === 'blocked'} onClick={() =>
+            void action(`tools/${encodeURIComponent(String(tool.name))}/state`, 'PUT', { enabled: tool.status !== 'enabled' })}>
+            {tool.status === 'enabled' ? 'Disable' : 'Enable'}
+          </button>
+        </div>)}
+      {section === 'gateway' && <div className="flex gap-2">{(['start', 'stop', 'restart'] as const).map(command =>
+        <button key={command} className={button} disabled={busy} onClick={() => {
+          if (window.confirm(`${command} the PicoClaw gateway?`)) void action(`gateway/${command}`, 'POST');
+        }}>{command}</button>)}</div>}
+      {section !== 'config' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
+    </>}
+  </div>;
+};

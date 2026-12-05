@@ -145,6 +145,10 @@ export function initGlobalRequestInterceptor(): void {
   const interceptedFetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const urlStr = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : input.url);
     const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const pathname = new URL(urlStr, window.location.origin).pathname;
+    if (pathname.startsWith('/api/picoclaw/launcher/')) {
+      return originalFetch.apply(this, [input, init]);
+    }
     
     // Only target relevant API persistence and commit routes or intercept target
     const isPersistenceCommit = urlStr.includes('/api/persistence/commit');
