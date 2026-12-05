@@ -88,7 +88,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("steps.release-pr.outputs.pull-request-number", merge["if"])
         self.assertIn("steps.release-pr.outputs.pull-request-head-sha", merge["env"]["PR_HEAD_SHA"])
         self.assertLess(self.steps.index(create), self.steps.index(merge))
-        self.assertLess(next(i for i, step in enumerate(self.steps) if step["name"] == "Promote Published Image to Latest"), self.steps.index(merge))
+        self.assertLess(next(i for i, step in enumerate(self.steps) if step["name"] == "Promote Published Images to Latest"), self.steps.index(merge))
         check = next(step for step in self.steps if step.get("name") == "Check Release Approval Token")
         self.assertEqual(check["env"]["GH_TOKEN"], "${{ secrets.GH_PAT }}")
         self.assertLess(self.steps.index(check), next(i for i, step in enumerate(self.steps) if step["name"] == "Build and Push Docker Image to GHCR"))

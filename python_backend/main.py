@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from config_schema import AgentFullConfigSchema
 from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
-from compose_updates import UpdateError, update_hermes, update_openclaw
+from compose_updates import UpdateError, update_hermes, update_openclaw, update_zeroclaw, update_picoclaw
 import zeroclaw_repair
 import openclaw_repair
 import openclaw_doctor
