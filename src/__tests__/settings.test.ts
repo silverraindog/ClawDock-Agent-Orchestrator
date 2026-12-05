@@ -1,8 +1,31 @@
 import { describe, it, expect, vi } from 'vitest';
-import { restartAllAgentContainers, validatePersistenceSchema } from '../utils/apiBridge';
+import { fetchLLMHealth, restartAllAgentContainers, validatePersistenceSchema } from '../utils/apiBridge';
 import { validateModelAgainstCatalog } from '../utils/modelValidation';
 
 describe('Agent Settings & Persistence Unit Tests', () => {
+  it('reports unavailable LLM health rather than fabricating a degraded report', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ available: false, message: 'Health monitoring unavailable.' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(fetchLLMHealth()).rejects.toThrow('Health monitoring unavailable.');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe('/api/llm-health');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('returns a valid LLM health report', async () => {
+    const report = { status: 'healthy', providers: [], onlineCount: 0 };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => report }));
+    try {
+      expect(await fetchLLMHealth(true)).toEqual(report);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('preserves partial restart failures and rejects HTTP errors', async () => {
     const partial = {
       success: false,

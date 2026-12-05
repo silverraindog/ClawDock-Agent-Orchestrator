@@ -973,6 +973,7 @@ export const LLMHealthMonitorWidget: React.FC<{
         setError('Unable to fetch live LLM provider health status from /api/health.');
       }
     } catch (err: any) {
+      setHealthReport(null);
       setError(err.message || 'LLM health monitor failed to connect.');
     } finally {
       setLoading(false);
@@ -1007,6 +1008,18 @@ export const LLMHealthMonitorWidget: React.FC<{
   const onlineCount = healthReport?.onlineCount ?? providers.filter(p => p.status === 'online').length;
   const missingKeyCount = healthReport?.missingKeyCount ?? providers.filter(p => p.status === 'missing_key').length;
   const overallStatus = healthReport?.status || (onlineCount > 0 ? 'healthy' : 'degraded');
+
+  if (error && !healthReport) {
+    return (
+      <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+        <h3 className="text-sm font-bold text-white">LLM Health &amp; Provider Availability</h3>
+        <p role="alert" className="text-xs text-amber-300">{error}</p>
+        <button type="button" onClick={() => loadHealthData(true)} disabled={refreshing} className="text-xs text-indigo-300">
+          {refreshing ? 'Refreshing...' : 'Retry'}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-5 shadow-xl">
@@ -2265,15 +2278,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <div>
                 <div className="text-xs font-semibold text-white">Execution Isolation</div>
                 <div className="text-[11px] text-slate-500">
-                  {config.security.sandboxMode === 'docker_isolated' 
-                    ? 'Docker Container Sandbox (Restricted volume & network)' 
-                    : config.security.sandboxMode === 'host_restricted' 
-                    ? 'Host Restricted Subprocess' 
-                    : 'Read-Only Safe Mode'}
+                  {config.security?.sandboxMode === 'docker_isolated'
+                    ? 'Docker Container Sandbox (Restricted volume & network)'
+                    : config.security?.sandboxMode === 'host_restricted'
+                    ? 'Host Restricted Subprocess'
+                    : config.security?.sandboxMode === 'read_only'
+                    ? 'Read-Only Safe Mode'
+                    : 'Isolation mode unavailable'}
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                {config.security.sandboxMode.replace('_', ' ')}
+                {config.security?.sandboxMode?.replace('_', ' ') || 'Unknown'}
               </span>
             </div>
 
@@ -2285,20 +2300,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <div className="text-xs font-semibold text-white flex items-center gap-1.5">
                   <Brain className="w-3.5 h-3.5 text-indigo-400" />
                   <span>Memory Backend</span>
-                  {config.storage.memoryBackend === 'everos' && (
+                  {config.storage?.memoryBackend === 'everos' && (
                     <span className="text-[10px] text-emerald-400 font-mono">(EverOS Hybrid mRAG)</span>
                   )}
                 </div>
                 <div className="text-[11px] text-slate-500 font-mono">
-                  {config.storage.dbPath}
+                  {config.storage?.dbPath || 'Unavailable'}
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
-                config.storage.memoryBackend === 'everos'
+                config.storage?.memoryBackend === 'everos'
                   ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
                   : 'bg-slate-800 text-slate-300 border-slate-700'
               }`}>
-                {config.storage.memoryBackend}
+                {config.storage?.memoryBackend || 'Unknown'}
               </span>
             </div>
 
@@ -2310,7 +2325,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300">
-                {config.security.securityProfileFile}
+                {config.security?.securityProfileFile || 'Unavailable'}
               </span>
             </div>
           </div>

@@ -22,6 +22,33 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["configs"]["openclaw"]["model"]["model"], "saved-model")
 
+    def test_config_response_normalizes_schema_keys_without_changing_user_keys(self):
+        stored = {
+            "agent_id": "picoclaw",
+            "model": {"model": "example", "api_key": "secret", "context_window": 4096},
+            "security": {"sandbox_mode": "read_only", "block_network_access": False},
+            "channels": {"discord": {"bot_token": "token", "guild_ids": "123"}},
+            "custom_env": {"MY_CUSTOM_KEY": "value"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with open(f"{directory}/picoclaw_config.json", "w") as config_file:
+                json.dump(stored, config_file)
+            with patch.object(main, "CONFIG_STORE_DIR", directory):
+                all_configs = self.client.get("/api/agents/all/configs").json()["configs"]
+                single = self.client.get("/api/agents/picoclaw/config").json()["config"]
+        for config in (all_configs["picoclaw"], single):
+            self.assertEqual(config["security"]["sandboxMode"], "read_only")
+            self.assertFalse(config["security"]["blockNetworkAccess"])
+            self.assertEqual(config["model"]["contextWindow"], 4096)
+            self.assertEqual(config["channels"]["discord"]["guildIds"], "123")
+            self.assertEqual(config["customEnv"], {"MY_CUSTOM_KEY": "value"})
+        self.assertIn("sandboxMode", all_configs["zeroclaw"]["security"])
+
+    def test_llm_health_reports_unavailable_in_python_backend(self):
+        response = self.client.get("/api/llm-health")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["available"])
+
     def test_legacy_doctor_cannot_bypass_review(self):
         response = self.client.post("/api/agents/openclaw/doctor-fix")
         self.assertEqual(response.status_code, 409)

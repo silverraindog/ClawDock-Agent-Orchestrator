@@ -713,62 +713,17 @@ export function validatePersistenceSchema(config: any): {
  */
 export async function fetchLLMHealth(forceRefresh: boolean = false): Promise<LLMHealthReport> {
   const qs = forceRefresh ? '?refresh=true' : '';
-  const healthEndpoints = [
-    `/api/llm-health${qs}`,
-    `/api/llm/health${qs}`,
-    `/api/health/llm${qs}`
-  ];
-
-  const healthReport: LLMHealthReport = {
-    status: 'degraded',
-    uptime: 0,
-    timestamp: new Date().toISOString(),
-    totalProviders: 0,
-    onlineCount: 0,
-    missingKeyCount: 0,
-    unreachableCount: 0,
-    providers: [],
-    fallbackAgents: []
-  };
-
-  for (const endpoint of healthEndpoints) {
-    try {
-      const result = await fetch(endpoint, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' }
-      });
-
-      if (result.ok) {
-        const data = await result.json();
-        if (data && typeof data === 'object') {
-          if (data.status === 'healthy' || data.status === 'degraded' || data.status === 'critical') {
-            healthReport.status = data.status;
-          }
-          healthReport.uptime = typeof data.uptime === 'number' ? data.uptime : 0;
-          healthReport.timestamp = data.timestamp || healthReport.timestamp;
-          healthReport.totalProviders = typeof data.totalProviders === 'number'
-            ? data.totalProviders
-            : Array.isArray(data.providers) ? data.providers.length : 0;
-          healthReport.onlineCount = data.onlineCount || 0;
-          healthReport.missingKeyCount = data.missingKeyCount ?? (data.missingKeys?.length || 0);
-          healthReport.unreachableCount = data.unreachableCount || 0;
-
-          if (Array.isArray(data.providers)) {
-            healthReport.providers = data.providers;
-          }
-          if (Array.isArray(data.fallbackAgents)) {
-            healthReport.fallbackAgents = data.fallbackAgents;
-          }
-
-          return healthReport;
-        }
-      }
-    } catch {
-      // Continue to next endpoint on failure
-    }
+  const result = await fetch(`/api/llm-health${qs}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' }
+  });
+  if (!result.ok) throw new Error(`LLM health request failed (HTTP ${result.status}).`);
+  const data = await result.json();
+  if (data?.available === false) throw new Error(data.message || 'LLM provider health monitoring is unavailable.');
+  if (!data || !['healthy', 'degraded', 'critical'].includes(data.status) || !Array.isArray(data.providers)) {
+    throw new Error('LLM health returned an invalid report.');
   }
-
-  return healthReport;
+  return data as LLMHealthReport;
 }
 
 /**

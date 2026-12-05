@@ -7,6 +7,8 @@ import fastapi
 import httpx
 from fastapi import FastAPI, HTTPException, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from pydantic.alias_generators import to_camel
 from starlette.responses import PlainTextResponse, Response, FileResponse, JSONResponse
 from typing import Dict, Any, List, Optional
 import os
@@ -151,6 +153,10 @@ AGENT_STATES: Dict[str, Dict[str, Any]] = {
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "service": "ClawDock Python Agent Orchestrator"}
+
+@app.get("/api/llm-health")
+def llm_health():
+    return {"available": False, "message": "LLM provider health monitoring is not available in the Python backend."}
 
 @app.get("/api/state")
 def get_runtime_state():
@@ -685,6 +691,21 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
         }
     }
 
+def _config_schema_to_ui(config: Dict[str, Any], schema: type[BaseModel] = AgentFullConfigSchema) -> Dict[str, Any]:
+    result = dict(config)
+    for name, field in schema.model_fields.items():
+        alias = to_camel(name)
+        if name in result and name != alias:
+            if alias not in result:
+                result[alias] = result[name]
+            del result[name]
+        value = result.get(alias)
+        nested = field.annotation
+        if isinstance(value, dict) and isinstance(nested, type) and issubclass(nested, BaseModel):
+            result[alias] = _config_schema_to_ui(value, nested)
+    return result
+
+
 @app.get("/api/agents/all/configs")
 @app.get("/api/agents/all/config")
 def get_all_configs():
@@ -694,9 +715,10 @@ def get_all_configs():
         config_file = os.path.join(CONFIG_STORE_DIR, f"{aid}_config.json")
         if os.path.exists(config_file):
             with open(config_file, "r") as f:
-                configs[aid] = json.load(f)
+                saved = json.load(f)
+                configs[aid] = _config_schema_to_ui(saved) if isinstance(saved, dict) else saved
         else:
-            configs[aid] = AgentFullConfigSchema(agent_id=aid).model_dump()
+            configs[aid] = _config_schema_to_ui(AgentFullConfigSchema(agent_id=aid).model_dump())
     return {"success": True, "configs": configs}
 
 @app.get("/api/agents/{agent_id}/config")
@@ -714,6 +736,7 @@ def get_config(agent_id: str):
             with open(config_file, "r") as f:
                 saved = json.load(f)
                 if saved and isinstance(saved, dict) and "model" in saved:
+                    saved = _config_schema_to_ui(saved)
                     return {
                         "success": True,
                         "agentId": agent_id,
@@ -795,7 +818,7 @@ def docker_exec_config(agent_id: str):
             with open(config_file, "r") as f:
                 saved = json.load(f)
                 if saved and isinstance(saved, dict) and "model" in saved:
-                    schema = saved
+                    schema = _config_schema_to_ui(saved)
         except Exception:
             pass
 
