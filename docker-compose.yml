@@ -176,9 +176,9 @@ services:
       - path: .env.openclaw
         format: raw
     ports:
-      - "18791:18789"
+      - "18791:8082"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0').then(response => process.exit(response.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/healthz').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

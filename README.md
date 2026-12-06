@@ -49,6 +49,10 @@ docker compose up -d --build clawdock-orchestrator
 
 Access the web interface at **http://localhost:3000**.
 
+OpenClaw's default gateway port is `8082` inside the container, published as
+host port `18791`. If you change `gateway.port`, update both the OpenClaw port
+mapping and health check in `docker-compose.yml` to match.
+
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
 release branch publish a versioned GHCR image, tag its release commit, and open
 or update a pull request for the package version and Compose image tag. After
