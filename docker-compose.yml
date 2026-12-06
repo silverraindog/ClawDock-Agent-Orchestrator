@@ -91,7 +91,7 @@ services:
       retries: 3
 
   everos:
-    image: ghcr.io/silverraindog/everos:0.1.122
+    image: ghcr.io/silverraindog/everos:0.1.123
     container_name: everos
     restart: unless-stopped
     ports:
