@@ -54,8 +54,9 @@ host port `18791`. If you change `gateway.port`, update both the OpenClaw port
 mapping and health check in `docker-compose.yml` to match.
 
 Pull requests run tests and a non-publishing Docker build. Pushes to the main
-release branch publish a versioned GHCR image, tag its release commit, and open
-or update a pull request for the package version and Compose image tag. After
+release branch publish versioned ClawDock and EverOS GHCR images, tag the
+release commit, and open or update a pull request for the package version and
+both Compose image tags. After
 publication, the workflow approves and admin-merges that pull request. Its
 merge does not publish another image. The `latest` image tag is promoted after
 the Git tag is pushed.

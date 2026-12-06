@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +132,44 @@ class ReleaseMetadataTests(unittest.TestCase):
                 env={**os.environ, "GH_TOKEN": token}, capture_output=True,
             )
             self.assertEqual(result.returncode == 0, expected)
+
+    def test_compose_image_tags_follow_release_version(self):
+        compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        self.assertEqual(compose["services"]["clawdock-orchestrator"]["image"],
+                         f"ghcr.io/silverraindog/clawdock-agent-orchestrator:{version}")
+        self.assertEqual(compose["services"]["everos"]["image"],
+                         f"ghcr.io/silverraindog/everos:{version}")
+
+        versioning = next(step for step in self.steps if step.get("id") == "versioning")["run"]
+        script = versioning[versioning.index("IMAGE_PATTERNS="):versioning.index("git add package.json")]
+        original = (ROOT / "docker-compose.yml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "docker-compose.yml"
+            path.write_text(original)
+            command = ["bash", "-eo", "pipefail", "-c", script]
+            env = {**os.environ, "NEW_VERSION": "1.2.3"}
+            if sys.platform == "darwin":
+                sed = Path(directory) / "sed"
+                sed.write_text('#!/bin/sh\n[ "$1" != "-i" ] || { shift; set -- -i "" "$@"; }\nexec /usr/bin/sed "$@"\n')
+                sed.chmod(0o700)
+                env["PATH"] = f"{directory}:{env['PATH']}"
+            subprocess.run(command, cwd=directory, env=env, check=True, capture_output=True)
+            updated = yaml.safe_load(path.read_text())
+            self.assertEqual(updated["services"]["clawdock-orchestrator"]["image"],
+                             "ghcr.io/silverraindog/clawdock-agent-orchestrator:1.2.3")
+            self.assertEqual(updated["services"]["everos"]["image"],
+                             "ghcr.io/silverraindog/everos:1.2.3")
+            self.assertEqual(updated["services"]["hermes"]["image"], compose["services"]["hermes"]["image"])
+
+            for invalid in (
+                original.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),
+                original + "\n  image: ghcr.io/silverraindog/everos:latest\n",
+            ):
+                path.write_text(invalid)
+                result = subprocess.run(command, cwd=directory, env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(path.read_text(), invalid)
 
 
 if __name__ == "__main__":

@@ -288,13 +288,17 @@ jobs:
             sed -i "s/LABEL version=\".*\"/LABEL version=\"$NEW_VERSION\"/" Dockerfile
           fi
 
-          IMAGE_PATTERN='ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
-          if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
-            echo "Expected exactly one orchestrator image in docker-compose.yml" >&2
-            exit 1
-          fi
-          sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${NEW_VERSION}|" docker-compose.yml
-          echo "Updated docker-compose.yml image tag to ${NEW_VERSION}"
+          IMAGE_PATTERNS=('ghcr[.]io/silverraindog/clawdock-agent-orchestrator' 'ghcr[.]io/silverraindog/everos')
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
+              echo "Expected exactly one image matching ${IMAGE_PATTERN} in docker-compose.yml" >&2
+              exit 1
+            fi
+          done
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${NEW_VERSION}|" docker-compose.yml
+          done
+          echo "Updated docker-compose.yml image tags to ${NEW_VERSION}"
 
           git add package.json package-lock.json Dockerfile docker-compose.yml
           git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml"
@@ -378,7 +382,7 @@ jobs:
           delete-branch: true
           title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
-            Updates the package version and Compose image tag for the published
+            Updates the package version and Compose image tags for the published
             `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` and `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}` images.
             This pull request will be approved and merged after publication.
 
