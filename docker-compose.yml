@@ -41,7 +41,7 @@ services:
       - claw-socket
 
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.1.122
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.1.123
     container_name: clawdock-web
     user: "1000:1000"
     restart: unless-stopped
