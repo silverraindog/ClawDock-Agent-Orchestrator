@@ -153,6 +153,32 @@ an unclean shutdown, check for leftover `.clawdock-repair-*` directories
 before removing them. Validation checks the configuration schema, not whether
 credentials or external services work.
 
+### Hermes configuration
+
+The Hermes Settings tab reads the schema from the running, installed Hermes
+container and saves changes through its configuration API. Select a category
+or search for settings. Provider/backend-specific fields are filtered based on
+their names; use **Show all options** if an option is hidden incorrectly.
+Memory provider forms are supplied by installed plugins. If a plugin cannot
+load or exposes no schema, its fields cannot be edited here; install or repair
+that plugin in Hermes. General credential settings and values containing
+credential fields are not displayed: manage those in Hermes. Provider secret
+fields are write-only. Saving a provider can partially succeed before Hermes
+reports an error; reload before retrying.
+
+Access is disabled by default. Set `CLAWDOCK_HERMES_CLIENT_CIDRS` in the
+Compose environment to trusted client networks (for example
+`192.168.1.0/24`), then deploy an updated ClawDock image and recreate the
+service. This is a network allowlist, not authentication: use a trusted
+network and HTTPS. ClawDock checks its direct peer, so configure proxy trust
+carefully when using a reverse proxy. The
+bridge requires the configured shared writable Hermes home and a running
+compatible Hermes container. Stop other configuration writers during saves;
+revision checks do not lock external writers or track every secret store.
+Changes may require a Hermes restart. Existing generic and native editors can
+replace configuration rather than merge it; use Hermes Settings to preserve
+unrelated settings.
+
 ### PicoClaw configuration
 
 The PicoClaw Configuration tab uses the launcher's password authentication and

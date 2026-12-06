@@ -54,6 +54,7 @@ import { InlineDiagnosticsEditor } from './InlineDiagnosticsEditor';
 import { ZeroClawRepair } from './ZeroClawRepair';
 import { ZeroClawSettings } from './ZeroClawSettings';
 import { PicoClawSettings } from './PicoClawSettings';
+import { HermesSettings } from './HermesSettings';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -159,7 +160,7 @@ export interface ConfigTabProps {
   connectionStatus?: { status: string; message: string } | null;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkpoints';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkpoints' | 'hermes';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -190,7 +191,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const nativeMeta = DEFAULT_NATIVE_FILES[agentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
   const nativeFormat = (nativeMeta?.format === 'toml' ? 'toml' : nativeMeta?.format === 'json' ? 'json' : 'yaml') as 'yaml' | 'toml' | 'json';
 
-  const [subTab, setSubTab] = useState<ConfigSubTab>(initialNative ? 'native' : 'model');
+  const [subTab, setSubTab] = useState<ConfigSubTab>(initialNative ? 'native' : agentId === 'hermes-agent' ? 'hermes' : 'model');
   const [showApiKey, setShowApiKey] = useState(false);
   const [showVerboseLog, setShowVerboseLog] = useState(false);
   const [probedModels, setProbedModels] = useState<ModelOptionItem[]>([]);
@@ -289,6 +290,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const testConnFn = onTestConnection || handleTestConnection;
 
   const subTabs: { id: ConfigSubTab; label: string; icon: React.ComponentType<any>; badge?: number }[] = [
+    ...(agentId === 'hermes-agent' ? [{ id: 'hermes' as const, label: 'Hermes Settings', icon: Sliders }] : []),
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
     { id: 'channels', label: 'Channels', icon: Radio },
@@ -361,7 +363,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           <button
             type="button"
             onClick={() => onSaveConfig(false, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw'}
+            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes'}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-indigo-400" />
@@ -372,7 +374,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             type="button"
             id="save-and-apply-config-btn"
             onClick={() => onSaveConfig(true, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw'}
+            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes'}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -450,6 +452,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           );
         })}
       </div>
+
+      {subTab === 'hermes' && <HermesSettings />}
 
       {/* 1. MODEL & PROVIDERS */}
       {subTab === 'model' && (
