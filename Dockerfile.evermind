@@ -19,4 +19,4 @@ ENV PATH="/root/.local/bin:/usr/local/bin:${PATH}"
 EXPOSE 8000
 
 # Invoke the global EverOS engine executable directly instead of using python -m
-CMD ["everos", "server", "start", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["everos", "server", "start", "--host", "0.0.0.0", "--port", "8888"]
