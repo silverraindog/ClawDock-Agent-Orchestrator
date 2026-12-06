@@ -91,17 +91,16 @@ services:
 
   everos:
     image: ghcr.io/silverraindog/everos:latest
-    container_name: everos-memory-hub
+    container_name: everos
     restart: unless-stopped
     ports:
-      - "8088:8080"
+      - "8000:8000"
     volumes:
-      - /opt/bots/home/everos:/data/everos
-      - /opt/bots/home/everos:/home/sargus/everos
-      - /opt/bots/home/everos/workspace:/workspace:ro
+      - /opt/bots/home/everos/data:/data/everos
     environment:
       - EVEROS_PORT=8080
       - EVEROS_STORAGE_DIR=/data/everos
+      - EVEROS_ROOT=/data/everos
       - EVEROS_DEFAULT_STORAGE=markdown_sqlite_lancedb
       - EVEROS_HYBRID_MRAG_ALPHA=0.60
       - EVEROS_CASE_CONSOLIDATION=true
@@ -111,7 +110,7 @@ services:
     networks:
       - claw-network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD", "curl", "-f", "http://0.0.0.0:8000/health"]
       interval: 20s
       timeout: 5s
       retries: 3
@@ -151,9 +150,10 @@ services:
         format: raw
     volumes:
       - /opt/bots/home/zeroclaw:/home/zeroclaw
-      - /opt/bots/zeroclaw/.env-mcp:/tmp/everos-mcp/.env-mcp:ro
+      - /opt/bots/home/zeroclaw/.env-mcp:/tmp/everos-mcp/.env-mcp:ro
     environment:
       - HOME=/home/zeroclaw
+      - ZEROCLAW_DATA_DIR=/home/zeroclaw
       - ZEROCLAW_CONFIG_PATH=/home/zeroclaw/config.toml
       - SHELL=/bin/bash
       - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
