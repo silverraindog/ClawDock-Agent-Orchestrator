@@ -34,7 +34,7 @@ services:
       - docker-socket-proxy
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - "mkdir -p /var/run/clawdock && rm -f /var/run/clawdock/clawdock.sock && exec socat UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375"
+      - "mkdir -p /var/run/clawdock && rm -f /var/run/clawdock/clawdock.sock && exec socat -t 120 UNIX-LISTEN:/var/run/clawdock/clawdock.sock,fork,mode=666 TCP:docker-socket-proxy:2375"
     volumes:
       - clawdock-socket:/var/run/clawdock
     networks:

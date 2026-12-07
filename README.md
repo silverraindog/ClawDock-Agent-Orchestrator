@@ -180,6 +180,10 @@ Changes may require a Hermes restart. Existing generic and native editors can
 replace configuration rather than merge it; use Hermes Settings to preserve
 unrelated settings.
 
+The Docker socket relay must allow time for Hermes configuration commands to
+finish after their input closes. After updating its Compose configuration,
+recreate `clawdock-socket-relay` to apply the change.
+
 ### PicoClaw configuration
 
 The PicoClaw Configuration tab uses the launcher's password authentication and
