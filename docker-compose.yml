@@ -79,7 +79,7 @@ services:
       - CLAWDOCK_ENABLE_COMPOSE_UPDATES=true
       - CLAWDOCK_PICOCLAW_LAUNCHER_URL=http://picoclaw-launcher:18800
       - CLAWDOCK_PICOCLAW_CLIENT_CIDRS=${CLAWDOCK_PICOCLAW_CLIENT_CIDRS:-}
-      - CLAWDOCK_HERMES_CLIENT_CIDRS=${CLAWDOCK_HERMES_CLIENT_CIDRS:-}
+      - CLAWDOCK_HERMES_CLIENT_CIDRS=192.168.1.0/24
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
