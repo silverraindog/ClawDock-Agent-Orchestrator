@@ -373,6 +373,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
                   stroke="#10b981"
                   strokeWidth={2.5}
                   fill="url(#consensusGrad)"
+                  isAnimationActive={false}
                 />
 
                 {/* Proposer Weights */}
@@ -405,7 +406,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
                   contentStyle={{ backgroundColor: '#090d16', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
                   formatter={(val: any) => [`${val}%`, 'Proposer Weight']}
                 />
-                <Bar dataKey="weightPct" name="Proposer Weight" radius={[6, 6, 0, 0]}>
+                <Bar dataKey="weightPct" name="Proposer Weight" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                   {proposerMetrics.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
@@ -428,7 +429,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
                   formatter={(val: any) => [`${val}%`, 'Agreement Rate']}
                 />
                 <ReferenceLine y={thresholdPct} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: 'Target Threshold', fill: '#f59e0b', fontSize: 10 }} />
-                <Bar dataKey="agreementScore" name="Agreement Rate" fill="#6366f1" radius={[6, 6, 0, 0]}>
+                <Bar dataKey="agreementScore" name="Agreement Rate" fill="#6366f1" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                   {proposerMetrics.map((entry, index) => (
                     <Cell key={`cell-agr-${index}`} fill={entry.agreementScore >= thresholdPct ? '#10b981' : '#f59e0b'} />
                   ))}

@@ -275,6 +275,30 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
   if (raw.gateway && typeof raw.gateway === 'object') {
     normalized.gateway = { ...raw.gateway };
   }
+  if (raw.discord && typeof raw.discord === 'object' && !normalized.channels?.discord) {
+    const d = raw.discord;
+    const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+    normalized.channels = {
+      ...(normalized.channels || {}),
+      discord: {
+        enabled: Boolean(d.enabled),
+        botToken: typeof d.bot_token === 'string' ? d.bot_token : (typeof d.token === 'string' ? d.token : ''),
+        clientId: typeof d.client_id === 'string' ? d.client_id : '',
+        guildIds: toCsv(d.guild_ids),
+        allowedUsers: toCsv(d.allowed_users),
+        allowAllUsers: Boolean(d.allow_all_users),
+        allowedRoles: toCsv(d.allowed_roles),
+        allowedChannels: toCsv(d.allowed_channels),
+        freeResponseChannels: toCsv(d.free_response_channels),
+        homeChannel: typeof d.home_channel === 'string' ? d.home_channel : '',
+        requireMention: d.require_mention !== undefined ? Boolean(d.require_mention) : true,
+        autoThread: d.auto_thread !== undefined ? Boolean(d.auto_thread) : true,
+        ignoreNoMention: d.ignore_no_mention !== undefined ? Boolean(d.ignore_no_mention) : true,
+        proxy: typeof d.proxy === 'string' ? d.proxy : '',
+        commandSyncPolicy: typeof d.command_sync_policy === 'string' ? d.command_sync_policy : '',
+      },
+    };
+  }
   if (raw.agents?.entries?.openclaw && !normalized.system) {
     normalized.system = {
       agentName: raw.agents.entries.openclaw.name || 'OpenClaw Gateway',
@@ -394,6 +418,24 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any): string 
     .map(([k, v]) => `  ${k}: "${String(v).replace(/"/g, '\\"')}"`)
     .join('\n');
 
+  const discord = cfg?.channels?.discord || {};
+  const splitIds = (raw: unknown): string[] =>
+    String(raw || '')
+      .split(/[,\s]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+  const formatYamlList = (key: string, items: string[]): string =>
+    items.length > 0
+      ? `  ${key}:\n${items.map(id => `    - "${id.replace(/"/g, '\\"')}"`).join('\n')}\n`
+      : '';
+
+  const discordBlock = `discord:
+  enabled: ${Boolean(discord.enabled)}
+  require_mention: ${discord.requireMention !== false}
+  auto_thread: ${discord.autoThread !== false}
+  ignore_no_mention: ${discord.ignoreNoMention !== false}${discord.allowAllUsers ? `\n  allow_all_users: true` : ''}${discord.homeChannel ? `\n  home_channel: "${String(discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${discord.commandSyncPolicy ? `\n  command_sync_policy: "${String(discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}
+${formatYamlList('allowed_users', splitIds(discord.allowedUsers))}${formatYamlList('allowed_channels', splitIds(discord.allowedChannels))}${formatYamlList('allowed_roles', splitIds(discord.allowedRoles))}${formatYamlList('free_response_channels', splitIds(discord.freeResponseChannels))}`.trimEnd();
+
   return `version: "${cfg?.version || '1.0.0'}"
 agent_id: "${cfg?.agentId || 'hermes-agent'}"
 agent_name: "${sys.agentName || 'Hermes Code Assistant'}"
@@ -423,6 +465,8 @@ fallback:
   model: "${fbModel}"
   base_url: "${fbBaseUrl}"
   use_proxy: ${fb.useProxy !== false}
+
+${discordBlock}
 
 security:
   sandbox_mode: "${sec.sandboxMode || 'docker_isolated'}"

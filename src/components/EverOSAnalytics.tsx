@@ -118,10 +118,10 @@ export const EverOSAnalytics: React.FC = () => {
                   itemStyle={{ color: '#e2e8f0' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                <Area type="monotone" dataKey="everos" name="EverOS Daemon" stroke="#6366f1" fillOpacity={1} fill="url(#everosGrad)" strokeWidth={2} />
-                <Area type="monotone" dataKey="hermes" name="Hermes Agent" stroke="#3b82f6" fillOpacity={1} fill="url(#hermesGrad)" strokeWidth={2} />
-                <Area type="monotone" dataKey="openclaw" name="OpenClaw" stroke="#10b981" fill="#10b981" fillOpacity={0.2} strokeWidth={2} />
-                <Area type="monotone" dataKey="zeroclaw" name="ZeroClaw (Rust)" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.2} strokeWidth={2} />
+                <Area type="monotone" dataKey="everos" name="EverOS Daemon" stroke="#6366f1" fillOpacity={1} fill="url(#everosGrad)" strokeWidth={2} isAnimationActive={false} />
+                <Area type="monotone" dataKey="hermes" name="Hermes Agent" stroke="#3b82f6" fillOpacity={1} fill="url(#hermesGrad)" strokeWidth={2} isAnimationActive={false} />
+                <Area type="monotone" dataKey="openclaw" name="OpenClaw" stroke="#10b981" fill="#10b981" fillOpacity={0.2} strokeWidth={2} isAnimationActive={false} />
+                <Area type="monotone" dataKey="zeroclaw" name="ZeroClaw (Rust)" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.2} strokeWidth={2} isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -144,6 +144,7 @@ export const EverOSAnalytics: React.FC = () => {
                     outerRadius={95}
                     paddingAngle={4}
                     dataKey="value"
+                    isAnimationActive={false}
                   >
                     {NAMESPACE_DIST_DATA.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={entry.color} />
@@ -190,9 +191,9 @@ export const EverOSAnalytics: React.FC = () => {
                   contentStyle={{ backgroundColor: '#090d16', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                <Bar dataKey="bm25" name="BM25 SQLite" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="vector" name="LanceDB Vector Only" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="hybridMRAG" name="EverOS Hybrid mRAG" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="bm25" name="BM25 SQLite" fill="#3b82f6" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="vector" name="LanceDB Vector Only" fill="#f59e0b" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="hybridMRAG" name="EverOS Hybrid mRAG" fill="#10b981" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>

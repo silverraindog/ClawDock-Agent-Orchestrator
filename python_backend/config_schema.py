@@ -32,6 +32,17 @@ class DiscordChannelSchema(BaseModel):
     bot_token: str = ''
     client_id: str = ''
     guild_ids: str = ''
+    allowed_users: str = ''
+    allow_all_users: bool = False
+    allowed_roles: str = ''
+    allowed_channels: str = ''
+    free_response_channels: str = ''
+    home_channel: str = ''
+    require_mention: bool = True
+    auto_thread: bool = True
+    ignore_no_mention: bool = True
+    proxy: str = ''
+    command_sync_policy: str = ''
 
 class SlackChannelSchema(BaseModel):
     enabled: bool = False

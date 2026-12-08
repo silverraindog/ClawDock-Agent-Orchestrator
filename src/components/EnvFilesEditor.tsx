@@ -1,14 +1,50 @@
-import { useState, useEffect, useCallback } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, RefreshCw, Eye, EyeOff, Save, X, Plus, Trash2, Check, AlertTriangle } from "lucide-react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import {
+  AlertCircle,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  Save,
+  X,
+  Plus,
+  Trash2,
+  Check,
+  Pencil,
+  RotateCcw,
+  FileText,
+} from "lucide-react";
 
-interface EnvFile {
+export interface EnvCatalogEntry {
   id: string;
-  name: string;
+  label: string;
+  agent: string;
   path: string;
   exists: boolean;
+}
+
+export interface EnvVarLine {
+  line: number;
+  kind: "var";
+  key: string;
+  enabled: boolean;
+  secret: boolean;
+  value: string;
+}
+
+export interface EnvRawLine {
+  line: number;
+  kind: "raw";
+  text: string;
+}
+
+export type EnvLine = EnvVarLine | EnvRawLine;
+
+export interface EnvFileSnapshot {
+  id: string;
+  label: string;
+  exists: boolean;
   revision: string;
-  lines: Array<{ key: string; value: string | null; enabled: boolean; line: number; kind: "var" | "raw" }>;
+  lines: EnvLine[];
 }
 
 interface EnvFilesEditorProps {
@@ -16,315 +52,711 @@ interface EnvFilesEditorProps {
   onSuccess?: () => void;
 }
 
-const SECRET_PATTERNS = [
-  /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE|CREDENTIAL|AUTH|KEY/i,
+const VALID_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const HERMES_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
+  { key: "DISCORD_BOT_TOKEN", value: "" },
+  { key: "DISCORD_ALLOWED_USERS", value: "" },
+  { key: "DISCORD_ALLOWED_CHANNELS", value: "" },
+  { key: "DISCORD_FREE_RESPONSE_CHANNELS", value: "" },
+  { key: "DISCORD_REQUIRE_MENTION", value: "true" },
+  { key: "DISCORD_AUTO_THREAD", value: "true" },
+  { key: "DISCORD_IGNORE_NO_MENTION", value: "true" },
 ];
 
-const MASK = "********";
-
-function maskValue(value: string | null): string {
-  if (!value) return "";
-  const match = SECRET_PATTERNS.find((re) => re.test(value));
-  if (match) return MASK;
-  return value;
+async function parseJsonResponse<T>(res: Response, fallbackError: string): Promise<T> {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    if (!res.ok) {
+      throw new Error(`${fallbackError} (HTTP ${res.status})`);
+    }
+    throw new Error("Environment files backend is not available in this runtime.");
+  }
+  const data = await res.json();
+  if (!res.ok) {
+    const detail =
+      (typeof data?.detail === "string" && data.detail) ||
+      (typeof data?.error === "string" && data.error) ||
+      (typeof data?.message === "string" && data.message) ||
+      `${fallbackError} (HTTP ${res.status})`;
+    throw new Error(detail);
+  }
+  return data as T;
 }
 
 export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
-  const queryClient = useQueryClient();
+  const [catalog, setCatalog] = useState<EnvCatalogEntry[]>([]);
+  const [selectedFileId, setSelectedFileId] = useState<string>("");
+  const [fileData, setFileData] = useState<EnvFileSnapshot | null>(null);
   const [reveal, setReveal] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [editingLine, setEditingLine] = useState<number | null>(null);
-  const [editValue, setEditValue] = useState("");
+
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
+  const [isLoadingFile, setIsLoadingFile] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isRecreating, setIsRecreating] = useState(false);
+
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [recreateError, setRecreateError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const { data: files, isLoading } = useQuery({
-    queryKey: ["env-files", agentId],
-    queryFn: () => fetch(`/api/env-files/${agentId}`).then((r) => r.json()),
-  });
+  const [lineEdits, setLineEdits] = useState<Record<number, { value?: string; enabled?: boolean }>>({});
+  const [deletedLines, setDeletedLines] = useState<Set<number>>(new Set());
+  const [additions, setAdditions] = useState<Array<{ tempId: string; key: string; value: string }>>([]);
 
-  const saveMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: any }) =>
-      fetch(`/api/env-files/${id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["env-files", agentId] });
-      setSaveError(null);
-      onSuccess?.();
-    },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || "Failed to save changes.";
-      setSaveError(msg);
-    },
-  });
+  const [editingLine, setEditingLine] = useState<number | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newKey, setNewKey] = useState("");
+  const [newValue, setNewValue] = useState("");
+  const [addFormError, setAddFormError] = useState<string | null>(null);
+  const [showAllAgents, setShowAllAgents] = useState(false);
 
-  const recreateMutation = useMutation({
-    mutationFn: ({ id }: { id: string }) =>
-      fetch(`/api/env-files/${id}/recreate`, {
-        method: "POST",
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["env-files", agentId] });
-      setRecreateError(null);
-      onSuccess?.();
-    },
-    onError: (err) => {
-      const msg = err.message || "Failed to recreate agent.";
-      setRecreateError(msg);
-    },
-  });
+  const agentFiles = useMemo(() => {
+    if (showAllAgents) return catalog;
+    const matching = catalog.filter((entry) => entry.agent === agentId);
+    return matching.length > 0 ? matching : catalog;
+  }, [catalog, agentId, showAllAgents]);
 
-  useEffect(() => {
-    if (!files) return;
-    const newDrafts: Record<string, string> = {};
-    for (const line of files.lines) {
-      if (line.kind === "var" && line.value) {
-        newDrafts[line.key] = line.value;
-      }
-    }
-    setDrafts(newDrafts);
-  }, [files]);
-
-  const handleEdit = useCallback(
-    (line: number, key: string) => {
-      setEditingLine(line);
-      setEditValue(drafts[key] || "");
-    },
-    [drafts]
+  const selectedEntry = useMemo(
+    () => catalog.find((entry) => entry.id === selectedFileId) || null,
+    [catalog, selectedFileId]
   );
 
-  const handleSaveEdit = () => {
-    if (!editingLine || !editValue.trim()) return;
-    setDrafts((d) => ({ ...d, [files?.lines[editingLine]?.key]: editValue }));
-    setEditingLine(null);
-  };
-
-  const handleCancelEdit = () => {
+  const resetDrafts = useCallback(() => {
+    setLineEdits({});
+    setDeletedLines(new Set());
+    setAdditions([]);
     setEditingLine(null);
     setEditValue("");
-  };
-
-  const handleEnable = useCallback(
-    (line: number, key: string) => {
-      setDrafts((d) => ({ ...d, [key]: d[key] || "" }));
-    },
-    []
-  );
-
-  const handleDelete = useCallback(
-    (line: number, key: string) => {
-      setDrafts((d) => { delete d[key]; return d; });
-    },
-    []
-  );
-
-  const handleAdd = useCallback(() => {
-    const key = prompt("Variable name:");
-    if (!key || !key.trim()) return;
-    const value = prompt("Value (leave empty for unset):", "");
-    setDrafts((d) => ({ ...d, [key]: value }));
+    setShowAddForm(false);
+    setNewKey("");
+    setNewValue("");
+    setAddFormError(null);
   }, []);
 
-  const handleSave = () => {
-    if (!files) return;
+  const fetchCatalog = useCallback(async () => {
+    setIsLoadingCatalog(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/env-files", { cache: "no-store" });
+      const data = await parseJsonResponse<{ files?: EnvCatalogEntry[] }>(
+        res,
+        "Failed to load environment files catalog"
+      );
+      const files = Array.isArray(data.files) ? data.files : [];
+      setCatalog(files);
+      const matching = showAllAgents ? files : files.filter((entry) => entry.agent === agentId);
+      const pool = matching.length > 0 ? matching : files;
+      setSelectedFileId((prev) => {
+        if (prev && pool.some((entry) => entry.id === prev)) return prev;
+        return pool[0]?.id || "";
+      });
+    } catch (err) {
+      setCatalog([]);
+      setSelectedFileId("");
+      setFileData(null);
+      setLoadError(err instanceof Error ? err.message : "Failed to load environment files catalog.");
+    } finally {
+      setIsLoadingCatalog(false);
+    }
+  }, [agentId, showAllAgents]);
+
+  const fetchFile = useCallback(
+    async (fileId: string, revealSecrets: boolean) => {
+      if (!fileId) return;
+      setIsLoadingFile(true);
+      setLoadError(null);
+      try {
+        const res = await fetch(
+          `/api/env-files/${encodeURIComponent(fileId)}?reveal=${revealSecrets ? "true" : "false"}`,
+          { cache: "no-store" }
+        );
+        const snapshot = await parseJsonResponse<EnvFileSnapshot>(
+          res,
+          "Failed to load environment file"
+        );
+        setFileData(snapshot);
+        resetDrafts();
+      } catch (err) {
+        setFileData(null);
+        setLoadError(err instanceof Error ? err.message : "Failed to load environment file.");
+      } finally {
+        setIsLoadingFile(false);
+      }
+    },
+    [resetDrafts]
+  );
+
+  useEffect(() => {
+    void fetchCatalog();
+  }, [fetchCatalog]);
+
+  useEffect(() => {
+    if (!selectedFileId) {
+      setFileData(null);
+      return;
+    }
+    void fetchFile(selectedFileId, reveal);
+  }, [selectedFileId, reveal, fetchFile]);
+
+  const handleStartEdit = useCallback(
+    (lineObj: EnvVarLine) => {
+      const pending = lineEdits[lineObj.line];
+      const currentVal =
+        pending?.value !== undefined
+          ? pending.value
+          : lineObj.secret && !reveal
+            ? ""
+            : lineObj.value;
+      setEditingLine(lineObj.line);
+      setEditValue(currentVal);
+    },
+    [lineEdits, reveal]
+  );
+
+  const handleCommitEdit = useCallback(() => {
+    if (editingLine === null) return;
+    setLineEdits((prev) => ({
+      ...prev,
+      [editingLine]: {
+        ...prev[editingLine],
+        value: editValue,
+      },
+    }));
+    setEditingLine(null);
+    setEditValue("");
+  }, [editingLine, editValue]);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingLine(null);
+    setEditValue("");
+  }, []);
+
+  const handleToggleEnabled = useCallback((lineObj: EnvVarLine) => {
+    setLineEdits((prev) => {
+      const current = prev[lineObj.line]?.enabled ?? lineObj.enabled;
+      return {
+        ...prev,
+        [lineObj.line]: {
+          ...prev[lineObj.line],
+          enabled: !current,
+        },
+      };
+    });
+  }, []);
+
+  const handleDeleteLine = useCallback((lineNumber: number) => {
+    setDeletedLines((prev) => {
+      const next = new Set(prev);
+      next.add(lineNumber);
+      return next;
+    });
+    if (editingLine === lineNumber) {
+      setEditingLine(null);
+      setEditValue("");
+    }
+  }, [editingLine]);
+
+  const handleRestoreLine = useCallback((lineNumber: number) => {
+    setDeletedLines((prev) => {
+      const next = new Set(prev);
+      next.delete(lineNumber);
+      return next;
+    });
+  }, []);
+
+  const handleAddVariable = useCallback(() => {
+    const trimmedKey = newKey.trim();
+    if (!VALID_KEY_RE.test(trimmedKey)) {
+      setAddFormError("Variable name must start with a letter or underscore and contain only letters, numbers, or underscores.");
+      return;
+    }
+    setAdditions((prev) => [
+      ...prev,
+      {
+        tempId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        key: trimmedKey,
+        value: newValue,
+      },
+    ]);
+    setNewKey("");
+    setNewValue("");
+    setAddFormError(null);
+    setShowAddForm(false);
+  }, [newKey, newValue]);
+
+  const handleRemoveAddition = useCallback((tempId: string) => {
+    setAdditions((prev) => prev.filter((item) => item.tempId !== tempId));
+  }, []);
+
+  const handleStageDiscordVars = useCallback(() => {
+    if (!fileData) return;
+    const existingKeys = new Set(
+      fileData.lines
+        .filter((l): l is EnvVarLine => l.kind === "var")
+        .map((l) => l.key)
+    );
+    setAdditions((prev) => {
+      const stagedKeys = new Set(prev.map((p) => p.key));
+      const toAdd = HERMES_DISCORD_TEMPLATE_KEYS.filter(
+        (item) => !existingKeys.has(item.key) && !stagedKeys.has(item.key)
+      ).map((item, idx) => ({
+        tempId: `discord-${Date.now()}-${idx}`,
+        key: item.key,
+        value: item.value,
+      }));
+      return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+    });
+  }, [fileData]);
+
+  const hasUnsavedChanges = useMemo(() => {
+    return (
+      Object.keys(lineEdits).length > 0 ||
+      deletedLines.size > 0 ||
+      additions.length > 0 ||
+      editingLine !== null
+    );
+  }, [lineEdits, deletedLines, additions, editingLine]);
+
+  const handleSave = async () => {
+    if (!fileData) return;
+
+    const effectiveEdits: Record<number, { value?: string; enabled?: boolean }> = { ...lineEdits };
+    if (editingLine !== null) {
+      effectiveEdits[editingLine] = {
+        ...effectiveEdits[editingLine],
+        value: editValue,
+      };
+    }
+
     const edits: Array<{ line: number; value?: string; enabled?: boolean }> = [];
-    const deletes: number[] = [];
-    const additions: Array<{ key: string; value: string }> = [];
+    for (const line of fileData.lines) {
+      if (line.kind !== "var" || deletedLines.has(line.line)) continue;
+      const pending = effectiveEdits[line.line];
+      if (!pending) continue;
+      const patch: { line: number; value?: string; enabled?: boolean } = { line: line.line };
+      let changed = false;
+      if (pending.value !== undefined && pending.value !== line.value) {
+        patch.value = pending.value;
+        changed = true;
+      }
+      if (pending.enabled !== undefined && pending.enabled !== line.enabled) {
+        patch.enabled = pending.enabled;
+        changed = true;
+      }
+      if (changed) edits.push(patch);
+    }
 
-    for (const line of files.lines) {
-      if (line.kind === "var") {
-        if (drafts[line.key] !== line.value) {
-          edits.push({ line, value: drafts[line.key] });
-        } else if (!line.enabled && drafts[line.key]) {
-          edits.push({ line, enabled: true });
-        }
-      } else if (line.kind === "raw") {
-        if (drafts[line.key]) {
-          edits.push({ line, value: drafts[line.key] });
-        }
+    const deletes = Array.from(deletedLines);
+    const existingByKey = new Map<string, EnvVarLine>();
+    for (const line of fileData.lines) {
+      if (line.kind === "var" && !deletedLines.has(line.line) && !existingByKey.has(line.key)) {
+        existingByKey.set(line.key, line);
+      }
+    }
+    const additionItems: Array<{ key: string; value: string }> = [];
+    for (const item of additions) {
+      const match = existingByKey.get(item.key);
+      if (match) {
+        edits.push({ line: match.line, value: item.value, enabled: true });
+      } else {
+        additionItems.push({ key: item.key, value: item.value });
       }
     }
 
-    for (const key of Object.keys(drafts)) {
-      const line = files.lines.find((l) => l.key === key);
-      if (!line || line.kind !== "var") continue;
-      if (drafts[key] !== line.value) {
-        edits.push({ line, value: drafts[key] });
-      } else if (!line.enabled && drafts[key]) {
-        edits.push({ line, enabled: true });
-      }
+    setIsSaving(true);
+    setSaveError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch(`/api/env-files/${encodeURIComponent(fileData.id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          revision: fileData.revision,
+          edits,
+          deletes,
+          additions: additionItems,
+        }),
+      });
+      const result = await parseJsonResponse<{ message?: string; revision?: string }>(
+        res,
+        "Failed to save environment changes"
+      );
+      setStatusMessage(result.message || "Environment file saved.");
+      await fetchFile(fileData.id, reveal);
+      onSuccess?.();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Failed to save environment changes.");
+    } finally {
+      setIsSaving(false);
     }
-
-    for (const key of Object.keys(drafts)) {
-      const line = files.lines.find((l) => l.key === key);
-      if (!line || line.kind !== "var") continue;
-      if (drafts[key] === null && line.value) {
-        deletes.push(line.line);
-      }
-    }
-
-    for (const [key, value] of Object.entries(drafts)) {
-      if (value === null) continue;
-      const existing = files.lines.find((l) => l.key === key);
-      if (!existing || existing.kind !== "var") {
-        additions.push({ key, value: String(value) });
-      }
-    }
-
-    saveMutation.mutate({ id: files.id, payload: { edits, deletes, additions } });
   };
 
-  const handleRecreate = () => {
-    recreateMutation.mutate({ id: files.id });
+  const handleRecreate = async () => {
+    if (!fileData) return;
+    setIsRecreating(true);
+    setRecreateError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch(`/api/env-files/${encodeURIComponent(fileData.id)}/recreate`, {
+        method: "POST",
+      });
+      const result = await parseJsonResponse<{ message?: string }>(
+        res,
+        "Failed to recreate agent"
+      );
+      setStatusMessage(result.message || "Agent container recreated.");
+      await fetchFile(fileData.id, reveal);
+      onSuccess?.();
+    } catch (err) {
+      setRecreateError(err instanceof Error ? err.message : "Failed to recreate agent.");
+    } finally {
+      setIsRecreating(false);
+    }
   };
 
-  if (isLoading) return <div className="p-4 text-center text-gray-500">Loading...</div>;
-  if (!files) return null;
-
-  const isSecret = (key: string) => SECRET_PATTERNS.some((re) => re.test(key));
+  const isBusy = isLoadingCatalog || isLoadingFile || isSaving || isRecreating;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold">Environment Variables</h3>
-        <div className="flex gap-2">
+    <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <FileText className="w-4 h-4 text-indigo-400" />
+            <span>Environment Files</span>
+          </h3>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Inspect and update agent `.env` variables without editing host files manually.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={handleSave}
-            disabled={saveMutation.isPending || saveError}
-            className="flex items-center gap-1 px-3 py-1.5 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:opacity-50"
+            type="button"
+            onClick={() => void (selectedFileId ? fetchFile(selectedFileId, reveal) : fetchCatalog())}
+            disabled={isBusy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 cursor-pointer"
           >
-            <Save size={14} /> Save
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCatalog || isLoadingFile ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
           </button>
           <button
-            onClick={handleRecreate}
-            disabled={recreateMutation.isPending || recreateError}
-            className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            disabled={isBusy || !fileData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw size={14} /> Recreate Agent
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Variable</span>
+          </button>
+          {(agentId === "hermes-agent" || selectedEntry?.agent === "hermes-agent") && (
+            <button
+              type="button"
+              onClick={handleStageDiscordVars}
+              disabled={isBusy || !fileData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Stage Discord Vars</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={isBusy || !fileData || !hasUnsavedChanges}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{isSaving ? "Saving..." : "Save Changes"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRecreate()}
+            disabled={isBusy || !fileData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRecreating ? "animate-spin" : ""}`} />
+            <span>{isRecreating ? "Recreating..." : "Recreate Agent"}</span>
           </button>
         </div>
       </div>
 
-      {saveError && (
-        <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-md">
-          <AlertCircle size={16} />
-          <span>{saveError}</span>
+      {agentFiles.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {agentFiles.map((entry) => {
+                const active = entry.id === selectedFileId;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setSelectedFileId(entry.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-indigo-600/25 border-indigo-500/50 text-indigo-200"
+                        : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
+                    }`}
+                  >
+                    <span>{entry.label}</span>
+                    {!entry.exists && (
+                      <span className="ml-1.5 text-[10px] text-amber-400">(new)</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAllAgents((v) => !v)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-950 border border-slate-800 text-slate-400 hover:text-white cursor-pointer"
+            >
+              {showAllAgents ? "Current Agent Only" : "Show All Agents (.env)"}
+            </button>
+          </div>
+          {selectedEntry && (
+            <div className="text-[11px] font-mono text-slate-400">
+              Path: <span className="text-slate-300">{selectedEntry.path}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {recreateError && (
-        <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-md">
-          <AlertCircle size={16} />
-          <span>{recreateError}</span>
+      {statusMessage && (
+        <div className="flex items-center gap-2 text-emerald-300 bg-emerald-950/50 border border-emerald-800/60 p-3 rounded-xl text-xs">
+          <Check className="w-4 h-4 shrink-0" />
+          <span>{statusMessage}</span>
         </div>
       )}
 
-      <div className="border rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 border-b">
-            <tr>
-              <th className="px-4 py-2 text-left">Key</th>
-              <th className="px-4 py-2 text-left">Value</th>
-              <th className="px-4 py-2 text-center">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {files.lines.map((line, idx) => (
-              <tr key={idx} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2 font-mono text-xs">{line.key}</td>
-                <td className="px-4 py-2">
-                  {line.kind === "raw" ? (
-                    <span className="text-gray-400 italic">[raw line]</span>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      {!line.enabled && (
-                        <button
-                          onClick={() => handleEnable(line.line, line.key)}
-                          className="text-xs text-green-600 hover:underline"
-                        >
-                          Enable
-                        </button>
-                      )}
-                      {isSecret(line.key) ? (
-                        <span className="font-mono text-xs">{maskValue(line.value)}</span>
-                      ) : (
-                        <span className="font-mono text-xs">{line.value || "(unset)"}</span>
-                      )}
-                    </div>
-                  )}
-                </td>
-                <td className="px-4 py-2">
-                  {editingLine === line.line ? (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        onBlur={handleSaveEdit}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSaveEdit();
-                          else if (e.key === "Escape") handleCancelEdit();
-                        }}
-                        className="w-40 border rounded px-1 text-xs"
-                        autoFocus
-                      />
-                      <button onClick={handleSaveEdit} className="text-green-600 hover:bg-green-50 p-1 rounded">
-                        <Check size={14} />
-                      </button>
-                      <button onClick={handleCancelEdit} className="text-red-600 hover:bg-red-50 p-1 rounded">
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleEdit(line.line, line.key)}
-                        className="text-blue-600 hover:bg-blue-50 p-1 rounded"
-                        title="Edit"
-                      >
-                        <Edit size={14} />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(line.line, line.key)}
-                        className="text-red-600 hover:bg-red-50 p-1 rounded"
-                        title="Delete"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                      <button
-                        onClick={() => handleAdd()}
-                        className="text-green-600 hover:bg-green-50 p-1 rounded"
-                        title="Add new variable"
-                      >
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                  )}
-                </td>
+      {(loadError || saveError || recreateError) && (
+        <div className="flex items-center gap-2 text-rose-300 bg-rose-950/50 border border-rose-800/60 p-3 rounded-xl text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{loadError || saveError || recreateError}</span>
+        </div>
+      )}
+
+      {showAddForm && (
+        <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input
+              type="text"
+              value={newKey}
+              onChange={(e) => setNewKey(e.target.value)}
+              placeholder="VARIABLE_NAME"
+              aria-label="New variable key"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500"
+            />
+            <input
+              type="text"
+              value={newValue}
+              onChange={(e) => setNewValue(e.target.value)}
+              placeholder="Value"
+              aria-label="New variable value"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 sm:col-span-2"
+            />
+          </div>
+          {addFormError && <p className="text-xs text-rose-400">{addFormError}</p>}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm(false);
+                setAddFormError(null);
+              }}
+              className="px-2.5 py-1 rounded-lg text-xs text-slate-400 hover:text-white bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleAddVariable}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
+            >
+              Stage Variable
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(isLoadingCatalog || isLoadingFile) && !fileData ? (
+        <div className="p-6 text-center text-xs text-slate-400">Loading environment variables...</div>
+      ) : fileData ? (
+        <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/40">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-900/90 border-b border-slate-800 text-slate-400">
+              <tr>
+                <th className="px-4 py-2.5 text-left font-semibold">Key</th>
+                <th className="px-4 py-2.5 text-left font-semibold">Value</th>
+                <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {fileData.lines.map((line) => {
+                if (line.kind === "raw") {
+                  return (
+                    <tr key={`raw-${line.line}`} className="text-slate-500">
+                      <td colSpan={3} className="px-4 py-1.5 font-mono text-[11px] truncate">
+                        {line.text || "[blank line]"}
+                      </td>
+                    </tr>
+                  );
+                }
 
-      <div className="flex items-center justify-between">
+                const isDeleted = deletedLines.has(line.line);
+                const pending = lineEdits[line.line];
+                const effectiveEnabled = pending?.enabled ?? line.enabled;
+                const effectiveValue =
+                  pending?.value !== undefined ? pending.value : line.value;
+                const isEditing = editingLine === line.line;
+
+                return (
+                  <tr
+                    key={`var-${line.line}`}
+                    className={`${isDeleted ? "opacity-45 bg-rose-950/20" : "hover:bg-slate-900/50"}`}
+                  >
+                    <td className="px-4 py-2.5 font-mono text-slate-200">
+                      <div className="flex items-center gap-2">
+                        <span className={isDeleted ? "line-through" : ""}>{line.key}</span>
+                        {!effectiveEnabled && !isDeleted && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px]">
+                            disabled
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-300">
+                      {isEditing ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") handleCommitEdit();
+                              else if (e.key === "Escape") handleCancelEdit();
+                            }}
+                            aria-label={`Edit value for ${line.key}`}
+                            className="w-full max-w-xs border border-slate-700 bg-slate-900 rounded px-2 py-1 text-xs text-white"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={handleCommitEdit}
+                            className="text-emerald-400 hover:bg-emerald-950/60 p-1 rounded cursor-pointer"
+                            title="Apply edit"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCancelEdit}
+                            className="text-slate-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                            title="Cancel edit"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className={isDeleted ? "line-through" : ""}>
+                          {effectiveValue === "" ? "(empty)" : effectiveValue}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center justify-end gap-1">
+                        {isDeleted ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreLine(line.line)}
+                            className="text-amber-300 hover:bg-slate-800 px-2 py-1 rounded text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            title="Restore line"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Restore</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleEnabled(line)}
+                              className="text-slate-300 hover:bg-slate-800 px-2 py-1 rounded text-[11px] cursor-pointer"
+                            >
+                              {effectiveEnabled ? "Disable" : "Enable"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(line)}
+                              className="text-indigo-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                              title={`Edit ${line.key}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLine(line.line)}
+                              className="text-rose-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                              title={`Delete ${line.key}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {additions.map((item) => (
+                <tr key={item.tempId} className="bg-emerald-950/20">
+                  <td className="px-4 py-2.5 font-mono text-emerald-300">
+                    {item.key}
+                    <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-200 text-[10px]">
+                      staged
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-slate-200">
+                    {item.value === "" ? "(empty)" : item.value}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAddition(item.tempId)}
+                      className="text-rose-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                      title={`Remove staged ${item.key}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+
+              {fileData.lines.length === 0 && additions.length === 0 && (
+                <tr>
+                  <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
+                    No environment variables defined yet. Use "Add Variable" to add one.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button
-          onClick={() => setReveal(!reveal)}
-          className="text-sm text-gray-500 hover:text-gray-700"
+          type="button"
+          onClick={() => setReveal((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
         >
-          {reveal ? "Hide secrets" : "Show secrets"}
+          {reveal ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          <span>{reveal ? "Hide secrets" : "Show secrets"}</span>
         </button>
-        <span className="text-xs text-gray-400">
-          Changes require agent recreation to take effect.
+        <span className="text-[11px] text-slate-500">
+          Changes require recreating the agent container to take effect.
         </span>
       </div>
     </div>
   );
-}
-
-function Edit({ size = 16 }: { size?: number }) {
-  return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>;
 }

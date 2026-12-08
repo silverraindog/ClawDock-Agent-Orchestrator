@@ -94,6 +94,8 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   const terminalContainerRef = useRef<HTMLDivElement>(null);
   const clearedBaselineRef = useRef<number>(0);
   const rawLogsRef = useRef<string[]>([]);
+  const logsRef = useRef<string[]>(logs);
+  logsRef.current = logs;
 
   // Fetch logs from /api/agents/:id/logs at 3-second interval
   const fetchLogs = async (forceResetBaseline = false) => {
@@ -132,8 +134,17 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             }
           }
 
-          setLogs(visibleLogs);
-          setLastUpdated(new Date().toLocaleTimeString());
+          const prev = logsRef.current;
+          const isSame =
+            prev.length === visibleLogs.length &&
+            prev.every((line, i) => line === visibleLogs[i]);
+
+          if (!isSame) {
+            setLogs(visibleLogs);
+            setLastUpdated(new Date().toLocaleTimeString());
+          } else if (forceResetBaseline) {
+            setLastUpdated(new Date().toLocaleTimeString());
+          }
         }
       }
     } catch (err) {

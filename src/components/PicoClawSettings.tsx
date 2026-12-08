@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { EnvFilesEditor } from './EnvFilesEditor';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
 import { loadNativeSchema, picoClawSchema } from '../utils/nativeSchema';
 
@@ -51,6 +52,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 }
 
 export const PicoClawSettings: React.FC = () => {
+  const [view, setView] = useState<'launcher' | 'env'>('launcher');
   const [authenticated, setAuthenticated] = useState(false);
   const [initialized, setInitialized] = useState(true);
   const [password, setPassword] = useState('');
@@ -160,70 +162,80 @@ export const PicoClawSettings: React.FC = () => {
   return <div className="space-y-4 rounded-xl bg-slate-900 p-4 text-slate-200">
     <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
     <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
-    {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-    {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
-    {!authenticated ? <div className="max-w-md space-y-3">
-      <p className="text-sm">{initialized ? 'Sign in to the PicoClaw launcher.' : 'Set up the PicoClaw launcher password.'}</p>
-      <label className="block text-xs">Password<input className={input} type="password" autoComplete={initialized ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} /></label>
-      {!initialized && <label className="block text-xs">Confirm password<input className={input} type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>}
-      <button className={button} disabled={busy || !password} onClick={() => void authenticate()}>{initialized ? 'Sign in' : 'Set password and sign in'}</button>
-    </div> : <>
-      <div className="flex flex-wrap gap-2">
-        {(['config', 'models', 'channels', 'tools', 'gateway', 'skills', 'credentials'] as Section[]).map(item =>
-          <button key={item} className={button} disabled={busy} aria-pressed={section === item} onClick={() => setSection(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
-        <button className={button} disabled={busy} onClick={() => void load(section)}>Refresh</button>
-        <button className={button} disabled={busy} onClick={() => void request('auth/logout', 'POST', {}).then(() => {
-          setAuthenticated(false);
-          setData(null);
-          setDraft('');
-          setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
-        }).catch(err => setError(err instanceof Error ? err.message : 'Logout failed.'))}>Sign out</button>
-      </div>
-      {section === 'config' && data && <>
-        <p className="text-xs text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
-        <label className="block text-xs">Configuration section
-          <select className={input} value={selected} onChange={event => {
-            const key = event.target.value;
-            setSelected(key);
-            setDraft(key ? JSON.stringify(data[key] === undefined ? {} : data[key], null, 2) : '');
-          }}>
-            <option value="">Select a section</option>
-            {[...new Set([...Object.keys(data), ...exampleSections])].filter(key => key !== 'model_list').sort().map(key => <option key={key} value={key}>{key}</option>)}
-          </select>
-        </label>
-        {selected && <>
-          <NativeSchemaEditor key={selected} agent="picoclaw" section={selected} value={draft} onChange={setDraft} disabled={busy} />
-          <button className={button} disabled={busy} onClick={() => void saveConfig()}>Save section</button>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={view === 'launcher' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
+      <button type="button" className={view === 'env' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'env'} onClick={() => setView('env')}>Environment Files</button>
+    </div>
+    {view === 'env' ? (
+      <EnvFilesEditor agentId="picoclaw" />
+    ) : (
+      <>
+        {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+        {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
+        {!authenticated ? <div className="max-w-md space-y-3">
+          <p className="text-sm">{initialized ? 'Sign in to the PicoClaw launcher.' : 'Set up the PicoClaw launcher password.'}</p>
+          <label className="block text-xs">Password<input className={input} type="password" autoComplete={initialized ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} /></label>
+          {!initialized && <label className="block text-xs">Confirm password<input className={input} type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>}
+          <button className={button} disabled={busy || !password} onClick={() => void authenticate()}>{initialized ? 'Sign in' : 'Set password and sign in'}</button>
+        </div> : <>
+          <div className="flex flex-wrap gap-2">
+            {(['config', 'models', 'channels', 'tools', 'gateway', 'skills', 'credentials'] as Section[]).map(item =>
+              <button key={item} className={button} disabled={busy} aria-pressed={section === item} onClick={() => setSection(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
+            <button className={button} disabled={busy} onClick={() => void load(section)}>Refresh</button>
+            <button className={button} disabled={busy} onClick={() => void request('auth/logout', 'POST', {}).then(() => {
+              setAuthenticated(false);
+              setData(null);
+              setDraft('');
+              setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
+            }).catch(err => setError(err instanceof Error ? err.message : 'Logout failed.'))}>Sign out</button>
+          </div>
+          {section === 'config' && data && <>
+            <p className="text-xs text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
+            <label className="block text-xs">Configuration section
+              <select className={input} value={selected} onChange={event => {
+                const key = event.target.value;
+                setSelected(key);
+                setDraft(key ? JSON.stringify(data[key] === undefined ? {} : data[key], null, 2) : '');
+              }}>
+                <option value="">Select a section</option>
+                {[...new Set([...Object.keys(data), ...exampleSections])].filter(key => key !== 'model_list').sort().map(key => <option key={key} value={key}>{key}</option>)}
+              </select>
+            </label>
+            {selected && <>
+              <NativeSchemaEditor key={selected} agent="picoclaw" section={selected} value={draft} onChange={setDraft} disabled={busy} />
+              <button className={button} disabled={busy} onClick={() => void saveConfig()}>Save section</button>
+            </>}
+          </>}
+          {section === 'models' && data && <>
+            <p className="text-xs text-slate-400">Model identifiers use PicoClaw's native format. Edit existing models in the launcher to preserve all model fields and keys.</p>
+            {Array.isArray(data.models) && data.models.filter(object).map(model =>
+              <div className="flex flex-wrap items-center gap-2" key={String(model.index)}>
+                <span className="text-sm">{String(model.model_name)} ({String(model.model)}){model.is_default ? ' — default' : ''}</span>
+                <button className={button} disabled={busy || model.default_model_allowed === false} onClick={() => void action('models/default', 'POST', { model_name: model.model_name })}>Set default</button>
+                <button className={button} disabled={busy || model.is_virtual === true || typeof model.index !== 'number' || model.index < 0} onClick={() => {
+                  if (window.confirm(`Delete model ${String(model.model_name)}?`)) void action(`models/${Number(model.index)}`, 'DELETE');
+                }}>Delete</button>
+              </div>)}
+            <label className="block text-xs">Add model JSON
+              <textarea className={`${input} min-h-48 font-mono`} value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
+            </label>
+            <button className={button} disabled={busy} onClick={saveModel}>Add model</button>
+          </>}
+          {section === 'tools' && data && Array.isArray(data.tools) && data.tools.filter(object).map(tool =>
+            <div className="flex items-center gap-2" key={String(tool.name)}>
+              <span className="text-sm">{String(tool.name)}: {String(tool.status)}</span>
+              <button className={button} disabled={busy || tool.status === 'blocked'} onClick={() =>
+                void action(`tools/${encodeURIComponent(String(tool.name))}/state`, 'PUT', { enabled: tool.status !== 'enabled' })}>
+                {tool.status === 'enabled' ? 'Disable' : 'Enable'}
+              </button>
+            </div>)}
+          {section === 'gateway' && <div className="flex gap-2">{(['start', 'stop', 'restart'] as const).map(command =>
+            <button key={command} className={button} disabled={busy} onClick={() => {
+              if (window.confirm(`${command} the PicoClaw gateway?`)) void action(`gateway/${command}`, 'POST');
+            }}>{command}</button>)}</div>}
+          {section !== 'config' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
         </>}
-      </>}
-      {section === 'models' && data && <>
-        <p className="text-xs text-slate-400">Model identifiers use PicoClaw's native format. Edit existing models in the launcher to preserve all model fields and keys.</p>
-        {Array.isArray(data.models) && data.models.filter(object).map(model =>
-          <div className="flex flex-wrap items-center gap-2" key={String(model.index)}>
-            <span className="text-sm">{String(model.model_name)} ({String(model.model)}){model.is_default ? ' — default' : ''}</span>
-            <button className={button} disabled={busy || model.default_model_allowed === false} onClick={() => void action('models/default', 'POST', { model_name: model.model_name })}>Set default</button>
-            <button className={button} disabled={busy || model.is_virtual === true || typeof model.index !== 'number' || model.index < 0} onClick={() => {
-              if (window.confirm(`Delete model ${String(model.model_name)}?`)) void action(`models/${Number(model.index)}`, 'DELETE');
-            }}>Delete</button>
-          </div>)}
-        <label className="block text-xs">Add model JSON
-          <textarea className={`${input} min-h-48 font-mono`} value={modelDraft} onChange={event => setModelDraft(event.target.value)} />
-        </label>
-        <button className={button} disabled={busy} onClick={saveModel}>Add model</button>
-      </>}
-      {section === 'tools' && data && Array.isArray(data.tools) && data.tools.filter(object).map(tool =>
-        <div className="flex items-center gap-2" key={String(tool.name)}>
-          <span className="text-sm">{String(tool.name)}: {String(tool.status)}</span>
-          <button className={button} disabled={busy || tool.status === 'blocked'} onClick={() =>
-            void action(`tools/${encodeURIComponent(String(tool.name))}/state`, 'PUT', { enabled: tool.status !== 'enabled' })}>
-            {tool.status === 'enabled' ? 'Disable' : 'Enable'}
-          </button>
-        </div>)}
-      {section === 'gateway' && <div className="flex gap-2">{(['start', 'stop', 'restart'] as const).map(command =>
-        <button key={command} className={button} disabled={busy} onClick={() => {
-          if (window.confirm(`${command} the PicoClaw gateway?`)) void action(`gateway/${command}`, 'POST');
-        }}>{command}</button>)}</div>}
-      {section !== 'config' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
-    </>}
+      </>
+    )}
   </div>;
 };

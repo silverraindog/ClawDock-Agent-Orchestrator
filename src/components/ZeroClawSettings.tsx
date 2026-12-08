@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { EnvFilesEditor } from './EnvFilesEditor';
 import { ZeroClawRepair } from './ZeroClawRepair';
 
 type FieldValue = string | number | boolean | string[] | null;
@@ -27,7 +28,7 @@ async function request<T>(init?: RequestInit): Promise<T> {
 }
 
 export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initialNative }) => {
-  const [native, setNative] = useState(Boolean(initialNative));
+  const [view, setView] = useState<'config' | 'native' | 'env'>(initialNative ? 'native' : 'config');
   const [form, setForm] = useState<Form | null>(null);
   const [provider, setProvider] = useState('');
   const [draft, setDraft] = useState<Record<string, string | boolean>>({});
@@ -108,15 +109,16 @@ export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initia
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900 p-4">
         <h2 className="text-lg font-bold text-white">ZeroClaw Configuration</h2>
         <div className="flex gap-2">
-          <button type="button" disabled={busy || !form || native} onClick={() => void save(false)} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50">Save File</button>
-          <button type="button" disabled={busy || !form || native} onClick={() => void save(true)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">Save &amp; Apply to Agent</button>
+          <button type="button" disabled={busy || !form || view !== 'config'} onClick={() => void save(false)} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50">Save File</button>
+          <button type="button" disabled={busy || !form || view !== 'config'} onClick={() => void save(true)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">Save &amp; Apply to Agent</button>
         </div>
       </div>
-      <div className="flex gap-2">
-        <button type="button" onClick={() => setNative(false)} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white">Configuration</button>
-        <button type="button" onClick={() => setNative(true)} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white">Native (config.toml)</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'config' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Configuration</button>
+        <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'native' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Native (config.toml)</button>
+        <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'env' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Environment Files</button>
       </div>
-      {native ? <ZeroClawRepair /> : (
+      {view === 'env' ? <EnvFilesEditor agentId="zeroclaw" /> : view === 'native' ? <ZeroClawRepair /> : (
         <div className="space-y-4 rounded-xl bg-slate-900 p-4">
           <p className="text-xs text-slate-300">
             Edits apply to the single linked agent and its existing provider and channels. Secrets, other profiles, and settings not shown here remain unchanged; use Native repair preview to edit them.

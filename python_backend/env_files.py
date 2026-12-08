@@ -39,19 +39,38 @@ def _compose_dir() -> Path:
     return Path(os.environ.get("CLAWDOCK_COMPOSE_DIR") or "/opt/bots/ClawDock-Agent-Orchestrator")
 
 
+def _home_root() -> Path:
+    return Path(os.environ.get("CLAWDOCK_HOME_ROOT") or str(HOME_ROOT))
+
+
+def _openclaw_mcp() -> Path:
+    return Path(os.environ.get("CLAWDOCK_OPENCLAW_MCP") or str(OPENCLAW_MCP))
+
+
 def catalog() -> Dict[str, Dict[str, Any]]:
     entries: Dict[str, Dict[str, Any]] = {}
+    home_root = _home_root()
+    compose_dir = _compose_dir()
     for short, agent in AGENTS.items():
         entries[f"{short}-home"] = {
             "label": f"{agent} home .env", "agent": agent, "service": short,
-            "path": HOME_ROOT / agent / ".env",
+            "path": home_root / agent / ".env",
         }
+        if short == "hermes":
+            entries["hermes-dot-env"] = {
+                "label": "hermes ~/.hermes/.env", "agent": agent, "service": short,
+                "path": home_root / agent / ".hermes" / ".env",
+            }
         entries[f"{short}-compose"] = {
             "label": f"Compose .env.{short}", "agent": agent, "service": short,
-            "path": _compose_dir() / f".env.{short}",
+            "path": compose_dir / f".env.{short}",
         }
     entries["openclaw-mcp"] = {
-        "label": "openclaw .env-mcp", "agent": "openclaw", "service": "openclaw", "path": OPENCLAW_MCP,
+        "label": "openclaw .env-mcp", "agent": "openclaw", "service": "openclaw", "path": _openclaw_mcp(),
+    }
+    entries["zeroclaw-mcp"] = {
+        "label": "zeroclaw .env-mcp", "agent": "zeroclaw", "service": "zeroclaw",
+        "path": home_root / "zeroclaw" / ".env-mcp",
     }
     return entries
 
@@ -140,7 +159,9 @@ def apply_changes(lines: List[str], payload: Dict[str, Any]) -> List[str]:
     edits = payload.get("edits", [])
     deletes = payload.get("deletes", [])
     additions = payload.get("additions", [])
-    if not isinstance(edits, list) or not isinstance(deletes, list) or not isinstance(additions, list):
+    upserts = payload.get("upserts", [])
+    if (not isinstance(edits, list) or not isinstance(deletes, list)
+            or not isinstance(additions, list) or not isinstance(upserts, list)):
         raise HTTPException(400, "Invalid environment change request.")
     result = list(lines)
     removed = set()
@@ -161,6 +182,30 @@ def apply_changes(lines: List[str], payload: Dict[str, Any]) -> List[str]:
             raise HTTPException(400, "Invalid environment line state.")
         suffix = "\r" if lines[index].endswith("\r") else ""
         result[index] = _render(parsed, parsed["key"], value, enabled) + suffix
+    for item in upserts:
+        key = item.get("key") if isinstance(item, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(KEY, key):
+            raise HTTPException(400, "Invalid environment variable name.")
+        value = _valid_value(item.get("value", ""))
+        enabled = item["enabled"] if "enabled" in item else True
+        if not isinstance(enabled, bool):
+            raise HTTPException(400, "Invalid environment line state.")
+        matched_index = None
+        matched_parsed = None
+        for idx, candidate in enumerate(result):
+            if idx in removed:
+                continue
+            parsed = _parse(candidate)
+            if parsed and parsed["key"] == key:
+                matched_index = idx
+                matched_parsed = parsed
+                break
+        if matched_index is not None and matched_parsed is not None:
+            suffix = "\r" if result[matched_index].endswith("\r") else ""
+            result[matched_index] = _render(matched_parsed, key, value, enabled) + suffix
+        else:
+            prefix = "" if enabled else "# "
+            result.append(f"{prefix}{key}={value}")
     for item in additions:
         key = item.get("key") if isinstance(item, dict) else None
         if not isinstance(key, str) or not re.fullmatch(KEY, key):

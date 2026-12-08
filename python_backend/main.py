@@ -637,6 +637,9 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             if m_tokens: max_tokens = int(m_tokens.group(1))
             m_ctx = re.search(r'context_window:\s*([0-9]+)', native_content)
             if m_ctx: ctx = int(m_ctx.group(1))
+            m_disc = re.search(r'(?m)^(?:\s*)discord:\s*\n(?:\s+)enabled:\s*(true|false)', native_content, re.I)
+            if m_disc:
+                discord_enabled = m_disc.group(1).lower() == "true"
         except Exception:
             pass
 

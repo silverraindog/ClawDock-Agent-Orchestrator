@@ -56,6 +56,7 @@ import { ZeroClawSettings } from './ZeroClawSettings';
 import { PicoClawSettings } from './PicoClawSettings';
 import { HermesSettings } from './HermesSettings';
 import { EnvFilesEditor } from './EnvFilesEditor';
+import { HermesDiscordSetup } from './HermesDiscordSetup';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -161,7 +162,7 @@ export interface ConfigTabProps {
   connectionStatus?: { status: string; message: string } | null;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'env';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'env';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -212,7 +213,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
   useEffect(() => {
     setNativeContent(buildNativeText(safeConfig));
-  }, [agentId, safeConfig.model?.model, safeConfig.model?.provider, safeConfig.model?.baseUrl]);
+  }, [agentId, safeConfig.model?.model, safeConfig.model?.provider, safeConfig.model?.baseUrl, safeConfig.channels?.discord]);
 
   const diagnostics = useMemo(() => {
     return validateDeepLinkSchema(nativeContent, safeConfig, nativeFormat, agentId);
@@ -291,8 +292,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const testConnFn = onTestConnection || handleTestConnection;
 
   const subTabs: { id: ConfigSubTab; label: string; icon: React.ComponentType<any>; badge?: number }[] = [
-    ...(agentId === 'hermes-agent' ? [{ id: 'hermes' as const, label: 'Hermes Settings', icon: Sliders },
-      { id: 'env' as const, label: 'Environment Files', icon: FileCode }] : []),
+    ...(agentId === 'hermes-agent'
+      ? [
+          { id: 'hermes' as const, label: 'Hermes Settings', icon: Sliders },
+          { id: 'discord' as const, label: 'Discord Setup', icon: Radio },
+        ]
+      : []),
+    { id: 'env', label: 'Environment Files', icon: FileCode },
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
     { id: 'channels', label: 'Channels', icon: Radio },
@@ -376,7 +382,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             type="button"
             id="save-and-apply-config-btn"
             onClick={() => onSaveConfig(true, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes'}
+            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes' || subTab === 'env'}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -457,7 +463,15 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
       {subTab === 'hermes' && <HermesSettings />}
 
-      {subTab === 'env' && <EnvFilesEditor agentId={agentId} onSuccess={() => setSubTab('model')} />}
+      {subTab === 'discord' && agentId === 'hermes-agent' && (
+        <HermesDiscordSetup
+          config={safeConfig}
+          onChangeConfig={onChangeConfig}
+          onSaveConfig={(restart) => onSaveConfig(restart)}
+        />
+      )}
+
+      {subTab === 'env' && <EnvFilesEditor agentId={agentId} />}
 
       {/* 1. MODEL & PROVIDERS */}
       {subTab === 'model' && (
@@ -853,60 +867,68 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           </div>
 
           {/* Discord */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white">Discord Gateway</h4>
+          {agentId === 'hermes-agent' ? (
+            <HermesDiscordSetup
+              config={safeConfig}
+              onChangeConfig={onChangeConfig}
+              onSaveConfig={(restart) => onSaveConfig(restart)}
+            />
+          ) : (
+            <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-white">Discord Gateway</h4>
+                <input
+                  type="checkbox"
+                  checked={safeConfig.channels.discord.enabled}
+                  onChange={e =>
+                    onChangeConfig({
+                      ...safeConfig,
+                      channels: {
+                        ...safeConfig.channels,
+                        discord: { ...safeConfig.channels.discord, enabled: e.target.checked }
+                      }
+                    })
+                  }
+                  className="h-4 w-4 accent-indigo-500"
+                />
+              </div>
               <input
-                type="checkbox"
-                checked={safeConfig.channels.discord.enabled}
+                type="text"
+                value={safeConfig.channels.discord.botToken}
                 onChange={e =>
                   onChangeConfig({
                     ...safeConfig,
                     channels: {
                       ...safeConfig.channels,
-                      discord: { ...safeConfig.channels.discord, enabled: e.target.checked }
+                      discord: { ...safeConfig.channels.discord, botToken: e.target.value }
                     }
                   })
                 }
-                className="h-4 w-4 accent-indigo-500"
+                placeholder="Discord Bot Token"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
               />
+              <input
+                type="text"
+                value={safeConfig.channels.discord.guildIds}
+                onChange={e =>
+                  onChangeConfig({
+                    ...safeConfig,
+                    channels: {
+                      ...safeConfig.channels,
+                      discord: { ...safeConfig.channels.discord, guildIds: e.target.value }
+                    }
+                  })
+                }
+                placeholder="Guild IDs"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              />
+              {agentId === 'openclaw' && (
+                <p className="text-xs text-slate-400">
+                  Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention and sender policies.
+                </p>
+              )}
             </div>
-            <input
-              type="text"
-              value={safeConfig.channels.discord.botToken}
-              onChange={e =>
-                onChangeConfig({
-                  ...safeConfig,
-                  channels: {
-                    ...safeConfig.channels,
-                    discord: { ...safeConfig.channels.discord, botToken: e.target.value }
-                  }
-                })
-              }
-              placeholder="Discord Bot Token"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
-            />
-            <input
-              type="text"
-              value={safeConfig.channels.discord.guildIds}
-              onChange={e =>
-                onChangeConfig({
-                  ...safeConfig,
-                  channels: {
-                    ...safeConfig.channels,
-                    discord: { ...safeConfig.channels.discord, guildIds: e.target.value }
-                  }
-                })
-              }
-              placeholder="Guild IDs"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
-            />
-            {agentId === 'openclaw' && (
-              <p className="text-xs text-slate-400">
-                Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention and sender policies.
-              </p>
-            )}
-          </div>
+          )}
 
           {/* Slack */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">

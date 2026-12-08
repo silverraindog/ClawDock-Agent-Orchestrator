@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AreaChart,
   Area,
@@ -9,27 +9,35 @@ import {
   ResponsiveContainer,
   Legend
 } from 'recharts';
-import { Cpu, Zap } from 'lucide-react';
+import { Cpu } from 'lucide-react';
 import { AgentInfo } from '../types';
 
 export const ResourceUtilizationWidget: React.FC<{ runningAgents: AgentInfo[] }> = ({ runningAgents }) => {
   const [data, setData] = useState<{ time: string; cpu: number; mem: number; name: string }[]>([]);
+  const runningAgentsRef = useRef(runningAgents);
+  runningAgentsRef.current = runningAgents;
+
+  const runningKey = runningAgents.map(a => a.id).join(',');
 
   useEffect(() => {
+    if (!runningKey) return;
     const updateData = () => {
+      const current = runningAgentsRef.current;
+      if (current.length === 0) return;
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const newData = runningAgents.map(agent => ({
+      const newData = current.map(agent => ({
         time: now,
         cpu: agent.cpuUsagePct,
         mem: agent.memoryUsageMb,
         name: agent.name
       }));
-      setData(prev => [...prev, ...newData].slice(-20)); // Keep last 20 points
+      setData(prev => [...prev, ...newData].slice(-20));
     };
 
-    const interval = setInterval(updateData, 3000);
+    updateData();
+    const interval = setInterval(updateData, 10000);
     return () => clearInterval(interval);
-  }, [runningAgents]);
+  }, [runningKey]);
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4">
@@ -48,8 +56,8 @@ export const ResourceUtilizationWidget: React.FC<{ runningAgents: AgentInfo[] }>
             <YAxis yAxisId="right" orientation="right" stroke="#10b981" fontSize={11} />
             <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155' }} />
             <Legend />
-            <Area yAxisId="left" type="monotone" dataKey="cpu" name="CPU (%)" stroke="#6366f1" fill="#6366f1" />
-            <Area yAxisId="right" type="monotone" dataKey="mem" name="Memory (MB)" stroke="#10b981" fill="#10b981" />
+            <Area yAxisId="left" type="monotone" dataKey="cpu" name="CPU (%)" stroke="#6366f1" fill="#6366f1" isAnimationActive={false} />
+            <Area yAxisId="right" type="monotone" dataKey="mem" name="Memory (MB)" stroke="#10b981" fill="#10b981" isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
       </div>

@@ -384,11 +384,21 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   useEffect(() => {
     const handleSync = () => {
       if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
-        setWindowLogs([...(window as any).serverRequestLogs]);
+        const next: ServerRequestLog[] = (window as any).serverRequestLogs;
+        setWindowLogs(prev => {
+          if (
+            prev.length === next.length &&
+            prev[0]?.id === next[0]?.id &&
+            prev[0]?.status === next[0]?.status
+          ) {
+            return prev;
+          }
+          return [...next];
+        });
       }
     };
     handleSync();
-    const interval = setInterval(handleSync, 1000);
+    const interval = setInterval(handleSync, 3000);
     window.addEventListener('serverRequestLogsUpdated', handleSync);
     return () => {
       clearInterval(interval);

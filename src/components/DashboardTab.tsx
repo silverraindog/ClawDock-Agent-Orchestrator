@@ -69,6 +69,8 @@ interface DashboardTabProps {
   onApplyPresetToAgent?: (preset: ModelPresetSnapshot, targetAgentId: any) => void;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
   onAddLog?: (log: string) => void;
+  versionErrors?: Record<string, boolean>;
+  onResyncVersion?: (agentId?: string) => void;
 }
 
 // Sub-component for Agent Health real-time latency ping chart
@@ -78,11 +80,20 @@ export const AgentHealthWidget: React.FC<{
 }> = ({ runningAgents, onRestartAgent }) => {
   // Store rolling latency data for each running agent
   const [latencyData, setLatencyData] = React.useState<Record<string, { val: number; i: number }[]>>({});
+  const runningAgentsRef = React.useRef(runningAgents);
+  runningAgentsRef.current = runningAgents;
+  const runningKey = runningAgents.map(a => a.id).join(',');
 
   React.useEffect(() => {
+    const currentAgents = runningAgentsRef.current;
+    if (currentAgents.length === 0) {
+      setLatencyData({});
+      return;
+    }
+
     // Initialize history with existing history from agents or random stable defaults
     const initialData: Record<string, { val: number; i: number }[]> = {};
-    runningAgents.forEach(agent => {
+    currentAgents.forEach(agent => {
       const history = agent.latencyHistory && agent.latencyHistory.length > 0 
         ? agent.latencyHistory 
         : [120, 130, 115, 140, 135, 122, 128, 145, 130, 138];
@@ -95,7 +106,7 @@ export const AgentHealthWidget: React.FC<{
     const interval = setInterval(() => {
       setLatencyData(prev => {
         const next = { ...prev };
-        runningAgents.forEach(agent => {
+        runningAgentsRef.current.forEach(agent => {
           const currentList = prev[agent.id] || [];
           const lastVal = currentList.length > 0 ? currentList[currentList.length - 1].val : 120;
           
@@ -115,10 +126,10 @@ export const AgentHealthWidget: React.FC<{
         });
         return next;
       });
-    }, 3000);
+    }, 10000);
 
     return () => clearInterval(interval);
-  }, [runningAgents]);
+  }, [runningKey]);
 
   if (runningAgents.length === 0) {
     return (
@@ -270,12 +281,19 @@ export const ResourceMonitorWidget: React.FC<{
   onRestartAgent?: (agentId: string) => void;
 }> = ({ runningAgents, onRestartAgent }) => {
   const [resourceData, setResourceData] = React.useState<Record<string, { cpu: number; mem: number; i: number }[]>>({});
+  const runningAgentsRef = React.useRef(runningAgents);
+  runningAgentsRef.current = runningAgents;
+  const runningKey = runningAgents.map(a => a.id).join(',');
 
   React.useEffect(() => {
-    console.log('[DashboardTab] [ResourceMonitorWidget] useEffect mounted - initializing resource polling from /api/resources');
+    const currentAgents = runningAgentsRef.current;
+    if (currentAgents.length === 0) {
+      setResourceData({});
+      return;
+    }
 
     const initialData: Record<string, { cpu: number; mem: number; i: number }[]> = {};
-    runningAgents.forEach(agent => {
+    currentAgents.forEach(agent => {
       initialData[agent.id] = Array.from({ length: 15 }).map((_, i) => ({
         cpu: Math.random() * 30 + 10,
         mem: agent.memoryUsageMb || 50,
@@ -284,6 +302,7 @@ export const ResourceMonitorWidget: React.FC<{
     });
     setResourceData(initialData);
 
+    let cancelled = false;
     const fetchResources = async (retryCount = 0) => {
       const endpoint = '/api/resources';
       try {
@@ -293,17 +312,17 @@ export const ResourceMonitorWidget: React.FC<{
           if (res.status === 500 && retryCount < 3) {
             const backoffDelay = Math.pow(2, retryCount) * 1000;
             console.warn(`[ResourceMonitorWidget] 500 Error, retrying in ${backoffDelay}ms (attempt ${retryCount + 1})...`);
-            setTimeout(() => fetchResources(retryCount + 1), backoffDelay);
+            setTimeout(() => { if (!cancelled) void fetchResources(retryCount + 1); }, backoffDelay);
             return;
           }
           throw new Error(`Status ${res.status}`);
         }
 
         const data = await res.json();
-        if (data && data.resources) {
+        if (!cancelled && data && data.resources) {
           setResourceData(prev => {
             const next = { ...prev };
-            runningAgents.forEach(agent => {
+            runningAgentsRef.current.forEach(agent => {
               const currentList = prev[agent.id] || [];
               const agentRes = data.resources[agent.id];
               const cpu = (agentRes && typeof agentRes.cpuUsagePct === 'number')
@@ -329,10 +348,10 @@ export const ResourceMonitorWidget: React.FC<{
     const interval = setInterval(fetchResources, 2000);
 
     return () => {
-      console.log('[DashboardTab] [ResourceMonitorWidget] useEffect cleanup - clearing interval');
+      cancelled = true;
       clearInterval(interval);
     };
-  }, [runningAgents]);
+  }, [runningKey]);
 
   if (runningAgents.length === 0) return null;
 
@@ -651,6 +670,7 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#cpuGradient)"
+                  isAnimationActive={false}
                 />
               )}
 
@@ -664,6 +684,7 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
                   strokeWidth={2}
                   fillOpacity={1}
                   fill="url(#memGradient)"
+                  isAnimationActive={false}
                 />
               )}
             </AreaChart>
@@ -677,20 +698,23 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
 export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ agent }) => {
   const [chartData, setChartData] = React.useState<{ time: string; latency: number; uptime: number }[]>([]);
   const [viewMode, setViewMode] = React.useState<'combined' | 'latency' | 'uptime'>('combined');
+  const agentRef = React.useRef(agent);
+  agentRef.current = agent;
 
   React.useEffect(() => {
-    const latList = agent.latencyHistory && agent.latencyHistory.length > 0 
-      ? agent.latencyHistory 
+    const currentAgent = agentRef.current;
+    const latList = currentAgent.latencyHistory && currentAgent.latencyHistory.length > 0 
+      ? currentAgent.latencyHistory 
       : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126];
     
-    const uptList = agent.uptimeHistory && agent.uptimeHistory.length > 0
-      ? agent.uptimeHistory
+    const uptList = currentAgent.uptimeHistory && currentAgent.uptimeHistory.length > 0
+      ? currentAgent.uptimeHistory
       : [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 
     const now = Date.now();
     const points = latList.map((lat, idx) => {
       const t = new Date(now - (latList.length - idx) * 3000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const uptVal = (uptList[idx] !== undefined ? uptList[idx] : 1) * (agent.status === 'running' ? 100 : 0);
+      const uptVal = (uptList[idx] !== undefined ? uptList[idx] : 1) * (currentAgent.status === 'running' ? 100 : 0);
       return {
         time: t,
         latency: lat,
@@ -700,21 +724,22 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
     setChartData(points);
 
     const interval = setInterval(() => {
+      const latestAgent = agentRef.current;
       setChartData(prev => {
-        const lastLat = prev[prev.length - 1]?.latency || agent.avgLatencyMs || 120;
+        const lastLat = prev[prev.length - 1]?.latency || latestAgent.avgLatencyMs || 120;
         const delta = (Math.random() - 0.5) * 12;
         const newLat = Math.max(30, Math.min(350, Math.round(lastLat + delta)));
-        const newUpt = agent.status === 'running' ? 100 : 0;
+        const newUpt = latestAgent.status === 'running' ? 100 : 0;
         const timeStr = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
         
         const next = [...prev, { time: timeStr, latency: newLat, uptime: newUpt }];
         if (next.length > 15) next.shift();
         return next;
       });
-    }, 3000);
+    }, 10000);
 
     return () => clearInterval(interval);
-  }, [agent]);
+  }, [agent.id]);
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-4">
@@ -1447,7 +1472,19 @@ export const AgentControlHub: React.FC<{
   presets?: ModelPresetSnapshot[];
   onApplyPresetToAgent?: (preset: ModelPresetSnapshot, targetAgentId: any) => void;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  versionErrors?: Record<string, boolean>;
+  onResyncVersion?: (agentId?: string) => void;
 }> = ({ agents, onRestartAgent, selectedAgentId, onSelectAgent, presets, onApplyPresetToAgent, onAddToast }) => {
+  const sparklineDataByAgent = React.useMemo(() => {
+    const map: Record<string, { val: number; i: number }[]> = {};
+    agents.forEach(ag => {
+      const list = ag.latencyHistory && ag.latencyHistory.length > 0
+        ? ag.latencyHistory
+        : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126];
+      map[ag.id] = list.map((val, i) => ({ val, i }));
+    });
+    return map;
+  }, [agents]);
   return (
     <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
       <div className="flex items-center justify-between">
@@ -1570,7 +1607,7 @@ export const AgentControlHub: React.FC<{
 
                 <div className="h-10 w-full bg-slate-950/60 rounded p-1 border border-slate-800/50">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={(ag.latencyHistory && ag.latencyHistory.length > 0 ? ag.latencyHistory : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126]).map((val, i) => ({ val, i }))}>
+                    <LineChart data={sparklineDataByAgent[ag.id] || []}>
                       <Line 
                         type="monotone" 
                         dataKey="val" 
@@ -1673,16 +1710,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   versionErrors,
   onResyncVersion
 }) => {
-  // Polling mechanism to fetch agent status updates every 5 seconds
-  React.useEffect(() => {
-    const pollInterval = setInterval(() => {
-      if (onDetectAgent) {
-        onDetectAgent();
-      }
-    }, 5000);
+  const runningAgents = React.useMemo(
+    () => allAgents.filter(a => a.status === 'running'),
+    [allAgents]
+  );
 
-    return () => clearInterval(pollInterval);
-  }, [onDetectAgent]);
+  const uptimeChartData = React.useMemo(
+    () => (agent.uptimeHistory || []).map((val, i) => ({ val, i })),
+    [agent.uptimeHistory]
+  );
+
+  const latencyChartData = React.useMemo(
+    () => (agent.latencyHistory || []).map((val, i) => ({ val, i })),
+    [agent.latencyHistory]
+  );
 
   const activeSkillsCount = skills.filter(s => s.installed).length;
   const activeMcpCount = mcpServers.filter(m => m.enabled).length;
@@ -2092,13 +2133,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
       {/* Agent Health Monitor Widget */}
       <AgentHealthWidget 
-        runningAgents={allAgents.filter(a => a.status === 'running')} 
+        runningAgents={runningAgents} 
         onRestartAgent={onRestartAgent}
       />
       
       {/* Agent Resource Monitor Widget */}
       <ResourceUtilizationWidget 
-        runningAgents={allAgents.filter(a => a.status === 'running')} 
+        runningAgents={runningAgents} 
       />
 
       {/* Operational Telemetry: Uptime & Latency Sparklines */}
@@ -2129,7 +2170,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           
           <div className="h-16 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={(agent.uptimeHistory || []).map((val, i) => ({ val, i }))}>
+              <LineChart data={uptimeChartData}>
                 <Line 
                   type="stepAfter" 
                   dataKey="val" 
@@ -2178,7 +2219,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           
           <div className="h-16 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={(agent.latencyHistory || []).map((val, i) => ({ val, i }))}>
+              <LineChart data={latencyChartData}>
                 <Line 
                   type="monotone" 
                   dataKey="val" 

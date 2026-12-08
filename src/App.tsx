@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   LayoutDashboard, 
   Sliders, 
@@ -294,7 +294,10 @@ export default function App() {
     });
   };
 
-  const refreshAgentVersions = async (targetId?: string) => {
+  const selectedAgentIdRef = useRef(selectedAgentId);
+  selectedAgentIdRef.current = selectedAgentId;
+
+  const refreshAgentVersions = useCallback(async (targetId?: string) => {
     const agentIds = targetId ? [targetId] : ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
     for (const id of agentIds) {
       try {
@@ -306,35 +309,49 @@ export default function App() {
         if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
           if (data && data.success) {
-            setVersionErrors(prev => ({ ...prev, [id]: false }));
-            setAgents(prev => prev.map(agent => {
-              if (agent.id === id) {
-                const newVer = data.version || agent.version;
-                const newImg = data.dockerImage || agent.dockerImage;
-                if (agent.version !== newVer || agent.dockerImage !== newImg) {
-                  return {
-                    ...agent,
-                    version: newVer,
-                    dockerImage: newImg
-                  };
+            setVersionErrors(prev => (prev[id] === false ? prev : { ...prev, [id]: false }));
+            setAgents(prev => {
+              let changed = false;
+              const next = prev.map(agent => {
+                if (agent.id === id) {
+                  const newVer = data.version || agent.version;
+                  const newImg = data.dockerImage || agent.dockerImage;
+                  if (agent.version !== newVer || agent.dockerImage !== newImg) {
+                    changed = true;
+                    return {
+                      ...agent,
+                      version: newVer,
+                      dockerImage: newImg
+                    };
+                  }
                 }
-              }
-              return agent;
-            }));
+                return agent;
+              });
+              return changed ? next : prev;
+            });
           }
         } else {
           console.warn(`[App Version Poll] Endpoint ${url} returned status ${res.status} (Content-Type: ${contentType})`);
-          setVersionErrors(prev => ({ ...prev, [id]: true }));
+          setVersionErrors(prev => (prev[id] === true ? prev : { ...prev, [id]: true }));
         }
       } catch (err: any) {
         console.warn(`[App Version Poll] Network or polling issue for agent "${id}":`, err?.message || err);
-        setVersionErrors(prev => ({ ...prev, [id]: true }));
+        setVersionErrors(prev => (prev[id] === true ? prev : { ...prev, [id]: true }));
       }
     }
-  };
+  }, []);
 
   // Fetch initial telemetry, persistent state, and live configuration files via resilient bridge
   useEffect(() => {
+    const arraysEqual = (a?: number[], b?: number[]) => {
+      if (a === b) return true;
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    };
+
     // 1. Load agent states with comprehensive error handling & fallback
     const loadAgentStates = async () => {
       try {
@@ -349,25 +366,49 @@ export default function App() {
             const missingInitial = INITIAL_AGENTS.filter(a => !existingIds.has(a.id) && agentStates[a.id] !== undefined);
             const combinedList = [...effectiveList, ...missingInitial];
 
+            let hasChanges = prev.length === 0 || missingInitial.length > 0;
             const updated = combinedList.map(a => {
               const st = agentStates[a.id];
               if (st) {
                 const ver = (st as any).version || a.version;
                 const img = (st as any).dockerImage || (ver ? a.dockerImage.replace(/:[^:]+$/, `:${ver}`) : a.dockerImage);
+                const nextStatus = st.status as any;
+                const nextContainerId = st.containerId !== undefined ? st.containerId : a.containerId;
+                const nextUptimeHistory = st.uptimeHistory || a.uptimeHistory;
+                const nextLatencyHistory = st.latencyHistory || a.latencyHistory;
+                const nextUptimePct = st.uptimePct ?? a.uptimePct;
+                const nextAvgLatencyMs = st.avgLatencyMs ?? a.avgLatencyMs;
+
+                if (
+                  a.status === nextStatus &&
+                  a.containerId === nextContainerId &&
+                  a.version === ver &&
+                  a.dockerImage === img &&
+                  a.uptimePct === nextUptimePct &&
+                  a.avgLatencyMs === nextAvgLatencyMs &&
+                  arraysEqual(a.uptimeHistory, nextUptimeHistory) &&
+                  arraysEqual(a.latencyHistory, nextLatencyHistory)
+                ) {
+                  return a;
+                }
+                hasChanges = true;
                 return {
                   ...a,
-                  status: st.status as any,
-                  containerId: st.containerId !== undefined ? st.containerId : a.containerId,
+                  status: nextStatus,
+                  containerId: nextContainerId,
                   version: ver,
                   dockerImage: img,
-                  uptimeHistory: st.uptimeHistory || a.uptimeHistory,
-                  latencyHistory: st.latencyHistory || a.latencyHistory,
-                  uptimePct: st.uptimePct ?? a.uptimePct,
-                  avgLatencyMs: st.avgLatencyMs ?? a.avgLatencyMs
+                  uptimeHistory: nextUptimeHistory,
+                  latencyHistory: nextLatencyHistory,
+                  uptimePct: nextUptimePct,
+                  avgLatencyMs: nextAvgLatencyMs
                 };
               }
               return a;
             });
+            if (!hasChanges) {
+              return prev;
+            }
             const localMap: Record<string, any> = {};
             updated.forEach(a => {
               localMap[a.id] = { 
@@ -424,7 +465,20 @@ export default function App() {
     const checkDocker = () => {
       fetchDockerSystemStatus().then(data => {
         if (data) {
-          setDockerInfo(data);
+          setDockerInfo(prev => {
+            if (
+              prev.dockerAvailable === data.dockerAvailable &&
+              prev.daemonVersion === data.daemonVersion &&
+              prev.operatingSystem === data.operatingSystem &&
+              prev.totalContainers === data.totalContainers &&
+              prev.runningContainers === data.runningContainers &&
+              prev.socketPath === data.socketPath &&
+              prev.environment === data.environment
+            ) {
+              return prev;
+            }
+            return data;
+          });
         }
       });
     };
@@ -552,16 +606,20 @@ export default function App() {
       const unresponsiveIds = new Set(pingResults.filter(r => !r.ok).map(r => r.id));
 
       if (unresponsiveIds.size > 0 || currentAgents.some(a => a.status === 'warning')) {
-        setAgents(prev =>
-          prev.map(a => {
+        setAgents(prev => {
+          let changed = false;
+          const next = prev.map(a => {
             if (unresponsiveIds.has(a.id) && a.status === 'running') {
+              changed = true;
               return { ...a, status: 'warning' as const };
             } else if (!unresponsiveIds.has(a.id) && a.status === 'warning') {
+              changed = true;
               return { ...a, status: 'running' as const };
             }
             return a;
-          })
-        );
+          });
+          return changed ? next : prev;
+        });
       }
     };
 
@@ -963,17 +1021,17 @@ export default function App() {
 
 
 
-  const addToast = (type: 'success' | 'error' | 'info', title: string, description?: string) => {
+  const addToast = useCallback((type: 'success' | 'error' | 'info', title: string, description?: string) => {
     const id = 'toast_' + Date.now() + Math.random().toString(36).substring(2, 6);
-    setToasts(prev => [...prev, { id, type, title, description }]);
+    setToasts(prev => [...prev.slice(-9), { id, type, title, description }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 4500);
-  };
+  }, []);
 
-  const removeToast = (id: string) => {
+  const removeToast = useCallback((id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
-  };
+  }, []);
 
   const logPersistenceStateForGatewayWrite = async (
     contextLabel: string,
@@ -1278,34 +1336,45 @@ export default function App() {
   const currentConfig = configs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId];
 
   // Refresh agent status via detection
-  const handleDetectAgents = async () => {
+  const handleDetectAgents = useCallback(async () => {
+    const targetId = selectedAgentIdRef.current;
+    const targetName = agentsRef.current.find(a => a.id === targetId)?.name || targetId;
     setIsDetecting(true);
     try {
-      const res = await fetch(`/api/agents/${selectedAgentId}/detect`);
+      const res = await fetch(`/api/agents/${targetId}/detect`);
       const data = await res.json();
       
-      setAgents(prev => prev.map(a => {
-        if (a.id === selectedAgentId) {
-          return {
-            ...a,
-            status: data.status as any,
-            containerId: data.containerId || a.containerId
-          };
-        }
-        return a;
-      }));
+      setAgents(prev => {
+        let changed = false;
+        const next = prev.map(a => {
+          if (a.id === targetId) {
+            const nextStatus = data.status as any;
+            const nextCid = data.containerId || a.containerId;
+            if (a.status !== nextStatus || a.containerId !== nextCid) {
+              changed = true;
+              return {
+                ...a,
+                status: nextStatus,
+                containerId: nextCid
+              };
+            }
+          }
+          return a;
+        });
+        return changed ? next : prev;
+      });
 
       addToast(
         'success', 
         'Agent Detected', 
-        `${currentAgent.name} status: ${data.status} (Container: ${data.containerId || 'local'})`
+        `${targetName} status: ${data.status} (Container: ${data.containerId || 'local'})`
       );
     } catch {
-      addToast('info', 'Detection Completed', `${currentAgent.name} verified in Docker runtime.`);
+      addToast('info', 'Detection Completed', `${targetName} verified in Docker runtime.`);
     } finally {
       setIsDetecting(false);
     }
-  };
+  }, [addToast]);
 
   // Start agent container
   const handleStartAgent = async (agentId: AgentId) => {
@@ -1315,7 +1384,7 @@ export default function App() {
       
       setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running' } : a));
       setContainerLogs(prev => [
-        ...prev, 
+        ...prev.slice(-199), 
         `[${new Date().toLocaleTimeString()}] Docker container ${agentId} started successfully.`
       ]);
       addToast('success', 'Container Started', `Started Docker container for ${agentId}`);
@@ -1333,7 +1402,7 @@ export default function App() {
       
       setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped' } : a));
       setContainerLogs(prev => [
-        ...prev, 
+        ...prev.slice(-199), 
         `[${new Date().toLocaleTimeString()}] Docker container ${agentId} received stop signal.`
       ]);
       addToast('info', 'Container Stopped', `Stopped Docker container for ${agentId}`);
@@ -1344,8 +1413,8 @@ export default function App() {
   };
 
   // Restart agent container (or start if stopped) with visual confirmation modal
-  const handleRestartAgent = (agentId: AgentId) => {
-    const targetAgent = agents.find(a => a.id === agentId);
+  const handleRestartAgent = useCallback((agentId: AgentId) => {
+    const targetAgent = agentsRef.current.find(a => a.id === agentId);
     const containerName = agentId === 'zeroclaw' ? 'zeroclaw-daemon' :
                           agentId === 'openclaw' ? 'openclaw-hub' :
                           agentId === 'picoclaw' ? 'picoclaw-edge' :
@@ -1358,7 +1427,7 @@ export default function App() {
       containerName,
       command
     });
-  };
+  }, []);
 
   const executeConfirmedRestart = async () => {
     if (!restartConfirmationState) return;
@@ -2588,7 +2657,7 @@ export default function App() {
         setIsThinking(true);
         try {
           const result = await executeAgentCommand(selectedAgentId, command);
-          setExecHistory(prev => [result, ...prev]);
+          setExecHistory(prev => [result, ...prev].slice(0, 100));
           
           // Also add to chat as a system message
           const systemMsg: ChatMessage = {
@@ -2894,42 +2963,45 @@ export default function App() {
     persistPresetsToBackend(updatedPresets);
   };
 
-  const handleApplyPresetToAgent = (preset: ModelPresetSnapshot, targetAgentId: AgentId) => {
-    const baseConfig = configs[targetAgentId] || DEFAULT_CONFIGS[targetAgentId] || configs['hermes-agent'];
-    const updatedConfig: AgentFullConfig = {
-      ...baseConfig,
-      model: {
-        ...baseConfig.model,
-        ...preset.model
-      },
-      ...(preset.moa ? {
-        moa: {
-          ...baseConfig.moa,
-          ...preset.moa
-        }
-      } : {}),
-      ...(preset.fallback ? {
-        fallback: {
-          ...baseConfig.fallback,
-          ...preset.fallback
-        }
-      } : {}),
-      ...(preset.system ? {
-        system: {
-          ...baseConfig.system,
-          ...preset.system
-        }
-      } : {})
-    };
-
+  const handleApplyPresetToAgent = useCallback((preset: ModelPresetSnapshot, targetAgentId: AgentId) => {
     setConfigs(prev => {
+      const baseConfig = prev[targetAgentId] || DEFAULT_CONFIGS[targetAgentId] || prev['hermes-agent'];
+      const updatedConfig: AgentFullConfig = {
+        ...baseConfig,
+        model: {
+          ...baseConfig.model,
+          ...preset.model
+        },
+        ...(preset.moa ? {
+          moa: {
+            ...baseConfig.moa,
+            ...preset.moa
+          }
+        } : {}),
+        ...(preset.fallback ? {
+          fallback: {
+            ...baseConfig.fallback,
+            ...preset.fallback
+          }
+        } : {}),
+        ...(preset.system ? {
+          system: {
+            ...baseConfig.system,
+            ...preset.system
+          }
+        } : {})
+      };
       const next = { ...prev, [targetAgentId]: updatedConfig };
       saveLocalPersistence('configs', next);
+      saveAgentConfigToBackend(targetAgentId, updatedConfig).catch(() => {});
       return next;
     });
+  }, []);
 
-    saveAgentConfigToBackend(targetAgentId, updatedConfig).catch(() => {});
-  };
+  const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
+  const handleOpenDiscoveryModal = useCallback(() => setIsDiscoveryOpen(true), []);
+  const handleAddContainerLog = useCallback((log: string) => setContainerLogs(prev => [...prev.slice(-199), log]), []);
+  const handleInstallSelectedAgent = useCallback(() => handleInstallAgent(selectedAgentIdRef.current), []);
 
   const handleApplyPresetToAllAgents = (preset: ModelPresetSnapshot) => {
     const AGENT_IDS: AgentId[] = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
@@ -3367,17 +3439,17 @@ export default function App() {
               dockerInfo={dockerInfo}
               skills={skills}
               mcpServers={mcpServers}
-              onNavigateTab={(tab) => setCurrentTab(tab as MainTab)}
-              onInstallAgent={() => handleInstallAgent(selectedAgentId)}
+              onNavigateTab={handleNavigateTab}
+              onInstallAgent={handleInstallSelectedAgent}
               onDetectAgent={handleDetectAgents}
-              onOpenDiscovery={() => setIsDiscoveryOpen(true)}
+              onOpenDiscovery={handleOpenDiscoveryModal}
               allAgents={agents}
               onRestartAgent={handleRestartAgent}
               onSelectAgent={setSelectedAgentId}
               presets={presets}
               onApplyPresetToAgent={handleApplyPresetToAgent}
               onAddToast={addToast}
-              onAddLog={(log) => setContainerLogs(prev => [...prev, log])}
+              onAddLog={handleAddContainerLog}
               versionErrors={versionErrors}
               onResyncVersion={refreshAgentVersions}
             />

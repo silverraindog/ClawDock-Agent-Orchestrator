@@ -86,6 +86,29 @@ class EnvFilesTests(unittest.TestCase):
         with patch.dict(os.environ, {"CLAWDOCK_ENABLE_COMPOSE_UPDATES": "false"}):
             self.assertEqual(self.client.post("/api/env-files/hermes-compose/recreate").status_code, 403)
 
+    def test_upserts_and_extended_catalog(self):
+        dot_env_dir = Path(self.dir.name) / "hermes-agent" / ".hermes"
+        dot_env_dir.mkdir(parents=True)
+        with patch.dict(os.environ, {"CLAWDOCK_HOME_ROOT": self.dir.name}):
+            files = {row["id"] for row in self.client.get("/api/env-files").json()["files"]}
+            self.assertIn("hermes-dot-env", files)
+            self.assertIn("zeroclaw-mcp", files)
+            snap = self.client.get("/api/env-files/hermes-dot-env").json()
+            res = self.client.post("/api/env-files/hermes-dot-env", json={
+                "revision": snap["revision"],
+                "upserts": [
+                    {"key": "DISCORD_BOT_TOKEN", "value": "tok_123", "enabled": True},
+                    {"key": "DISCORD_REQUIRE_MENTION", "value": "true", "enabled": True},
+                ],
+            })
+            self.assertEqual(res.status_code, 200)
+            res2 = self.client.post("/api/env-files/hermes-dot-env", json={
+                "revision": res.json()["revision"],
+                "upserts": [{"key": "DISCORD_BOT_TOKEN", "value": "tok_456", "enabled": True}],
+            })
+            self.assertEqual(res2.status_code, 200)
+            self.assertEqual((dot_env_dir / ".env").read_text(), "DISCORD_BOT_TOKEN=tok_456\nDISCORD_REQUIRE_MENTION=true\n")
+
 
 if __name__ == "__main__":
     unittest.main()

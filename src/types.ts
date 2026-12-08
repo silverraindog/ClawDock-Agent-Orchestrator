@@ -72,6 +72,18 @@ export interface ChannelConfig {
     botToken: string;
     clientId: string;
     guildIds: string;
+    allowedUsers?: string;
+    allowAllUsers?: boolean;
+    allowedRoles?: string;
+    allowedChannels?: string;
+    freeResponseChannels?: string;
+    homeChannel?: string;
+    requireMention?: boolean;
+    autoThread?: boolean;
+    ignoreNoMention?: boolean;
+    proxy?: string;
+    commandSyncPolicy?: string;
+    targetEnvFile?: string;
   };
   slack: {
     enabled: boolean;

@@ -46,7 +46,10 @@ export const ApiHealthIndicator: React.FC = () => {
     }
   };
 
-  // Initial ping and setup background periodic check (every 10s)
+  const healthTimestampRef = useRef<string | undefined>(health.timestamp);
+  healthTimestampRef.current = health.timestamp;
+
+  // Initial ping and setup background periodic check (every 30s)
   useEffect(() => {
     handlePing();
 
@@ -57,8 +60,9 @@ export const ApiHealthIndicator: React.FC = () => {
     }, 30000); // 30s background polling interval
 
     const timerId = setInterval(() => {
-      if (health.timestamp) {
-        setRelativeTime(formatRelativeTime(health.timestamp));
+      if (healthTimestampRef.current) {
+        const nextText = formatRelativeTime(healthTimestampRef.current);
+        setRelativeTime(prev => (prev === nextText ? prev : nextText));
       }
     }, 2000);
 
@@ -71,28 +75,36 @@ export const ApiHealthIndicator: React.FC = () => {
       }
     };
 
-    window.addEventListener('clawdock:api-health', handleGlobalHealthEvent);
-    window.addEventListener('online', () => handlePing());
-    window.addEventListener('offline', () => {
+    const handleOnline = () => {
+      void handlePing();
+    };
+    const handleOffline = () => {
       setHealth(prev => ({
         ...prev,
         status: 'unhealthy',
         statusCode: 0,
         errorMessage: 'Browser offline'
       }));
-    });
+    };
+
+    window.addEventListener('clawdock:api-health', handleGlobalHealthEvent);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
       clearInterval(intervalId);
       clearInterval(timerId);
       window.removeEventListener('clawdock:api-health', handleGlobalHealthEvent);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
   // Update relative time whenever health timestamp changes
   useEffect(() => {
     if (health.timestamp) {
-      setRelativeTime(formatRelativeTime(health.timestamp));
+      const nextText = formatRelativeTime(health.timestamp);
+      setRelativeTime(prev => (prev === nextText ? prev : nextText));
     }
   }, [health.timestamp]);
 
