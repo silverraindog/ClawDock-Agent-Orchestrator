@@ -1,0 +1,274 @@
+"""Restricted editor for the agents' .env files."""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+
+from compose_updates import _SAFE_PROJECT_RE, _update_lock
+from docker_manager import get_docker_env
+from hermes_config import _check_access
+
+router = APIRouter()
+PREFIX = "/api/env-files"
+HOME_ROOT = Path("/opt/bots/home")
+OPENCLAW_MCP = Path("/opt/bots/openclaw/.env-mcp")
+MAX_BODY = 1024 * 1024
+MAX_FILE = 256 * 1024
+MAX_VALUE = 8192
+MASK = "********"
+SERVICES = {"hermes": "hermes", "openclaw": "openclaw", "zeroclaw": "zeroclaw", "picoclaw": "picoclaw-launcher"}
+AGENTS = {"hermes": "hermes-agent", "openclaw": "openclaw", "zeroclaw": "zeroclaw", "picoclaw": "picoclaw"}
+
+KEY = r"[A-Za-z_][A-Za-z0-9_]*"
+ACTIVE = re.compile(rf"^\s*(export\s+)?({KEY})=(.*)$")
+COMMENTED = re.compile(r"^\s*#\s*(export\s+)?([A-Z][A-Z0-9_]*)=(.*)$")
+SECRET = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH|(^|_)KEY($|_))", re.I)
+_lock = threading.Lock()
+
+
+def _compose_dir() -> Path:
+    return Path(os.environ.get("CLAWDOCK_COMPOSE_DIR") or "/opt/bots/ClawDock-Agent-Orchestrator")
+
+
+def catalog() -> Dict[str, Dict[str, Any]]:
+    entries: Dict[str, Dict[str, Any]] = {}
+    for short, agent in AGENTS.items():
+        entries[f"{short}-home"] = {
+            "label": f"{agent} home .env", "agent": agent, "service": short,
+            "path": HOME_ROOT / agent / ".env",
+        }
+        entries[f"{short}-compose"] = {
+            "label": f"Compose .env.{short}", "agent": agent, "service": short,
+            "path": _compose_dir() / f".env.{short}",
+        }
+    entries["openclaw-mcp"] = {
+        "label": "openclaw .env-mcp", "agent": "openclaw", "service": "openclaw", "path": OPENCLAW_MCP,
+    }
+    return entries
+
+
+def _entry(file_id: str) -> Dict[str, Any]:
+    entry = catalog().get(file_id)
+    if entry is None:
+        raise HTTPException(404, "Unknown environment file.")
+    return entry
+
+
+def _read(path: Path) -> Optional[bytes]:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise HTTPException(502, "Could not read the environment file.") from exc
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise HTTPException(413, "The environment file is too large to edit.")
+    return data
+
+
+def _decode(data: bytes) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "The environment file is not valid UTF-8.") from exc
+
+
+def _revision(data: Optional[bytes]) -> str:
+    return hashlib.sha256(data or b"").hexdigest()
+
+
+def _split(text: str) -> List[str]:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _parse(line: str) -> Optional[Dict[str, Any]]:
+    body = line.rstrip("\r")
+    match = ACTIVE.match(body)
+    enabled = True
+    if not match:
+        match = COMMENTED.match(body)
+        enabled = False
+    if not match:
+        return None
+    return {"export": bool(match.group(1)), "key": match.group(2), "value": match.group(3), "enabled": enabled}
+
+
+def snapshot(file_id: str, reveal: bool) -> Dict[str, Any]:
+    entry = _entry(file_id)
+    data = _read(entry["path"])
+    lines = []
+    for index, raw in enumerate(_split(_decode(data or b""))):
+        parsed = _parse(raw)
+        if parsed is None:
+            lines.append({"line": index, "kind": "raw", "text": raw.rstrip("\r")})
+            continue
+        secret = bool(SECRET.search(parsed["key"])) and parsed["value"] != ""
+        lines.append({
+            "line": index, "kind": "var", "key": parsed["key"], "enabled": parsed["enabled"],
+            "secret": secret, "value": MASK if secret and not reveal else parsed["value"],
+        })
+    return {"id": file_id, "label": entry["label"], "exists": data is not None,
+            "revision": _revision(data), "lines": lines}
+
+
+def _valid_value(value: Any) -> str:
+    if (not isinstance(value, str) or len(value) > MAX_VALUE
+            or any(char in value for char in "\n\r\0")):
+        raise HTTPException(400, "Invalid environment value.")
+    return value
+
+
+def _render(parsed: Dict[str, Any], key: str, value: str, enabled: bool) -> str:
+    return f"{'' if enabled else '# '}{'export ' if parsed['export'] else ''}{key}={value}"
+
+
+def apply_changes(lines: List[str], payload: Dict[str, Any]) -> List[str]:
+    edits = payload.get("edits", [])
+    deletes = payload.get("deletes", [])
+    additions = payload.get("additions", [])
+    if not isinstance(edits, list) or not isinstance(deletes, list) or not isinstance(additions, list):
+        raise HTTPException(400, "Invalid environment change request.")
+    result = list(lines)
+    removed = set()
+    for index in deletes:
+        if (not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(lines)
+                or _parse(lines[index]) is None):
+            raise HTTPException(400, "Invalid environment line.")
+        removed.add(index)
+    for edit in edits:
+        index = edit.get("line") if isinstance(edit, dict) else None
+        if (not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(lines)
+                or index in removed or _parse(lines[index]) is None):
+            raise HTTPException(400, "Invalid environment line.")
+        parsed = _parse(lines[index])
+        value = _valid_value(edit["value"]) if "value" in edit else parsed["value"]
+        enabled = edit["enabled"] if "enabled" in edit else parsed["enabled"]
+        if not isinstance(enabled, bool):
+            raise HTTPException(400, "Invalid environment line state.")
+        suffix = "\r" if lines[index].endswith("\r") else ""
+        result[index] = _render(parsed, parsed["key"], value, enabled) + suffix
+    for item in additions:
+        key = item.get("key") if isinstance(item, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(KEY, key):
+            raise HTTPException(400, "Invalid environment variable name.")
+        result.append(f"{key}={_valid_value(item.get('value', ''))}")
+    return [line for index, line in enumerate(result) if index not in removed]
+
+
+def save(file_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    entry = _entry(file_id)
+    path: Path = entry["path"]
+    if not isinstance(payload.get("revision"), str):
+        raise HTTPException(400, "Missing revision.")
+    with _lock:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            if not path.parent.is_dir():
+                raise HTTPException(404, "The environment file directory does not exist.")
+            try:
+                fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except OSError as exc:
+                raise HTTPException(502, "Could not create the environment file.") from exc
+        except OSError as exc:
+            raise HTTPException(502, "Could not open the environment file for writing.") from exc
+        with os.fdopen(fd, "r+b") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            current = handle.read(MAX_FILE + 1)
+            if len(current) > MAX_FILE:
+                raise HTTPException(413, "The environment file is too large to edit.")
+            if payload["revision"] != _revision(current):
+                raise HTTPException(409, "The environment file changed; reload before saving.")
+            lines = apply_changes(_split(_decode(current)), payload)
+            output = ("\n".join(lines) + "\n" if lines else "").encode("utf-8")
+            if len(output) > MAX_FILE:
+                raise HTTPException(413, "The environment file would be too large.")
+            handle.seek(0)
+            handle.truncate()
+            handle.write(output)
+            handle.flush()
+            os.fsync(handle.fileno())
+    return {"message": "Environment file saved. Recreate the agent for changes to take effect.",
+            "revision": _revision(output)}
+
+
+def recreate(file_id: str) -> Dict[str, Any]:
+    entry = _entry(file_id)
+    service = SERVICES[entry["service"]]
+    if os.environ.get("CLAWDOCK_ENABLE_COMPOSE_UPDATES", "").lower() != "true":
+        raise HTTPException(403, "Compose operations are disabled; set CLAWDOCK_ENABLE_COMPOSE_UPDATES=true.")
+    directory = _compose_dir()
+    project = os.environ.get("CLAWDOCK_COMPOSE_PROJECT", "")
+    compose_file = directory / "docker-compose.yml"
+    if not project or not _SAFE_PROJECT_RE.match(project) or not compose_file.is_file():
+        raise HTTPException(503, "Compose directory and project must be configured.")
+    if not _update_lock.acquire(blocking=False):
+        raise HTTPException(409, "A Compose operation is already in progress.")
+    try:
+        subprocess.run(
+            ["docker", "compose", "--project-name", project, "--project-directory", str(directory),
+             "-f", str(compose_file), "up", "-d", "--no-deps", "--force-recreate", service],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
+            env=get_docker_env(), cwd=str(directory),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(502, "Recreating the agent timed out.") from exc
+    except (subprocess.CalledProcessError, OSError) as exc:
+        raise HTTPException(502, "Recreating the agent failed. Inspect Docker and Compose logs.") from exc
+    finally:
+        _update_lock.release()
+    return {"message": f"{entry['agent']} was recreated."}
+
+
+@router.get(PREFIX)
+async def list_files(request: Request):
+    _check_access(request)
+
+    def collect() -> List[Dict[str, Any]]:
+        return [{"id": file_id, "label": entry["label"], "agent": entry["agent"],
+                 "path": str(entry["path"]), "exists": os.path.lexists(entry["path"])}
+                for file_id, entry in catalog().items()]
+    return {"files": await run_in_threadpool(collect)}
+
+
+@router.get(PREFIX + "/{file_id}")
+async def read_file(file_id: str, request: Request, reveal: bool = False):
+    _check_access(request)
+    return await run_in_threadpool(snapshot, file_id, reveal)
+
+
+@router.post(PREFIX + "/{file_id}")
+async def write_file(file_id: str, request: Request):
+    _check_access(request)
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_BODY:
+            raise HTTPException(413, "Environment request exceeds the 1 MiB limit.")
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, "Invalid environment request.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Invalid environment request.")
+    return await run_in_threadpool(save, file_id, payload)
+
+
+@router.post(PREFIX + "/{file_id}/recreate")
+async def recreate_agent(file_id: str, request: Request):
+    _check_access(request)
+    return await run_in_threadpool(recreate, file_id)

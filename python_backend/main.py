@@ -30,6 +30,7 @@ import openclaw_repair
 import openclaw_doctor
 import picoclaw_launcher
 import hermes_config
+import env_files
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -41,6 +42,7 @@ app = FastAPI(
 )
 app.include_router(picoclaw_launcher.router)
 app.include_router(hermes_config.router)
+app.include_router(env_files.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,7 +57,7 @@ REQUEST_LOGS: List[Dict[str, Any]] = []
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
-    sensitive_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/", "/api/picoclaw/launcher/", "/api/hermes/config"))
+    sensitive_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/", "/api/picoclaw/launcher/", "/api/hermes/config", "/api/env-files"))
     if sensitive_request:
         origin = request.headers.get("origin")
         if origin:

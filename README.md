@@ -184,6 +184,30 @@ The Docker socket relay must allow time for Hermes configuration commands to
 finish after their input closes. After updating its Compose configuration,
 recreate `clawdock-socket-relay` to apply the change.
 
+### Environment Files Editor
+
+The Environment tab lets you edit `.env` files directly in the browser:
+
+- **Supported files:** `.env.hermes`, `.env.openclaw`, `.env.picoclaw`,
+  `.env.zeroclaw`, and `compose/.env.<short>` (where `<short>` is the
+  compose project name).
+- **Secret masking:** Keys matching `TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE|
+  CREDENTIAL|AUTH|KEY` are masked as `********`. Click "Show secrets" to
+  reveal them.
+- **Edit & enable:** Click Edit on any variable line. Enter a value or leave
+  empty to unset. Click Enable to uncomment a commented line.
+- **Delete & add:** Use the trash icon to remove a variable, or the plus icon
+  to add a new one.
+- **Save:** Writes only changed values (and enables/disables commented lines).
+  The file's inode and permissions are preserved; new files are created with
+  mode `0600` for security. Changes require a container restart to take effect.
+- **Recreate agent:** Click "Recreate Agent" to restart the affected service
+  so environment changes are applied. This requires `CLAWDOCK_ENABLE_COMPOSE_UPDATES=true`.
+
+Access is controlled by `CLAWDOCK_HERMES_CLIENT_CIDRS`. Set it in the Compose
+environment to a trusted network (for example `192.168.1.0/24`), then deploy
+an updated image and recreate the orchestrator service.
+
 ### PicoClaw configuration
 
 The PicoClaw Configuration tab uses the launcher's password authentication and

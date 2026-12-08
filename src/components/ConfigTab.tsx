@@ -55,6 +55,7 @@ import { ZeroClawRepair } from './ZeroClawRepair';
 import { ZeroClawSettings } from './ZeroClawSettings';
 import { PicoClawSettings } from './PicoClawSettings';
 import { HermesSettings } from './HermesSettings';
+import { EnvFilesEditor } from './EnvFilesEditor';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -160,7 +161,7 @@ export interface ConfigTabProps {
   connectionStatus?: { status: string; message: string } | null;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkpoints' | 'hermes';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'env';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -290,7 +291,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const testConnFn = onTestConnection || handleTestConnection;
 
   const subTabs: { id: ConfigSubTab; label: string; icon: React.ComponentType<any>; badge?: number }[] = [
-    ...(agentId === 'hermes-agent' ? [{ id: 'hermes' as const, label: 'Hermes Settings', icon: Sliders }] : []),
+    ...(agentId === 'hermes-agent' ? [{ id: 'hermes' as const, label: 'Hermes Settings', icon: Sliders },
+      { id: 'env' as const, label: 'Environment Files', icon: FileCode }] : []),
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
     { id: 'channels', label: 'Channels', icon: Radio },
@@ -363,7 +365,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           <button
             type="button"
             onClick={() => onSaveConfig(false, subTab === 'native' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes'}
+            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes' || subTab === 'env'}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-indigo-400" />
@@ -454,6 +456,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       </div>
 
       {subTab === 'hermes' && <HermesSettings />}
+
+      {subTab === 'env' && <EnvFilesEditor agentId={agentId} onSuccess={() => setSubTab('model')} />}
 
       {/* 1. MODEL & PROVIDERS */}
       {subTab === 'model' && (
