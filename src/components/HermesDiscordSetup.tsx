@@ -37,11 +37,12 @@ interface HermesDiscordSetupProps {
   onSaveConfig?: (restartContainer?: boolean) => Promise<void> | void;
 }
 
-type TargetEnvScope = 'hermes-dot-env' | 'hermes-home' | 'hermes-compose' | 'both';
+type TargetEnvScope = 'all' | 'hermes-home' | 'hermes-dot-env' | 'hermes-compose' | 'both';
 
 const HERMES_DISCORD_ENV_OPTIONS: Array<{ id: TargetEnvScope; label: string; desc: string }> = [
-  { id: 'hermes-dot-env', label: '~/.hermes/.env', desc: 'Hermes user home .env' },
+  { id: 'all', label: 'All Hermes .env files (Recommended)', desc: 'Sync HERMES_HOME + ~/.hermes/.env + .env.hermes' },
   { id: 'hermes-home', label: '/home/hermes-agent/.env', desc: 'Container HERMES_HOME .env' },
+  { id: 'hermes-dot-env', label: '~/.hermes/.env', desc: 'Hermes user home .env' },
   { id: 'hermes-compose', label: 'Compose .env.hermes', desc: 'Docker Compose env_file' },
   { id: 'both', label: '~/.hermes/.env + .env.hermes', desc: 'Sync both files' },
 ];
@@ -56,7 +57,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
 }) => {
   const discord = config.channels.discord;
   const [targetEnv, setTargetEnv] = useState<TargetEnvScope>(
-    (discord.targetEnvFile as TargetEnvScope) || 'hermes-dot-env'
+    (discord.targetEnvFile as TargetEnvScope) || 'all'
   );
   const [showToken, setShowToken] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -84,21 +85,37 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     [config, onChangeConfig]
   );
 
-  const primaryFileId = targetEnv === 'both' ? 'hermes-dot-env' : targetEnv;
+  const primaryFileId =
+    targetEnv === 'all' ? 'hermes-home' : targetEnv === 'both' ? 'hermes-dot-env' : targetEnv;
 
   const loadFromEnv = useCallback(async () => {
     setLoadingEnv(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(`/api/env-files/${encodeURIComponent(primaryFileId)}?reveal=false`, {
-        cache: 'no-store',
-      });
-      const ct = res.headers.get('content-type') || '';
-      if (!res.ok || !ct.includes('application/json')) {
+      const candidates =
+        targetEnv === 'all'
+          ? ['hermes-home', 'hermes-compose', 'hermes-dot-env']
+          : [primaryFileId];
+      let snap: EnvSnapshot | null = null;
+      for (const candidate of candidates) {
+        const res = await fetch(`/api/env-files/${encodeURIComponent(candidate)}?reveal=false`, {
+          cache: 'no-store',
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) continue;
+        const parsed: EnvSnapshot = await res.json();
+        const hasDiscord = (parsed.lines || []).some(
+          (row) => row.kind === 'var' && row.enabled && row.key?.startsWith('DISCORD_')
+        );
+        if (hasDiscord || !snap) {
+          snap = parsed;
+        }
+        if (hasDiscord) break;
+      }
+      if (!snap) {
         setTokenInEnvMasked(false);
         return;
       }
-      const snap: EnvSnapshot = await res.json();
       const vars = new Map<string, EnvSnapshotLine>();
       for (const row of snap.lines || []) {
         if (row.kind === 'var' && row.key && row.enabled) {
@@ -257,10 +274,25 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     try {
       const upserts = buildUpserts();
       const targetIds =
-        targetEnv === 'both' ? ['hermes-dot-env', 'hermes-compose'] : [targetEnv];
+        targetEnv === 'all'
+          ? ['hermes-home', 'hermes-compose', 'hermes-dot-env']
+          : targetEnv === 'both'
+          ? ['hermes-dot-env', 'hermes-compose']
+          : [targetEnv];
 
+      const writtenIds: string[] = [];
+      let lastError: unknown = null;
       for (const fileId of targetIds) {
-        await writeEnvFile(fileId, upserts);
+        try {
+          await writeEnvFile(fileId, upserts);
+          writtenIds.push(fileId);
+        } catch (err) {
+          if (targetEnv !== 'all') throw err;
+          lastError = err;
+        }
+      }
+      if (writtenIds.length === 0) {
+        throw lastError instanceof Error ? lastError : new Error('Failed to write Hermes .env files.');
       }
 
       if (discord.botToken && discord.botToken.trim()) {
@@ -273,7 +305,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
 
       if (andRecreate) {
         setRecreating(true);
-        const recRes = await fetch(`/api/env-files/${encodeURIComponent(targetIds[0])}/recreate`, {
+        const recRes = await fetch(`/api/env-files/${encodeURIComponent(writtenIds[0])}/recreate`, {
           method: 'POST',
         });
         const recData = await recRes.json().catch(() => ({}));
@@ -281,11 +313,11 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
           throw new Error(recData?.detail || recData?.error || 'Saved .env, but recreate failed.');
         }
         setStatusMessage(
-          `Discord .env written (${targetIds.join(', ')}) and ${recData?.message || 'Hermes container recreated.'}`
+          `Discord .env written (${writtenIds.join(', ')}) and ${recData?.message || 'Hermes container recreated.'}`
         );
       } else {
         setStatusMessage(
-          `Discord configuration saved to ${targetIds.join(' and ')} and synced with config.yaml.`
+          `Discord configuration saved to ${writtenIds.join(' and ')} and synced with config.yaml.`
         );
       }
     } catch (err) {
@@ -637,6 +669,21 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
             <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-slate-400">
               <Terminal className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span>CLI fallback inside container: hermes gateway setup &amp;&amp; hermes gateway restart</span>
+            </div>
+            <div className="mt-2 pt-2 border-t border-slate-800 space-y-1 text-[11px] text-slate-400">
+              <p className="font-semibold text-amber-300">
+                Troubleshooting &ldquo;WARNING gateway.run: No adapter available for discord&rdquo;:
+              </p>
+              <p>
+                1. Verify <code className="text-indigo-300">discord.py</code> and{' '}
+                <code className="text-indigo-300">plugins/platforms/discord/plugin.yaml</code> exist in the container (affected v0.15.x builds omit the manifest or messaging extra).
+              </p>
+              <p>
+                2. Confirm <code className="text-indigo-300">DISCORD_BOT_TOKEN</code> is present in{' '}
+                <code className="text-indigo-300">/home/hermes-agent/.env</code> (container <code>HERMES_HOME</code>) or{' '}
+                <code className="text-indigo-300">.env.hermes</code>, and that <code className="text-indigo-300">config.yaml</code> has no restrictive{' '}
+                <code className="text-indigo-300">plugins.enabled</code> whitelist excluding <code>discord</code>.
+              </p>
             </div>
           </div>
         )}

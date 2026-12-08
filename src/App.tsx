@@ -1056,19 +1056,10 @@ export default function App() {
       (typeof topMode !== 'string' || !topMode.trim()) &&
       (typeof ocMode !== 'string' || !ocMode.trim());
 
-    const logFn = isMissingOrClobbered ? console.warn : console.log;
-    console.groupCollapsed(
-      `[Gateway Defensive Check] ${contextLabel} | topGateway.mode=${JSON.stringify(topMode ?? null)} | openclaw.gateway.mode=${JSON.stringify(ocMode ?? null)}`
+    const logFn = isMissingOrClobbered ? console.warn : console.info;
+    logFn(
+      `[Gateway Defensive Check] ${contextLabel} | topGateway.mode=${JSON.stringify(topMode ?? null)} | openclaw.gateway.mode=${JSON.stringify(ocMode ?? null)} | local.mode=${JSON.stringify(localSnapshot?.gateway?.mode ?? null)}`
     );
-    logFn('[Gateway Defensive Check] Exact persistence.json state from backend:', JSON.stringify(backendPersistence, null, 2));
-    if (attemptedPayload !== undefined) {
-      logFn('[Gateway Defensive Check] Attempted gateway write payload:', JSON.stringify(attemptedPayload, null, 2));
-    }
-    logFn('[Gateway Defensive Check] LocalStorage gateway snapshot:', JSON.stringify({
-      gateway: localSnapshot?.gateway ?? null,
-      openclawGateway: localSnapshot?.configs?.openclaw?.gateway ?? null
-    }, null, 2));
-    console.groupEnd();
 
     return backendPersistence;
   };
@@ -1912,9 +1903,6 @@ export default function App() {
       let sanitizedConfigJson = JSON.stringify(normalizedConfig);
       sanitizedConfigJson = sanitizeJsonEndpoints(sanitizedConfigJson);
       normalizedConfig = JSON.parse(sanitizedConfigJson);
-      
-      console.log('[handleSaveConfig] Config JSON AFTER sanitization:\n', JSON.stringify(normalizedConfig, null, 2));
-      console.groupEnd();
 
       // Determine final native content format
       let nativeContent = manualNativeContent;
@@ -2017,24 +2005,9 @@ export default function App() {
         restartContainer 
       };
 
-      // Granular logging before and after sanitization on generated JSON payload
-      const exactJsonBeforeReplacement = JSON.stringify(payloadObject, null, 2);
       const rawStringBeforeReplacement = JSON.stringify(payloadObject);
-
-      console.group('%c[handleSaveConfig] Generated JSON Payload Sanitization Audit', 'color: #10b981; font-weight: bold; font-size: 12px;');
-      console.log('[handleSaveConfig] Static IP Target Address:', STATIC_OLLAMA_ENDPOINT);
-      console.log('[handleSaveConfig] Contains "moa://local" BEFORE replacement?:', rawStringBeforeReplacement.includes('moa://local'));
-      console.log('[handleSaveConfig] >>> EXACT JSON STRING BEFORE REPLACEMENT:\n' + exactJsonBeforeReplacement);
-
-      // Execute safe sanitization
-      let generatedJsonPayload = sanitizeJsonEndpoints(rawStringBeforeReplacement);
-
-      const exactJsonAfterReplacement = JSON.stringify(JSON.parse(generatedJsonPayload), null, 2);
-      console.log('[handleSaveConfig] Contains "moa://local" AFTER replacement?:', generatedJsonPayload.includes('moa://local'));
-      console.log('[handleSaveConfig] Contains "192.168.1.49" AFTER replacement?:', generatedJsonPayload.includes('192.168.1.49'));
-      console.log('[handleSaveConfig] >>> EXACT JSON STRING AFTER REPLACEMENT:\n' + exactJsonAfterReplacement);
-      console.log('[handleSaveConfig] Final Raw Request Body being sent over network (PUT /api/agents/' + selectedAgentId + '/config):\n', generatedJsonPayload);
-      console.groupEnd();
+      const generatedJsonPayload = sanitizeJsonEndpoints(rawStringBeforeReplacement);
+      console.info(`[handleSaveConfig] Saving configuration for ${selectedAgentId} (restart=${String(restartContainer)})`);
 
       const saveController = new AbortController();
       const saveTimeout = setTimeout(() => saveController.abort(), 25000);

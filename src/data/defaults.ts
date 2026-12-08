@@ -146,7 +146,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
         ignoreNoMention: true,
         proxy: '',
         commandSyncPolicy: 'safe',
-        targetEnvFile: 'hermes-dot-env',
+        targetEnvFile: 'all',
       },
       slack: {
         enabled: false,
