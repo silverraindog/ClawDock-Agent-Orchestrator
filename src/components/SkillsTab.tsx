@@ -27,6 +27,8 @@ interface SkillsTabProps {
   onAddCustomSkill: (skill: SkillItem) => void;
   onSyncOpenClawRemote?: () => Promise<void>;
   isSyncingRemote?: boolean;
+  selectedAgentName?: string;
+  onOpenAgentSkills?: () => void;
 }
 
 export const SkillsTab: React.FC<SkillsTabProps> = ({
@@ -35,7 +37,9 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
   onBatchToggleSkills,
   onAddCustomSkill,
   onSyncOpenClawRemote,
-  isSyncingRemote = false
+  isSyncingRemote = false,
+  selectedAgentName,
+  onOpenAgentSkills
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -114,7 +118,16 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {onOpenAgentSkills && (
+              <button
+                type="button"
+                onClick={onOpenAgentSkills}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Manage {selectedAgentName || 'Agent'} Skills →</span>
+              </button>
+            )}
             <span className="px-3 py-1 bg-slate-800 rounded-full text-[10px] font-bold text-slate-400">
               {skills.length} Total
             </span>
@@ -124,7 +137,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
             <button
               id="add-custom-skill-btn"
               onClick={() => setIsAddingSkill(true)}
-              className="ml-2 flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition-colors shadow-sm shadow-indigo-500/20"
+              className="ml-1 flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 transition-colors shadow-sm shadow-indigo-500/20 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Custom Skill</span>

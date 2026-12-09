@@ -251,6 +251,25 @@ export interface SkillItem {
   skillMdContent: string;
 }
 
+export interface AgentInstalledSkill {
+  id: string;
+  name: string;
+  category: SkillItem['category'] | string;
+  description: string;
+  installedVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  author: string;
+  source: 'built-in' | 'container' | 'registry' | 'custom';
+  installPath: string;
+  checksum?: string;
+  installedAt: string;
+  lastUpgradedAt?: string;
+  lastReinstalledAt?: string;
+  requiresDocker?: boolean;
+  skillMdContent: string;
+}
+
 export interface MCPServerConfig {
   id: string;
   name: string;

@@ -22,12 +22,14 @@ import {
   Info,
   Save,
   FolderTree,
-  Network
+  Network,
+  PackageCheck
 } from 'lucide-react';
 import { 
   AgentId, 
   AgentInfo, 
   AgentFullConfig, 
+  AgentInstalledSkill,
   SkillItem, 
   MCPServerConfig, 
   DockerSystemInfo, 
@@ -38,6 +40,10 @@ import {
   LastKnownGoodConfigSnapshot,
   GatewayOnboardingStatus
 } from './types';
+import {
+  ALLOWED_SKILL_AGENT_IDS,
+  DEFAULT_AGENT_INSTALLED_SKILLS
+} from './data/agentDefaultSkills';
 import { 
   INITIAL_AGENTS, 
   DEFAULT_CONFIGS, 
@@ -76,7 +82,13 @@ import {
   getLocalCheckpointHistory,
   deleteLocalCheckpointSnapshot,
   fetchCheckpointHistory,
-  commitState
+  commitState,
+  fetchAgentInstalledSkills,
+  upgradeAgentSkill,
+  reinstallAgentSkill,
+  upgradeAllAgentSkills,
+  installSkillForAgent,
+  uninstallSkillForAgent
 } from './utils/apiBridge';
 import { validateModelAgainstCatalog } from './utils/modelValidation';
 
@@ -92,6 +104,7 @@ import { DashboardTab } from './components/DashboardTab';
 import { ConfigTab } from './components/ConfigTab';
 import { PresetsTab } from './components/PresetsTab';
 import { SkillsTab } from './components/SkillsTab';
+import { AgentSkillsTab } from './components/AgentSkillsTab';
 import { MCPTab } from './components/MCPTab';
 import { DockerTab } from './components/DockerTab';
 import { ConsoleTab } from './components/ConsoleTab';
@@ -115,7 +128,7 @@ import {
 } from './utils/configValidator';
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, sanitizeOpenClawNativeObject } from './utils/configParser';
 
-type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
+type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
 export default function App() {
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
@@ -157,6 +170,25 @@ export default function App() {
   const [selectedAgentId, setSelectedAgentId] = useState<AgentId>('hermes-agent');
   const [configs, setConfigs] = useState<Record<AgentId, AgentFullConfig>>(DEFAULT_CONFIGS);
   const [skills, setSkills] = useState<SkillItem[]>(INITIAL_SKILLS);
+  const [agentSkillsMap, setAgentSkillsMap] = useState<Record<AgentId, AgentInstalledSkill[]>>(() => {
+    try {
+      const local = getLocalPersistence()?.agentSkills;
+      if (local && typeof local === 'object') {
+        return {
+          ...DEFAULT_AGENT_INSTALLED_SKILLS,
+          ...local,
+        };
+      }
+    } catch {}
+    return DEFAULT_AGENT_INSTALLED_SKILLS;
+  });
+  const [loadingAgentSkills, setLoadingAgentSkills] = useState(false);
+  const [busySkillAction, setBusySkillAction] = useState<{
+    agentId: AgentId;
+    skillId: string;
+    type: 'upgrade' | 'reinstall' | 'upgrade-all' | 'remove';
+  } | null>(null);
+  const [skillOperationLogs, setSkillOperationLogs] = useState<Partial<Record<AgentId, string[]>>>({});
   const [mcpServers, setMcpServers] = useState<MCPServerConfig[]>(INITIAL_MCP_SERVERS);
   const [presets, setPresets] = useState<ModelPresetSnapshot[]>(() => {
     return getLocalPresets();
@@ -317,6 +349,32 @@ export default function App() {
       localStorage.setItem('clawdock_exec_history', JSON.stringify(execHistory));
     } catch {}
   }, [execHistory]);
+
+  const loadAgentInstalledSkills = useCallback(async (agentId: AgentId, showSpinner: boolean = false) => {
+    if (showSpinner) setLoadingAgentSkills(true);
+    try {
+      const result = await fetchAgentInstalledSkills(agentId);
+      if (result.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [agentId]: result.skills };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+      }
+    } finally {
+      if (showSpinner) setLoadingAgentSkills(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    ALLOWED_SKILL_AGENT_IDS.forEach(id => {
+      loadAgentInstalledSkills(id, id === selectedAgentIdRef.current);
+    });
+  }, [loadAgentInstalledSkills]);
+
+  useEffect(() => {
+    loadAgentInstalledSkills(selectedAgentId, currentTab === 'agent-skills');
+  }, [selectedAgentId, currentTab, loadAgentInstalledSkills]);
 
   const [menuLayout, setMenuLayout] = useState<'stacked' | 'docked_bottom'>(() => {
     try {
@@ -2555,41 +2613,192 @@ export default function App() {
     addToast('info', 'Defaults Restored', `Restored factory defaults for ${currentAgent.name}`);
   };
 
-  // Toggle skill installation
+  // Toggle skill installation (also syncs with active agent's installed skills)
   const handleToggleSkill = (skillId: string) => {
+    const targetSkill = skills.find(s => s.id === skillId);
+    const activeAgentId = selectedAgentIdRef.current;
+    const nextInstalled = targetSkill ? !targetSkill.installed : false;
+
     setSkills(prev => prev.map(s => {
       if (s.id === skillId) {
-        const nextState = !s.installed;
         addToast(
-          nextState ? 'success' : 'info',
-          nextState ? 'Skill Installed' : 'Skill Removed',
-          `${s.name} ${nextState ? 'added to' : 'removed from'} agent container.`
+          nextInstalled ? 'success' : 'info',
+          nextInstalled ? 'Skill Installed' : 'Skill Removed',
+          `${s.name} ${nextInstalled ? 'added to' : 'removed from'} ${activeAgentId}.`
         );
-        return { ...s, installed: nextState };
+        return { ...s, installed: nextInstalled };
       }
       return s;
     }));
+
+    if (targetSkill) {
+      if (nextInstalled) {
+        installSkillForAgent(activeAgentId, targetSkill).then(res => {
+          if (res.success && res.skills) {
+            setAgentSkillsMap(prev => {
+              const next = { ...prev, [activeAgentId]: res.skills! };
+              saveLocalPersistence('agentSkills', next);
+              return next;
+            });
+          }
+        });
+      } else {
+        uninstallSkillForAgent(activeAgentId, skillId).then(res => {
+          if (res.success && res.skills) {
+            setAgentSkillsMap(prev => {
+              const next = { ...prev, [activeAgentId]: res.skills! };
+              saveLocalPersistence('agentSkills', next);
+              return next;
+            });
+          }
+        });
+      }
+    }
   };
 
   // Batch toggle skills installation
   const handleBatchToggleSkills = (skillIds: string[], install: boolean) => {
+    const activeAgentId = selectedAgentIdRef.current;
+    const matchedSkills = skills.filter(s => skillIds.includes(s.id));
+
     setSkills(prev => prev.map(s => {
       if (skillIds.includes(s.id)) {
         return { ...s, installed: install };
       }
       return s;
     }));
+
+    matchedSkills.forEach(s => {
+      const op = install
+        ? installSkillForAgent(activeAgentId, s)
+        : uninstallSkillForAgent(activeAgentId, s.id);
+      op.then(res => {
+        if (res.success && res.skills) {
+          setAgentSkillsMap(prev => {
+            const next = { ...prev, [activeAgentId]: res.skills! };
+            saveLocalPersistence('agentSkills', next);
+            return next;
+          });
+        }
+      });
+    });
+
     addToast(
       install ? 'success' : 'info',
       install ? 'Batch Skills Installed' : 'Batch Skills Uninstalled',
-      `${skillIds.length} skills successfully ${install ? 'installed' : 'removed'} in batch operation.`
+      `${skillIds.length} skills successfully ${install ? 'installed' : 'removed'} for ${activeAgentId}.`
     );
   };
 
   // Add custom skill
   const handleAddCustomSkill = (newSkill: SkillItem) => {
+    const activeAgentId = selectedAgentIdRef.current;
     setSkills(prev => [newSkill, ...prev]);
-    addToast('success', 'Skill Registered', `Added "${newSkill.name}" to skills directory.`);
+    installSkillForAgent(activeAgentId, newSkill).then(res => {
+      if (res.success && res.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [activeAgentId]: res.skills! };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+      }
+    });
+    addToast('success', 'Skill Registered', `Added "${newSkill.name}" to ${activeAgentId}.`);
+  };
+
+  // Per-agent installed skills handlers
+  const handleUpgradeAgentSkill = async (agentId: AgentId, skillId: string) => {
+    setBusySkillAction({ agentId, skillId, type: 'upgrade' });
+    try {
+      const res = await upgradeAgentSkill(agentId, skillId);
+      if (res.success && res.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [agentId]: res.skills! };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+        if (res.logLines?.length) {
+          setSkillOperationLogs(prev => ({
+            ...prev,
+            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
+          }));
+        }
+        addToast('success', 'Skill Upgraded', res.message || `Upgraded ${skillId} on ${agentId}.`);
+      } else {
+        addToast('error', 'Upgrade Failed', res.error || `Could not upgrade ${skillId} on ${agentId}.`);
+      }
+    } finally {
+      setBusySkillAction(null);
+    }
+  };
+
+  const handleUpgradeAllAgentSkills = async (agentId: AgentId) => {
+    setBusySkillAction({ agentId, skillId: '__all__', type: 'upgrade-all' });
+    try {
+      const res = await upgradeAllAgentSkills(agentId);
+      if (res.success && res.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [agentId]: res.skills! };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+        if (res.logLines?.length) {
+          setSkillOperationLogs(prev => ({
+            ...prev,
+            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
+          }));
+        }
+        addToast('success', 'Agent Skills Upgraded', res.message || `Upgraded outdated skills for ${agentId}.`);
+      } else {
+        addToast('error', 'Batch Upgrade Failed', res.error || `Could not upgrade skills for ${agentId}.`);
+      }
+    } finally {
+      setBusySkillAction(null);
+    }
+  };
+
+  const handleReinstallAgentSkill = async (agentId: AgentId, skillId: string) => {
+    setBusySkillAction({ agentId, skillId, type: 'reinstall' });
+    try {
+      const res = await reinstallAgentSkill(agentId, skillId);
+      if (res.success && res.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [agentId]: res.skills! };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+        if (res.logLines?.length) {
+          setSkillOperationLogs(prev => ({
+            ...prev,
+            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
+          }));
+        }
+        addToast('success', 'Skill Reinstalled', res.message || `Reinstalled ${skillId} on ${agentId}.`);
+      } else {
+        addToast('error', 'Reinstall Failed', res.error || `Could not reinstall ${skillId} on ${agentId}.`);
+      }
+    } finally {
+      setBusySkillAction(null);
+    }
+  };
+
+  const handleRemoveAgentSkill = async (agentId: AgentId, skillId: string) => {
+    setBusySkillAction({ agentId, skillId, type: 'remove' });
+    try {
+      const res = await uninstallSkillForAgent(agentId, skillId);
+      if (res.success && res.skills) {
+        setAgentSkillsMap(prev => {
+          const next = { ...prev, [agentId]: res.skills! };
+          saveLocalPersistence('agentSkills', next);
+          return next;
+        });
+        addToast('info', 'Skill Removed', res.message || `Removed ${skillId} from ${agentId}.`);
+      } else {
+        addToast('error', 'Remove Failed', res.error || `Could not remove ${skillId} from ${agentId}.`);
+      }
+    } finally {
+      setBusySkillAction(null);
+    }
   };
 
   // Toggle MCP Server
@@ -3100,6 +3309,8 @@ export default function App() {
     });
   };
 
+  const currentAgentInstalledSkills = agentSkillsMap[selectedAgentId] || [];
+
   const topNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'gateway', label: 'Gateway', icon: Network },
@@ -3109,6 +3320,12 @@ export default function App() {
       id: 'everos', 
       label: 'EverOS Memory', 
       icon: Brain 
+    },
+    { 
+      id: 'agent-skills', 
+      label: 'Agent Skills', 
+      icon: PackageCheck, 
+      badge: currentAgentInstalledSkills.length 
     },
     { 
       id: 'skills', 
@@ -3696,6 +3913,25 @@ export default function App() {
             />
           )}
 
+          {currentTab === 'agent-skills' && (
+            <AgentSkillsTab
+              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+              selectedAgentId={selectedAgentId}
+              onSelectAgent={setSelectedAgentId}
+              skills={currentAgentInstalledSkills}
+              allAgentSkillsMap={agentSkillsMap}
+              isLoading={loadingAgentSkills}
+              busyAction={busySkillAction}
+              operationLogs={skillOperationLogs[selectedAgentId] || []}
+              onRefreshSkills={(agentId) => loadAgentInstalledSkills(agentId, true)}
+              onUpgradeSkill={handleUpgradeAgentSkill}
+              onUpgradeAllSkills={handleUpgradeAllAgentSkills}
+              onReinstallSkill={handleReinstallAgentSkill}
+              onRemoveSkill={handleRemoveAgentSkill}
+              onNavigateMarketplace={() => setCurrentTab('skills')}
+            />
+          )}
+
           {currentTab === 'skills' && (
             <SkillsTab
               skills={skills}
@@ -3704,6 +3940,8 @@ export default function App() {
               onAddCustomSkill={handleAddCustomSkill}
               onSyncOpenClawRemote={handleSyncOpenClawRemote}
               isSyncingRemote={isSyncingRemote}
+              selectedAgentName={currentAgent?.name || selectedAgentId}
+              onOpenAgentSkills={() => setCurrentTab('agent-skills')}
             />
           )}
 
