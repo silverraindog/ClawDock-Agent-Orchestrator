@@ -1249,6 +1249,8 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
   logs: string[];
   version?: string;
   dockerImage?: string;
+  startedAt?: string;
+  uptimeSeconds?: number;
   uptimeHistory?: number[];
   latencyHistory?: number[];
   uptimePct?: number;
@@ -1259,6 +1261,8 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
     containerId: 'c108a94fd32b',
     version: 'v0.9.4',
     dockerImage: 'nousresearch/hermes-agent:latest',
+    startedAt: new Date(Date.now() - 14230 * 1000).toISOString(),
+    uptimeSeconds: 14230,
     uptimePct: 99.4,
     avgLatencyMs: 142,
     logs: [
@@ -1274,6 +1278,7 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
     containerId: 'c2049b1a59ef',
     version: 'v0.4.2',
     dockerImage: 'zeroclaw/zeroclaw:latest',
+    uptimeSeconds: 0,
     uptimePct: 98.1,
     avgLatencyMs: 58,
     logs: [
@@ -1287,6 +1292,8 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
     containerId: 'c3098e72ba1c',
     version: 'v2.1.0',
     dockerImage: 'openclaw/openclaw:latest',
+    startedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+    uptimeSeconds: 3600,
     uptimePct: 97.8,
     avgLatencyMs: 94,
     logs: [
@@ -1299,6 +1306,8 @@ const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
     containerId: 'c4021d98bc43',
     version: 'v1.0.0',
     dockerImage: 'sipeed/picoclaw:latest',
+    startedAt: new Date(Date.now() - 28400 * 1000).toISOString(),
+    uptimeSeconds: 28400,
     uptimePct: 99.9,
     avgLatencyMs: 41,
     logs: [
@@ -1315,11 +1324,40 @@ let agentStates: Record<string, {
   logs: string[]; 
   version?: string; 
   dockerImage?: string;
+  startedAt?: string;
+  uptimeSeconds?: number;
   uptimeHistory?: number[];
   latencyHistory?: number[];
   uptimePct?: number;
   avgLatencyMs?: number;
 }> = { ...DEFAULT_INITIAL_AGENT_STATES };
+
+function computeAgentUptimeSeconds(state?: { status?: string; startedAt?: string; uptimeSeconds?: number }): number {
+  if (!state || state.status !== 'running') return 0;
+  if (state.startedAt) {
+    const parsed = Date.parse(state.startedAt);
+    if (!Number.isNaN(parsed)) {
+      return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+    }
+  }
+  return Math.max(0, Math.floor(state.uptimeSeconds || 0));
+}
+
+function getSerializedAgentStates() {
+  const result: Record<string, any> = {};
+  for (const [id, st] of Object.entries(agentStates)) {
+    const uptimeSeconds = computeAgentUptimeSeconds(st);
+    const startedAt = st.status === 'running'
+      ? (st.startedAt || new Date(Date.now() - uptimeSeconds * 1000).toISOString())
+      : undefined;
+    result[id] = {
+      ...st,
+      startedAt,
+      uptimeSeconds
+    };
+  }
+  return result;
+}
 
 const AGENT_CONTAINER_MAPPING: Record<string, string[]> = {
   'hermes-agent': ['hermes-agent', 'hermes-agent-core'],
@@ -1600,11 +1638,33 @@ async function reconcileWithDocker(): Promise<boolean> {
           }
 
           const existing: any = agentStates[targetId] || {};
+          let resolvedStartedAt: string | undefined =
+            status === 'running'
+              ? (existing.status === 'running' && existing.startedAt ? existing.startedAt : new Date().toISOString())
+              : undefined;
+          if (status === 'running' && hasDockerControlChannel()) {
+            try {
+              const inspectStarted = execSync(`docker inspect -f "{{.State.StartedAt}}" ${cId}`, {
+                encoding: 'utf8',
+                timeout: 800,
+                stdio: ['ignore', 'pipe', 'ignore'],
+                env: getDockerExecEnv()
+              }).trim();
+              if (inspectStarted && !Number.isNaN(Date.parse(inspectStarted))) {
+                resolvedStartedAt = new Date(Date.parse(inspectStarted)).toISOString();
+              }
+            } catch {}
+          }
+          const resolvedUptime = status === 'running'
+            ? computeAgentUptimeSeconds({ status, startedAt: resolvedStartedAt, uptimeSeconds: existing.uptimeSeconds })
+            : 0;
           agentStates[targetId] = {
             status,
             containerId: cId,
             dockerImage: image || existing.dockerImage || `clawdock/${targetId}:${version}`,
             version: version,
+            startedAt: resolvedStartedAt,
+            uptimeSeconds: resolvedUptime,
             logs: existing.logs && existing.logs.length > 0 ? existing.logs : defaultLogs,
             uptimeHistory: existing.uptimeHistory || Array(20).fill(status === 'running' ? 1 : 0),
             latencyHistory: existing.latencyHistory || Array(20).fill(0),
@@ -2670,10 +2730,12 @@ function logServerPersistenceGatewayAudit(
   const ocMode = typeof persistState?.configs?.openclaw?.gateway?.mode === 'string'
     ? persistState.configs.openclaw.gateway.mode
     : null;
-  const exactJson = JSON.stringify(persistState, null, 2);
+  const agentKeys = persistState?.configs && typeof persistState.configs === 'object'
+    ? Object.keys(persistState.configs)
+    : [];
   const logFn = phase === 'CLOBBER_PREVENTED' || (!topMode && !ocMode) ? console.warn : console.log;
   logFn(
-    `[Express API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode)} openclawConfigGatewayMode=${JSON.stringify(ocMode)}\nExact persistence.json state:\n${exactJson}`
+    `[Express API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode)} openclawConfigGatewayMode=${JSON.stringify(ocMode)} configAgents=${JSON.stringify(agentKeys)}`
   );
 }
 
@@ -3544,7 +3606,7 @@ app.all('/api/state', async (req, res, next) => {
     await reconcileWithDocker().catch(() => {});
     return res.json({
       success: true,
-      agentStates,
+      agentStates: getSerializedAgentStates(),
       timestamp: new Date().toISOString()
     });
   }
@@ -6122,10 +6184,18 @@ app.get('/api/agents/:id/detect', (req, res) => {
     }
   }
 
+  const uptimeSeconds = computeAgentUptimeSeconds({
+    status,
+    startedAt: status === 'running' ? ((current as any).startedAt || new Date().toISOString()) : undefined,
+    uptimeSeconds: (current as any).uptimeSeconds
+  });
+
   res.json({
     agentId,
     status,
     containerId: runningContainer || current.containerId,
+    uptimeSeconds,
+    startedAt: status === 'running' ? ((current as any).startedAt || new Date().toISOString()) : undefined,
     detectedInDocker: status === 'running' || status === 'stopped',
     detectedLocally: true,
     timestamp: new Date().toISOString()
@@ -6379,11 +6449,14 @@ app.post('/api/agents/:id/install', (req, res) => {
   const currentVersion = (agentStates[agentId] as any)?.version || 'v1.0.0';
   const currentImage = (agentStates[agentId] as any)?.dockerImage || getAgentImageForVersion(agentId, currentVersion);
   
+  const installedAt = new Date().toISOString();
   agentStates[agentId] = {
     status: 'running',
     containerId: newContainerId,
     version: currentVersion,
     dockerImage: currentImage,
+    startedAt: installedAt,
+    uptimeSeconds: 0,
     logs: [
       `[Docker Engine] Pulling image ${currentImage}...`,
       `[Docker Engine] Layer sha256:8f01b verified (100%)`,
@@ -6400,7 +6473,9 @@ app.post('/api/agents/:id/install', (req, res) => {
     containerId: newContainerId,
     dockerImage: currentImage,
     version: currentVersion,
-    status: 'running'
+    status: 'running',
+    startedAt: installedAt,
+    uptimeSeconds: 0
   });
 });
 
@@ -6430,10 +6505,21 @@ app.post('/api/agents/:id/start', (req, res) => {
       } catch {}
     }
   }
+  const wasRunning = agentStates[agentId].status === 'running';
+  if (!wasRunning || !agentStates[agentId].startedAt) {
+    agentStates[agentId].startedAt = new Date().toISOString();
+  }
   agentStates[agentId].status = 'running';
+  agentStates[agentId].uptimeSeconds = computeAgentUptimeSeconds(agentStates[agentId]);
   agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Docker container started successfully via ${resolveDockerSocketPath()}.`);
   savePersistentState();
-  res.json({ success: true, status: 'running', action: 'started' });
+  res.json({
+    success: true,
+    status: 'running',
+    action: 'started',
+    startedAt: agentStates[agentId].startedAt,
+    uptimeSeconds: agentStates[agentId].uptimeSeconds
+  });
 });
 
 // Restart agent container (or start if stopped)
@@ -6454,6 +6540,8 @@ app.post('/api/agents/:id/restart', (req, res) => {
   }
   let wasStopped = agentStates[agentId].status === 'stopped';
   agentStates[agentId].status = 'restarting';
+  agentStates[agentId].startedAt = undefined;
+  agentStates[agentId].uptimeSeconds = 0;
   agentStates[agentId].logs.push(
     wasStopped
       ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${agentStates[agentId].containerName || agentStates[agentId].containerId || agentId}...`
@@ -6523,6 +6611,8 @@ app.post('/api/agents/:id/restart', (req, res) => {
   setTimeout(() => {
     if (agentStates[agentId]) {
       agentStates[agentId].status = 'running';
+      agentStates[agentId].startedAt = new Date().toISOString();
+      agentStates[agentId].uptimeSeconds = 0;
       agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${restartedContainerName || agentId} restarted successfully and listening for requests.`);
       savePersistentState();
     }
@@ -6719,10 +6809,12 @@ app.post('/api/agents/:id/stop', (req, res) => {
       }
     }
     agentStates[agentId].status = 'stopped';
+    agentStates[agentId].startedAt = undefined;
+    agentStates[agentId].uptimeSeconds = 0;
     agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Received SIGTERM. Container stopped gracefully.`);
     savePersistentState();
   }
-  res.json({ success: true, status: 'stopped' });
+  res.json({ success: true, status: 'stopped', uptimeSeconds: 0 });
 });
 
 const ALLOWED_LOG_AGENT_IDS = new Set(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']);
@@ -8994,12 +9086,32 @@ function validateDiscordWebhookTarget(rawUrl: string): {
   };
 }
 
-app.post('/api/agents/hermes-agent/discord/test-webhook', async (req, res) => {
+const DISCORD_TEST_AGENT_IDS = new Set(['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw']);
+
+app.post('/api/agents/:agentId/discord/test-webhook', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const suppliedUrl = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
+  let resolvedFallback = '';
+  if (agentId === 'hermes-agent') {
+    resolvedFallback = resolveSavedHermesWebhookUrl();
+  } else {
+    try {
+      const persisted = loadClawdockPersistence();
+      const cfgUrl = persisted?.configs?.[agentId]?.channels?.discord?.webhookUrl;
+      if (typeof cfgUrl === 'string' && cfgUrl.trim() && cfgUrl.trim() !== ENV_FILES_MASK) {
+        resolvedFallback = cfgUrl.trim();
+      }
+    } catch {}
+  }
+
   const effectiveUrl =
-    suppliedUrl && suppliedUrl !== ENV_FILES_MASK ? suppliedUrl : resolveSavedHermesWebhookUrl();
+    suppliedUrl && suppliedUrl !== ENV_FILES_MASK ? suppliedUrl : resolvedFallback;
 
   const validation = validateDiscordWebhookTarget(effectiveUrl);
   if (!validation.valid || !validation.targetUrl) {
@@ -9010,9 +9122,17 @@ app.post('/api/agents/hermes-agent/discord/test-webhook', async (req, res) => {
   }
 
   const rawMsg = typeof body.message === 'string' ? body.message.trim() : '';
+  const agentDisplayName =
+    agentId === 'hermes-agent'
+      ? 'Hermes-Agent'
+      : agentId === 'openclaw'
+      ? 'OpenClaw'
+      : agentId === 'zeroclaw'
+      ? 'ZeroClaw'
+      : 'PicoClaw';
   const messageText = (
     rawMsg ||
-    `**Hermes-Agent Notification**\n> Discord channel webhook test delivered successfully.\n- Timestamp: \`${new Date().toISOString()}\``
+    `**${agentDisplayName} Notification**\n> Discord channel webhook test delivered successfully.\n- Timestamp: \`${new Date().toISOString()}\``
   ).slice(0, 2000);
 
   const controller = new AbortController();
@@ -9028,7 +9148,7 @@ app.post('/api/agents/hermes-agent/discord/test-webhook', async (req, res) => {
       },
       body: JSON.stringify({
         content: messageText,
-        username: 'Hermes-Agent (ClawDock)',
+        username: `${agentDisplayName} (ClawDock)`,
       }),
       signal: controller.signal,
     });

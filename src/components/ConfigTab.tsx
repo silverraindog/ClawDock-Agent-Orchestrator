@@ -57,6 +57,7 @@ import { PicoClawSettings } from './PicoClawSettings';
 import { HermesSettings } from './HermesSettings';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { HermesDiscordSetup } from './HermesDiscordSetup';
+import { DiscordWebhookTestCard } from './DiscordWebhookTestCard';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -927,6 +928,20 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention and sender policies.
                 </p>
               )}
+              <DiscordWebhookTestCard
+                agentId={agentId}
+                agentLabel={agentId === 'openclaw' ? 'OpenClaw' : agentId === 'zeroclaw' ? 'ZeroClaw' : 'PicoClaw'}
+                webhookUrl={safeConfig.channels.discord.webhookUrl || ''}
+                onChangeWebhookUrl={(nextUrl) =>
+                  onChangeConfig({
+                    ...safeConfig,
+                    channels: {
+                      ...safeConfig.channels,
+                      discord: { ...safeConfig.channels.discord, webhookUrl: nextUrl }
+                    }
+                  })
+                }
+              />
             </div>
           )}
 

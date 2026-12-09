@@ -684,11 +684,13 @@ vector_db_url = "http://everos:8080"
     const ocGw = persistState?.configs?.openclaw?.gateway;
     const topMode = typeof topGw?.mode === 'string' ? topGw.mode : undefined;
     const ocMode = typeof ocGw?.mode === 'string' ? ocGw.mode : undefined;
-    const exactJson = JSON.stringify(persistState, null, 2);
+    const agentKeys = persistState?.configs && typeof persistState.configs === 'object'
+      ? Object.keys(persistState.configs)
+      : [];
 
     const logger = phase === 'CLOBBER_PREVENTED' || (!topMode && !ocMode) ? console.warn : console.log;
     logger(
-      `[Vite API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode ?? null)} openclawConfigGatewayMode=${JSON.stringify(ocMode ?? null)}\nExact persistence.json state:\n${exactJson}`
+      `[Vite API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode ?? null)} openclawConfigGatewayMode=${JSON.stringify(ocMode ?? null)} configAgents=${JSON.stringify(agentKeys)}`
     );
   }
 
@@ -3520,8 +3522,6 @@ fallback:
             }
 
             console.log(`[Vite API Server Debug] exec route hit. Method: ${method}, URL: ${pathname}`);
-            console.log(`[Vite API Server Debug] Headers:`, JSON.stringify(req.headers, null, 2));
-            console.log(`[Vite API Server Debug] Body:`, JSON.stringify(body, null, 2));
 
             if (method === 'OPTIONS') {
               res.statusCode = 200;

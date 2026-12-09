@@ -2,19 +2,17 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  Code2,
   Copy,
   Eye,
   EyeOff,
   ExternalLink,
-  FileText,
   RefreshCw,
   Save,
-  Send,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { AgentFullConfig } from '../types';
+import { DiscordWebhookTestCard } from './DiscordWebhookTestCard';
 
 interface EnvSnapshotLine {
   line: number;
@@ -53,151 +51,6 @@ const HERMES_DISCORD_ENV_OPTIONS: Array<{ id: TargetEnvScope; label: string; des
 const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
 const DISCORD_PERMISSIONS_INT = '274877975552';
 
-const DISCORD_MARKDOWN_TEMPLATES: Array<{ id: string; label: string; content: string }> = [
-  {
-    id: 'status',
-    label: 'Status Ping',
-    content: [
-      '**Hermes-Agent Status Report**',
-      '> Container gateway is active and ready to receive prompts.',
-      '- Agent: `hermes-agent`',
-      '- Delivery: *Discord Channel Webhook*',
-    ].join('\n'),
-  },
-  {
-    id: 'deploy',
-    label: 'Deploy Notice',
-    content: [
-      '### Hermes-Agent Deployment Verified',
-      '- **Service**: `hermes-agent`',
-      '- **Channel**: Discord Notification Webhook',
-      '- **Result**: *Healthy & Connected*',
-      '> Triggered from ClawDock Orchestrator',
-    ].join('\n'),
-  },
-  {
-    id: 'alert',
-    label: 'JSON Telemetry',
-    content: [
-      '**Hermes-Agent Diagnostic Ping**',
-      '> Structured Markdown payload verification:',
-      '```json',
-      '{"agent": "hermes-agent", "status": "running", "discord": "ok"}',
-      '```',
-    ].join('\n'),
-  },
-];
-
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const tokens: React.ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      tokens.push(text.slice(lastIdx, match.index));
-    }
-    const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      tokens.push(
-        <strong key={key++} className="font-semibold text-white">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      tokens.push(
-        <code key={key++} className="px-1 py-0.5 rounded bg-slate-900 text-indigo-300 font-mono text-[11px]">
-          {token.slice(1, -1)}
-        </code>
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      tokens.push(
-        <em key={key++} className="italic text-slate-200">
-          {token.slice(1, -1)}
-        </em>
-      );
-    }
-    lastIdx = match.index + token.length;
-  }
-  if (lastIdx < text.length) {
-    tokens.push(text.slice(lastIdx));
-  }
-  return tokens;
-}
-
-function renderDiscordMarkdownPreview(markdown: string): React.ReactNode {
-  const lines = markdown.split(/\r?\n/);
-  const nodes: React.ReactNode[] = [];
-  let inCodeBlock = false;
-  let codeLines: string[] = [];
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line.trim().startsWith('```')) {
-      if (inCodeBlock) {
-        nodes.push(
-          <pre key={`code-${i}`} className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto my-1">
-            {codeLines.join('\n')}
-          </pre>
-        );
-        codeLines = [];
-        inCodeBlock = false;
-      } else {
-        inCodeBlock = true;
-      }
-      continue;
-    }
-
-    if (inCodeBlock) {
-      codeLines.push(line);
-      continue;
-    }
-
-    if (/^#{1,3}\s+/.test(line)) {
-      nodes.push(
-        <div key={i} className="text-xs font-bold text-white mt-0.5">
-          {renderInlineMarkdown(line.replace(/^#{1,3}\s+/, ''))}
-        </div>
-      );
-    } else if (/^>\s?/.test(line)) {
-      nodes.push(
-        <div key={i} className="pl-2.5 py-0.5 bg-slate-900/80 border border-slate-800/80 rounded-md text-xs text-slate-300">
-          {renderInlineMarkdown(line.replace(/^>\s?/, ''))}
-        </div>
-      );
-    } else if (/^[-*]\s+/.test(line)) {
-      nodes.push(
-        <div key={i} className="flex items-start gap-2 text-xs text-slate-300 pl-1">
-          <span className="text-indigo-400 select-none">•</span>
-          <span>{renderInlineMarkdown(line.replace(/^[-*]\s+/, ''))}</span>
-        </div>
-      );
-    } else if (line.trim() === '') {
-      nodes.push(<div key={i} className="h-1.5" />);
-    } else {
-      nodes.push(
-        <div key={i} className="text-xs text-slate-200 leading-relaxed">
-          {renderInlineMarkdown(line)}
-        </div>
-      );
-    }
-  }
-
-  if (inCodeBlock && codeLines.length > 0) {
-    nodes.push(
-      <pre key="code-tail" className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto my-1">
-        {codeLines.join('\n')}
-      </pre>
-    );
-  }
-
-  return nodes.length > 0 ? nodes : (
-    <span className="text-xs text-slate-500">Enter a formatted Markdown notification message to preview.</span>
-  );
-}
-
 export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
   config,
   onChangeConfig,
@@ -208,14 +61,9 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     (discord.targetEnvFile as TargetEnvScope) || 'all'
   );
   const [showToken, setShowToken] = useState(false);
-  const [showWebhookUrl, setShowWebhookUrl] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [tokenInEnvMasked, setTokenInEnvMasked] = useState(false);
   const [webhookInEnvMasked, setWebhookInEnvMasked] = useState(false);
-  const [testMessage, setTestMessage] = useState(DISCORD_MARKDOWN_TEMPLATES[0].content);
-  const [activeTemplateId, setActiveTemplateId] = useState<string>('status');
-  const [previewMarkdown, setPreviewMarkdown] = useState(false);
-  const [testingWebhook, setTestingWebhook] = useState(false);
   const [loadingEnv, setLoadingEnv] = useState(false);
   const [savingEnv, setSavingEnv] = useState(false);
   const [recreating, setRecreating] = useState(false);
@@ -509,44 +357,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     setTimeout(() => setCopiedInvite(false), 2000);
   };
 
-  const handleTestDiscordWebhook = async () => {
-    setTestingWebhook(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const res = await fetch('/api/agents/hermes-agent/discord/test-webhook', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          webhookUrl: (discord.webhookUrl || '').trim(),
-          message: testMessage.trim(),
-        }),
-      });
-      const ct = res.headers.get('content-type') || '';
-      const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : {};
-      if (!res.ok || !data?.success) {
-        throw new Error(
-          data?.error || data?.detail || `Discord webhook test failed (HTTP ${res.status}).`
-        );
-      }
-      setStatusMessage(
-        `${data.message || 'Test message sent to Discord channel webhook.'}${
-          data.maskedTarget ? ` (${data.maskedTarget})` : ''
-        }${data.messageId ? ` • Message ID: ${data.messageId}` : ''}`
-      );
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to send test message to Discord webhook.'
-      );
-    } finally {
-      setTestingWebhook(false);
-    }
-  };
-
-  const busy = loadingEnv || savingEnv || recreating || testingWebhook;
+  const busy = loadingEnv || savingEnv || recreating;
 
   return (
     <div className="md:col-span-2 bg-slate-900/70 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
@@ -820,184 +631,24 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       </div>
 
       {/* Channel Webhook & Interactive Markdown Test Notification */}
-      <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h5 className="text-xs font-bold text-slate-200 flex items-center gap-2">
-              <span>Channel Webhook &amp; Markdown Test Notification</span>
-              <code className="text-[10px] font-mono text-indigo-300">DISCORD_WEBHOOK_URL</code>
-            </h5>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Compose or select a formatted Markdown notification and send it directly to Hermes-Agent&apos;s connected Discord channel.
-            </p>
-          </div>
-          {webhookInEnvMasked && !discord.webhookUrl && (
-            <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
-          <div className="relative flex items-center">
-            <input
-              type={showWebhookUrl ? 'text' : 'password'}
-              data-testid="hermes-discord-webhook-url"
-              aria-label="Discord Channel Webhook URL"
-              value={discord.webhookUrl || ''}
-              onChange={(e) => updateDiscord({ webhookUrl: e.target.value })}
-              placeholder={
-                webhookInEnvMasked
-                  ? 'Already saved in .env (enter new webhook URL to override)'
-                  : 'https://discord.com/api/webhooks/<id>/<token>'
-              }
-              className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
-            />
-            <button
-              type="button"
-              onClick={() => setShowWebhookUrl((v) => !v)}
-              className="absolute right-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
-              title={showWebhookUrl ? 'Hide webhook URL' : 'Show webhook URL'}
-            >
-              {showWebhookUrl ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
-              {DISCORD_MARKDOWN_TEMPLATES.map((tpl) => {
-                const isSelected = activeTemplateId === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    data-testid={`hermes-discord-template-${tpl.id}`}
-                    onClick={() => {
-                      setActiveTemplateId(tpl.id);
-                      setTestMessage(tpl.content);
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-                    }`}
-                  >
-                    {tpl.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
-              <button
-                type="button"
-                data-testid="hermes-discord-mode-edit"
-                onClick={() => setPreviewMarkdown(false)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  !previewMarkdown
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <FileText className="w-3 h-3" />
-                <span>Markdown</span>
-              </button>
-              <button
-                type="button"
-                data-testid="hermes-discord-mode-preview"
-                onClick={() => setPreviewMarkdown(true)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  previewMarkdown
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Eye className="w-3 h-3" />
-                <span>Preview</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          {previewMarkdown ? (
-            <div
-              data-testid="hermes-discord-markdown-preview"
-              className="w-full min-h-[84px] px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1"
-            >
-              {renderDiscordMarkdownPreview(testMessage)}
-            </div>
-          ) : (
-            <textarea
-              rows={3}
-              maxLength={2000}
-              data-testid="hermes-discord-test-message"
-              aria-label="Discord Webhook Formatted Markdown Notification"
-              value={testMessage}
-              onChange={(e) => {
-                setActiveTemplateId('custom');
-                setTestMessage(e.target.value);
-              }}
-              placeholder="Write a formatted Discord Markdown message (**bold**, *italic*, `code`, > quote)..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 resize-y min-h-[84px]"
-            />
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTemplateId('custom');
-                  setPreviewMarkdown(false);
-                  setTestMessage((prev) => (prev ? `${prev} **bold**` : '**Bold Heading**'));
-                }}
-                className="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
-                title="Insert bold Markdown syntax"
-              >
-                **Bold**
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTemplateId('custom');
-                  setPreviewMarkdown(false);
-                  setTestMessage((prev) => (prev ? `${prev}\n> Status note` : '> Status note'));
-                }}
-                className="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
-                title="Insert blockquote syntax"
-              >
-                &gt; Quote
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTemplateId('custom');
-                  setPreviewMarkdown(false);
-                  setTestMessage((prev) => (prev ? `${prev} \`inline-code\`` : '`inline-code`'));
-                }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
-                title="Insert inline code syntax"
-              >
-                <Code2 className="w-3 h-3" />
-                <span>Code</span>
-              </button>
-              <span className="text-[11px] font-mono tabular-nums text-slate-500 pl-1">
-                {testMessage.length}/2000 chars
-              </span>
-            </div>
-
-            <button
-              type="button"
-              data-testid="hermes-discord-test-webhook-btn"
-              onClick={() => void handleTestDiscordWebhook()}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-            >
-              <Send className={`w-3.5 h-3.5 ${testingWebhook ? 'animate-pulse' : ''}`} />
-              <span>{testingWebhook ? 'Sending...' : 'Send Test Message'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <DiscordWebhookTestCard
+        agentId="hermes-agent"
+        agentLabel="Hermes-Agent"
+        webhookUrl={discord.webhookUrl || ''}
+        onChangeWebhookUrl={(nextUrl) => updateDiscord({ webhookUrl: nextUrl })}
+        savedInEnvMasked={webhookInEnvMasked}
+        disabled={busy}
+        testIdPrefix="hermes-discord"
+        onResult={(type, msg) => {
+          if (type === 'success') {
+            setErrorMessage(null);
+            setStatusMessage(msg);
+          } else {
+            setStatusMessage(null);
+            setErrorMessage(msg);
+          }
+        }}
+      />
 
       {/* Invite URL & Setup Guide */}
       <div className="border-t border-slate-800 pt-3 space-y-2">

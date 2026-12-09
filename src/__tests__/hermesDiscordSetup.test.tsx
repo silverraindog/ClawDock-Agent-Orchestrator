@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { HermesDiscordSetup } from '../components/HermesDiscordSetup';
+import { DiscordWebhookTestCard, renderDiscordMarkdownPreview } from '../components/DiscordWebhookTestCard';
 import { DEFAULT_CONFIGS } from '../data/defaults';
 import { generateHermesYaml, parseNativeConfigToSchema } from '../utils/configParser';
 
@@ -54,6 +55,31 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     expect(html).toContain('DISCORD_HOME_CHANNEL');
     expect(html).toContain('~/.hermes/.env');
     expect(html).toContain('Apply &amp; Recreate Hermes');
+  });
+
+  it('renders reusable DiscordWebhookTestCard and safe Markdown preview without raw HTML injection', () => {
+    const cardHtml = renderToStaticMarkup(
+      <DiscordWebhookTestCard
+        agentId="openclaw"
+        agentLabel="OpenClaw"
+        webhookUrl=""
+        onChangeWebhookUrl={vi.fn()}
+      />
+    );
+    expect(cardHtml).toContain('data-testid="openclaw-discord-webhook-card"');
+    expect(cardHtml).toContain('data-testid="openclaw-discord-test-webhook-btn"');
+    expect(cardHtml).toContain('*Italic*');
+
+    const previewHtml = renderToStaticMarkup(
+      <div>
+        {renderDiscordMarkdownPreview('**Alert** <script>alert(1)</script> `ping` *ok*')}
+      </div>
+    );
+    expect(previewHtml).toContain('<strong');
+    expect(previewHtml).toContain('<code');
+    expect(previewHtml).toContain('<em');
+    expect(previewHtml).not.toContain('<script>');
+    expect(previewHtml).toContain('&lt;script&gt;');
   });
 
   it('generates and parses Hermes Discord YAML configuration including webhook_url', () => {

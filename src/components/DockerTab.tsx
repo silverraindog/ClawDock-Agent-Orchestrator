@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
+import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
 
 interface ContainerStatsChartProps {
   agent: AgentInfo;
@@ -166,6 +167,34 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const [isDiscoveryScanning, setIsDiscoveryScanning] = useState(false);
   const [lastDiscoveryScan, setLastDiscoveryScan] = useState<string>(new Date().toLocaleTimeString());
   const [discoveredContainersCount, setDiscoveredContainersCount] = useState<number>(agents.length);
+  const [statusTransitionMap, setStatusTransitionMap] = useState<Record<string, boolean>>({});
+  const prevStatusMapRef = React.useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    const changedIds: string[] = [];
+    for (const ag of agents) {
+      const prev = prevStatusMapRef.current[ag.id];
+      if (prev !== undefined && prev !== ag.status) {
+        changedIds.push(ag.id);
+      }
+      prevStatusMapRef.current[ag.id] = ag.status;
+    }
+    if (changedIds.length === 0) return;
+
+    setStatusTransitionMap(prev => {
+      const next = { ...prev };
+      for (const id of changedIds) next[id] = true;
+      return next;
+    });
+    const timer = setTimeout(() => {
+      setStatusTransitionMap(prev => {
+        const next = { ...prev };
+        for (const id of changedIds) delete next[id];
+        return next;
+      });
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [agents]);
 
   const runDiscoveryScan = async () => {
     setIsDiscoveryScanning(true);
@@ -588,26 +617,14 @@ volumes:
 
                     <div>
                       <div className="flex flex-col items-end gap-1.5">
-                        {agent.status === 'running' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            Running
-                          </span>
-                        ) : agent.status === 'restarting' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
-                            Restarting
-                          </span>
-                        ) : agent.status === 'stopped' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            Stopped
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                            Host Local
-                          </span>
-                        )}
+                        <ContainerHealthBadge
+                          status={agent.status}
+                          uptimeSeconds={agent.uptimeSeconds}
+                          transitioning={Boolean(statusTransitionMap[agent.id])}
+                          size="md"
+                          statusTestId={`docker-agent-status-badge-${agent.id}`}
+                          uptimeTestId={`docker-agent-uptime-${agent.id}`}
+                        />
 
                         {agent.status === 'running' && agent.avgLatencyMs > 500 && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30 animate-pulse">
@@ -622,7 +639,7 @@ volumes:
                   <div className="grid grid-cols-2 gap-2 text-xs font-mono">
                     <div className="p-2 rounded-lg bg-slate-950 border border-slate-800/80">
                       <span className="text-slate-500 block text-[10px]">Port Mapping</span>
-                      <span className="text-indigo-400">{agent.defaultPort}:{agent.defaultPort}</span>
+                      <span className="text-indigo-400 tabular-nums">{agent.defaultPort}:{agent.defaultPort}</span>
                     </div>
                     <div className="p-2 rounded-lg bg-slate-950 border border-slate-800/80">
                       <span className="text-slate-500 block text-[10px]">Container ID</span>
@@ -632,9 +649,12 @@ volumes:
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-4 mt-3 border-t border-slate-800">
-                  <span className="text-xs text-slate-400 font-mono">
-                    RAM: {agent.memoryUsageMb.toFixed(1)} MB
-                  </span>
+                  <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
+                    <span>RAM: {agent.memoryUsageMb.toFixed(1)} MB</span>
+                    {agent.status === 'running' && (
+                      <span className="text-emerald-400">Up {formatContainerUptime(agent.uptimeSeconds)}</span>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-2">
                     {/* Primary Start / Stop toggle */}

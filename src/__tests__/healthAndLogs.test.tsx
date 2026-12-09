@@ -1,7 +1,13 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ContainerHealthDot, formatContainerUptime, getHealthBadgeClasses } from '../components/ContainerHealthDot';
+import {
+  ContainerHealthBadge,
+  ContainerHealthDot,
+  formatCompactUptime,
+  formatContainerUptime,
+  getHealthBadgeClasses
+} from '../components/ContainerHealthDot';
 import { Navbar } from '../components/Navbar';
 import { AgentLogsTab } from '../components/AgentLogsTab';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
@@ -63,7 +69,7 @@ describe('ContainerHealthDot and header status badge transitions', () => {
     expect(stoppedHtml).toContain('bg-slate-500');
   });
 
-  it('returns distinct transition classes and formats live uptime accurately', () => {
+  it('returns distinct transition classes and formats full and compact live uptime accurately', () => {
     expect(getHealthBadgeClasses('running')).toContain('emerald');
     expect(getHealthBadgeClasses('running', true)).toContain('animate-health-badge-pulse');
     expect(getHealthBadgeClasses('restarting')).toContain('amber');
@@ -76,6 +82,44 @@ describe('ContainerHealthDot and header status badge transitions', () => {
     expect(formatContainerUptime(125)).toBe('2m 5s');
     expect(formatContainerUptime(14230)).toBe('3h 57m 10s');
     expect(formatContainerUptime(90000)).toBe('1d 1h 0m');
+
+    expect(formatCompactUptime(0)).toBe('0s');
+    expect(formatCompactUptime(45)).toBe('45s');
+    expect(formatCompactUptime(125)).toBe('2m');
+    expect(formatCompactUptime(14230)).toBe('3h57m');
+    expect(formatCompactUptime(90000)).toBe('1d1h');
+  });
+
+  it('renders ContainerHealthBadge with pulsing transition halo and live uptime counter', () => {
+    const pulsingHtml = renderToStaticMarkup(
+      <ContainerHealthBadge
+        status="running"
+        uptimeSeconds={14230}
+        transitioning={true}
+        statusTestId="badge-status"
+        uptimeTestId="badge-uptime"
+      />
+    );
+    expect(pulsingHtml).toContain('data-testid="badge-status"');
+    expect(pulsingHtml).toContain('data-transitioning="true"');
+    expect(pulsingHtml).toContain('animate-health-badge-halo');
+    expect(pulsingHtml).toContain('animate-health-badge-pulse');
+    expect(pulsingHtml).toContain('tabular-nums');
+    expect(pulsingHtml).toContain('3h 57m 10s');
+
+    const restartingHtml = renderToStaticMarkup(
+      <ContainerHealthBadge status="restarting" uptimeSeconds={0} />
+    );
+    expect(restartingHtml).toContain('Restarting');
+    expect(restartingHtml).toContain('0s');
+    expect(restartingHtml).toContain('data-transitioning="true"');
+
+    const stoppedHtml = renderToStaticMarkup(
+      <ContainerHealthBadge status="stopped" uptimeSeconds={0} />
+    );
+    expect(stoppedHtml).toContain('Stopped');
+    expect(stoppedHtml).toContain('—');
+    expect(stoppedHtml).toContain('data-transitioning="false"');
   });
 
   it('renders animated health dots, smooth status badge, and live uptime in Navbar header', () => {
@@ -101,6 +145,25 @@ describe('ContainerHealthDot and header status badge transitions', () => {
     expect(html).toContain('animate-health-ring');
     expect(html).toContain('transition-all duration-300 ease-out');
     expect(html).toContain('animate-health-badge-transition');
+
+    const detectingHtml = renderToStaticMarkup(
+      <Navbar
+        agents={SAMPLE_AGENTS}
+        selectedAgentId="hermes-agent"
+        onSelectAgent={vi.fn()}
+        dockerInfo={SAMPLE_DOCKER_INFO}
+        onRefreshDetect={vi.fn()}
+        onToggleContainer={vi.fn()}
+        onRestartContainer={vi.fn()}
+        isDetecting={true}
+        onOpenExport={vi.fn()}
+        onOpenDiscovery={vi.fn()}
+        onOpenUpdates={vi.fn()}
+      />
+    );
+    expect(detectingHtml).toContain('data-transitioning="true"');
+    expect(detectingHtml).toContain('animate-health-badge-pulse');
+    expect(detectingHtml).toContain('animate-health-badge-halo');
   });
 });
 

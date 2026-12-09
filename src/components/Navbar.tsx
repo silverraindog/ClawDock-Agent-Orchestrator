@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
 import { ApiHealthIndicator } from './ApiHealthIndicator';
-import { ContainerHealthDot, formatContainerUptime, getHealthBadgeClasses } from './ContainerHealthDot';
+import { ContainerHealthBadge, ContainerHealthDot } from './ContainerHealthDot';
 
 interface ContainerMetadataBadgeProps {
   agentId: string;
@@ -116,20 +116,55 @@ export const Navbar: React.FC<NavbarProps> = ({
   const hasVersionError = Boolean(versionErrors[selectedAgentId]);
 
   const [isStatusTransitioning, setIsStatusTransitioning] = useState(false);
+  const [agentTransitionMap, setAgentTransitionMap] = useState<Record<string, boolean>>({});
   const prevStatusRef = useRef<string | undefined>(currentAgent?.status);
   const prevAgentRef = useRef<AgentId>(selectedAgentId);
+  const prevAgentsStatusRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     const nextStatus = currentAgent?.status;
-    if (prevAgentRef.current === selectedAgentId && prevStatusRef.current && nextStatus && prevStatusRef.current !== nextStatus) {
+    const statusChanged =
+      prevStatusRef.current !== undefined && nextStatus !== undefined && prevStatusRef.current !== nextStatus;
+    const agentChanged = prevAgentRef.current !== selectedAgentId;
+
+    if (statusChanged || agentChanged) {
       setIsStatusTransitioning(true);
-      const timer = setTimeout(() => setIsStatusTransitioning(false), 650);
+      const timer = setTimeout(() => setIsStatusTransitioning(false), 750);
+      prevAgentRef.current = selectedAgentId;
       prevStatusRef.current = nextStatus;
       return () => clearTimeout(timer);
     }
     prevAgentRef.current = selectedAgentId;
     prevStatusRef.current = nextStatus;
   }, [selectedAgentId, currentAgent?.status]);
+
+  useEffect(() => {
+    const changedIds: string[] = [];
+    for (const ag of agents) {
+      const prev = prevAgentsStatusRef.current[ag.id];
+      if (prev !== undefined && prev !== ag.status) {
+        changedIds.push(ag.id);
+      }
+      prevAgentsStatusRef.current[ag.id] = ag.status;
+    }
+    if (changedIds.length === 0) return;
+
+    setAgentTransitionMap(prev => {
+      const next = { ...prev };
+      for (const id of changedIds) next[id] = true;
+      return next;
+    });
+    const timer = setTimeout(() => {
+      setAgentTransitionMap(prev => {
+        const next = { ...prev };
+        for (const id of changedIds) delete next[id];
+        return next;
+      });
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [agents]);
+
+  const isPulsingTransition = isStatusTransitioning || isRestarting || isDetecting;
 
   const fallbackAgentOptions: { id: AgentId; name: string }[] = [
     { id: 'hermes-agent', name: 'Hermes Agent' },
@@ -183,7 +218,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
                 }`}
               >
-                <ContainerHealthDot status={ag.status} size="xs" />
+                <ContainerHealthDot
+                  status={ag.status}
+                  size="xs"
+                  transitioning={
+                    Boolean(agentTransitionMap[ag.id]) ||
+                    ag.status === 'restarting' ||
+                    (active && isPulsingTransition)
+                  }
+                />
                 <span>{ag.name}</span>
               </button>
             );
@@ -199,35 +242,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className="font-mono text-[11px] text-slate-300 tabular-nums">
               :{currentAgent.defaultPort || 8080}
             </span>
-            <span
-              data-testid="header-container-status-badge"
-              data-health-status={currentAgent.status}
-              data-transitioning={isStatusTransitioning || isRestarting ? 'true' : 'false'}
-              className={`ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap transition-all duration-300 ease-out ${getHealthBadgeClasses(
-                currentAgent.status,
-                isStatusTransitioning
-              )}`}
-            >
-              <ContainerHealthDot
-                status={currentAgent.status}
-                size="xs"
-                transitioning={isStatusTransitioning}
-              />
-              <span key={currentAgent.status} className="animate-health-badge-transition whitespace-nowrap">
-                {currentAgent.status}
-              </span>
-              <span
-                data-testid="header-container-uptime"
-                className="font-mono text-[10px] font-medium normal-case tabular-nums opacity-90 border-l border-current/25 pl-1.5 whitespace-nowrap"
-                title="Live container uptime"
-              >
-                {currentAgent.status === 'running'
-                  ? formatContainerUptime(currentAgent.uptimeSeconds)
-                  : currentAgent.status === 'restarting'
-                  ? '0s'
-                  : '—'}
-              </span>
-            </span>
+            <ContainerHealthBadge
+              status={currentAgent.status}
+              uptimeSeconds={currentAgent.uptimeSeconds}
+              transitioning={isPulsingTransition}
+              label={currentAgent.status}
+              statusTestId="header-container-status-badge"
+              uptimeTestId="header-container-uptime"
+              className="ml-1 uppercase tracking-wide"
+            />
           </div>
         )}
 

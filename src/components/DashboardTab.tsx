@@ -51,6 +51,7 @@ import { fetchLLMHealth } from '../utils/apiBridge';
 import { MoAConsensusMonitor } from './MoAConsensusMonitor';
 import { ResourceUtilizationWidget } from './ResourceUtilizationWidget';
 import { LiveLogsWidget } from './LiveLogsWidget';
+import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
 
 interface DashboardTabProps {
   agent: AgentInfo;
@@ -807,7 +808,9 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
         <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
           <div>
             <div className="text-[11px] uppercase font-semibold text-slate-400">Total Uptime</div>
-            <div className="text-lg font-bold text-cyan-400 font-mono mt-0.5">{Math.floor((agent.uptimeSeconds || 0) / 3600)}h {Math.floor(((agent.uptimeSeconds || 0) % 3600) / 60)}m</div>
+            <div className="text-lg font-bold text-cyan-400 font-mono tabular-nums mt-0.5">
+              {agent.status === 'running' ? formatContainerUptime(agent.uptimeSeconds) : '—'}
+            </div>
           </div>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
             Active
@@ -1485,6 +1488,35 @@ export const AgentControlHub: React.FC<{
     });
     return map;
   }, [agents]);
+  const [transitionMap, setTransitionMap] = React.useState<Record<string, boolean>>({});
+  const prevStatusMapRef = React.useRef<Record<string, string>>({});
+
+  React.useEffect(() => {
+    const changedIds: string[] = [];
+    for (const ag of agents) {
+      const prev = prevStatusMapRef.current[ag.id];
+      if (prev !== undefined && prev !== ag.status) {
+        changedIds.push(ag.id);
+      }
+      prevStatusMapRef.current[ag.id] = ag.status;
+    }
+    if (changedIds.length === 0) return;
+
+    setTransitionMap(prev => {
+      const next = { ...prev };
+      for (const id of changedIds) next[id] = true;
+      return next;
+    });
+    const timer = setTimeout(() => {
+      setTransitionMap(prev => {
+        const next = { ...prev };
+        for (const id of changedIds) delete next[id];
+        return next;
+      });
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [agents]);
+
   return (
     <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
       <div className="flex items-center justify-between">
@@ -1502,7 +1534,6 @@ export const AgentControlHub: React.FC<{
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {agents.map((ag) => {
           const isSelected = ag.id === selectedAgentId;
-          const isRunning = ag.status === 'running';
           const isRestarting = ag.status === 'restarting';
           
           return (
@@ -1529,30 +1560,13 @@ export const AgentControlHub: React.FC<{
                       {ag.framework}
                     </p>
                   </div>
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${
-                    ag.status === 'warning'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                      : isRunning 
-                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                        : ag.status === 'error'
-                          ? 'bg-orange-500/10 text-orange-400 border border-orange-500/20'
-                          : isRestarting
-                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                            : 'bg-slate-800 text-slate-400 border border-slate-700'
-                  }`}>
-                    <span className={`w-1 h-1 rounded-full shrink-0 ${
-                      ag.status === 'warning'
-                        ? 'bg-amber-400 animate-ping'
-                        : isRunning 
-                          ? 'bg-emerald-400 animate-pulse' 
-                          : ag.status === 'error'
-                            ? 'bg-orange-400 animate-pulse'
-                            : isRestarting
-                              ? 'bg-amber-400 animate-pulse' 
-                              : 'bg-slate-500'
-                    }`} />
-                    {ag.status === 'warning' ? 'Warning' : isRunning ? 'Running' : ag.status === 'error' ? 'Error' : isRestarting ? 'Restarting' : 'Stopped'}
-                  </span>
+                  <ContainerHealthBadge
+                    status={ag.status}
+                    uptimeSeconds={ag.uptimeSeconds}
+                    transitioning={Boolean(transitionMap[ag.id])}
+                    showUptime={false}
+                    className="rounded-full text-[9px]"
+                  />
                 </div>
                 
                 <p className="text-[11px] text-slate-400 line-clamp-2 h-8 leading-normal font-sans">
@@ -1560,9 +1574,11 @@ export const AgentControlHub: React.FC<{
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-slate-900 flex items-center justify-between text-[10px] text-slate-500 font-mono">
+              <div className="pt-2 border-t border-slate-900 flex items-center justify-between text-[10px] text-slate-500 font-mono tabular-nums">
                 <span>Port: {ag.defaultPort}</span>
-                <span className="capitalize">{ag.status}</span>
+                <span className={ag.status === 'running' ? 'text-emerald-400' : 'capitalize'}>
+                  {ag.status === 'running' ? `Up ${formatContainerUptime(ag.uptimeSeconds)}` : ag.status}
+                </span>
               </div>
 
               {/* Recharts Sparkline Graph & 15m Performance Trend Arrows */}
@@ -1715,6 +1731,47 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     [allAgents]
   );
 
+  const [isHeroTransitioning, setIsHeroTransitioning] = React.useState(false);
+  const [swarmTransitionMap, setSwarmTransitionMap] = React.useState<Record<string, boolean>>({});
+  const prevHeroAgentRef = React.useRef(agent.id);
+  const prevHeroStatusRef = React.useRef(agent.status);
+  const prevSwarmStatusesRef = React.useRef<Record<string, string>>({});
+
+  React.useEffect(() => {
+    if (prevHeroAgentRef.current !== agent.id || prevHeroStatusRef.current !== agent.status) {
+      setIsHeroTransitioning(true);
+      const timer = setTimeout(() => setIsHeroTransitioning(false), 750);
+      prevHeroAgentRef.current = agent.id;
+      prevHeroStatusRef.current = agent.status;
+      return () => clearTimeout(timer);
+    }
+  }, [agent.id, agent.status]);
+
+  React.useEffect(() => {
+    const changedIds: string[] = [];
+    for (const ag of allAgents) {
+      const prev = prevSwarmStatusesRef.current[ag.id];
+      if (prev !== undefined && prev !== ag.status) {
+        changedIds.push(ag.id);
+      }
+      prevSwarmStatusesRef.current[ag.id] = ag.status;
+    }
+    if (changedIds.length === 0) return;
+    setSwarmTransitionMap(prev => {
+      const next = { ...prev };
+      for (const id of changedIds) next[id] = true;
+      return next;
+    });
+    const timer = setTimeout(() => {
+      setSwarmTransitionMap(prev => {
+        const next = { ...prev };
+        for (const id of changedIds) delete next[id];
+        return next;
+      });
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [allAgents]);
+
   const uptimeChartData = React.useMemo(
     () => (agent.uptimeHistory || []).map((val, i) => ({ val, i })),
     [agent.uptimeHistory]
@@ -1758,10 +1815,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           <div className="flex items-center gap-2 flex-wrap overflow-x-auto pb-1 md:pb-0">
             {allAgents?.map((ag) => {
               const isSelected = ag.id === agent.id;
-              const isRunning = ag.status === 'running';
-              const isStopped = ag.status === 'stopped' || !ag.status;
-              const isError = ag.status === 'error';
-              const isRestarting = ag.status === 'restarting';
 
               return (
                 <button
@@ -1776,33 +1829,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   title={`Focus on ${ag.name} (${ag.status})`}
                 >
                   <span>{ag.name}</span>
-                  {/* Color-coded status badge: green for running, gray for stopped, orange for error */}
-                  {isRunning ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      Running
-                    </span>
-                  ) : isStopped ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                      Stopped
-                    </span>
-                  ) : isError ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-500/10 text-orange-400 border border-orange-500/30">
-                      <span className="w-1.5 h-1.5 rounded-full bg-orange-400 animate-pulse" />
-                      Error
-                    </span>
-                  ) : isRestarting ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                      Restarting
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-500/10 text-orange-400 border border-orange-500/30">
-                      <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
-                      {ag.status}
-                    </span>
-                  )}
+                  <ContainerHealthBadge
+                    status={ag.status}
+                    uptimeSeconds={ag.uptimeSeconds}
+                    transitioning={Boolean(swarmTransitionMap[ag.id])}
+                    showUptime={ag.status === 'running'}
+                    className="rounded-full"
+                  />
                 </button>
               );
             })}
@@ -1817,33 +1850,32 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded text-[10px] uppercase font-mono text-indigo-300 bg-slate-950 border border-slate-800">
+              <span className="px-2.5 py-0.5 rounded text-[10px] uppercase font-mono text-indigo-300 bg-slate-950 border border-slate-800 tabular-nums">
                 Port {agent.defaultPort}
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex flex-wrap items-center gap-3">
               {agent.name}
-              {agent.status === 'running' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Running in Docker
-                </span>
-              ) : agent.status === 'stopped' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700">
-                  <span className="w-2 h-2 rounded-full bg-slate-500" />
-                  Container Stopped
-                </span>
-              ) : agent.status === 'error' || agent.status === 'restarting' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                  {agent.status === 'restarting' ? 'Container Restarting' : 'Container Error'}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                  Local Host
-                </span>
-              )}
+              <ContainerHealthBadge
+                status={agent.status}
+                uptimeSeconds={agent.uptimeSeconds}
+                transitioning={isHeroTransitioning}
+                size="md"
+                label={
+                  agent.status === 'running'
+                    ? 'Running in Docker'
+                    : agent.status === 'stopped'
+                    ? 'Container Stopped'
+                    : agent.status === 'restarting'
+                    ? 'Container Restarting'
+                    : agent.status === 'error'
+                    ? 'Container Error'
+                    : 'Local Host'
+                }
+                statusTestId="dashboard-hero-status-badge"
+                uptimeTestId="dashboard-hero-uptime"
+              />
 
               {/* Failback capability status badge and icon */}
               {agent.failbackStatus === 'active' || config.fallback?.enabled ? (

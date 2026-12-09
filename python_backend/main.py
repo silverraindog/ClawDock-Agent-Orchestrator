@@ -1289,11 +1289,11 @@ def log_persistence_gateway_audit(phase: str, context_label: str, state: Dict[st
     oc_gw = oc_gw if isinstance(oc_gw, dict) else {}
     top_mode = top_gw.get("mode")
     oc_mode = oc_gw.get("mode")
-    exact_json = json.dumps(state, indent=2)
+    agent_keys = list((state.get("configs") or {}).keys()) if isinstance(state.get("configs"), dict) else []
     msg = (
         f'[Python Backend][Gateway Defensive Audit][{phase}] context="{context_label}" '
-        f'paths={paths} topLevelGatewayMode={json.dumps(top_mode)} openclawConfigGatewayMode={json.dumps(oc_mode)}\n'
-        f'Exact persistence.json state:\n{exact_json}'
+        f'paths={paths} topLevelGatewayMode={json.dumps(top_mode)} openclawConfigGatewayMode={json.dumps(oc_mode)} '
+        f'configAgents={json.dumps(agent_keys)}'
     )
     if phase == "CLOBBER_PREVENTED" or (not top_mode and not oc_mode):
         logger.warning(msg)
@@ -2868,10 +2868,36 @@ def _validate_discord_webhook_url(raw_url: str) -> Dict[str, Any]:
     return {"valid": True, "target_url": target_url, "masked_target": masked_target}
 
 
-@app.post("/api/agents/hermes-agent/discord/test-webhook")
-async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})):
+_DISCORD_TEST_AGENT_IDS = {"hermes-agent", "openclaw", "zeroclaw", "picoclaw"}
+
+
+@app.post("/api/agents/{agent_id}/discord/test-webhook")
+async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Unsupported agent identifier."},
+            headers={"Cache-Control": "no-store"},
+        )
     supplied_url = str(payload.get("webhookUrl") or "").strip() if isinstance(payload, dict) else ""
-    effective_url = supplied_url if (supplied_url and supplied_url != env_files.MASK) else _resolve_saved_hermes_webhook_url()
+    fallback_url = ""
+    if agent_id == "hermes-agent":
+        fallback_url = _resolve_saved_hermes_webhook_url()
+    else:
+        try:
+            persisted = load_clawdock_persistence()
+            cfg_url = (
+                (persisted.get("configs") or {})
+                .get(agent_id, {})
+                .get("channels", {})
+                .get("discord", {})
+                .get("webhookUrl", "")
+            )
+            if isinstance(cfg_url, str) and cfg_url.strip() and cfg_url.strip() != env_files.MASK:
+                fallback_url = cfg_url.strip()
+        except Exception:
+            pass
+    effective_url = supplied_url if (supplied_url and supplied_url != env_files.MASK) else fallback_url
 
     validation = _validate_discord_webhook_url(effective_url)
     if not validation.get("valid"):
@@ -2881,10 +2907,17 @@ async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})
             headers={"Cache-Control": "no-store"},
         )
 
+    display_names = {
+        "hermes-agent": "Hermes-Agent",
+        "openclaw": "OpenClaw",
+        "zeroclaw": "ZeroClaw",
+        "picoclaw": "PicoClaw",
+    }
+    agent_label = display_names.get(agent_id, agent_id)
     raw_msg = str(payload.get("message") or "").strip() if isinstance(payload, dict) else ""
     message_text = (
         raw_msg
-        or f"**Hermes-Agent Notification**\n> Discord channel webhook test delivered successfully.\n- Timestamp: `{datetime.datetime.now(datetime.timezone.utc).isoformat()}`"
+        or f"**{agent_label} Notification**\n> Discord channel webhook test delivered successfully.\n- Timestamp: `{datetime.datetime.now(datetime.timezone.utc).isoformat()}`"
     )[:2000]
 
     target_url = validation["target_url"]
@@ -2895,7 +2928,7 @@ async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})
             upstream = await client.post(
                 target_url,
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
-                json={"content": message_text, "username": "Hermes-Agent (ClawDock)"},
+                json={"content": message_text, "username": f"{agent_label} (ClawDock)"},
             )
 
         if 300 <= upstream.status_code < 400:
