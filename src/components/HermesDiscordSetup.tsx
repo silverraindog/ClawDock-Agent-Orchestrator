@@ -119,6 +119,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       }
       if (!snap) {
         setTokenInEnvMasked(false);
+        setWebhookInEnvMasked(false);
         return;
       }
       const vars = new Map<string, EnvSnapshotLine>();
@@ -726,7 +727,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
               data-testid="hermes-discord-test-webhook-btn"
               onClick={() => void handleTestDiscordWebhook()}
               disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 shrink-0 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
             >
               <Send className={`w-3.5 h-3.5 ${testingWebhook ? 'animate-pulse' : ''}`} />
               <span>{testingWebhook ? 'Sending...' : 'Send Test Message'}</span>

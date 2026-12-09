@@ -161,7 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 data-testid={`header-agent-pill-${ag.id}`}
                 data-health-status={ag.status}
                 onClick={() => onSelectAgent(ag.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-300 ease-out shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-300 ease-out shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
                   active
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
@@ -178,18 +178,20 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Right: Container Controls + System Badges */}
       <div className="flex items-center gap-2 shrink-0">
         {currentAgent && (
-          <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs transition-all duration-300 ease-out">
+          <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs transition-all duration-300 ease-out shrink-0">
             <Container className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="font-mono text-[11px] text-slate-300">
+            <span className="font-mono text-[11px] text-slate-300 tabular-nums">
               :{currentAgent.defaultPort || 8080}
             </span>
             <span
               data-testid="header-container-status-badge"
               data-health-status={currentAgent.status}
-              className={`ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide transition-all duration-300 ease-out ${getHealthBadgeClasses(currentAgent.status)}`}
+              className={`ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap transition-all duration-300 ease-out ${getHealthBadgeClasses(currentAgent.status)}`}
             >
               <ContainerHealthDot status={currentAgent.status} size="xs" />
-              <span>{currentAgent.status}</span>
+              <span key={currentAgent.status} className="animate-health-badge-transition whitespace-nowrap">
+                {currentAgent.status}
+              </span>
             </span>
           </div>
         )}

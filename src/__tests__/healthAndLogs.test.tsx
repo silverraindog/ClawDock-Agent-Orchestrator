@@ -89,6 +89,7 @@ describe('ContainerHealthDot and header status badge transitions', () => {
     expect(html).toContain('data-testid="header-container-status-badge"');
     expect(html).toContain('animate-health-ring');
     expect(html).toContain('transition-all duration-300 ease-out');
+    expect(html).toContain('animate-health-badge-transition');
   });
 });
 
