@@ -4,11 +4,21 @@ Connects to local Docker daemon (via /tmp/clawdock.sock or DOCKER_HOST) or provi
 """
 
 import os
+import re
 import json
 import fnmatch
 import logging
 import subprocess
 from typing import Dict, Any, List, Optional
+
+ALLOWED_AGENT_IDS = {"hermes-agent", "zeroclaw", "openclaw", "picoclaw"}
+SAFE_CONTAINER_REF_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+SYNTHETIC_CONTAINER_IDS = {
+    "c108a94fd32b",
+    "c2049b1a59ef",
+    "c3098e72ba1c",
+    "c4021d98bc43",
+}
 
 
 logger = logging.getLogger("docker_manager")
@@ -791,3 +801,133 @@ class DockerManager:
                 "output": str(e),
                 "message": f"Docker cleanup failed: {e}"
             }
+
+    def resolve_container_target(self, agent_id: str) -> Dict[str, Any]:
+        """Resolve and validate the real Docker container ID and name for an allowlisted agent."""
+        if agent_id not in ALLOWED_AGENT_IDS:
+            return {"containerId": "", "containerName": "", "target": "", "isRealDocker": False}
+
+        agent_def = AGENT_DOCKER_IMAGES.get(agent_id, {})
+        default_name = agent_def.get("container_name", agent_id)
+        candidates: List[str] = []
+        for cand in self._resolve_container_candidates(agent_id):
+            cleaned = (cand or "").strip().lstrip("/")
+            if (
+                cleaned
+                and not cleaned.startswith(("c_", "dock_", "emul_", "emulated-"))
+                and cleaned not in SYNTHETIC_CONTAINER_IDS
+                and SAFE_CONTAINER_REF_RE.match(cleaned)
+                and cleaned not in candidates
+            ):
+                candidates.append(cleaned)
+
+        if self._validate_docker_client() and self.client:
+            sdk_c = self._find_sdk_container(agent_id)
+            if sdk_c is not None:
+                short_id = (sdk_c.id or "")[:12]
+                c_name = (sdk_c.name or default_name).strip("/")
+                target = short_id if SAFE_CONTAINER_REF_RE.match(short_id) else (
+                    c_name if SAFE_CONTAINER_REF_RE.match(c_name) else ""
+                )
+                if target:
+                    return {
+                        "containerId": short_id,
+                        "containerName": c_name,
+                        "target": target,
+                        "isRealDocker": True,
+                    }
+
+        if self._has_control_channel():
+            docker_env = get_docker_env()
+            for cand in candidates:
+                try:
+                    res = subprocess.run(
+                        ["docker", "inspect", "-f", "{{.Id}}|{{.Name}}", cand],
+                        capture_output=True,
+                        text=True,
+                        timeout=2,
+                        env=docker_env,
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        parts = res.stdout.strip().split("|", 1)
+                        short_id = parts[0].strip()[:12]
+                        c_name = (parts[1] if len(parts) > 1 else cand).strip().lstrip("/")
+                        target = short_id if SAFE_CONTAINER_REF_RE.match(short_id) else (
+                            c_name if SAFE_CONTAINER_REF_RE.match(c_name) else ""
+                        )
+                        if target:
+                            return {
+                                "containerId": short_id,
+                                "containerName": c_name,
+                                "target": target,
+                                "isRealDocker": True,
+                            }
+                except Exception:
+                    continue
+
+            for item in self._list_containers_via_cli():
+                c_name = (item.get("name") or "").strip().lstrip("/")
+                c_id = (item.get("id") or "").strip()[:12]
+                if self._infer_agent_id(c_name, item.get("image", "")) == agent_id:
+                    target = c_id if SAFE_CONTAINER_REF_RE.match(c_id) else (
+                        c_name if SAFE_CONTAINER_REF_RE.match(c_name) else ""
+                    )
+                    if target:
+                        return {
+                            "containerId": c_id,
+                            "containerName": c_name,
+                            "target": target,
+                            "isRealDocker": True,
+                        }
+
+        return {
+            "containerId": "",
+            "containerName": default_name,
+            "target": "",
+            "isRealDocker": False,
+        }
+
+    def get_container_logs(self, agent_id: str, tail: int = 200) -> Dict[str, Any]:
+        """Fetch real Docker container logs (`docker logs -t --tail <tail> <target>`) safely."""
+        clamped_tail = max(1, min(1000, int(tail or 200)))
+        resolved = self.resolve_container_target(agent_id)
+        target = resolved.get("target", "")
+        command_display = f"docker logs -f -t {target or resolved.get('containerName') or agent_id}"
+
+        if resolved.get("isRealDocker") and target and SAFE_CONTAINER_REF_RE.match(target):
+            try:
+                res = subprocess.run(
+                    ["docker", "logs", "-t", "--tail", str(clamped_tail), target],
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                    env=get_docker_env(),
+                )
+                if res.returncode == 0 or res.stdout or res.stderr:
+                    lines = [line for line in (res.stdout or "").splitlines() if line]
+                    lines.extend(line for line in (res.stderr or "").splitlines() if line)
+                    rfc_re = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+")
+                    if len(lines) > 1 and all(rfc_re.match(l) for l in lines):
+                        lines.sort(key=lambda l: rfc_re.match(l).group(1))
+                    return {
+                        "success": True,
+                        "agentId": agent_id,
+                        "containerId": resolved["containerId"],
+                        "containerName": resolved["containerName"],
+                        "command": command_display,
+                        "source": "docker_logs",
+                        "logs": lines[-clamped_tail:],
+                    }
+            except Exception as e:
+                logger.warning(f"docker logs -t failed for {target}: {e}")
+
+        return {
+            "success": True,
+            "agentId": agent_id,
+            "containerId": resolved.get("containerId", ""),
+            "containerName": resolved.get("containerName", ""),
+            "command": command_display,
+            "source": "buffer",
+            "logs": None,
+        }
+

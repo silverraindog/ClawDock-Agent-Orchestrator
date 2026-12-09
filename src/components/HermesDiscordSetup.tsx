@@ -8,6 +8,7 @@ import {
   ExternalLink,
   RefreshCw,
   Save,
+  Send,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
@@ -60,8 +61,12 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     (discord.targetEnvFile as TargetEnvScope) || 'all'
   );
   const [showToken, setShowToken] = useState(false);
+  const [showWebhookUrl, setShowWebhookUrl] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [tokenInEnvMasked, setTokenInEnvMasked] = useState(false);
+  const [webhookInEnvMasked, setWebhookInEnvMasked] = useState(false);
+  const [testMessage, setTestMessage] = useState('');
+  const [testingWebhook, setTestingWebhook] = useState(false);
   const [loadingEnv, setLoadingEnv] = useState(false);
   const [savingEnv, setSavingEnv] = useState(false);
   const [recreating, setRecreating] = useState(false);
@@ -124,8 +129,13 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       }
       const tokenRow = vars.get('DISCORD_BOT_TOKEN');
       setTokenInEnvMasked(Boolean(tokenRow && tokenRow.value));
+      const webhookRow = vars.get('DISCORD_WEBHOOK_URL');
+      setWebhookInEnvMasked(Boolean(webhookRow && webhookRow.value));
 
       const patch: Partial<AgentFullConfig['channels']['discord']> = {};
+      if (webhookRow?.value && webhookRow.value !== '********') {
+        patch.webhookUrl = webhookRow.value;
+      }
       if (vars.has('DISCORD_ALLOWED_USERS')) {
         patch.allowedUsers = vars.get('DISCORD_ALLOWED_USERS')?.value || '';
       }
@@ -180,6 +190,11 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     const trimmedToken = (discord.botToken || '').trim();
     if (trimmedToken && trimmedToken !== '********') {
       items.push({ key: 'DISCORD_BOT_TOKEN', value: trimmedToken, enabled: true });
+    }
+
+    const trimmedWebhook = (discord.webhookUrl || '').trim();
+    if (trimmedWebhook && trimmedWebhook !== '********') {
+      items.push({ key: 'DISCORD_WEBHOOK_URL', value: trimmedWebhook, enabled: true });
     }
 
     const users = cleanList(discord.allowedUsers);
@@ -298,6 +313,9 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       if (discord.botToken && discord.botToken.trim()) {
         setTokenInEnvMasked(true);
       }
+      if (discord.webhookUrl && discord.webhookUrl.trim()) {
+        setWebhookInEnvMasked(true);
+      }
 
       if (onSaveConfig) {
         await onSaveConfig(false);
@@ -341,7 +359,44 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
     setTimeout(() => setCopiedInvite(false), 2000);
   };
 
-  const busy = loadingEnv || savingEnv || recreating;
+  const handleTestDiscordWebhook = async () => {
+    setTestingWebhook(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/agents/hermes-agent/discord/test-webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          webhookUrl: (discord.webhookUrl || '').trim(),
+          message: testMessage.trim(),
+        }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (!res.ok || !data?.success) {
+        throw new Error(
+          data?.error || data?.detail || `Discord webhook test failed (HTTP ${res.status}).`
+        );
+      }
+      setStatusMessage(
+        `${data.message || 'Test message sent to Discord channel webhook.'}${
+          data.maskedTarget ? ` (${data.maskedTarget})` : ''
+        }${data.messageId ? ` • Message ID: ${data.messageId}` : ''}`
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to send test message to Discord webhook.'
+      );
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
+
+  const busy = loadingEnv || savingEnv || recreating || testingWebhook;
 
   return (
     <div className="md:col-span-2 bg-slate-900/70 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
@@ -611,6 +666,72 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${recreating ? 'animate-spin' : ''}`} />
             <span>{recreating ? 'Recreating...' : 'Apply & Recreate Hermes'}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Channel Webhook & Live Test Message */}
+      <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h5 className="text-xs font-bold text-slate-200 flex items-center gap-2">
+              <span>Channel Webhook &amp; Test Delivery</span>
+              <code className="text-[10px] font-mono text-indigo-300">DISCORD_WEBHOOK_URL</code>
+            </h5>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Verify outbound delivery by sending a test message directly to Hermes-Agent&apos;s configured Discord channel webhook.
+            </p>
+          </div>
+          {webhookInEnvMasked && !discord.webhookUrl && (
+            <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="relative flex items-center">
+            <input
+              type={showWebhookUrl ? 'text' : 'password'}
+              data-testid="hermes-discord-webhook-url"
+              aria-label="Discord Channel Webhook URL"
+              value={discord.webhookUrl || ''}
+              onChange={(e) => updateDiscord({ webhookUrl: e.target.value })}
+              placeholder={
+                webhookInEnvMasked
+                  ? 'Already saved in .env (enter new webhook URL to override)'
+                  : 'https://discord.com/api/webhooks/<id>/<token>'
+              }
+              className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            />
+            <button
+              type="button"
+              onClick={() => setShowWebhookUrl((v) => !v)}
+              className="absolute right-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+              title={showWebhookUrl ? 'Hide webhook URL' : 'Show webhook URL'}
+            >
+              {showWebhookUrl ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              data-testid="hermes-discord-test-message"
+              aria-label="Discord Webhook Test Message"
+              value={testMessage}
+              onChange={(e) => setTestMessage(e.target.value)}
+              placeholder="Optional custom test message (defaults to Hermes ping)"
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500"
+            />
+            <button
+              type="button"
+              data-testid="hermes-discord-test-webhook-btn"
+              onClick={() => void handleTestDiscordWebhook()}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 shrink-0 cursor-pointer transition-colors"
+            >
+              <Send className={`w-3.5 h-3.5 ${testingWebhook ? 'animate-pulse' : ''}`} />
+              <span>{testingWebhook ? 'Sending...' : 'Send Test Message'}</span>
+            </button>
+          </div>
         </div>
       </div>
 

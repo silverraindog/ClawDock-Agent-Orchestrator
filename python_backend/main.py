@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
-from starlette.responses import PlainTextResponse, Response, FileResponse, JSONResponse
+from starlette.responses import PlainTextResponse, Response, FileResponse, JSONResponse, StreamingResponse
 from typing import Dict, Any, List, Optional
 import os
 import json
@@ -23,7 +23,13 @@ import re
 from urllib.parse import urlsplit
 
 from config_schema import AgentFullConfigSchema
-from docker_manager import DockerManager, resolve_docker_socket_path, get_docker_env
+from docker_manager import (
+    DockerManager,
+    resolve_docker_socket_path,
+    get_docker_env,
+    ALLOWED_AGENT_IDS,
+    SAFE_CONTAINER_REF_RE,
+)
 from compose_updates import UpdateError, update_hermes, update_openclaw, update_zeroclaw, update_picoclaw
 import zeroclaw_repair
 import openclaw_repair
@@ -1151,9 +1157,104 @@ async def execute_agent_command(agent_id: str, request: Request):
         }
 
 @app.get("/api/agents/{agent_id}/logs")
-def get_agent_logs(agent_id: str):
+def get_agent_logs(agent_id: str, tail: int = 200):
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
+    clamped_tail = max(1, min(1000, int(tail or 200)))
+    result = docker_mgr.get_container_logs(agent_id, tail=clamped_tail)
+    if result.get("logs") is not None:
+        return result
+
     state = AGENT_STATES.get(agent_id, {})
-    return {"logs": state.get("logs", [])}
+    buffered = list(state.get("logs", []))[-clamped_tail:]
+    result["logs"] = buffered
+    return result
+
+
+@app.get("/api/agents/{agent_id}/logs/stream")
+def stream_agent_logs(agent_id: str, request: Request, tail: int = 100):
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
+
+    clamped_tail = max(1, min(500, int(tail or 100)))
+    resolved = docker_mgr.resolve_container_target(agent_id)
+    target = resolved.get("target", "")
+    command_display = f"docker logs -f -t {target or resolved.get('containerName') or agent_id}"
+
+    def sse_event(event: str, data: Dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+    def event_generator():
+        yield sse_event(
+            "meta",
+            {
+                "agentId": agent_id,
+                "containerId": resolved.get("containerId", ""),
+                "containerName": resolved.get("containerName", ""),
+                "command": command_display,
+                "source": "docker_logs" if resolved.get("isRealDocker") else "buffer",
+            },
+        )
+
+        if resolved.get("isRealDocker") and target and SAFE_CONTAINER_REF_RE.match(target):
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["docker", "logs", "-f", "-t", "--tail", str(clamped_tail), target],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    env=get_docker_env(),
+                )
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    if line:
+                        yield sse_event("log", {"line": line, "stream": "stdout"})
+                yield sse_event("end", {"code": proc.poll() or 0})
+            except Exception as exc:
+                yield sse_event("stream_error", {"error": str(exc)})
+            finally:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=1.5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+            return
+
+        # Fallback buffer stream if Docker control channel is absent
+        state_logs = list(AGENT_STATES.get(agent_id, {}).get("logs", []))[-clamped_tail:]
+        for line in state_logs:
+            yield sse_event("log", {"line": line, "stream": "buffer"})
+        seen = len(AGENT_STATES.get(agent_id, {}).get("logs", []))
+        ticks = 0
+        while ticks < 150:
+            time.sleep(2.0)
+            ticks += 1
+            current = list(AGENT_STATES.get(agent_id, {}).get("logs", []))
+            if len(current) < seen:
+                seen = 0
+            if len(current) > seen:
+                for line in current[seen:]:
+                    yield sse_event("log", {"line": line, "stream": "buffer"})
+                seen = len(current)
+            elif ticks % 7 == 0:
+                yield ": keepalive\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 PERSISTENCE_FILE = os.path.join(CONFIG_STORE_DIR, "clawdock_persistence.json")
 
@@ -2671,6 +2772,203 @@ async def benchmark_llm_provider(request: Request):
             "latencyMs": max(latency_ms, 3500),
             "message": f"Benchmark ping failed: {str(e)}"
         }
+
+
+DISCORD_WEBHOOK_ALLOWED_HOSTS = {
+    "discord.com",
+    "ptb.discord.com",
+    "canary.discord.com",
+    "discordapp.com",
+}
+DISCORD_WEBHOOK_PATH_RE = re.compile(
+    r"^/api/(?:v\d{1,2}/)?webhooks/(\d{15,22})/([A-Za-z0-9._-]{20,120})/?$"
+)
+
+
+def _resolve_saved_hermes_webhook_url() -> str:
+    catalog = env_files.catalog()
+    for candidate_id in ("hermes-home", "hermes-dot-env", "hermes-compose"):
+        entry = catalog.get(candidate_id)
+        if not entry:
+            continue
+        try:
+            raw_bytes = env_files._read(entry["path"])
+            if not raw_bytes:
+                continue
+            for raw_line in env_files._split(env_files._decode(raw_bytes)):
+                parsed = env_files._parse(raw_line)
+                if parsed and parsed.get("enabled") and parsed.get("key") == "DISCORD_WEBHOOK_URL":
+                    val = str(parsed.get("value") or "").strip()
+                    if val:
+                        return val
+        except Exception:
+            continue
+
+    try:
+        persisted = read_persistence_all()
+        cfg_url = (
+            ((persisted.get("configs") or {}).get("hermes-agent") or {})
+            .get("channels", {})
+            .get("discord", {})
+            .get("webhookUrl", "")
+        )
+        if isinstance(cfg_url, str) and cfg_url.strip() and cfg_url.strip() != env_files.MASK:
+            return cfg_url.strip()
+    except Exception:
+        pass
+
+    return os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+
+
+def _validate_discord_webhook_url(raw_url: str) -> Dict[str, Any]:
+    trimmed = (raw_url or "").strip()
+    if not trimmed:
+        return {
+            "valid": False,
+            "error": "No Discord webhook URL configured. Enter a webhook URL or save DISCORD_WEBHOOK_URL first.",
+        }
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:
+        return {
+            "valid": False,
+            "error": "Invalid Discord webhook URL format. Expected https://discord.com/api/webhooks/<id>/<token>.",
+        }
+
+    hostname = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        return {"valid": False, "error": "Invalid Discord webhook port."}
+
+    if (
+        parsed.scheme.lower() != "https"
+        or parsed.username
+        or parsed.password
+        or (port is not None and port != 443)
+        or hostname not in DISCORD_WEBHOOK_ALLOWED_HOSTS
+    ):
+        return {
+            "valid": False,
+            "error": "Webhook URL must use HTTPS on an official Discord host (discord.com, ptb.discord.com, canary.discord.com, or discordapp.com).",
+        }
+
+    path_match = DISCORD_WEBHOOK_PATH_RE.match(parsed.path or "")
+    if not path_match:
+        return {
+            "valid": False,
+            "error": "Webhook URL path must match /api/webhooks/<webhook_id>/<webhook_token>.",
+        }
+
+    webhook_id = path_match.group(1)
+    target_url = f"https://{hostname}{parsed.path}?wait=true"
+    masked_target = f"https://{hostname}/api/webhooks/{webhook_id}/****"
+    return {"valid": True, "target_url": target_url, "masked_target": masked_target}
+
+
+@app.post("/api/agents/hermes-agent/discord/test-webhook")
+async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})):
+    supplied_url = str(payload.get("webhookUrl") or "").strip() if isinstance(payload, dict) else ""
+    effective_url = supplied_url if (supplied_url and supplied_url != env_files.MASK) else _resolve_saved_hermes_webhook_url()
+
+    validation = _validate_discord_webhook_url(effective_url)
+    if not validation.get("valid"):
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": validation.get("error", "Invalid Discord webhook URL.")},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    raw_msg = str(payload.get("message") or "").strip() if isinstance(payload, dict) else ""
+    message_text = (
+        raw_msg
+        or f"[Hermes-Agent] Discord channel webhook test message delivered successfully ({datetime.datetime.now(datetime.timezone.utc).isoformat()})."
+    )[:2000]
+
+    target_url = validation["target_url"]
+    masked_target = validation["masked_target"]
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            upstream = await client.post(
+                target_url,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                json={"content": message_text, "username": "Hermes-Agent (ClawDock)"},
+            )
+
+        if 300 <= upstream.status_code < 400:
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "success": False,
+                    "status": upstream.status_code,
+                    "maskedTarget": masked_target,
+                    "error": "Discord webhook endpoint returned an unexpected redirect.",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        if upstream.status_code in (200, 204):
+            data = {}
+            if upstream.status_code == 200:
+                try:
+                    data = upstream.json()
+                except Exception:
+                    data = {}
+            if "hermes-agent" in AGENT_STATES:
+                AGENT_STATES["hermes-agent"]["logs"].append(
+                    f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [Hermes Discord] Test message delivered to {masked_target} (HTTP {upstream.status_code})."
+                )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": True,
+                    "status": upstream.status_code,
+                    "messageId": data.get("id") if isinstance(data, dict) else None,
+                    "channelId": data.get("channel_id") if isinstance(data, dict) else None,
+                    "maskedTarget": masked_target,
+                    "message": "Test message sent to Discord channel webhook.",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        try:
+            err_json = upstream.json()
+            reason = err_json.get("message") if isinstance(err_json, dict) else None
+        except Exception:
+            reason = None
+        reason = reason or f"Discord API responded with HTTP {upstream.status_code}."
+        out_status = upstream.status_code if 400 <= upstream.status_code < 500 else 502
+        return JSONResponse(
+            status_code=out_status,
+            content={
+                "success": False,
+                "status": upstream.status_code,
+                "maskedTarget": masked_target,
+                "error": f"Discord webhook rejected the test message: {reason}",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    except httpx.TimeoutException:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "success": False,
+                "maskedTarget": masked_target,
+                "error": "Timed out while contacting the Discord webhook endpoint.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "success": False,
+                "maskedTarget": masked_target,
+                "error": "Could not reach the Discord webhook endpoint from the backend.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 # Serve static frontend files if built into dist/

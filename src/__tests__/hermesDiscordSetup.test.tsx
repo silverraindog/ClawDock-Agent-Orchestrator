@@ -37,6 +37,11 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     );
     expect(html).toContain('Hermes Discord Gateway Setup');
     expect(html).toContain('DISCORD_BOT_TOKEN');
+    expect(html).toContain('DISCORD_WEBHOOK_URL');
+    expect(html).toContain('data-testid="hermes-discord-webhook-url"');
+    expect(html).toContain('data-testid="hermes-discord-test-message"');
+    expect(html).toContain('data-testid="hermes-discord-test-webhook-btn"');
+    expect(html).toContain('Send Test Message');
     expect(html).toContain('DISCORD_ALLOWED_USERS');
     expect(html).toContain('DISCORD_ALLOWED_CHANNELS');
     expect(html).toContain('DISCORD_FREE_RESPONSE_CHANNELS');
@@ -45,7 +50,7 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     expect(html).toContain('Apply &amp; Recreate Hermes');
   });
 
-  it('generates and parses Hermes Discord YAML configuration', () => {
+  it('generates and parses Hermes Discord YAML configuration including webhook_url', () => {
     const cfg = {
       ...DEFAULT_CONFIGS['hermes-agent'],
       channels: {
@@ -57,6 +62,7 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
           allowedChannels: '333333333333333333',
           freeResponseChannels: '444444444444444444',
           homeChannel: '333333333333333333',
+          webhookUrl: 'https://discord.com/api/webhooks/123456789012345678/sample_webhook_token_123456',
           requireMention: true,
           autoThread: false,
           ignoreNoMention: true,
@@ -66,6 +72,7 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     const yaml = generateHermesYaml(cfg);
     expect(yaml).toContain('discord:\n  enabled: true');
     expect(yaml).toContain('auto_thread: false');
+    expect(yaml).toContain('webhook_url: "https://discord.com/api/webhooks/123456789012345678/sample_webhook_token_123456"');
     expect(yaml).toContain('"111111111111111111"');
     expect(yaml).toContain('"444444444444444444"');
 
@@ -73,5 +80,8 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     expect(parsed.channels?.discord?.enabled).toBe(true);
     expect(parsed.channels?.discord?.autoThread).toBe(false);
     expect(parsed.channels?.discord?.allowedUsers).toContain('111111111111111111');
+    expect(parsed.channels?.discord?.webhookUrl).toBe(
+      'https://discord.com/api/webhooks/123456789012345678/sample_webhook_token_123456'
+    );
   });
 });

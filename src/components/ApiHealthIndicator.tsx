@@ -128,7 +128,7 @@ export const ApiHealthIndicator: React.FC = () => {
       <button
         id="navbar-api-health-btn"
         onClick={() => setPopoverOpen(!popoverOpen)}
-        className={`group flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-medium transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+        className={`group flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-medium transition-all duration-300 ease-out cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
           isChecking
             ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
             : isHealthy
@@ -138,17 +138,21 @@ export const ApiHealthIndicator: React.FC = () => {
         title={`API Health: ${isHealthy ? 'Online (200 OK)' : 'Offline / Unreachable'} - Click for details`}
       >
         {/* Glowing/Pulsing Dot */}
-        <span className="relative flex h-2 w-2">
-          {isHealthy && (
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+        <span className="relative inline-flex items-center justify-center h-2 w-2 shrink-0">
+          {(isHealthy || !isChecking) && (
+            <span
+              className={`animate-health-ring absolute inset-0 rounded-full transition-colors duration-300 ${
+                isHealthy ? 'bg-emerald-400/70' : 'bg-rose-500/75'
+              }`}
+            />
           )}
           <span
-            className={`relative inline-flex rounded-full h-2 w-2 ${
+            className={`relative inline-flex rounded-full h-2 w-2 transition-all duration-300 ease-out ${
               isChecking
-                ? 'bg-cyan-400 animate-pulse'
+                ? 'bg-cyan-400 animate-health-beat'
                 : isHealthy
-                ? 'bg-emerald-400'
-                : 'bg-rose-500 animate-pulse'
+                ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]'
+                : 'bg-rose-500 animate-health-beat shadow-[0_0_6px_rgba(244,63,94,0.75)]'
             }`}
           />
         </span>

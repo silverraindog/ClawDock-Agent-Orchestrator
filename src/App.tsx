@@ -81,6 +81,7 @@ import {
 import { validateModelAgainstCatalog } from './utils/modelValidation';
 
 import { Navbar } from './components/Navbar';
+import { ContainerHealthDot, getHealthBadgeClasses } from './components/ContainerHealthDot';
 import { DashboardTab } from './components/DashboardTab';
 import { ConfigTab } from './components/ConfigTab';
 import { PresetsTab } from './components/PresetsTab';
@@ -3095,9 +3096,14 @@ export default function App() {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-bold text-white truncate">{currentAgent?.name || selectedAgentId}</div>
-                <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${currentAgent?.status === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-                  <span className="capitalize">{currentAgent?.status || 'stopped'}</span>
+                <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-1">
+                  <span
+                    data-testid="mobile-drawer-status-badge"
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] font-semibold capitalize transition-all duration-300 ease-out ${getHealthBadgeClasses(currentAgent?.status)}`}
+                  >
+                    <ContainerHealthDot status={currentAgent?.status} size="xs" />
+                    <span>{currentAgent?.status || 'stopped'}</span>
+                  </span>
                   <span>•</span>
                   <span>Port {currentAgent?.defaultPort || 8080}</span>
                 </div>
@@ -3187,9 +3193,12 @@ export default function App() {
 
             {/* Drawer Footer */}
             <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 bg-slate-900/80">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Docker Active
+              <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded-full border transition-all duration-300 ease-out text-[11px] font-medium bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
+                <ContainerHealthDot
+                  status={dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'running' : 'stopped'}
+                  size="sm"
+                />
+                <span>{dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'Docker Active' : 'Docker Idle'}</span>
               </span>
               <button
                 onClick={handleToggleMenuLayout}
@@ -3245,12 +3254,49 @@ export default function App() {
           })}
         </nav>
 
-        {/* Bottom Docker Ping Indicator */}
-        <div className="pt-2 border-t border-slate-800/80 flex flex-col items-center gap-1">
-          <div 
-            className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" 
-            title="Docker Engine Active" 
-          />
+        {/* Bottom Per-Agent Container Health & Docker Ping Indicators */}
+        <div
+          data-testid="sidebar-health-panel"
+          className="pt-3 border-t border-slate-800/80 flex flex-col items-center gap-2.5 w-full px-2"
+        >
+          <div className="flex flex-col items-center gap-1.5 w-full" title="Agent Container Health">
+            {(agents.length > 0 ? agents : INITIAL_AGENTS).map((ag) => {
+              const isSelected = ag.id === selectedAgentId;
+              return (
+                <button
+                  key={ag.id}
+                  type="button"
+                  data-testid={`sidebar-agent-health-${ag.id}`}
+                  data-health-status={ag.status}
+                  onClick={() => setSelectedAgentId(ag.id)}
+                  title={`${ag.name}: ${ag.status}`}
+                  aria-label={`${ag.name} container health: ${ag.status}`}
+                  className={`w-9 h-7 rounded-lg border flex items-center justify-center gap-1 transition-all duration-300 ease-out cursor-pointer ${
+                    isSelected
+                      ? `${getHealthBadgeClasses(ag.status)} ring-1 ring-indigo-400/50`
+                      : 'bg-slate-900/80 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:bg-slate-800/80'
+                  }`}
+                >
+                  <ContainerHealthDot status={ag.status} size="xs" />
+                  <span className="text-[9px] font-mono font-bold uppercase tracking-tighter">
+                    {ag.name.slice(0, 2)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div
+            data-testid="sidebar-docker-health-indicator"
+            className={`w-9 h-7 rounded-lg border flex items-center justify-center transition-all duration-300 ease-out ${getHealthBadgeClasses(
+              dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'running' : 'stopped'
+            )}`}
+            title={`Docker Engine: ${dockerInfo.runningContainers || 0}/${dockerInfo.totalContainers || agents.length} running`}
+          >
+            <ContainerHealthDot
+              status={dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'running' : 'stopped'}
+              size="sm"
+            />
+          </div>
         </div>
       </aside>
 

@@ -56,6 +56,7 @@ const VALID_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const HERMES_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
   { key: "DISCORD_BOT_TOKEN", value: "" },
+  { key: "DISCORD_WEBHOOK_URL", value: "" },
   { key: "DISCORD_ALLOWED_USERS", value: "" },
   { key: "DISCORD_ALLOWED_CHANNELS", value: "" },
   { key: "DISCORD_FREE_RESPONSE_CHANNELS", value: "" },

@@ -1,1 +1,42 @@
 @import "tailwindcss";
+
+@keyframes healthPulseRing {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes healthBeat {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.85;
+  }
+}
+
+.animate-health-ring {
+  animation: healthPulseRing 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-health-beat {
+  animation: healthBeat 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-health-ring,
+  .animate-health-beat {
+    animation: none;
+  }
+}

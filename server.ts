@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import http from 'http';
 import net from 'net';
-import { spawn, execSync, execFileSync, execFile, exec } from 'child_process';
+import { spawn, spawnSync, execSync, execFileSync, execFile, exec } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
 import * as TOML from 'smol-toml';
@@ -4632,7 +4632,7 @@ discord:
   enabled: ${Boolean(cfg?.channels?.discord?.enabled)}
   require_mention: ${cfg?.channels?.discord?.requireMention !== false}
   auto_thread: ${cfg?.channels?.discord?.autoThread !== false}
-  ignore_no_mention: ${cfg?.channels?.discord?.ignoreNoMention !== false}${cfg?.channels?.discord?.allowAllUsers ? '\n  allow_all_users: true' : ''}${cfg?.channels?.discord?.homeChannel ? `\n  home_channel: "${String(cfg.channels.discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${cfg?.channels?.discord?.commandSyncPolicy ? `\n  command_sync_policy: "${String(cfg.channels.discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}
+  ignore_no_mention: ${cfg?.channels?.discord?.ignoreNoMention !== false}${cfg?.channels?.discord?.allowAllUsers ? '\n  allow_all_users: true' : ''}${cfg?.channels?.discord?.homeChannel ? `\n  home_channel: "${String(cfg.channels.discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${cfg?.channels?.discord?.commandSyncPolicy ? `\n  command_sync_policy: "${String(cfg.channels.discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}${cfg?.channels?.discord?.webhookUrl ? `\n  webhook_url: "${String(cfg.channels.discord.webhookUrl).trim().replace(/"/g, '\\"')}"` : ''}
 
 security:
   sandbox_mode: "${sec?.sandboxMode || 'docker_isolated'}"
@@ -6714,38 +6714,246 @@ app.post('/api/agents/:id/stop', (req, res) => {
   res.json({ success: true, status: 'stopped' });
 });
 
-// Agent container logs
+const ALLOWED_LOG_AGENT_IDS = new Set(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']);
+const SAFE_CONTAINER_REF_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const SYNTHETIC_LOG_CONTAINER_IDS = new Set([
+  'c108a94fd32b',
+  'c2049b1a59ef',
+  'c3098e72ba1c',
+  'c4021d98bc43',
+]);
+const clearedLogAgents = new Set<string>();
+
+function isSyntheticContainerRef(value?: string): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (
+    trimmed.startsWith('c_') ||
+    trimmed.startsWith('dock_') ||
+    trimmed.startsWith('emul_') ||
+    trimmed.startsWith('emulated-')
+  ) {
+    return true;
+  }
+  return SYNTHETIC_LOG_CONTAINER_IDS.has(trimmed);
+}
+
+function clampLogTail(raw: unknown, defaultVal = 200, maxVal = 1000): number {
+  const parsed = Number.parseInt(String(raw ?? defaultVal), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return defaultVal;
+  return Math.min(maxVal, parsed);
+}
+
+function inferAgentIdFromContainer(name: string, image: string): string | null {
+  const hay = `${name} ${image}`.toLowerCase();
+  if (hay.includes('clawdock') || hay.includes('socket-proxy') || hay.includes('socket-relay')) {
+    return null;
+  }
+  if (hay.includes('hermes')) return 'hermes-agent';
+  if (hay.includes('zeroclaw')) return 'zeroclaw';
+  if (hay.includes('openclaw')) return 'openclaw';
+  if (hay.includes('picoclaw')) return 'picoclaw';
+  return null;
+}
+
+function resolveAgentContainerTarget(agentId: string): {
+  containerId: string;
+  containerName: string;
+  target: string;
+  isRealDocker: boolean;
+} {
+  const current = agentStates[agentId];
+  const rawCandidates = [
+    current?.containerName,
+    !isSyntheticContainerRef(current?.containerId) ? current?.containerId : undefined,
+    ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId]),
+  ];
+
+  const candidates: string[] = [];
+  for (const cand of rawCandidates) {
+    if (typeof cand !== 'string') continue;
+    const trimmed = cand.trim().replace(/^\//, '');
+    if (trimmed && SAFE_CONTAINER_REF_RE.test(trimmed) && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  }
+
+  const defaultName =
+    (current?.containerName && SAFE_CONTAINER_REF_RE.test(current.containerName) ? current.containerName : '') ||
+    AGENT_CONTAINER_MAPPING[agentId]?.[0] ||
+    agentId;
+  const fallbackId = current?.containerId || '';
+
+  if (!hasDockerControlChannel()) {
+    return {
+      containerId: fallbackId,
+      containerName: defaultName,
+      target: '',
+      isRealDocker: false,
+    };
+  }
+
+  const dockerEnv = getDockerExecEnv();
+  for (const cand of candidates) {
+    const inspect = spawnSync(
+      'docker',
+      ['inspect', '-f', '{{.Id}}|{{.Name}}', cand],
+      { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], env: dockerEnv }
+    );
+    if (inspect.status === 0 && inspect.stdout) {
+      const [fullIdRaw, rawName] = inspect.stdout.trim().split('|');
+      const shortId = (fullIdRaw || '').trim().slice(0, 12);
+      const cleanName = (rawName || cand).trim().replace(/^\//, '');
+      const resolvedRef = SAFE_CONTAINER_REF_RE.test(shortId)
+        ? shortId
+        : SAFE_CONTAINER_REF_RE.test(cleanName)
+        ? cleanName
+        : '';
+      if (resolvedRef) {
+        if (agentStates[agentId]) {
+          if (shortId) agentStates[agentId].containerId = shortId;
+          if (cleanName) agentStates[agentId].containerName = cleanName;
+        }
+        return {
+          containerId: shortId || fallbackId,
+          containerName: cleanName || defaultName,
+          target: resolvedRef,
+          isRealDocker: true,
+        };
+      }
+    }
+  }
+
+  // Fallback: scan host containers via discrete CLI args
+  const psRes = spawnSync(
+    'docker',
+    ['ps', '-a', '--format', '{{.ID}}||{{.Names}}||{{.Image}}'],
+    { encoding: 'utf8', timeout: 2500, stdio: ['ignore', 'pipe', 'ignore'], env: dockerEnv }
+  );
+  if (psRes.status === 0 && psRes.stdout) {
+    for (const row of psRes.stdout.split(/\r?\n/)) {
+      if (!row.trim()) continue;
+      const [rawId = '', rawName = '', rawImage = ''] = row.split('||');
+      const shortId = rawId.trim().slice(0, 12);
+      const cleanName = rawName.trim().replace(/^\//, '');
+      if (inferAgentIdFromContainer(cleanName, rawImage.trim()) === agentId) {
+        const resolvedRef = SAFE_CONTAINER_REF_RE.test(shortId)
+          ? shortId
+          : SAFE_CONTAINER_REF_RE.test(cleanName)
+          ? cleanName
+          : '';
+        if (resolvedRef) {
+          if (agentStates[agentId]) {
+            if (shortId) agentStates[agentId].containerId = shortId;
+            if (cleanName) agentStates[agentId].containerName = cleanName;
+          }
+          return {
+            containerId: shortId || fallbackId,
+            containerName: cleanName || defaultName,
+            target: resolvedRef,
+            isRealDocker: true,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    containerId: fallbackId,
+    containerName: defaultName,
+    target: '',
+    isRealDocker: false,
+  };
+}
+
+function mergeDockerLogStreams(stdoutText: string, stderrText: string, tail: number): string[] {
+  const combined = [
+    ...stdoutText.split(/\r?\n/).filter((l) => l.length > 0),
+    ...stderrText.split(/\r?\n/).filter((l) => l.length > 0),
+  ];
+  const rfc3339Prefix = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+/;
+  const allTimestamped = combined.length > 1 && combined.every((line) => rfc3339Prefix.test(line));
+  if (allTimestamped) {
+    combined.sort((a, b) => {
+      const ma = a.match(rfc3339Prefix)?.[1] || '';
+      const mb = b.match(rfc3339Prefix)?.[1] || '';
+      return ma.localeCompare(mb);
+    });
+  }
+  return combined.slice(-tail);
+}
+
+// Agent container logs (docker logs -t --tail <N> <container-id> with buffered fallback)
 app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], (req, res) => {
   res.setHeader('Content-Type', 'application/json');
-  const agentId = req.params.id || (req.query.agentId as string) || 'hermes-agent';
-  const current = agentStates[agentId];
-  let logs: string[] = current && Array.isArray(current.logs) ? [...current.logs] : [];
+  const requestedId = typeof req.params.id === 'string'
+    ? req.params.id
+    : typeof req.query.agentId === 'string'
+    ? req.query.agentId
+    : '';
+  const agentId = requestedId || 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
+  }
 
-  // If logs are empty, initialize with default realistic container logs for the agent
-  if (logs.length === 0) {
+  const tail = clampLogTail(req.query.tail, 200, 1000);
+  const current = agentStates[agentId];
+  const resolved = resolveAgentContainerTarget(agentId);
+  const commandDisplay = `docker logs -f -t ${resolved.target || resolved.containerId || resolved.containerName || agentId}`;
+
+  if (resolved.isRealDocker && resolved.target && SAFE_CONTAINER_REF_RE.test(resolved.target)) {
+    const dockerRun = spawnSync(
+      'docker',
+      ['logs', '-t', '--tail', String(tail), resolved.target],
+      {
+        encoding: 'utf8',
+        timeout: 3000,
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getDockerExecEnv(),
+      }
+    );
+    if (dockerRun.status === 0 || dockerRun.stdout || dockerRun.stderr) {
+      const dockerLines = mergeDockerLogStreams(dockerRun.stdout || '', dockerRun.stderr || '', tail);
+      return res.json({
+        success: true,
+        agentId,
+        containerId: resolved.containerId,
+        containerName: resolved.containerName,
+        command: commandDisplay,
+        source: 'docker_logs',
+        logs: dockerLines,
+      });
+    }
+  }
+
+  let logs: string[] = current && Array.isArray(current.logs) ? [...current.logs] : [];
+  if (logs.length === 0 && !clearedLogAgents.has(agentId)) {
+    const isoNow = new Date().toISOString();
     if (agentId === 'hermes-agent') {
       logs = [
-        '[Hermes Core] Initializing Nous Hermes 3.11 Runtime in Docker...',
-        '[Hermes Core] Mounting workspace volume at /workspace',
-        '[Hermes Core] SKILL.md specification engine loaded (9 skills active)',
-        '[Hermes Core] Channel listener: Telegram polling active [@developer, @admin]',
-        '[Hermes Core] Ready for autonomous tasks on port 8080'
+        `${isoNow} [Hermes Core] Initializing Nous Hermes 3.11 Runtime in Docker...`,
+        `${isoNow} [Hermes Core] Mounting workspace volume at /workspace`,
+        `${isoNow} [Hermes Core] SKILL.md specification engine loaded (9 skills active)`,
+        `${isoNow} [Hermes Core] Channel listener: Telegram polling active [@developer, @admin]`,
+        `${isoNow} [Hermes Core] Ready for autonomous tasks on port 8080`,
       ];
     } else if (agentId === 'zeroclaw') {
       logs = [
-        '[ZeroClaw Daemon] Tokio runtime initialized (<15MB footprint)',
-        '[ZeroClaw Daemon] Local state loaded at /var/zeroclaw/config.toml',
-        '[ZeroClaw Daemon] Ready on port 8081'
+        `${isoNow} [ZeroClaw Daemon] Tokio runtime initialized (<15MB footprint)`,
+        `${isoNow} [ZeroClaw Daemon] Local state loaded at /var/zeroclaw/config.toml`,
+        `${isoNow} [ZeroClaw Daemon] Ready on port 8081`,
       ];
     } else if (agentId === 'openclaw') {
       logs = [
-        '[OpenClaw Hub] Gateway server listening on 0.0.0.0:8082',
-        '[OpenClaw Hub] SQLite database connected at /home/openclaw/state/openclaw.sqlite'
+        `${isoNow} [OpenClaw Hub] Gateway server listening on 0.0.0.0:8082`,
+        `${isoNow} [OpenClaw Hub] SQLite database connected at /home/openclaw/state/openclaw.sqlite`,
       ];
     } else if (agentId === 'picoclaw') {
       logs = [
-        '[PicoClaw Edge] Sipeed Go engine initialized (Memory: 9.4MB)',
-        '[PicoClaw Edge] WebUI Gateway listening on 0.0.0.0:8083'
+        `${isoNow} [PicoClaw Edge] Sipeed Go engine initialized (Memory: 9.4MB)`,
+        `${isoNow} [PicoClaw Edge] WebUI Gateway listening on 0.0.0.0:8083`,
       ];
     }
     if (agentStates[agentId]) {
@@ -6753,27 +6961,177 @@ app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/
     }
   }
 
-  // Try fetching actual docker container logs if socket is available
-  const hasDockerSocket = hasDockerControlChannel();
-  if (hasDockerSocket && current && current.containerId) {
-    try {
-      const dockerLogs = execSync(`docker logs --tail 50 ${current.containerId}`, { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-      if (dockerLogs) {
-        const lines = dockerLogs.split(/\r?\n/).filter(Boolean);
-        logs = [...logs, ...lines.map(l => `[Docker Daemon] ${l}`)];
-      }
-    } catch {}
+  return res.json({
+    success: true,
+    agentId,
+    containerId: resolved.containerId,
+    containerName: resolved.containerName,
+    command: commandDisplay,
+    source: 'buffer',
+    logs: logs.slice(-tail),
+  });
+});
+
+// Live SSE Docker logs stream (`docker logs -f -t --tail <N> <container-id>`)
+app.get(['/api/agents/:id/logs/stream', '/api/agents/:id/logs/stream/'], (req, res) => {
+  const agentId = typeof req.params.id === 'string' ? req.params.id : 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
   }
 
-  // Ensure latest 50 lines
-  const latest50 = logs.slice(-50);
-  res.json({ success: true, agentId, logs: latest50 });
+  const tail = clampLogTail(req.query.tail, 100, 500);
+  const resolved = resolveAgentContainerTarget(agentId);
+  const commandDisplay = `docker logs -f -t ${resolved.target || resolved.containerId || resolved.containerName || agentId}`;
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let closed = false;
+  let child: ReturnType<typeof spawn> | null = null;
+  let killTimeout: NodeJS.Timeout | null = null;
+  let pollInterval: NodeJS.Timeout | null = null;
+
+  const sendSse = (event: string, data: Record<string, any>) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {}
+  };
+
+  const heartbeat = setInterval(() => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(': keepalive\n\n');
+    } catch {}
+  }, 15000);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    if (killTimeout) {
+      clearTimeout(killTimeout);
+      killTimeout = null;
+    }
+    if (child && !child.killed) {
+      try {
+        child.kill('SIGTERM');
+      } catch {}
+      killTimeout = setTimeout(() => {
+        if (child && !child.killed) {
+          try {
+            child.kill('SIGKILL');
+          } catch {}
+        }
+      }, 1000);
+    }
+  };
+
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+
+  sendSse('meta', {
+    agentId,
+    containerId: resolved.containerId,
+    containerName: resolved.containerName,
+    command: commandDisplay,
+    source: resolved.isRealDocker ? 'docker_logs' : 'buffer',
+  });
+
+  if (resolved.isRealDocker && resolved.target && SAFE_CONTAINER_REF_RE.test(resolved.target)) {
+    try {
+      child = spawn(
+        'docker',
+        ['logs', '-f', '-t', '--tail', String(tail), resolved.target],
+        { stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() }
+      );
+
+      const attachLineStream = (streamObj: NodeJS.ReadableStream | null, streamName: 'stdout' | 'stderr') => {
+        if (!streamObj) return;
+        let remainder = '';
+        streamObj.on('data', (chunk: Buffer | string) => {
+          if (closed) return;
+          remainder += chunk.toString('utf8');
+          const parts = remainder.split(/\r?\n/);
+          remainder = parts.pop() || '';
+          for (const line of parts) {
+            if (line.length > 0) {
+              sendSse('log', { line, stream: streamName });
+            }
+          }
+        });
+        streamObj.on('end', () => {
+          if (!closed && remainder.length > 0) {
+            sendSse('log', { line: remainder, stream: streamName });
+            remainder = '';
+          }
+        });
+      };
+
+      attachLineStream(child.stdout, 'stdout');
+      attachLineStream(child.stderr, 'stderr');
+
+      child.on('error', (err) => {
+        sendSse('stream_error', { error: err?.message || 'Docker log stream error' });
+        cleanup();
+        if (!res.writableEnded) res.end();
+      });
+
+      child.on('close', (code) => {
+        sendSse('end', { code: code ?? 0 });
+        cleanup();
+        if (!res.writableEnded) res.end();
+      });
+      return;
+    } catch (err: any) {
+      sendSse('stream_error', { error: err?.message || 'Unable to start docker logs -f -t' });
+    }
+  }
+
+  // Fallback buffer SSE mode when Docker control socket isn't attached in sandbox
+  const initialLogs = (agentStates[agentId]?.logs || []).slice(-tail);
+  for (const line of initialLogs) {
+    sendSse('log', { line, stream: 'buffer' });
+  }
+  let seenLength = agentStates[agentId]?.logs?.length || 0;
+  let lastTailLine = initialLogs[initialLogs.length - 1] || '';
+
+  pollInterval = setInterval(() => {
+    if (closed) return;
+    const currentLogs = agentStates[agentId]?.logs || [];
+    if (currentLogs.length < seenLength) {
+      seenLength = 0;
+      lastTailLine = '';
+    }
+    if (currentLogs.length > seenLength) {
+      const fresh = currentLogs.slice(seenLength);
+      for (const line of fresh) {
+        sendSse('log', { line, stream: 'buffer' });
+        lastTailLine = line;
+      }
+      seenLength = currentLogs.length;
+    } else if (currentLogs.length > 0 && currentLogs[currentLogs.length - 1] !== lastTailLine) {
+      lastTailLine = currentLogs[currentLogs.length - 1];
+      sendSse('log', { line: lastTailLine, stream: 'buffer' });
+    }
+  }, 2000);
 });
 
 // Clear agent container logs
 app.delete(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const agentId = req.params.id || (req.query.agentId as string) || 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
+  }
+  clearedLogAgents.add(agentId);
   if (agentStates[agentId]) {
     agentStates[agentId].logs = [];
   }
@@ -8185,7 +8543,7 @@ const ENV_MAX_VALUE_LEN = 8192;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_ACTIVE_RE = /^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 const ENV_COMMENTED_RE = /^\s*#\s*(export\s+)?([A-Z][A-Z0-9_]*)=(.*)$/;
-const ENV_SECRET_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH|(^|_)KEY($|_))/i;
+const ENV_SECRET_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH|WEBHOOK|(^|_)KEY($|_))/i;
 
 const ENV_SERVICES: Record<string, string> = {
   hermes: 'hermes',
@@ -8528,6 +8886,194 @@ app.post('/api/env-files/:fileId/recreate', (req, res) => {
     savePersistentState();
   }
   return res.json({ message: `${entry.agent} recreate queued for updated environment configuration.` });
+});
+
+// =============================================================================
+// Hermes-Agent Discord Webhook Test Endpoint
+// =============================================================================
+const DISCORD_WEBHOOK_ALLOWED_HOSTS = new Set([
+  'discord.com',
+  'ptb.discord.com',
+  'canary.discord.com',
+  'discordapp.com',
+]);
+const DISCORD_WEBHOOK_PATH_RE =
+  /^\/api\/(?:v\d{1,2}\/)?webhooks\/(\d{15,22})\/([A-Za-z0-9._-]{20,120})\/?$/;
+
+function resolveSavedHermesWebhookUrl(): string {
+  const catalog = getEnvCatalog();
+  for (const candidateId of ['hermes-home', 'hermes-dot-env', 'hermes-compose']) {
+    const entry = catalog[candidateId];
+    if (!entry) continue;
+    const read = readEnvBufferSafe(entry.filePath);
+    if (!read.exists || !read.data) continue;
+    const lines = splitEnvLines(read.data.toString('utf8'));
+    for (const raw of lines) {
+      const parsed = parseEnvLine(raw);
+      if (parsed && parsed.enabled && parsed.key === 'DISCORD_WEBHOOK_URL' && parsed.value.trim()) {
+        return parsed.value.trim();
+      }
+    }
+  }
+
+  try {
+    const persisted = loadClawdockPersistence();
+    const cfgUrl = persisted?.configs?.['hermes-agent']?.channels?.discord?.webhookUrl;
+    if (typeof cfgUrl === 'string' && cfgUrl.trim() && cfgUrl.trim() !== ENV_FILES_MASK) {
+      return cfgUrl.trim();
+    }
+  } catch {}
+
+  const envFallback = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+  return envFallback;
+}
+
+function validateDiscordWebhookTarget(rawUrl: string): {
+  valid: boolean;
+  targetUrl?: string;
+  maskedTarget?: string;
+  error?: string;
+} {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      error: 'No Discord webhook URL configured. Enter a webhook URL or save DISCORD_WEBHOOK_URL first.',
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      error: 'Invalid Discord webhook URL format. Expected https://discord.com/api/webhooks/<id>/<token>.',
+    };
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    (parsed.port !== '' && parsed.port !== '443') ||
+    !DISCORD_WEBHOOK_ALLOWED_HOSTS.has(hostname)
+  ) {
+    return {
+      valid: false,
+      error: 'Webhook URL must use HTTPS on an official Discord host (discord.com, ptb.discord.com, canary.discord.com, or discordapp.com).',
+    };
+  }
+
+  const pathMatch = DISCORD_WEBHOOK_PATH_RE.exec(parsed.pathname);
+  if (!pathMatch) {
+    return {
+      valid: false,
+      error: 'Webhook URL path must match /api/webhooks/<webhook_id>/<webhook_token>.',
+    };
+  }
+
+  const webhookId = pathMatch[1];
+  const canonical = new URL(`https://${hostname}${parsed.pathname}`);
+  canonical.searchParams.set('wait', 'true');
+
+  return {
+    valid: true,
+    targetUrl: canonical.toString(),
+    maskedTarget: `https://${hostname}/api/webhooks/${webhookId}/****`,
+  };
+}
+
+app.post('/api/agents/hermes-agent/discord/test-webhook', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const suppliedUrl = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
+  const effectiveUrl =
+    suppliedUrl && suppliedUrl !== ENV_FILES_MASK ? suppliedUrl : resolveSavedHermesWebhookUrl();
+
+  const validation = validateDiscordWebhookTarget(effectiveUrl);
+  if (!validation.valid || !validation.targetUrl) {
+    return res.status(400).json({
+      success: false,
+      error: validation.error || 'Invalid Discord webhook URL.',
+    });
+  }
+
+  const rawMsg = typeof body.message === 'string' ? body.message.trim() : '';
+  const messageText = (
+    rawMsg ||
+    `[Hermes-Agent] Discord channel webhook test message delivered successfully (${new Date().toISOString()}).`
+  ).slice(0, 2000);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const upstream = await fetch(validation.targetUrl, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        content: messageText,
+        username: 'Hermes-Agent (ClawDock)',
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return res.status(502).json({
+        success: false,
+        status: upstream.status,
+        maskedTarget: validation.maskedTarget,
+        error: 'Discord webhook endpoint returned an unexpected redirect.',
+      });
+    }
+
+    if (upstream.status === 200 || upstream.status === 204) {
+      let data: any = null;
+      if (upstream.status === 200) {
+        data = await upstream.json().catch(() => null);
+      }
+      if (agentStates['hermes-agent']) {
+        agentStates['hermes-agent'].logs.push(
+          `${new Date().toISOString()} [Hermes Discord] Test message delivered to ${validation.maskedTarget} (HTTP ${upstream.status}).`
+        );
+      }
+      return res.json({
+        success: true,
+        status: upstream.status,
+        messageId: typeof data?.id === 'string' ? data.id : null,
+        channelId: typeof data?.channel_id === 'string' ? data.channel_id : null,
+        maskedTarget: validation.maskedTarget,
+        message: 'Test message sent to Discord channel webhook.',
+      });
+    }
+
+    const errJson = await upstream.json().catch(() => null);
+    const discordReason =
+      typeof errJson?.message === 'string'
+        ? errJson.message
+        : `Discord API responded with HTTP ${upstream.status}.`;
+    return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
+      success: false,
+      status: upstream.status,
+      maskedTarget: validation.maskedTarget,
+      error: `Discord webhook rejected the test message: ${discordReason}`,
+    });
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    const timedOut = err?.name === 'AbortError';
+    return res.status(502).json({
+      success: false,
+      maskedTarget: validation.maskedTarget,
+      error: timedOut
+        ? 'Timed out while contacting the Discord webhook endpoint.'
+        : 'Could not reach the Discord webhook endpoint from the backend.',
+    });
+  }
 });
 
 // Explicit API catch-all to prevent unhandled /api/* requests from returning index.html

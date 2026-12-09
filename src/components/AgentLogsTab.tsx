@@ -10,14 +10,12 @@ import {
   Layers,
   Cpu,
   Activity,
-  AlertTriangle,
-  Info,
-  XCircle,
-  Filter,
-  Search,
-  Server
+  Search
 } from 'lucide-react';
 import { AgentInfo } from '../types';
+import { INITIAL_AGENTS } from '../data/defaults';
+import { ContainerHealthDot } from './ContainerHealthDot';
+import { parseDockerTimestampedLine, formatDockerLogsCommand } from '../utils/dockerLogLine';
 
 interface AgentLogsTabProps {
   agents: AgentInfo[];
@@ -30,17 +28,38 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
   selectedAgentId,
   onSelectAgent
 }) => {
-  const [activeAgentId, setActiveAgentId] = useState<string>(selectedAgentId || 'hermes-agent');
+  const displayAgents = agents && agents.length > 0 ? agents : INITIAL_AGENTS;
+  const initialAgentId = selectedAgentId || 'hermes-agent';
+  const initialAgentObj = displayAgents.find((a) => a.id === initialAgentId);
+  const [activeAgentId, setActiveAgentId] = useState<string>(initialAgentId);
   const [containerLogs, setContainerLogs] = useState<string[]>([]);
   const [uiLogs, setUiLogs] = useState<Array<{ timestamp: string; type: string; level: 'INFO' | 'WARN' | 'ERROR'; message: string }>>([]);
   const [isLiveContainer, setIsLiveContainer] = useState(true);
   const [copiedContainer, setCopiedContainer] = useState(false);
-  const [copiedUi, setCopiedUi] = useState(false);
-  
+  const [containerMeta, setContainerMeta] = useState<{
+    containerId: string;
+    containerName: string;
+    command: string;
+    source: 'docker_logs' | 'buffer';
+  }>({
+    containerId: initialAgentObj?.containerId || '',
+    containerName: initialAgentObj?.containerName || initialAgentId,
+    command: formatDockerLogsCommand(
+      initialAgentObj?.containerId,
+      initialAgentObj?.containerName,
+      initialAgentId
+    ),
+    source: 'buffer',
+  });
+  const [streamStatus, setStreamStatus] = useState<'streaming' | 'paused' | 'polling'>('streaming');
+
   // Master search and source grouping state
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceGroup, setSourceGroup] = useState<'ALL' | 'DOCKER' | 'RUNTIME'>('ALL');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
+
+  const activeAgentObj = displayAgents.find((a) => a.id === activeAgentId);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   // Sync active agent if prop changes
   useEffect(() => {
@@ -49,11 +68,11 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     }
   }, [selectedAgentId]);
 
-  // Fetch container logs for activeAgentId
+  // Fetch container logs snapshot for activeAgentId
   const fetchContainerLogs = async () => {
     if (!activeAgentId) return;
     try {
-      const res = await fetch(`/api/agents/${activeAgentId}/logs`, {
+      const res = await fetch(`/api/agents/${encodeURIComponent(activeAgentId)}/logs?tail=200`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });
@@ -62,6 +81,20 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
         const data = await res.json();
         if (data && Array.isArray(data.logs)) {
           setContainerLogs(data.logs);
+        }
+        if (data) {
+          setContainerMeta((prev) => ({
+            containerId: data.containerId || prev.containerId || activeAgentObj?.containerId || '',
+            containerName: data.containerName || prev.containerName || activeAgentObj?.containerName || activeAgentId,
+            command:
+              data.command ||
+              formatDockerLogsCommand(
+                data.containerId || activeAgentObj?.containerId,
+                data.containerName || activeAgentObj?.containerName,
+                activeAgentId
+              ),
+            source: data.source === 'docker_logs' ? 'docker_logs' : 'buffer',
+          }));
         }
       }
     } catch (err) {
@@ -72,32 +105,113 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
   // Generate Runtime event logs for this agent with log level tagging
   const generateUiLogs = () => {
     const timeStr = new Date().toLocaleTimeString();
+    const cmdStr = formatDockerLogsCommand(
+      activeAgentObj?.containerId,
+      activeAgentObj?.containerName,
+      activeAgentId
+    );
     const mockUiEntries: Array<{ timestamp: string; type: string; level: 'INFO' | 'WARN' | 'ERROR'; message: string }> = [
-      { timestamp: timeStr, type: 'STATE_SYNC', level: 'INFO', message: `Synchronized configuration schema and mounted config.yaml for [${activeAgentId}]` },
-      { timestamp: timeStr, type: 'MCP_BRIDGE', level: 'INFO', message: `Filesystem & SQLite MCP tools active for [${activeAgentId}]` },
-      { timestamp: timeStr, type: 'HEALTH_CHECK', level: 'INFO', message: `Container socket /var/run/docker.sock operational (GID 999)` },
-      { timestamp: timeStr, type: 'WARN_CHECK', level: 'WARN', message: `High token usage warning detected in recent context window for [${activeAgentId}]` },
-      { timestamp: timeStr, type: 'API_DISPATCH', level: 'INFO', message: `GET /api/agents/${activeAgentId}/config returned 200 OK` }
+      { timestamp: timeStr, type: 'DOCKER_ATTACH', level: 'INFO', message: `Attached log stream command: ${cmdStr}` },
+      { timestamp: timeStr, type: 'STATE_SYNC', level: 'INFO', message: `Synchronized configuration schema and mounted config for [${activeAgentId}]` },
+      { timestamp: timeStr, type: 'HEALTH_CHECK', level: 'INFO', message: `Container socket /var/run/docker.sock operational for [${activeAgentId}]` },
+      { timestamp: timeStr, type: 'API_DISPATCH', level: 'INFO', message: `GET /api/agents/${activeAgentId}/logs/stream ready` }
     ];
-    setUiLogs(prev => {
-      if (prev.length === 0) return mockUiEntries;
-      return prev;
-    });
+    setUiLogs(mockUiEntries);
   };
 
   useEffect(() => {
-    fetchContainerLogs();
+    setContainerMeta({
+      containerId: activeAgentObj?.containerId || '',
+      containerName: activeAgentObj?.containerName || activeAgentId,
+      command: formatDockerLogsCommand(activeAgentObj?.containerId, activeAgentObj?.containerName, activeAgentId),
+      source: 'buffer',
+    });
     generateUiLogs();
 
-    if (!isLiveContainer) return;
-    const containerInterval = setInterval(fetchContainerLogs, 3000);
-    return () => clearInterval(containerInterval);
+    // Always perform an initial snapshot fetch immediately (fast & test-friendly)
+    fetchContainerLogs();
+
+    if (!isLiveContainer) {
+      setStreamStatus('paused');
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      return;
+    }
+
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+    let streamLineBuffer: string[] = [];
+    let isCancelled = false;
+
+    const startPollingFallback = () => {
+      if (isCancelled || fallbackInterval) return;
+      setStreamStatus('polling');
+      fallbackInterval = setInterval(fetchContainerLogs, 3000);
+    };
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        const es = new EventSource(`/api/agents/${encodeURIComponent(activeAgentId)}/logs/stream?tail=200`);
+        eventSourceRef.current = es;
+        setStreamStatus('streaming');
+
+        es.addEventListener('meta', (evt: MessageEvent) => {
+          if (isCancelled) return;
+          try {
+            const meta = JSON.parse(evt.data);
+            streamLineBuffer = [];
+            setContainerMeta({
+              containerId: meta.containerId || '',
+              containerName: meta.containerName || activeAgentId,
+              command: meta.command || formatDockerLogsCommand(meta.containerId, meta.containerName, activeAgentId),
+              source: meta.source === 'docker_logs' ? 'docker_logs' : 'buffer',
+            });
+          } catch {}
+        });
+
+        es.addEventListener('log', (evt: MessageEvent) => {
+          if (isCancelled) return;
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.line === 'string' && payload.line.length > 0) {
+              streamLineBuffer = [...streamLineBuffer, payload.line].slice(-500);
+              setContainerLogs(streamLineBuffer);
+            }
+          } catch {}
+        });
+
+        es.onerror = () => {
+          if (isCancelled) return;
+          es.close();
+          if (eventSourceRef.current === es) {
+            eventSourceRef.current = null;
+          }
+          startPollingFallback();
+        };
+      } catch {
+        startPollingFallback();
+      }
+    } else {
+      startPollingFallback();
+    }
+
+    return () => {
+      isCancelled = true;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      if (fallbackInterval) {
+        clearInterval(fallbackInterval);
+      }
+    };
   }, [activeAgentId, isLiveContainer]);
 
   const copyAllLogs = () => {
     const dockerText = (containerLogs || []).join('\n');
     const runtimeText = (uiLogs || []).map(l => `[${l.timestamp}] [${l.level}] [${l.type}] ${l.message}`).join('\n');
-    const combined = `=== DOCKER CONTAINER LOGS ===\n${dockerText}\n\n=== RUNTIME ORCHESTRATION LOGS ===\n${runtimeText}`;
+    const combined = `=== DOCKER CONTAINER LOGS (${containerMeta.command}) ===\n${dockerText}\n\n=== RUNTIME ORCHESTRATION LOGS ===\n${runtimeText}`;
     navigator.clipboard.writeText(combined);
     setCopiedContainer(true);
     setTimeout(() => setCopiedContainer(false), 2000);
@@ -121,7 +235,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     if (!query.trim()) return text;
     try {
       const parts = text.split(new RegExp(`(${query})`, 'gi'));
-      return (parts || []).map((part, i) => 
+      return (parts || []).map((part, i) =>
         part.toLowerCase() === query.toLowerCase() ? (
           <mark key={i} className="bg-amber-400 text-slate-950 px-0.5 rounded font-bold">{part}</mark>
         ) : (
@@ -133,15 +247,18 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     }
   };
 
-  // Normalized log entries grouped by source
-  const dockerEntries = (containerLogs || []).map((line, idx) => ({
-    id: `docker-${idx}`,
-    source: 'DOCKER' as const,
-    timestamp: 'CONTAINER',
-    type: 'STDOUT/STDERR',
-    level: getContainerLogLevel(line),
-    message: line || ''
-  }));
+  // Normalized log entries grouped by source with parsed Docker `-t` timestamps
+  const dockerEntries = (containerLogs || []).map((line, idx) => {
+    const parsed = parseDockerTimestampedLine(line || '');
+    return {
+      id: `docker-${idx}`,
+      source: 'DOCKER' as const,
+      timestamp: parsed.hasTimestamp ? parsed.timestamp : 'CONTAINER',
+      type: 'STDOUT/STDERR',
+      level: getContainerLogLevel(parsed.message),
+      message: parsed.message,
+    };
+  });
 
   const runtimeEntries = (uiLogs || []).map((log, idx) => ({
     id: `runtime-${idx}`,
@@ -160,7 +277,8 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     const matchesSearch = searchQuery.trim() === '' ||
       entry.message.toLowerCase().includes(searchQuery.toLowerCase()) ||
       entry.type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      entry.source.toLowerCase().includes(searchQuery.toLowerCase());
+      entry.source.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      entry.timestamp.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesSource && matchesLevel && matchesSearch;
   });
 
@@ -203,7 +321,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
               {renderHighlightedText(entry.message, searchQuery)}
             </span>
           </div>
-          <div className="text-[10px] text-slate-500 shrink-0 font-mono text-right">
+          <div className="text-[10px] text-slate-400 shrink-0 font-mono text-right">
             {entry.timestamp}
           </div>
         </div>
@@ -216,21 +334,40 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
       {/* Header & Agent Selector */}
       <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/85 backdrop-blur-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2.5">
+          <h2 className="text-lg font-bold text-white flex items-center gap-2.5 flex-wrap">
             <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
               <Layers className="w-5 h-5" />
             </div>
-            Swarm Agent Logs &amp; Event Stream
+            <span>Swarm Agent Logs &amp; Event Stream</span>
+            <span
+              data-testid="agent-logs-docker-cmd"
+              className="px-2.5 py-0.5 rounded-lg text-[11px] font-mono bg-slate-950 text-emerald-300 border border-emerald-500/25"
+            >
+              $ {containerMeta.command}
+            </span>
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Virtualized console output streaming Docker container stdout/stderr alongside Runtime orchestration audit events for [{activeAgentId}].
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
+            <span>
+              Streaming Docker container logs with timestamps (<code className="text-slate-300">docker logs -f -t</code>) for [{activeAgentId}]
+            </span>
+            <span
+              data-testid="agent-logs-source-badge"
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border transition-all duration-300 ${
+                containerMeta.source === 'docker_logs'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-800 text-slate-300 border-slate-700'
+              }`}
+            >
+              <ContainerHealthDot status={activeAgentObj?.status || (streamStatus === 'streaming' ? 'running' : 'stopped')} size="xs" />
+              {containerMeta.source === 'docker_logs' ? 'Docker Daemon (-f -t)' : 'Runtime Buffer'}
+            </span>
           </p>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap w-full md:w-auto">
           <div className="text-xs font-semibold text-slate-400">Agent:</div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            {(agents || []).map((agent) => {
+            {displayAgents.map((agent) => {
               const isSelected = activeAgentId === agent.id;
               return (
                 <button
@@ -239,13 +376,14 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
                     setActiveAgentId(agent.id);
                     onSelectAgent(agent.id);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all duration-300 ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                       : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
                   }`}
                 >
-                  {agent.name}
+                  <ContainerHealthDot status={agent.status} size="xs" />
+                  <span>{agent.name}</span>
                 </button>
               );
             })}
@@ -281,7 +419,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {src === 'ALL' ? 'All Sources' : src === 'DOCKER' ? 'Docker (Stdout)' : 'Runtime (Audit)'}
+                {src === 'ALL' ? 'All Sources' : src === 'DOCKER' ? 'Docker (Stdout/Stderr)' : 'Runtime (Audit)'}
               </button>
             ))}
           </div>
@@ -305,22 +443,31 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
         </div>
 
         {/* Action Toolbar */}
-        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400 flex-wrap gap-2">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="font-mono text-slate-300 font-bold">{filteredEntries.length} events displayed</span>
             <span className="text-slate-600">|</span>
-            <span className="text-[11px]">Showing grouped logs for agent <strong className="text-white font-mono">{activeAgentId}</strong></span>
+            <span className="text-[11px]">
+              Container{' '}
+              <strong className="text-white font-mono">
+                {containerMeta.containerId || containerMeta.containerName || activeAgentId}
+              </strong>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsLiveContainer(!isLiveContainer)}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-all duration-300 ${
                 isLiveContainer ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-400'
               }`}
             >
               {isLiveContainer ? <Play className="w-3.5 h-3.5 fill-emerald-400 text-emerald-400" /> : <Pause className="w-3.5 h-3.5" />}
-              {isLiveContainer ? 'Live Stream Active' : 'Stream Paused'}
+              {isLiveContainer
+                ? streamStatus === 'streaming'
+                  ? 'Live Stream Active (-f -t)'
+                  : 'Polling Active'
+                : 'Stream Paused'}
             </button>
 
             <button

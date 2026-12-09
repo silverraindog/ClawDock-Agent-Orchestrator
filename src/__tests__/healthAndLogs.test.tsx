@@ -1,0 +1,132 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { ContainerHealthDot, getHealthBadgeClasses } from '../components/ContainerHealthDot';
+import { Navbar } from '../components/Navbar';
+import { AgentLogsTab } from '../components/AgentLogsTab';
+import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
+import { INITIAL_AGENTS } from '../data/defaults';
+import { AgentInfo, DockerSystemInfo } from '../types';
+
+const SAMPLE_AGENTS: AgentInfo[] = [
+  {
+    ...INITIAL_AGENTS[0],
+    id: 'hermes-agent',
+    name: 'Hermes Agent',
+    status: 'running',
+    containerId: 'a1b2c3d4e5f6',
+    containerName: 'hermes-agent',
+  },
+  {
+    ...INITIAL_AGENTS[1],
+    id: 'zeroclaw',
+    name: 'ZeroClaw',
+    status: 'restarting',
+    containerId: 'b2c3d4e5f6a1',
+    containerName: 'zeroclaw',
+  },
+  {
+    ...INITIAL_AGENTS[2],
+    id: 'openclaw',
+    name: 'OpenClaw',
+    status: 'stopped',
+    containerId: 'c3d4e5f6a1b2',
+    containerName: 'openclaw-gateway',
+  },
+];
+
+const SAMPLE_DOCKER_INFO: DockerSystemInfo = {
+  dockerAvailable: true,
+  daemonVersion: '26.1.4',
+  operatingSystem: 'Linux',
+  totalContainers: 4,
+  runningContainers: 2,
+  socketPath: '/var/run/docker.sock',
+  environment: 'linux_native',
+};
+
+describe('ContainerHealthDot and header status badge transitions', () => {
+  it('renders smooth pulse ring for running, restarting, and error states', () => {
+    const runningHtml = renderToStaticMarkup(<ContainerHealthDot status="running" size="sm" />);
+    expect(runningHtml).toContain('animate-health-ring');
+    expect(runningHtml).toContain('bg-emerald-400');
+    expect(runningHtml).toContain('transition-all duration-300 ease-out');
+
+    const restartingHtml = renderToStaticMarkup(<ContainerHealthDot status="restarting" size="sm" />);
+    expect(restartingHtml).toContain('animate-health-ring');
+    expect(restartingHtml).toContain('animate-health-beat');
+    expect(restartingHtml).toContain('bg-amber-400');
+
+    const stoppedHtml = renderToStaticMarkup(<ContainerHealthDot status="stopped" size="sm" />);
+    expect(stoppedHtml).not.toContain('animate-health-ring opacity-75');
+    expect(stoppedHtml).toContain('bg-slate-500');
+  });
+
+  it('returns distinct transition classes per container health status', () => {
+    expect(getHealthBadgeClasses('running')).toContain('emerald');
+    expect(getHealthBadgeClasses('restarting')).toContain('amber');
+    expect(getHealthBadgeClasses('error')).toContain('rose');
+    expect(getHealthBadgeClasses('stopped')).toContain('slate');
+  });
+
+  it('renders animated health dots and smooth status badge in Navbar header', () => {
+    const html = renderToStaticMarkup(
+      <Navbar
+        agents={SAMPLE_AGENTS}
+        selectedAgentId="hermes-agent"
+        onSelectAgent={vi.fn()}
+        dockerInfo={SAMPLE_DOCKER_INFO}
+        onRefreshDetect={vi.fn()}
+        onToggleContainer={vi.fn()}
+        onRestartContainer={vi.fn()}
+        onOpenExport={vi.fn()}
+        onOpenDiscovery={vi.fn()}
+        onOpenUpdates={vi.fn()}
+      />
+    );
+
+    expect(html).toContain('data-testid="header-agent-pill-hermes-agent"');
+    expect(html).toContain('data-testid="header-container-status-badge"');
+    expect(html).toContain('animate-health-ring');
+    expect(html).toContain('transition-all duration-300 ease-out');
+  });
+});
+
+describe('Docker logs -f -t formatting & AgentLogsTab', () => {
+  it('parses RFC3339 timestamps produced by docker logs -t', () => {
+    const parsed = parseDockerTimestampedLine(
+      '2026-12-08T19:50:12.456789012Z [Hermes Core] Listening on port 8080'
+    );
+    expect(parsed.hasTimestamp).toBe(true);
+    expect(parsed.timestamp).toBe('2026-12-08 19:50:12.456Z');
+    expect(parsed.message).toBe('[Hermes Core] Listening on port 8080');
+
+    const unprefixed = parseDockerTimestampedLine('[ZeroClaw Daemon] Ready');
+    expect(unprefixed.hasTimestamp).toBe(false);
+    expect(unprefixed.message).toBe('[ZeroClaw Daemon] Ready');
+  });
+
+  it('formats docker logs -f -t command with container target', () => {
+    expect(formatDockerLogsCommand('a1b2c3d4e5f6', 'hermes-agent', 'hermes-agent')).toBe(
+      'docker logs -f -t a1b2c3d4e5f6'
+    );
+    expect(formatDockerLogsCommand('', 'hermes-agent', 'hermes-agent')).toBe(
+      'docker logs -f -t hermes-agent'
+    );
+  });
+
+  it('renders docker logs -f -t command badge and container health indicators in AgentLogsTab', () => {
+    const html = renderToStaticMarkup(
+      <AgentLogsTab
+        agents={SAMPLE_AGENTS}
+        selectedAgentId="hermes-agent"
+        onSelectAgent={vi.fn()}
+      />
+    );
+
+    expect(html).toContain('data-testid="agent-logs-docker-cmd"');
+    expect(html).toContain('docker logs -f -t a1b2c3d4e5f6');
+    expect(html).toContain('data-testid="agent-logs-source-badge"');
+    expect(html).toContain('animate-health-ring');
+  });
+});

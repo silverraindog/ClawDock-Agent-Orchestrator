@@ -296,6 +296,12 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
         ignoreNoMention: d.ignore_no_mention !== undefined ? Boolean(d.ignore_no_mention) : true,
         proxy: typeof d.proxy === 'string' ? d.proxy : '',
         commandSyncPolicy: typeof d.command_sync_policy === 'string' ? d.command_sync_policy : '',
+        webhookUrl:
+          typeof d.webhook_url === 'string'
+            ? d.webhook_url
+            : typeof d.webhookUrl === 'string'
+            ? d.webhookUrl
+            : '',
       },
     };
   }
@@ -433,7 +439,7 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any): string 
   enabled: ${Boolean(discord.enabled)}
   require_mention: ${discord.requireMention !== false}
   auto_thread: ${discord.autoThread !== false}
-  ignore_no_mention: ${discord.ignoreNoMention !== false}${discord.allowAllUsers ? `\n  allow_all_users: true` : ''}${discord.homeChannel ? `\n  home_channel: "${String(discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${discord.commandSyncPolicy ? `\n  command_sync_policy: "${String(discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}
+  ignore_no_mention: ${discord.ignoreNoMention !== false}${discord.allowAllUsers ? `\n  allow_all_users: true` : ''}${discord.homeChannel ? `\n  home_channel: "${String(discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${discord.commandSyncPolicy ? `\n  command_sync_policy: "${String(discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}${discord.webhookUrl ? `\n  webhook_url: "${String(discord.webhookUrl).trim().replace(/"/g, '\\"')}"` : ''}
 ${formatYamlList('allowed_users', splitIds(discord.allowedUsers))}${formatYamlList('allowed_channels', splitIds(discord.allowedChannels))}${formatYamlList('allowed_roles', splitIds(discord.allowedRoles))}${formatYamlList('free_response_channels', splitIds(discord.freeResponseChannels))}`.trimEnd();
 
   return `version: "${cfg?.version || '1.0.0'}"

@@ -21,6 +21,7 @@ import {
   Minimize2
 } from 'lucide-react';
 import { AgentId } from '../types';
+import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
 
 interface DockerLogsInspectorProps {
   agentId: AgentId;
@@ -54,16 +55,22 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [lastFetchedTime, setLastFetchedTime] = useState<string>('');
   const [fetchLatencyMs, setFetchLatencyMs] = useState<number | null>(null);
+  const [resolvedContainerId, setResolvedContainerId] = useState<string>(containerId || '');
+  const [dockerCommand, setDockerCommand] = useState<string>(
+    formatDockerLogsCommand(containerId, undefined, agentId)
+  );
+  const [logSource, setLogSource] = useState<'docker_logs' | 'buffer'>('buffer');
 
   const logsContainerRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   const fetchLogs = async (isManual = false) => {
     if (isManual) setIsLoading(true);
     const start = performance.now();
     try {
       const timestamp = Date.now();
-      const res = await fetch(`/api/agents/${agentId}/logs?t=${timestamp}`, {
+      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=100&t=${timestamp}`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });
@@ -72,16 +79,14 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
 
       if (res.ok) {
         const data = await res.json();
+        if (data) {
+          const cid = data.containerId || containerId || '';
+          setResolvedContainerId(cid);
+          setDockerCommand(data.command || formatDockerLogsCommand(cid, data.containerName, agentId));
+          setLogSource(data.source === 'docker_logs' ? 'docker_logs' : 'buffer');
+        }
         if (data && Array.isArray(data.logs)) {
-          setLogs(prev => {
-            // Logic to append only new logs if we want to keep a longer history than the backend returns
-            // Or just slice the last 100 lines if the backend returns enough.
-            // Assuming the backend returns the latest chunk, we can merge and slice.
-            const newLogs = data.logs;
-            // Simple approach: if the backend returns the last N lines, we just update.
-            // But user asked for a "sliding window of the last 100 lines".
-            return newLogs.slice(-100);
-          });
+          setLogs(data.logs.slice(-100));
           setLastFetchedTime(new Date().toLocaleTimeString());
         }
       }
@@ -102,23 +107,88 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
     l.includes('openclaw doctor --fix')
   );
 
-  // Initial fetch and polling loop
+  // Initial fetch + live SSE docker logs -f -t stream with polling fallback
   useEffect(() => {
     isMountedRef.current = true;
+    setResolvedContainerId(containerId || '');
+    setDockerCommand(formatDockerLogsCommand(containerId, undefined, agentId));
     fetchLogs(true);
 
-    let intervalId: any = null;
-    if (isPolling) {
+    if (!isPolling) {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      return () => {
+        isMountedRef.current = false;
+      };
+    }
+
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let streamLines: string[] = [];
+    let cancelled = false;
+
+    const startFallbackPolling = () => {
+      if (cancelled || intervalId) return;
       intervalId = setInterval(() => {
         fetchLogs(false);
       }, pollIntervalMs);
+    };
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        const es = new EventSource(`/api/agents/${encodeURIComponent(agentId)}/logs/stream?tail=100`);
+        eventSourceRef.current = es;
+
+        es.addEventListener('meta', (evt: MessageEvent) => {
+          if (cancelled || !isMountedRef.current) return;
+          try {
+            const meta = JSON.parse(evt.data);
+            streamLines = [];
+            const cid = meta.containerId || containerId || '';
+            setResolvedContainerId(cid);
+            setDockerCommand(meta.command || formatDockerLogsCommand(cid, meta.containerName, agentId));
+            setLogSource(meta.source === 'docker_logs' ? 'docker_logs' : 'buffer');
+          } catch {}
+        });
+
+        es.addEventListener('log', (evt: MessageEvent) => {
+          if (cancelled || !isMountedRef.current) return;
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.line === 'string' && payload.line.length > 0) {
+              streamLines = [...streamLines, payload.line].slice(-100);
+              setLogs(streamLines);
+              setLastFetchedTime(new Date().toLocaleTimeString());
+            }
+          } catch {}
+        });
+
+        es.onerror = () => {
+          if (cancelled) return;
+          es.close();
+          if (eventSourceRef.current === es) {
+            eventSourceRef.current = null;
+          }
+          startFallbackPolling();
+        };
+      } catch {
+        startFallbackPolling();
+      }
+    } else {
+      startFallbackPolling();
     }
 
     return () => {
+      cancelled = true;
       isMountedRef.current = false;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
       if (intervalId) clearInterval(intervalId);
     };
-  }, [agentId, isPolling, pollIntervalMs]);
+  }, [agentId, containerId, isPolling, pollIntervalMs]);
 
   // Auto-scroll to bottom on new logs
   useEffect(() => {
@@ -212,10 +282,15 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
               )}
             </div>
             <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-              GET /api/agents/{agentId}/logs
-              {containerId && <span className="ml-2 text-slate-500">[{containerId.slice(0, 12)}]</span>}
+              $ {dockerCommand}
+              {(resolvedContainerId || containerId) && (
+                <span className="ml-2 text-slate-500">[{(resolvedContainerId || containerId || '').slice(0, 12)}]</span>
+              )}
+              <span className="ml-2 text-emerald-400/90">
+                ({logSource === 'docker_logs' ? 'Docker -f -t' : 'Buffer'})
+              </span>
               {fetchLatencyMs !== null && (
-                <span className="ml-2 text-emerald-400/90">({fetchLatencyMs}ms)</span>
+                <span className="ml-2 text-slate-400">({fetchLatencyMs}ms)</span>
               )}
             </p>
           </div>
@@ -449,6 +524,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           <div className="space-y-1">
             {filteredLogs.map((log, idx) => {
               const severity = getLogSeverity(log);
+              const parsed = parseDockerTimestampedLine(log);
               return (
                 <div 
                   key={idx} 
@@ -465,9 +541,13 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
                   <span className="text-slate-600 select-none text-[10px] w-8 text-right shrink-0 pt-0.5">
                     {idx + 1}
                   </span>
-
+                  {parsed.hasTimestamp && (
+                    <span className="text-indigo-300/75 text-[10px] shrink-0 pt-0.5">
+                      {parsed.timestamp}
+                    </span>
+                  )}
                   <span className="break-all whitespace-pre-wrap flex-1">
-                    {log}
+                    {parsed.hasTimestamp ? parsed.message : log}
                   </span>
                 </div>
               );

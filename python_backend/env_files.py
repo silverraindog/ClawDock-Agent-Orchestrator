@@ -31,7 +31,7 @@ AGENTS = {"hermes": "hermes-agent", "openclaw": "openclaw", "zeroclaw": "zerocla
 KEY = r"[A-Za-z_][A-Za-z0-9_]*"
 ACTIVE = re.compile(rf"^\s*(export\s+)?({KEY})=(.*)$")
 COMMENTED = re.compile(r"^\s*#\s*(export\s+)?([A-Z][A-Z0-9_]*)=(.*)$")
-SECRET = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH|(^|_)KEY($|_))", re.I)
+SECRET = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|AUTH|WEBHOOK|(^|_)KEY($|_))", re.I)
 _lock = threading.Lock()
 
 

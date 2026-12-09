@@ -20,6 +20,7 @@ import {
   WrapText
 } from 'lucide-react';
 import { AgentInfo } from '../types';
+import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
 
 export type LogLevel = 'All' | 'Info' | 'Warning' | 'Error';
 
@@ -90,18 +91,30 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   const [exported, setExported] = useState<boolean>(false);
   const [autoScroll, setAutoScroll] = useState<boolean>(false); // Default false to prevent unwanted page scrolling
   const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [dockerMeta, setDockerMeta] = useState<{
+    containerId: string;
+    containerName: string;
+    command: string;
+    source: 'docker_logs' | 'buffer';
+  }>({
+    containerId: agent.containerId || '',
+    containerName: agent.containerName || agent.id,
+    command: formatDockerLogsCommand(agent.containerId, agent.containerName, agent.id),
+    source: 'buffer',
+  });
 
   const terminalContainerRef = useRef<HTMLDivElement>(null);
   const clearedBaselineRef = useRef<number>(0);
   const rawLogsRef = useRef<string[]>([]);
   const logsRef = useRef<string[]>(logs);
   logsRef.current = logs;
+  const eventSourceRef = useRef<EventSource | null>(null);
 
-  // Fetch logs from /api/agents/:id/logs at 3-second interval
+  // Fetch logs from /api/agents/:id/logs
   const fetchLogs = async (forceResetBaseline = false) => {
     if (!agent || !agent.id) return;
     try {
-      const res = await fetch(`/api/agents/${agent.id}/logs`, {
+      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/logs?tail=200`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });
@@ -112,6 +125,21 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
           data = await res.json();
         } catch {
           return;
+        }
+
+        if (data) {
+          setDockerMeta((prev) => ({
+            containerId: data.containerId || prev.containerId || agent.containerId || '',
+            containerName: data.containerName || prev.containerName || agent.containerName || agent.id,
+            command:
+              data.command ||
+              formatDockerLogsCommand(
+                data.containerId || agent.containerId,
+                data.containerName || agent.containerName,
+                agent.id
+              ),
+            source: data.source === 'docker_logs' ? 'docker_logs' : 'buffer',
+          }));
         }
 
         if (data && Array.isArray(data.logs)) {
@@ -153,13 +181,97 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   };
 
   useEffect(() => {
+    setDockerMeta({
+      containerId: agent.containerId || '',
+      containerName: agent.containerName || agent.id,
+      command: formatDockerLogsCommand(agent.containerId, agent.containerName, agent.id),
+      source: 'buffer',
+    });
     fetchLogs();
-    if (!autoRefresh) return;
-    const intervalMs = Math.max(1, refreshInterval) * 1000;
-    const interval = setInterval(() => {
-      fetchLogs();
-    }, intervalMs);
-    return () => clearInterval(interval);
+
+    if (!autoRefresh) {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      return;
+    }
+
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let streamLines: string[] = [];
+    let cancelled = false;
+
+    const startPolling = () => {
+      if (cancelled || interval) return;
+      const intervalMs = Math.max(1, refreshInterval) * 1000;
+      interval = setInterval(() => {
+        fetchLogs();
+      }, intervalMs);
+    };
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        const es = new EventSource(`/api/agents/${encodeURIComponent(agent.id)}/logs/stream?tail=200`);
+        eventSourceRef.current = es;
+
+        es.addEventListener('meta', (evt: MessageEvent) => {
+          if (cancelled) return;
+          try {
+            const meta = JSON.parse(evt.data);
+            streamLines = [];
+            setDockerMeta({
+              containerId: meta.containerId || agent.containerId || '',
+              containerName: meta.containerName || agent.containerName || agent.id,
+              command:
+                meta.command ||
+                formatDockerLogsCommand(meta.containerId || agent.containerId, meta.containerName || agent.containerName, agent.id),
+              source: meta.source === 'docker_logs' ? 'docker_logs' : 'buffer',
+            });
+          } catch {}
+        });
+
+        es.addEventListener('log', (evt: MessageEvent) => {
+          if (cancelled) return;
+          try {
+            const payload = JSON.parse(evt.data);
+            if (typeof payload?.line === 'string' && payload.line.length > 0) {
+              streamLines = [...streamLines, payload.line].slice(-300);
+              rawLogsRef.current = streamLines;
+              const visible =
+                clearedBaselineRef.current > 0
+                  ? streamLines.slice(clearedBaselineRef.current)
+                  : streamLines;
+              setLogs(visible);
+              setLastUpdated(new Date().toLocaleTimeString());
+            }
+          } catch {}
+        });
+
+        es.onerror = () => {
+          if (cancelled) return;
+          es.close();
+          if (eventSourceRef.current === es) {
+            eventSourceRef.current = null;
+          }
+          startPolling();
+        };
+      } catch {
+        startPolling();
+      }
+    } else {
+      startPolling();
+    }
+
+    return () => {
+      cancelled = true;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      if (interval) {
+        clearInterval(interval);
+      }
+    };
   }, [agent.id, autoRefresh, refreshInterval]);
 
   // Auto scroll container only without affecting page scroll
@@ -474,8 +586,13 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                 </button>
               </div>
             </div>
-            <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-              Container: <span className="text-slate-200">{agent.containerName || agent.id}</span> • {filteredLogs.length} entries {searchQuery && `(${filteredLogs.length} matching "${searchQuery}")`} {lastUpdated && `(Updated ${lastUpdated})`}
+            <p className="text-[11px] text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>
+                Container: <span className="text-slate-200">{dockerMeta.containerName || agent.containerName || agent.id}</span>
+                {dockerMeta.containerId && <span className="text-slate-500"> ({dockerMeta.containerId.slice(0, 12)})</span>}
+              </span>
+              <span className="text-emerald-300/90">$ {dockerMeta.command}</span>
+              <span>• {filteredLogs.length} entries {searchQuery && `(${filteredLogs.length} matching "${searchQuery}")`} {lastUpdated && `(Updated ${lastUpdated})`}</span>
             </p>
           </div>
         </div>
@@ -712,17 +829,25 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             )}
           </div>
         ) : (
-          filteredLogs.map((line, index) => (
-            <div
-              key={index}
-              className={`leading-relaxed py-0.5 ${
-                wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre overflow-x-visible'
-              } ${getLogColor(line)}`}
-            >
-              <span className="text-slate-600 select-none mr-3 text-[10px]">{String(index + 1).padStart(3, '0')}</span>
-              {renderHighlightedLine(line)}
-            </div>
-          ))
+          filteredLogs.map((line, index) => {
+            const parsed = parseDockerTimestampedLine(line);
+            return (
+              <div
+                key={index}
+                className={`leading-relaxed py-0.5 ${
+                  wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre overflow-x-visible'
+                } ${getLogColor(line)}`}
+              >
+                <span className="text-slate-600 select-none mr-2 text-[10px]">{String(index + 1).padStart(3, '0')}</span>
+                {parsed.hasTimestamp && (
+                  <span className="text-indigo-300/75 select-text mr-2 text-[10px]">
+                    [{parsed.timestamp}]
+                  </span>
+                )}
+                {renderHighlightedLine(parsed.hasTimestamp ? parsed.message : line)}
+              </div>
+            );
+          })
         )}
       </div>
 

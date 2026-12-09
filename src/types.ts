@@ -84,6 +84,7 @@ export interface ChannelConfig {
     proxy?: string;
     commandSyncPolicy?: string;
     targetEnvFile?: string;
+    webhookUrl?: string;
   };
   slack: {
     enabled: boolean;

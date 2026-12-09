@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
 import { ApiHealthIndicator } from './ApiHealthIndicator';
+import { ContainerHealthDot, getHealthBadgeClasses } from './ContainerHealthDot';
 
 interface ContainerMetadataBadgeProps {
   agentId: string;
@@ -153,27 +154,20 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 overflow-x-auto">
           {displayAgents.map(ag => {
             const active = ag.id === selectedAgentId;
-            const agRunning = ag.status === 'running';
             return (
               <button
                 key={ag.id}
                 type="button"
+                data-testid={`header-agent-pill-${ag.id}`}
+                data-health-status={ag.status}
                 onClick={() => onSelectAgent(ag.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-300 ease-out shrink-0 cursor-pointer ${
                   active
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    agRunning
-                      ? 'bg-emerald-400'
-                      : ag.status === 'restarting'
-                      ? 'bg-amber-400 animate-pulse'
-                      : 'bg-slate-500'
-                  }`}
-                />
+                <ContainerHealthDot status={ag.status} size="xs" />
                 <span>{ag.name}</span>
               </button>
             );
@@ -184,21 +178,18 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Right: Container Controls + System Badges */}
       <div className="flex items-center gap-2 shrink-0">
         {currentAgent && (
-          <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+          <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs transition-all duration-300 ease-out">
             <Container className="w-3.5 h-3.5 text-indigo-400" />
             <span className="font-mono text-[11px] text-slate-300">
               :{currentAgent.defaultPort || 8080}
             </span>
             <span
-              className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                isRunning
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : isRestarting
-                  ? 'bg-amber-500/15 text-amber-400'
-                  : 'bg-slate-800 text-slate-400'
-              }`}
+              data-testid="header-container-status-badge"
+              data-health-status={currentAgent.status}
+              className={`ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide transition-all duration-300 ease-out ${getHealthBadgeClasses(currentAgent.status)}`}
             >
-              {currentAgent.status}
+              <ContainerHealthDot status={currentAgent.status} size="xs" />
+              <span>{currentAgent.status}</span>
             </span>
           </div>
         )}
