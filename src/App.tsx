@@ -81,7 +81,7 @@ import {
 import { validateModelAgainstCatalog } from './utils/modelValidation';
 
 import { Navbar } from './components/Navbar';
-import { ContainerHealthDot, getHealthBadgeClasses } from './components/ContainerHealthDot';
+import { ContainerHealthDot, formatContainerUptime, getHealthBadgeClasses } from './components/ContainerHealthDot';
 import { DashboardTab } from './components/DashboardTab';
 import { ConfigTab } from './components/ConfigTab';
 import { PresetsTab } from './components/PresetsTab';
@@ -270,6 +270,20 @@ export default function App() {
       return [];
     }
   });
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setAgents(prev => {
+        if (!prev.some(a => a.status === 'running')) return prev;
+        return prev.map(a =>
+          a.status === 'running'
+            ? { ...a, uptimeSeconds: (a.uptimeSeconds || 0) + 1 }
+            : a
+        );
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     try {
@@ -1374,14 +1388,14 @@ export default function App() {
       const res = await fetch(`/api/agents/${agentId}/start`, { method: 'POST' });
       await res.json();
       
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running' } : a));
+      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 } : a));
       setContainerLogs(prev => [
         ...prev.slice(-199), 
         `[${new Date().toLocaleTimeString()}] Docker container ${agentId} started successfully.`
       ]);
       addToast('success', 'Container Started', `Started Docker container for ${agentId}`);
     } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running' } : a));
+      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 } : a));
       addToast('success', 'Container Started', `Started ${agentId} container`);
     }
   };
@@ -1392,14 +1406,14 @@ export default function App() {
       const res = await fetch(`/api/agents/${agentId}/stop`, { method: 'POST' });
       await res.json();
       
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped' } : a));
+      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a));
       setContainerLogs(prev => [
         ...prev.slice(-199), 
         `[${new Date().toLocaleTimeString()}] Docker container ${agentId} received stop signal.`
       ]);
       addToast('info', 'Container Stopped', `Stopped Docker container for ${agentId}`);
     } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped' } : a));
+      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a));
       addToast('info', 'Container Stopped', `Stopped ${agentId}`);
     }
   };
@@ -1429,7 +1443,7 @@ export default function App() {
     const targetAgent = agents.find(a => a.id === agentId);
     const wasStopped = targetAgent?.status === 'stopped' || targetAgent?.status === 'not_installed';
     
-    setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'restarting' } : a));
+    setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'restarting', uptimeSeconds: 0 } : a));
     setContainerLogs(prev => [
       ...prev,
       `[${new Date().toLocaleTimeString()}] [Docker Engine] Executing docker restart ${containerName}...`
@@ -1442,6 +1456,7 @@ export default function App() {
         setAgents(prev => prev.map(a => a.id === agentId ? { 
           ...a, 
           status: 'running',
+          uptimeSeconds: 0,
           containerId: result.containerId || a.containerId || 'c_active'
         } : a));
         setContainerLogs(prev => [
@@ -1456,7 +1471,7 @@ export default function App() {
       }, 600);
     } catch {
       setTimeout(() => {
-        setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running' } : a));
+        setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: 0 } : a));
         addToast('success', 'Container Active', `Docker container ${containerName} is running.`);
       }, 600);
     }
@@ -2094,6 +2109,7 @@ export default function App() {
             containerId: resolvedContainerId || ag.containerId,
             containerName: resolvedContainerName || ag.containerName,
             status: restartContainer && didRestartContainer ? 'restarting' : ag.status,
+            uptimeSeconds: restartContainer && didRestartContainer ? 0 : ag.uptimeSeconds,
             framework: `${normalizedConfig.model?.provider || ag.framework.split(' ')[0]} - ${normalizedConfig.model?.model || ag.model}`
           };
         }
@@ -2102,7 +2118,7 @@ export default function App() {
 
       if (restartContainer && didRestartContainer) {
         setTimeout(() => {
-          setAgents(prev => prev.map(ag => ag.id === selectedAgentId ? { ...ag, status: 'running' } : ag));
+          setAgents(prev => prev.map(ag => ag.id === selectedAgentId ? { ...ag, status: 'running', uptimeSeconds: 0 } : ag));
         }, 1200);
       }
 
@@ -3106,6 +3122,13 @@ export default function App() {
                     <span key={currentAgent?.status || 'stopped'} className="animate-health-badge-transition">
                       {currentAgent?.status || 'stopped'}
                     </span>
+                    <span className="font-mono text-[9px] tabular-nums opacity-85 border-l border-current/25 pl-1.5">
+                      {currentAgent?.status === 'running'
+                        ? formatContainerUptime(currentAgent.uptimeSeconds)
+                        : currentAgent?.status === 'restarting'
+                        ? '0s'
+                        : '—'}
+                    </span>
                   </span>
                   <span>•</span>
                   <span>Port {currentAgent?.defaultPort || 8080}</span>
@@ -3280,8 +3303,8 @@ export default function App() {
                   data-testid={`sidebar-agent-health-${ag.id}`}
                   data-health-status={ag.status}
                   onClick={() => setSelectedAgentId(ag.id)}
-                  title={`${ag.name}: ${ag.status}`}
-                  aria-label={`${ag.name} container health: ${ag.status}`}
+                  title={`${ag.name}: ${ag.status}${ag.status === 'running' ? ` • Up ${formatContainerUptime(ag.uptimeSeconds)}` : ''}`}
+                  aria-label={`${ag.name} container health: ${ag.status}${ag.status === 'running' ? `, uptime ${formatContainerUptime(ag.uptimeSeconds)}` : ''}`}
                   className={`w-9 h-7 rounded-lg border flex items-center justify-center gap-1 transition-all duration-300 ease-out cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
                     isSelected
                       ? `${getHealthBadgeClasses(ag.status)} ring-1 ring-indigo-400/50`
@@ -3817,10 +3840,15 @@ export default function App() {
                   const state = saveConfirmationState;
                   setSaveConfirmationState(null);
                   if (state) {
+                    setAgents(prev => prev.map(ag =>
+                      ag.id === state.agentId
+                        ? { ...ag, status: 'restarting', uptimeSeconds: 0 }
+                        : ag
+                    ));
                     handleSaveConfig(true, state.manualNativeContent, true);
                   }
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer transition-all"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all duration-300 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Authorize &amp; Execute</span>

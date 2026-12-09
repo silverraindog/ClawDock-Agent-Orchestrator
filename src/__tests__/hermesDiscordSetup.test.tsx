@@ -41,6 +41,12 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     expect(html).toContain('data-testid="hermes-discord-webhook-url"');
     expect(html).toContain('data-testid="hermes-discord-test-message"');
     expect(html).toContain('data-testid="hermes-discord-test-webhook-btn"');
+    expect(html).toContain('data-testid="hermes-discord-template-status"');
+    expect(html).toContain('data-testid="hermes-discord-template-deploy"');
+    expect(html).toContain('data-testid="hermes-discord-template-alert"');
+    expect(html).toContain('data-testid="hermes-discord-mode-edit"');
+    expect(html).toContain('data-testid="hermes-discord-mode-preview"');
+    expect(html).toContain('**Hermes-Agent Status Report**');
     expect(html).toContain('Send Test Message');
     expect(html).toContain('DISCORD_ALLOWED_USERS');
     expect(html).toContain('DISCORD_ALLOWED_CHANNELS');

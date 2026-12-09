@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   Save,
-  KeyRound
+  KeyRound,
+  Container
 } from 'lucide-react';
 import { AgentId, AgentFullConfig, GatewayOnboardingStatus } from '../types';
+import { AgentGatewayDockerSetup } from './AgentGatewayDockerSetup';
 
 interface GatewayTabProps {
   selectedAgentId: AgentId;
@@ -44,6 +46,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
 }) => {
   const effectiveSource = openclawConfig?.gateway || config?.gateway;
 
+  const [gatewayView, setGatewayView] = useState<'agentgateway' | 'openclaw'>('agentgateway');
   const [gatewayMode, setGatewayMode] = useState<string>(effectiveSource?.mode || 'local');
   const [gatewayPort, setGatewayPort] = useState<number>(effectiveSource?.port || 8082);
   const [gatewayBind, setGatewayBind] = useState<string>(effectiveSource?.bind || 'lan');
@@ -255,7 +258,68 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
   const effectiveStatus = gatewayStatus?.checked ? gatewayStatus : localStatus;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 animate-fadeIn pb-12">
+    <div className="max-w-6xl mx-auto space-y-6 animate-fadeIn pb-12">
+      {/* Sub-view Segmented Control */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 border border-slate-800">
+        <div
+          className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800"
+          role="tablist"
+          aria-label="Gateway management views"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={gatewayView === 'agentgateway'}
+            data-testid="gateway-subtab-agentgateway"
+            onClick={() => setGatewayView('agentgateway')}
+            className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              gatewayView === 'agentgateway'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Container className="w-4 h-4" />
+            <span>AgentGateway (Docker)</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={gatewayView === 'openclaw'}
+            data-testid="gateway-subtab-openclaw"
+            onClick={() => setGatewayView('openclaw')}
+            className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              gatewayView === 'openclaw'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Network className="w-4 h-4" />
+            <span>OpenClaw Gateway</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-slate-400 px-1 flex-wrap">
+          {gatewayView === 'agentgateway' && !effectiveStatus.modeExists && (
+            <button
+              type="button"
+              onClick={() => setGatewayView('openclaw')}
+              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>OpenClaw gateway.mode missing — Configure</span>
+            </button>
+          )}
+          <span className="font-mono text-[11px] text-slate-400">
+            Active Agent: <span className="text-slate-200">{selectedAgentId}</span>
+          </span>
+        </div>
+      </div>
+
+      {gatewayView === 'agentgateway' ? (
+        <AgentGatewayDockerSetup onAddToast={onAddToast} />
+      ) : (
+        <>
       {/* Header Banner */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-900/40 via-slate-900 to-slate-950 border border-indigo-500/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -457,6 +521,8 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           </button>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

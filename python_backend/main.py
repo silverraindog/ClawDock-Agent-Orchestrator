@@ -20,7 +20,9 @@ import datetime
 import subprocess
 import time
 import re
+from pathlib import Path
 from urllib.parse import urlsplit
+import yaml
 
 from config_schema import AgentFullConfigSchema
 from docker_manager import (
@@ -2882,7 +2884,7 @@ async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})
     raw_msg = str(payload.get("message") or "").strip() if isinstance(payload, dict) else ""
     message_text = (
         raw_msg
-        or f"[Hermes-Agent] Discord channel webhook test message delivered successfully ({datetime.datetime.now(datetime.timezone.utc).isoformat()})."
+        or f"**Hermes-Agent Notification**\n> Discord channel webhook test delivered successfully.\n- Timestamp: `{datetime.datetime.now(datetime.timezone.utc).isoformat()}`"
     )[:2000]
 
     target_url = validation["target_url"]
@@ -2967,6 +2969,448 @@ async def test_hermes_discord_webhook(payload: Dict[str, Any] = Body(default={})
                 "maskedTarget": masked_target,
                 "error": "Could not reach the Discord webhook endpoint from the backend.",
             },
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+# =============================================================================
+# AgentGateway Standalone Docker Setup & Runtime API (/api/agentgateway)
+# =============================================================================
+AGENTGATEWAY_SAFE_IMAGE_RE = re.compile(
+    r"^(?:cr\.agentgateway\.dev/agentgateway|ghcr\.io/agentgateway/agentgateway|cgr\.dev/[A-Za-z0-9._-]+/agentgateway)(?::[A-Za-z0-9._-]+)?$"
+)
+AGENTGATEWAY_SAFE_CONTAINER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+AGENTGATEWAY_MAX_YAML_BYTES = 256 * 1024
+
+AGENTGATEWAY_DEFAULT_SETTINGS: Dict[str, Any] = {
+    "image": "cr.agentgateway.dev/agentgateway:latest",
+    "containerName": "agentgateway",
+    "configMode": "gateways",
+    "gatewayPort": 4000,
+    "adminPort": 15000,
+    "exposeAdminPort": True,
+    "sqliteEnabled": True,
+    "useCurrentUser": True,
+    "readOnlyConfig": False,
+    "joinClawNetwork": True,
+    "hostConfigPath": "./data/agentgateway/config.yaml",
+    "hostDataDir": "./data/agentgateway/data",
+}
+
+
+def _agentgateway_paths() -> Dict[str, Path]:
+    base_dir = Path.cwd().resolve() / "data" / "agentgateway"
+    return {
+        "base": base_dir,
+        "config": base_dir / "config.yaml",
+        "data": base_dir / "data",
+        "compose": Path.cwd().resolve() / "docker-compose.yml",
+    }
+
+
+def _normalize_agentgateway_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    s = dict(AGENTGATEWAY_DEFAULT_SETTINGS)
+    if not isinstance(raw, dict):
+        return s
+    img = str(raw.get("image") or "").strip()
+    if img and AGENTGATEWAY_SAFE_IMAGE_RE.match(img):
+        s["image"] = img
+    cname = str(raw.get("containerName") or "").strip()
+    if cname and AGENTGATEWAY_SAFE_CONTAINER_NAME_RE.match(cname):
+        s["containerName"] = cname
+    mode = raw.get("configMode")
+    if mode in ("gateways", "binds", "clawdock-mcp"):
+        s["configMode"] = mode
+    for key in ("gatewayPort", "adminPort"):
+        try:
+            port_val = int(raw[key]) if raw.get(key) is not None else s[key]
+            if 1024 <= port_val <= 65535:
+                s[key] = port_val
+        except (TypeError, ValueError):
+            pass
+    for bkey in ("exposeAdminPort", "sqliteEnabled", "useCurrentUser", "readOnlyConfig", "joinClawNetwork"):
+        if isinstance(raw.get(bkey), bool):
+            s[bkey] = raw[bkey]
+    return s
+
+
+def _default_agentgateway_yaml(settings: Dict[str, Any]) -> str:
+    gw_port = int(settings.get("gatewayPort") or 4000)
+    admin_port = int(settings.get("adminPort") or 15000)
+    mode = settings.get("configMode")
+    sqlite_on = bool(settings.get("sqliteEnabled", True))
+    if mode == "binds":
+        lines = ["config:"]
+        if sqlite_on:
+            lines.extend(["  database:", "    url: sqlite:///data/data.db"])
+        lines.extend([
+            f"  adminAddr: 0.0.0.0:{admin_port}",
+            "binds:",
+            f"  - port: {gw_port}",
+            "    listeners:",
+            "      - name: default-listener",
+            "        routes:",
+            "          - policies:",
+            "              cors:",
+            "                allowOrigins:",
+            '                  - "*"',
+            "                allowHeaders:",
+            '                  - "*"',
+            "                exposeHeaders:",
+            '                  - "Mcp-Session-Id"',
+        ])
+        return "\n".join(lines) + "\n"
+    if mode == "clawdock-mcp":
+        lines = ["config:"]
+        if sqlite_on:
+            lines.extend(["  database:", "    url: sqlite:///data/data.db"])
+        if settings.get("exposeAdminPort"):
+            lines.append(f"  adminAddr: 0.0.0.0:{admin_port}")
+        lines.extend([
+            "gateways:",
+            "  default:",
+            f"    port: {gw_port}",
+            "ui:",
+            "  gateways:",
+            "    - default",
+            "binds:",
+            "  - port: 3000",
+            "    listeners:",
+            "      - name: clawdock-agents",
+            "        routes:",
+            "          - name: hermes-agent",
+            "            matches:",
+            "              - path:",
+            "                  pathPrefix: /hermes",
+            "            backends:",
+            "              - host: hermes-agent:8642",
+            "          - name: openclaw-gateway",
+            "            matches:",
+            "              - path:",
+            "                  pathPrefix: /openclaw",
+            "            backends:",
+            "              - host: openclaw-gateway:8082",
+        ])
+        return "\n".join(lines) + "\n"
+
+    lines = []
+    if sqlite_on:
+        lines.extend(["config:", "  database:", "    url: sqlite:///data/data.db"])
+    lines.extend(["gateways:", "  default:", f"    port: {gw_port}", "ui:", "  gateways:", "    - default"])
+    return "\n".join(lines) + "\n"
+
+
+def _agentgateway_admin_url(settings: Dict[str, Any]) -> str:
+    port = settings["gatewayPort"] if settings.get("configMode") == "gateways" else (
+        settings["adminPort"] if settings.get("exposeAdminPort") else settings["gatewayPort"]
+    )
+    return f"http://localhost:{port}/ui"
+
+
+def _agentgateway_docker_run_cmd(settings: Dict[str, Any]) -> str:
+    ro = ":ro" if settings.get("readOnlyConfig") else ""
+    parts = [
+        f"mkdir -p {settings['hostDataDir']}",
+        "docker run -d \\",
+        f"  --name {settings['containerName']} \\",
+    ]
+    if settings.get("useCurrentUser"):
+        parts.append('  --user "$(id -u):$(id -g)" \\')
+    cfg_rel = str(settings["hostConfigPath"]).lstrip("./")
+    data_rel = str(settings["hostDataDir"]).lstrip("./")
+    parts.append(f'  -v "$PWD/{cfg_rel}:/config.yaml{ro}" \\')
+    if settings.get("sqliteEnabled"):
+        parts.append(f'  -v "$PWD/{data_rel}:/data" \\')
+    parts.append(f"  -p {settings['gatewayPort']}:{settings['gatewayPort']} \\")
+    if settings.get("exposeAdminPort") and settings["adminPort"] != settings["gatewayPort"]:
+        parts.append(f"  -p 127.0.0.1:{settings['adminPort']}:{settings['adminPort']} \\")
+        parts.append(f"  -e ADMIN_ADDR=0.0.0.0:{settings['adminPort']} \\")
+    if settings.get("configMode") == "clawdock-mcp" and settings["gatewayPort"] != 3000:
+        parts.append("  -p 3000:3000 \\")
+    if settings.get("joinClawNetwork"):
+        parts.append("  --network claw-network \\")
+    parts.append(f"  {settings['image']} \\")
+    parts.append("  -f /config.yaml")
+    return "\n".join(parts)
+
+
+def _agentgateway_compose_service(settings: Dict[str, Any]) -> Dict[str, Any]:
+    ro = ":ro" if settings.get("readOnlyConfig") else ""
+    volumes = [f"{settings['hostConfigPath']}:/config.yaml{ro}"]
+    if settings.get("sqliteEnabled"):
+        volumes.append(f"{settings['hostDataDir']}:/data")
+    ports = [f"{settings['gatewayPort']}:{settings['gatewayPort']}"]
+    if settings.get("exposeAdminPort") and settings["adminPort"] != settings["gatewayPort"]:
+        ports.append(f"127.0.0.1:{settings['adminPort']}:{settings['adminPort']}")
+    if settings.get("configMode") == "clawdock-mcp" and settings["gatewayPort"] != 3000:
+        ports.append("3000:3000")
+    svc: Dict[str, Any] = {
+        "image": settings["image"],
+        "container_name": settings["containerName"],
+        "restart": "unless-stopped",
+        "command": ["-f", "/config.yaml"],
+        "ports": ports,
+        "volumes": volumes,
+    }
+    if settings.get("useCurrentUser"):
+        svc["user"] = "${UID:-1000}:${GID:-1000}"
+    if settings.get("exposeAdminPort"):
+        svc["environment"] = [f"ADMIN_ADDR=0.0.0.0:{settings['adminPort']}"]
+    if settings.get("joinClawNetwork"):
+        svc["networks"] = ["claw-network"]
+    return svc
+
+
+def _inspect_agentgateway_runtime(container_name: str) -> Dict[str, Any]:
+    safe_name = container_name if AGENTGATEWAY_SAFE_CONTAINER_NAME_RE.match(container_name) else "agentgateway"
+    if not resolve_docker_socket_path():
+        sim = AGENT_STATES.get("agentgateway") or {}
+        return {
+            "dockerAvailable": False,
+            "status": sim.get("status", "stopped"),
+            "containerId": sim.get("containerId", ""),
+            "containerName": safe_name,
+            "detail": "Docker socket unavailable in preview; managing configuration & simulated state.",
+            "logs": (sim.get("logs") or [])[-30:],
+        }
+    try:
+        ps_res = subprocess.run(
+            ["docker", "ps", "-a", "--filter", f"name=^/{safe_name}$", "--format", "{{.ID}}|{{.State}}|{{.Status}}"],
+            capture_output=True, text=True, env=get_docker_env(), timeout=5
+        )
+        line = (ps_res.stdout or "").strip().splitlines()[0] if (ps_res.stdout or "").strip() else ""
+        if not line:
+            return {
+                "dockerAvailable": True, "status": "not_installed", "containerId": "",
+                "containerName": safe_name, "detail": f'Container "{safe_name}" not created yet.', "logs": [],
+            }
+        parts = line.split("|", 2)
+        cid = parts[0].strip() if len(parts) > 0 else ""
+        state_str = parts[1].strip().lower() if len(parts) > 1 else ""
+        detail_str = parts[2].strip() if len(parts) > 2 else state_str
+        mapped = "running" if state_str == "running" else "restarting" if state_str == "restarting" else "stopped"
+        logs: List[str] = []
+        if cid:
+            lres = subprocess.run(
+                ["docker", "logs", "--tail", "30", "-t", safe_name],
+                capture_output=True, text=True, env=get_docker_env(), timeout=4
+            )
+            combined = f"{lres.stdout or ''}\n{lres.stderr or ''}".strip()
+            if combined:
+                logs = [ln for ln in combined.splitlines() if ln][-30:]
+        return {"dockerAvailable": True, "status": mapped, "containerId": cid, "containerName": safe_name, "detail": detail_str, "logs": logs}
+    except Exception:
+        return {"dockerAvailable": False, "status": "stopped", "containerId": "", "containerName": safe_name, "detail": "Unable to inspect Docker container.", "logs": []}
+
+
+def _agentgateway_status_payload() -> Dict[str, Any]:
+    paths = _agentgateway_paths()
+    persisted = read_persistence_all()
+    saved = persisted.get("agentgateway") if isinstance(persisted.get("agentgateway"), dict) else None
+    settings = _normalize_agentgateway_settings(saved)
+    config_exists = paths["config"].is_file()
+    data_exists = paths["data"].is_dir()
+    config_yaml = _default_agentgateway_yaml(settings)
+    if config_exists:
+        try:
+            txt = paths["config"].read_text(encoding="utf-8")
+            if txt.strip():
+                config_yaml = txt
+        except Exception:
+            pass
+    compose_synced = False
+    if paths["compose"].is_file():
+        try:
+            comp = yaml.safe_load(paths["compose"].read_text(encoding="utf-8")) or {}
+            compose_synced = bool(isinstance(comp, dict) and isinstance(comp.get("services"), dict) and "agentgateway" in comp["services"])
+        except Exception:
+            compose_synced = False
+    svc = _agentgateway_compose_service(settings)
+    snippet = yaml.safe_dump({"services": {"agentgateway": svc}}, sort_keys=False).rstrip()
+    return {
+        "success": True,
+        "settings": settings,
+        "configYaml": config_yaml,
+        "configPath": str(paths["config"]),
+        "dataDir": str(paths["data"]),
+        "configExists": config_exists,
+        "dataDirExists": data_exists,
+        "composeSynced": compose_synced,
+        "composeSnippet": snippet,
+        "dockerRunCommand": _agentgateway_docker_run_cmd(settings),
+        "adminUiUrl": _agentgateway_admin_url(settings),
+        "runtime": _inspect_agentgateway_runtime(settings["containerName"]),
+    }
+
+
+def _validate_agentgateway_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    raw_settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+    if isinstance(raw_settings, dict):
+        img = str(raw_settings.get("image") or "").strip()
+        if img and not AGENTGATEWAY_SAFE_IMAGE_RE.match(img):
+            raise HTTPException(400, "Image must reference an official AgentGateway registry.")
+        cname = str(raw_settings.get("containerName") or "").strip()
+        if cname and not AGENTGATEWAY_SAFE_CONTAINER_NAME_RE.match(cname):
+            raise HTTPException(400, "Container name may only contain letters, numbers, dots, underscores, and hyphens (max 64 chars).")
+        for pkey in ("gatewayPort", "adminPort"):
+            if pkey in raw_settings and raw_settings[pkey] is not None:
+                try:
+                    pval = int(raw_settings[pkey])
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(400, f"{pkey} must be an integer TCP port between 1024 and 65535.") from exc
+                if not (1024 <= pval <= 65535):
+                    raise HTTPException(400, f"{pkey} must be an integer TCP port between 1024 and 65535.")
+    settings = _normalize_agentgateway_settings(raw_settings if isinstance(raw_settings, dict) else None)
+    config_yaml = None
+    if isinstance(payload.get("configYaml"), str):
+        raw_yaml = payload["configYaml"]
+        if len(raw_yaml.encode("utf-8")) > AGENTGATEWAY_MAX_YAML_BYTES:
+            raise HTTPException(400, "config.yaml exceeds the 256 KiB size limit.")
+        try:
+            parsed = yaml.safe_load(raw_yaml)
+        except Exception as exc:
+            raise HTTPException(400, f"Invalid YAML in config.yaml: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(400, "config.yaml must define a YAML mapping object.")
+        config_yaml = raw_yaml if raw_yaml.endswith("\n") else raw_yaml + "\n"
+    return {"settings": settings, "config_yaml": config_yaml}
+
+
+@app.get("/api/agentgateway/status")
+def get_agentgateway_status():
+    return JSONResponse(content=_agentgateway_status_payload(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/agentgateway/config")
+def save_agentgateway_config(payload: Dict[str, Any] = Body(default={})):
+    validated = _validate_agentgateway_payload(payload if isinstance(payload, dict) else {})
+    settings = validated["settings"]
+    paths = _agentgateway_paths()
+    paths["base"].mkdir(parents=True, exist_ok=True)
+    paths["data"].mkdir(parents=True, exist_ok=True)
+    yaml_text = validated["config_yaml"] or _default_agentgateway_yaml(settings)
+    paths["config"].write_text(yaml_text, encoding="utf-8")
+
+    data = read_persistence_all()
+    next_data, _, _ = merge_persistence_safely(data, {"agentgateway": settings}, "POST /api/agentgateway/config")
+    write_persistence_all(next_data, "POST /api/agentgateway/config")
+    res = _agentgateway_status_payload()
+    res["message"] = f"Saved AgentGateway config.yaml and prepared {paths['data']}."
+    return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/agentgateway/compose-sync")
+def sync_agentgateway_compose(payload: Dict[str, Any] = Body(default={})):
+    validated = _validate_agentgateway_payload(payload if isinstance(payload, dict) else {})
+    settings = validated["settings"]
+    paths = _agentgateway_paths()
+    if validated["config_yaml"] is not None or not paths["config"].is_file():
+        paths["base"].mkdir(parents=True, exist_ok=True)
+        paths["data"].mkdir(parents=True, exist_ok=True)
+        paths["config"].write_text(validated["config_yaml"] or _default_agentgateway_yaml(settings), encoding="utf-8")
+    if not paths["compose"].is_file():
+        raise HTTPException(404, "docker-compose.yml not found in project root.")
+    comp = yaml.safe_load(paths["compose"].read_text(encoding="utf-8")) or {}
+    if not isinstance(comp.get("services"), dict):
+        comp["services"] = {}
+    comp["services"]["agentgateway"] = _agentgateway_compose_service(settings)
+    if settings.get("joinClawNetwork"):
+        if not isinstance(comp.get("networks"), dict):
+            comp["networks"] = {}
+        comp["networks"].setdefault("claw-network", {"name": "claw-network", "driver": "bridge"})
+    tmp_path = paths["compose"].with_suffix(f".yml.tmp.{os.getpid()}")
+    tmp_path.write_text(yaml.safe_dump(comp, sort_keys=False), encoding="utf-8")
+    tmp_path.replace(paths["compose"])
+
+    data = read_persistence_all()
+    next_data, _, _ = merge_persistence_safely(data, {"agentgateway": settings}, "POST /api/agentgateway/compose-sync")
+    write_persistence_all(next_data, "POST /api/agentgateway/compose-sync")
+    res = _agentgateway_status_payload()
+    res["message"] = "Synced agentgateway service into docker-compose.yml."
+    return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/agentgateway/container/{action}")
+def control_agentgateway_container(action: str, payload: Dict[str, Any] = Body(default={})):
+    act = (action or "").lower()
+    if act not in ("start", "stop", "restart", "remove"):
+        raise HTTPException(400, "Unsupported container action. Expected start, stop, restart, or remove.")
+    validated = _validate_agentgateway_payload(payload if isinstance(payload, dict) else {})
+    loaded = _agentgateway_status_payload()
+    settings = validated["settings"] if (isinstance(payload, dict) and payload) else loaded["settings"]
+    paths = _agentgateway_paths()
+    exec_logs: List[str] = []
+    if act in ("start", "restart"):
+        paths["base"].mkdir(parents=True, exist_ok=True)
+        paths["data"].mkdir(parents=True, exist_ok=True)
+        if validated["config_yaml"] is not None or not paths["config"].is_file():
+            paths["config"].write_text(validated["config_yaml"] or loaded["configYaml"], encoding="utf-8")
+        data = read_persistence_all()
+        next_data, _, _ = merge_persistence_safely(data, {"agentgateway": settings}, f"POST /api/agentgateway/container/{act}")
+        write_persistence_all(next_data, f"POST /api/agentgateway/container/{act}")
+
+    if not resolve_docker_socket_path():
+        next_status = "running" if act in ("start", "restart") else "stopped"
+        AGENT_STATES["agentgateway"] = {
+            "status": next_status,
+            "containerId": "sim_agentgateway" if next_status == "running" else "",
+            "logs": (AGENT_STATES.get("agentgateway", {}).get("logs") or []) + [
+                f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [AgentGateway] {act.upper()} ({settings['containerName']})"
+            ],
+        }
+        res = _agentgateway_status_payload()
+        res["simulated"] = True
+        res["execLogs"] = exec_logs
+        res["message"] = f"AgentGateway {act} recorded (Docker daemon unavailable in sandbox preview)."
+        return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
+
+    cname = settings["containerName"]
+    if act == "stop":
+        subprocess.run(["docker", "stop", "-t", "5", cname], capture_output=True, text=True, env=get_docker_env(), timeout=15)
+    elif act == "remove":
+        subprocess.run(["docker", "rm", "-f", cname], capture_output=True, text=True, env=get_docker_env(), timeout=15)
+    else:
+        subprocess.run(["docker", "rm", "-f", cname], capture_output=True, text=True, env=get_docker_env(), timeout=10)
+        ro = ":ro" if settings.get("readOnlyConfig") else ""
+        args = ["docker", "run", "-d", "--name", cname, "--restart", "unless-stopped", "-v", f"{paths['config']}:/config.yaml{ro}"]
+        if settings.get("sqliteEnabled"):
+            args.extend(["-v", f"{paths['data']}:/data"])
+        args.extend(["-p", f"{settings['gatewayPort']}:{settings['gatewayPort']}"])
+        if settings.get("exposeAdminPort") and settings["adminPort"] != settings["gatewayPort"]:
+            args.extend(["-p", f"127.0.0.1:{settings['adminPort']}:{settings['adminPort']}", "-e", f"ADMIN_ADDR=0.0.0.0:{settings['adminPort']}"])
+        if settings.get("configMode") == "clawdock-mcp" and settings["gatewayPort"] != 3000:
+            args.extend(["-p", "3000:3000"])
+        if settings.get("joinClawNetwork"):
+            args.extend(["--network", "claw-network"])
+        args.extend([settings["image"], "-f", "/config.yaml"])
+        run_res = subprocess.run(args, capture_output=True, text=True, env=get_docker_env(), timeout=60)
+        if run_res.returncode != 0:
+            raise HTTPException(502, (run_res.stderr or run_res.stdout or "Failed to launch AgentGateway container.").strip())
+    res = _agentgateway_status_payload()
+    res["simulated"] = False
+    res["execLogs"] = exec_logs
+    res["message"] = f"AgentGateway container {act} completed."
+    return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/agentgateway/probe")
+async def probe_agentgateway_ui():
+    loaded = _agentgateway_status_payload()
+    s = loaded["settings"]
+    port = s["gatewayPort"] if s.get("configMode") == "gateways" else (
+        s["adminPort"] if s.get("exposeAdminPort") else s["gatewayPort"]
+    )
+    start_t = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+            resp = await client.get(f"http://127.0.0.1:{port}/ui")
+            return JSONResponse(
+                content={"reachable": resp.status_code < 500, "status": resp.status_code, "latencyMs": int((time.time() - start_t) * 1000), "url": _agentgateway_admin_url(s)},
+                headers={"Cache-Control": "no-store"},
+            )
+    except Exception:
+        return JSONResponse(
+            content={"reachable": False, "status": None, "latencyMs": int((time.time() - start_t) * 1000), "url": _agentgateway_admin_url(s)},
             headers={"Cache-Control": "no-store"},
         )
 

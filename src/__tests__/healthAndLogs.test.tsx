@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ContainerHealthDot, getHealthBadgeClasses } from '../components/ContainerHealthDot';
+import { ContainerHealthDot, formatContainerUptime, getHealthBadgeClasses } from '../components/ContainerHealthDot';
 import { Navbar } from '../components/Navbar';
 import { AgentLogsTab } from '../components/AgentLogsTab';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
@@ -16,6 +16,7 @@ const SAMPLE_AGENTS: AgentInfo[] = [
     status: 'running',
     containerId: 'a1b2c3d4e5f6',
     containerName: 'hermes-agent',
+    uptimeSeconds: 14230,
   },
   {
     ...INITIAL_AGENTS[1],
@@ -62,14 +63,22 @@ describe('ContainerHealthDot and header status badge transitions', () => {
     expect(stoppedHtml).toContain('bg-slate-500');
   });
 
-  it('returns distinct transition classes per container health status', () => {
+  it('returns distinct transition classes and formats live uptime accurately', () => {
     expect(getHealthBadgeClasses('running')).toContain('emerald');
+    expect(getHealthBadgeClasses('running', true)).toContain('animate-health-badge-pulse');
     expect(getHealthBadgeClasses('restarting')).toContain('amber');
+    expect(getHealthBadgeClasses('restarting')).toContain('animate-health-badge-pulse');
     expect(getHealthBadgeClasses('error')).toContain('rose');
     expect(getHealthBadgeClasses('stopped')).toContain('slate');
+
+    expect(formatContainerUptime(0)).toBe('0s');
+    expect(formatContainerUptime(45)).toBe('45s');
+    expect(formatContainerUptime(125)).toBe('2m 5s');
+    expect(formatContainerUptime(14230)).toBe('3h 57m 10s');
+    expect(formatContainerUptime(90000)).toBe('1d 1h 0m');
   });
 
-  it('renders animated health dots and smooth status badge in Navbar header', () => {
+  it('renders animated health dots, smooth status badge, and live uptime in Navbar header', () => {
     const html = renderToStaticMarkup(
       <Navbar
         agents={SAMPLE_AGENTS}
@@ -87,6 +96,8 @@ describe('ContainerHealthDot and header status badge transitions', () => {
 
     expect(html).toContain('data-testid="header-agent-pill-hermes-agent"');
     expect(html).toContain('data-testid="header-container-status-badge"');
+    expect(html).toContain('data-testid="header-container-uptime"');
+    expect(html).toContain('3h 57m 10s');
     expect(html).toContain('animate-health-ring');
     expect(html).toContain('transition-all duration-300 ease-out');
     expect(html).toContain('animate-health-badge-transition');
