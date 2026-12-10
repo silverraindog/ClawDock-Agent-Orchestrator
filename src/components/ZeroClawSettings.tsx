@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RefreshCw, Save, Play } from 'lucide-react';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { ZeroClawRepair } from './ZeroClawRepair';
 
@@ -27,7 +28,10 @@ async function request<T>(init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initialNative }) => {
+export const ZeroClawSettings: React.FC<{ initialNative?: boolean; embedded?: boolean }> = ({
+  initialNative,
+  embedded = false,
+}) => {
   const [view, setView] = useState<'config' | 'native' | 'env'>(initialNative ? 'native' : 'config');
   const [form, setForm] = useState<Form | null>(null);
   const [provider, setProvider] = useState('');
@@ -35,6 +39,7 @@ export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initia
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [confirmRestartPending, setConfirmRestartPending] = useState(false);
 
   const load = async () => {
     setBusy(true);
@@ -56,10 +61,8 @@ export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initia
 
   const selectProvider = (next: string) => {
     if (!form) return;
-    const currentFields = form.profiles[provider];
-    if (Object.entries<Field>(currentFields).some(([key, field]) => draft[key] !== displayValue(field)) &&
-        !window.confirm('Discard unsaved edits to the current model profile?')) return;
     setProvider(next);
+    setConfirmRestartPending(false);
     setDraft(previous => ({
       ...previous,
       ...Object.fromEntries(Object.entries<Field>(form.profiles[next]).map(([key, field]) => [key, displayValue(field)])),
@@ -68,7 +71,11 @@ export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initia
 
   const save = async (restart: boolean) => {
     if (!form) return;
-    if (restart && !window.confirm('Save the ZeroClaw configuration and restart its container?')) return;
+    if (restart && !confirmRestartPending) {
+      setConfirmRestartPending(true);
+      return;
+    }
+    setConfirmRestartPending(false);
     setBusy(true);
     setError('');
     setMessage('');
@@ -104,59 +111,166 @@ export const ZeroClawSettings: React.FC<{ initialNative?: boolean }> = ({ initia
     }
   };
 
+  const activeView = embedded ? 'config' : view;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900 p-4">
-        <h2 className="text-lg font-bold text-white">ZeroClaw Configuration</h2>
-        <div className="flex gap-2">
-          <button type="button" disabled={busy || !form || view !== 'config'} onClick={() => void save(false)} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50">Save File</button>
-          <button type="button" disabled={busy || !form || view !== 'config'} onClick={() => void save(true)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">Save &amp; Apply to Agent</button>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'config' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Configuration</button>
-        <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'native' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Native (config.toml)</button>
-        <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-lg px-3 py-2 text-xs text-white ${view === 'env' ? 'bg-indigo-600' : 'bg-slate-700'}`}>Environment Files</button>
-      </div>
-      {view === 'env' ? <EnvFilesEditor agentId="zeroclaw" /> : view === 'native' ? <ZeroClawRepair /> : (
-        <div className="space-y-4 rounded-xl bg-slate-900 p-4">
-          <p className="text-xs text-slate-300">
-            Edits apply to the single linked agent and its existing provider and channels. Secrets, other profiles, and settings not shown here remain unchanged; use Native repair preview to edit them.
-          </p>
-          {form && <>
-            <p className="text-xs text-slate-400">Agent: {form.agent}</p>
-            <label className="block space-y-1 text-xs text-slate-300">
-              <span className="block">Provider profile</span>
-              <select value={provider} disabled={busy} onChange={event => selectProvider(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white">
-                {Object.keys(form.profiles).map(name => <option key={name} value={name}>{name}</option>)}
-              </select>
-            </label>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {Object.entries<Field>({ ...form.profiles[provider], ...form.fields }).map(([key, field]) => (
-                <label key={key} className="space-y-1 text-xs text-slate-300">
-                  <span className="block">{field.label}</span>
-                  {field.type === 'boolean' ? (
-                    <input type="checkbox" checked={draft[key] === true} onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.checked }))} disabled={busy} />
-                  ) : (
-                    <input
-                      type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
-                      step={field.type === 'number' ? 'any' : undefined}
-                      value={String(draft[key] ?? '')}
-                      onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
-                      disabled={busy}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                    />
-                  )}
-                  {field.type === 'strings' && <span className="block text-slate-400">Comma-separated IDs</span>}
-                </label>
-              ))}
+      {!embedded && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+            <div>
+              <h2 className="text-lg font-bold text-white">ZeroClaw Configuration</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Live TOML profile fields and environment settings for ZeroClaw
+              </p>
             </div>
-          </>}
-          <button type="button" disabled={busy} onClick={() => void load()} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50">Reload live configuration</button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy || !form || activeView !== 'config'}
+                onClick={() => void save(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Save className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Save File</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy || !form || activeView !== 'config'}
+                onClick={() => void save(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-bold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{confirmRestartPending ? 'Confirm Save & Restart' : 'Save & Apply to Agent'}</span>
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+            <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${view === 'config' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Configuration</button>
+            <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${view === 'native' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Native (config.toml)</button>
+            <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${view === 'env' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Environment Files</button>
+          </div>
+        </>
+      )}
+
+      {activeView === 'env' ? <EnvFilesEditor agentId="zeroclaw" /> : activeView === 'native' ? <ZeroClawRepair /> : (
+        <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-white">ZeroClaw Runtime Profile Fields</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Inspect and save live ZeroClaw TOML profile settings; secrets and unshown sections remain untouched.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void load()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>Reload Live Form</span>
+              </button>
+              {embedded && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || !form}
+                    onClick={() => void save(false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Save className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Save Runtime Form</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !form}
+                    onClick={() => void save(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>{confirmRestartPending ? 'Confirm Save & Restart' : 'Save Form & Restart'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {confirmRestartPending && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 p-3 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-200">
+              <span>Click the restart button again to save these profile changes and restart ZeroClaw.</span>
+              <button
+                type="button"
+                onClick={() => setConfirmRestartPending(false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {form && (
+            <>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                <span>Agent: <strong className="text-slate-200 font-mono">{form.agent}</strong></span>
+                <span aria-hidden="true">·</span>
+                <span>Revision: <code className="font-mono text-slate-300 tabular-nums">{form.revision.slice(0, 12)}</code></span>
+              </div>
+              <label className="block space-y-1.5 text-xs text-slate-300 max-w-sm">
+                <span className="block font-semibold">Provider Profile</span>
+                <select
+                  value={provider}
+                  disabled={busy}
+                  onChange={event => selectProvider(event.target.value)}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  {Object.keys(form.profiles).map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {Object.entries<Field>({ ...form.profiles[provider], ...form.fields }).map(([key, field]) => (
+                  <label key={key} className="space-y-1.5 text-xs text-slate-300">
+                    <span className="block font-medium">{field.label}</span>
+                    {field.type === 'boolean' ? (
+                      <span className="inline-flex items-center gap-2 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={draft[key] === true}
+                          onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.checked }))}
+                          disabled={busy}
+                          className="h-4 w-4 accent-indigo-500"
+                        />
+                        <span className="text-slate-400">{draft[key] === true ? 'Enabled' : 'Disabled'}</span>
+                      </span>
+                    ) : (
+                      <input
+                        type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
+                        step={field.type === 'number' ? 'any' : undefined}
+                        value={String(draft[key] ?? '')}
+                        onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
+                        disabled={busy}
+                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    )}
+                    {field.type === 'strings' && <span className="block text-[11px] text-slate-500">Comma-separated IDs</span>}
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
-      {error && <p role="alert" className="whitespace-pre-wrap text-xs text-rose-300">{error}</p>}
-      {message && <p role="status" className="text-xs text-emerald-300">{message}</p>}
+      {error && (
+        <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3 whitespace-pre-wrap text-xs text-rose-300">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-300">
+          {message}
+        </p>
+      )}
     </div>
   );
 };

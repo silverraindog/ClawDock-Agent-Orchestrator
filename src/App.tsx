@@ -1798,10 +1798,6 @@ export default function App() {
       addToast('error', 'PicoClaw saves disabled', 'ClawDock cannot validate PicoClaw native configuration. Edit it outside ClawDock.');
       return;
     }
-    if (selectedAgentId === 'zeroclaw') {
-      addToast('error', 'Preview required', 'Use ZeroClaw repair preview in the Native configuration tab to apply changes.');
-      return;
-    }
     // If container restart/execution is requested on an active running container, prompt for confirmation first
     if (restartContainer && !skipConfirm) {
       let isRunning = currentAgent.status === 'running';
@@ -1923,9 +1919,15 @@ export default function App() {
               status: 'executing',
               agentId: selectedAgentId,
               title: `Executing 'Save to Agent' on ${currentAgent.name}`,
-              message: `Injecting configuration and executing 'hermes config set' commands via docker exec...`,
+              message:
+                selectedAgentId === 'hermes-agent'
+                  ? `Injecting configuration and executing 'hermes config set' commands via docker exec...`
+                  : `Writing ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'configuration'} and restarting ${currentAgent.name}...`,
               isExecuting: true,
-              lastCommand: `docker exec ${detectData?.containerId || selectedAgentId} hermes config set model "${currentConfig.model.model}" && hermes config set provider "${currentConfig.model.provider}"`,
+              lastCommand:
+                selectedAgentId === 'hermes-agent'
+                  ? `docker exec ${detectData?.containerId || selectedAgentId} hermes config set model "${currentConfig.model.model}" && hermes config set provider "${currentConfig.model.provider}"`
+                  : `docker restart -t 5 ${detectData?.containerName || detectData?.containerId || selectedAgentId}`,
               timestamp: new Date().toLocaleTimeString()
             }
           }));
@@ -2144,7 +2146,7 @@ export default function App() {
       // Generate the final JSON payload for the config PUT request
       const payloadObject = { 
         config: normalizedConfig,
-        nativeContent, 
+        ...(selectedAgentId === 'zeroclaw' && !manualNativeContent ? {} : { nativeContent }), 
         restartContainer 
       };
 

@@ -4928,8 +4928,8 @@ app.put('/api/agents/:id/config', (req, res) => {
   const agentId = req.params.id;
   const { nativeContent: rawNativeContent, restartContainer, config } = req.body;
 
-  if (agentId === 'zeroclaw') {
-    return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview in the Python backend to apply native configuration changes.' });
+  if (agentId === 'zeroclaw' && typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0) {
+    return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview to review and apply native configuration changes.' });
   }
   if (agentId === 'picoclaw') {
     return res.status(409).json({ success: false, error: 'PicoClaw saves are disabled because ClawDock cannot validate its native configuration. Edit the native configuration outside ClawDock.' });
