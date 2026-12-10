@@ -268,7 +268,7 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
                 type="password"
                 value={githubToken}
                 onChange={e => setGitHubToken(e.target.value)}
-                placeholder="ghp_xxxxxxxxxxxxxxxxxxxx (optional for public / auto auth)"
+                placeholder="Personal access token (optional for public / auto auth)"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500 transition-colors"
               />
               <p className="text-[10px] text-slate-500">

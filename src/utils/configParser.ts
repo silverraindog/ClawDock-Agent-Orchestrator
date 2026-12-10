@@ -401,7 +401,7 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any): string 
     rawProvider === 'ollama' ||
     (rawProvider === 'custom' && (m.baseUrl?.includes('192.168.1.49') || m.baseUrl === 'http://192.168.1.49:11434'));
   const finalProvider = isOllamaLocal ? 'custom' : rawProvider;
-  const finalApiKey = isOllamaLocal ? (m.apiKey || 'ollama') : (m.apiKey || '');
+  const finalApiKey = m.apiKey || '';
   const finalBaseUrl = m.baseUrl || (isOllamaLocal ? 'http://192.168.1.49:11434' : '');
   const finalBaseUrlV1 = finalBaseUrl
     ? (finalBaseUrl.endsWith('/v1') ? finalBaseUrl : `${finalBaseUrl}/v1`)
@@ -560,7 +560,7 @@ mode = "${ch.telegram?.mode || 'polling'}"
 [channels.webhook]
 enabled = ${ch.webhook?.enabled ?? true}
 port = ${ch.webhook?.port ?? 8081}
-auth_token = "${ch.webhook?.authToken || 'zeroclaw_auth_key'}"
+auth_token = "${ch.webhook?.authToken || ''}"
 
 [security]
 sandbox_mode = "${sec.sandboxMode || 'docker_isolated'}"
@@ -629,7 +629,7 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
     bind: 'lan',
     auth: {
       mode: 'token',
-      token: 'openclaw_hub_token'
+      token: ''
     },
     controlUi: {
       enabled: true,

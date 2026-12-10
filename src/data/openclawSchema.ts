@@ -58,7 +58,7 @@ export const OPENCLAW_V2_CONFIG_DEFAULT = {
       "ollama": {
         "baseUrl": "http://192.168.1.49:11434",
         "api": "ollama",
-        "apiKey": "ollama-local",
+        "apiKey": "",
         "models": [
           {
             "id": "gemma4:12b",

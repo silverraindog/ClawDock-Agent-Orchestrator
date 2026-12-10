@@ -768,7 +768,10 @@ app.post('/api/benchmark', async (req, res) => {
       targetUrl = baseUrl && baseUrl.trim() ? `${baseUrl.trim().replace(/\/+$/, '')}/v1/models` : 'https://api.openai.com/v1/models';
     } else if (cleanProvider === 'anthropic') {
       targetUrl = baseUrl && baseUrl.trim() ? `${baseUrl.trim().replace(/\/+$/, '')}/v1/models` : 'https://api.anthropic.com/v1/models';
-      headers['x-api-key'] = 'benchmark-dummy-key';
+      const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim();
+      if (anthropicKey) {
+        headers['x-api-key'] = anthropicKey;
+      }
       headers['anthropic-version'] = '2023-06-01';
     } else if (cleanProvider === 'gemini') {
       targetUrl = `https://generativelanguage.googleapis.com/v1beta/models`;
@@ -2124,7 +2127,7 @@ system_prompt: "You are Hermes Agent, a premier autonomous software engineering 
 
 model:
   provider: custom
-  apiKey: ollama
+  apiKey: ""
   temperature: 0.3
   reasoningEffort: high
   maxTokens: 8192
@@ -2203,7 +2206,7 @@ channels:
   webhook:
     enabled: true
     port: 8080
-    auth_token: "hermes_secret_token_99"
+    auth_token: ""
 
 security:
   sandbox_mode: "docker_isolated"
@@ -2258,7 +2261,7 @@ env:
         "bind": "lan",
         "auth": {
           "mode": "token",
-          "token": "openclaw_hub_token"
+          "token": ""
         },
         "controlUi": {
           "enabled": true,
@@ -2423,7 +2426,7 @@ env:
         bind: "lan",
         auth: {
           mode: "token",
-          token: "openclaw_hub_token"
+          token: ""
         }
       },
       model: {
@@ -2449,7 +2452,7 @@ env:
         webhook: {
           enabled: true,
           port: 8082,
-          authToken: "openclaw_hub_token"
+          authToken: ""
         }
       },
       system: {
@@ -2507,7 +2510,7 @@ env:
         "bind": "lan",
         "auth": {
           "mode": "token",
-          "token": "openclaw_hub_token"
+          "token": ""
         },
         "controlUi": {
           "enabled": true,
@@ -2693,7 +2696,7 @@ mode = "polling"
 [channels.webhook]
 enabled = true
 port = 8081
-auth_token = "zeroclaw_auth_key"
+auth_token = ""
 
 [security]
 sandbox_mode = "docker_isolated"
@@ -2737,7 +2740,7 @@ vector_db_url = "http://everos:8080"`
         webhook: {
           enabled: true,
           port: 8083,
-          authToken: "picoclaw_token"
+          authToken: ""
         }
       },
       system: {
@@ -3163,7 +3166,7 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
 
   // Normalize gateway without ClawDock-only fields like onboardedAt
   const mergedGateway: Record<string, any> = {
-    ...(baselineTemplate.gateway || { port: 8082, mode: 'local', bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } }),
+    ...(baselineTemplate.gateway || { port: 8082, mode: 'local', bind: 'lan', auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' } }),
     ...(fallbackGateway && typeof fallbackGateway === 'object' ? fallbackGateway : {}),
     ...(cleaned.gateway && typeof cleaned.gateway === 'object' ? cleaned.gateway : {})
   };
@@ -3254,7 +3257,7 @@ function syncOpenClawGatewayConfig(opts: {
   const bind = (opts.bind || 'lan').trim() || 'lan';
   const auth = (opts.auth && typeof opts.auth === 'object')
     ? opts.auth
-    : { mode: 'token', token: 'openclaw_hub_token' };
+    : { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' };
   const execLogs: string[] = [];
 
   let baselineTemplate: Record<string, any> = {};
@@ -4052,7 +4055,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         port: 8082,
         mode: 'local',
         bind: 'lan',
-        auth: { mode: 'token', token: 'openclaw_hub_token' },
+        auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' },
         ...(persistGw && typeof persistGw === 'object' ? persistGw : {}),
         ...(parsedJson?.gateway && typeof parsedJson.gateway === 'object' ? parsedJson.gateway : {})
       };
@@ -4078,7 +4081,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       model: {
         provider: parsedModelProvider as any,
         model: parsedModelName,
-        apiKey: (agentId === 'hermes-agent' && parsedModelProvider === 'custom') ? 'ollama' : '',
+        apiKey: '',
         baseUrl: parsedModelBaseUrl || (agentId === 'hermes-agent' ? 'http://192.168.1.49:11434' : undefined),
         temperature: parsedTemperature,
         reasoningEffort: 'high',
@@ -4092,7 +4095,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true },
         whatsapp: { enabled: false, sessionId: '', webhookUrl: '' },
         matrix: { enabled: false, homeserver: '', accessToken: '', roomIds: '' },
-        webhook: { enabled: true, port: 8080, authToken: 'secure_bearer_token', corsOrigin: '*' }
+        webhook: { enabled: true, port: 8080, authToken: process.env.CLAWDOCK_WEBHOOK_AUTH_TOKEN || '', corsOrigin: '*' }
       },
       system: {
         preset: (agentId === 'openclaw' ? 'researcher' : (agentId === 'zeroclaw' || agentId === 'picoclaw' ? 'edge_assistant' : 'engineer')) as any,
@@ -4617,7 +4620,7 @@ function generateHermesYaml(cfg: any): string {
   // If explicitly 'ollama' or local 192.168.1.49 address, map to 'custom' for hermes
   const isOllamaLocal = rawProvider === 'ollama' || (rawProvider === 'custom' && (m?.baseUrl?.includes('192.168.1.49') || m?.baseUrl === 'http://192.168.1.49:11434'));
   const finalProvider = isOllamaLocal ? 'custom' : (rawProvider || 'custom');
-  const finalApiKey = isOllamaLocal ? (m?.apiKey || 'ollama') : (m?.apiKey || '');
+  const finalApiKey = m?.apiKey || '';
   const rawBaseUrl = m?.baseUrl || (isOllamaLocal ? 'http://192.168.1.49:11434' : '');
   const finalBaseUrl = rawBaseUrl || (isOllamaLocal ? 'http://192.168.1.49:11434' : '');
   const finalBaseUrlV1 = rawBaseUrl 
@@ -4782,7 +4785,7 @@ channels:
   webhook:
     enabled: ${cfg?.channels?.webhook?.enabled ?? true}
     port: ${cfg?.channels?.webhook?.port ?? 8080}
-    auth_token: "${(cfg?.channels?.webhook?.authToken || 'hermes_secret_token_99').replace(/"/g, '\\"')}"
+    auth_token: "${(cfg?.channels?.webhook?.authToken || process.env.HERMES_WEBHOOK_AUTH_TOKEN || '').replace(/"/g, '\\"')}"
 
 discord:
   enabled: ${Boolean(cfg?.channels?.discord?.enabled)}
@@ -4904,7 +4907,7 @@ mode = "${ch?.telegram?.mode || 'polling'}"
 [channels.webhook]
 enabled = ${ch?.webhook?.enabled ?? true}
 port = ${ch?.webhook?.port ?? 8081}
-auth_token = "${ch?.webhook?.authToken || 'zeroclaw_auth_key'}"
+auth_token = "${ch?.webhook?.authToken || process.env.ZEROCLAW_WEBHOOK_AUTH_TOKEN || ''}"
 
 [security]
 sandbox_mode = "${sec?.sandboxMode || 'docker_isolated'}"
@@ -4931,8 +4934,15 @@ app.put('/api/agents/:id/config', (req, res) => {
   if (agentId === 'zeroclaw' && typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0) {
     return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview to review and apply native configuration changes.' });
   }
-  if (agentId === 'picoclaw') {
-    return res.status(409).json({ success: false, error: 'PicoClaw saves are disabled because ClawDock cannot validate its native configuration. Edit the native configuration outside ClawDock.' });
+  if (agentId === 'picoclaw' && typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0) {
+    try {
+      const parsedPico = JSON.parse(rawNativeContent);
+      if (!parsedPico || typeof parsedPico !== 'object' || Array.isArray(parsedPico)) {
+        return res.status(400).json({ success: false, error: 'PicoClaw nativeContent must be a valid JSON object.' });
+      }
+    } catch (e: any) {
+      return res.status(400).json({ success: false, error: `Invalid PicoClaw JSON: ${e?.message || 'syntax error'}` });
+    }
   }
 
   if (typeof rawNativeContent !== 'string' && !config) {
@@ -4968,7 +4978,7 @@ app.put('/api/agents/:id/config', (req, res) => {
         port: 8082,
         mode: 'local',
         bind: 'lan',
-        auth: { mode: 'token', token: 'openclaw_hub_token' },
+        auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' },
         ...(fileBase.gateway && typeof fileBase.gateway === 'object' ? fileBase.gateway : {}),
         ...(persistGw && typeof persistGw === 'object' ? persistGw : {}),
         ...(obj.gateway && typeof obj.gateway === 'object' ? obj.gateway : {})
@@ -5106,7 +5116,7 @@ app.put('/api/agents/:id/config', (req, res) => {
             port: 8082,
             mode: 'local',
             bind: 'lan',
-            auth: { mode: 'token', token: 'openclaw_hub_token' },
+            auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' },
             ...(baseSchema.gateway || {}),
             ...(persist?.gateway || {}),
             ...(persist?.configs?.openclaw?.gateway || {}),
@@ -5220,26 +5230,23 @@ app.put('/api/agents/:id/config', (req, res) => {
 
               if (targetModel) {
                 try {
-                  const cmdModel = `docker exec ${matchedContainerName} hermes config set model "${targetModel}"`;
-                  execSync(cmdModel, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-                  execLogs.push(`Executed: ${cmdModel}`);
+                  execFileSync('docker', ['exec', matchedContainerName, 'hermes', 'config', 'set', 'model', String(targetModel)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  execLogs.push(`Executed: docker exec ${matchedContainerName} hermes config set model`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set model via CLI: ${e.message}`);
                 }
               }
               if (targetProvider) {
                 try {
-                  const cmdProv = `docker exec ${matchedContainerName} hermes config set provider "${targetProvider}"`;
-                  execSync(cmdProv, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-                  execLogs.push(`Executed: ${cmdProv}`);
+                  execFileSync('docker', ['exec', matchedContainerName, 'hermes', 'config', 'set', 'provider', String(targetProvider)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  execLogs.push(`Executed: docker exec ${matchedContainerName} hermes config set provider`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set provider via CLI: ${e.message}`);
                 }
               }
               if (targetApiKey) {
                 try {
-                  const cmdKey = `docker exec ${matchedContainerName} hermes config set api_key "${targetApiKey}"`;
-                  execSync(cmdKey, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+                  execFileSync('docker', ['exec', matchedContainerName, 'hermes', 'config', 'set', 'api_key', String(targetApiKey)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
                   execLogs.push(`Executed: docker exec ${matchedContainerName} hermes config set api_key [masked]`);
                 } catch (e: any) {
                   execLogs.push(`Failed to set API key via CLI: ${e.message}`);
@@ -6442,11 +6449,9 @@ app.all('/api/agents/:id/exec', (req, res) => {
   }
 
   // Execute in real Docker container if socket is available and container is running
-  if (hasDockerSocket && targetContainer && containerRunning) {
+  if (hasDockerSocket && targetContainer && containerRunning && SAFE_CONTAINER_REF_RE.test(targetContainer)) {
     try {
-      const sanitized = trimmedCmd.replace(/"/g, '\\"');
-      const dockerExecCmd = `docker exec ${targetContainer} sh -c "${sanitized}"`;
-      const stdout = execSync(dockerExecCmd, {
+      const stdout = execFileSync('docker', ['exec', targetContainer, 'sh', '-c', trimmedCmd], {
         encoding: 'utf8',
         timeout: 15000,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -6774,7 +6779,7 @@ app.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup'],
   const bind = (typeof body.bind === 'string' && body.bind.trim()) ? body.bind.trim() : 'lan';
   const auth = (body.auth && typeof body.auth === 'object')
     ? body.auth
-    : { mode: 'token', token: 'openclaw_hub_token' };
+    : { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' };
   const auto = Boolean(body.auto);
   const onboardedAt = new Date().toISOString();
   const execLogs: string[] = [];
@@ -8419,22 +8424,39 @@ app.post('/api/updates/apply-all', (req, res) => {
 // Real Git Sync Endpoint
 app.post('/api/github/sync', async (req, res) => {
   const { repoUrl, branch = 'main', commitMessage = 'Update configuration & sync via ClawDock', token } = req.body || {};
-  
-  if (!repoUrl) {
+
+  if (!repoUrl || typeof repoUrl !== 'string') {
     return res.status(400).json({ success: false, error: 'Repository URL is required' });
   }
 
+  let parsedRepoUrl: URL;
+  try {
+    parsedRepoUrl = new URL(repoUrl.trim());
+  } catch {
+    return res.status(400).json({ success: false, error: 'Invalid repository URL format' });
+  }
+  if (parsedRepoUrl.protocol !== 'https:') {
+    return res.status(400).json({ success: false, error: 'Only HTTPS repository URLs are supported' });
+  }
+
+  const safeBranch = typeof branch === 'string' && branch.trim() ? branch.trim() : 'main';
+  if (safeBranch.startsWith('-') || !/^[A-Za-z0-9._/-]{1,128}$/.test(safeBranch) || safeBranch.includes('..')) {
+    return res.status(400).json({ success: false, error: 'Invalid branch name' });
+  }
+
   const logs: Array<{ step: string; output: string; exitCode: number }> = [];
+  const rawToken = typeof token === 'string' ? token.trim() : '';
+  const redact = (text: string): string => (rawToken ? text.split(rawToken).join('[REDACTED]') : text);
 
   const runCmd = (cmd: string, args: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
     return new Promise(resolve => {
-      const p = spawn(cmd, args, { cwd: process.cwd(), shell: true });
+      const p = spawn(cmd, args, { cwd: process.cwd(), shell: false });
       let stdout = '';
       let stderr = '';
       p.stdout.on('data', d => { stdout += d.toString(); });
       p.stderr.on('data', d => { stderr += d.toString(); });
       p.on('close', code => {
-        resolve({ stdout, stderr, code: code ?? 0 });
+        resolve({ stdout: redact(stdout), stderr: redact(stderr), code: code ?? 0 });
       });
     });
   };
@@ -8445,14 +8467,14 @@ app.post('/api/github/sync', async (req, res) => {
     logs.push({ step: 'git init', output: resInit.stdout + resInit.stderr, exitCode: resInit.code });
 
     // 2. git config user
-    await runCmd('git', ['config', 'user.name', '"ClawDock Sync Bot"']);
-    await runCmd('git', ['config', 'user.email', '"bot@clawdock.internal"']);
+    await runCmd('git', ['config', 'user.name', 'ClawDock Sync Bot']);
+    await runCmd('git', ['config', 'user.email', 'bot@clawdock.internal']);
 
     // 3. format remote URL with token if provided
-    let cleanRepoUrl = repoUrl.trim();
-    if (token && token.trim()) {
+    let cleanRepoUrl = parsedRepoUrl.toString();
+    if (rawToken) {
       cleanRepoUrl = cleanRepoUrl.replace(/^https:\/\/([^@]+@)?/, 'https://');
-      cleanRepoUrl = cleanRepoUrl.replace('https://', `https://${token.trim()}@`);
+      cleanRepoUrl = cleanRepoUrl.replace('https://', `https://${encodeURIComponent(rawToken)}@`);
     }
     if (!cleanRepoUrl.endsWith('.git')) {
       cleanRepoUrl += '.git';
@@ -8460,17 +8482,17 @@ app.post('/api/github/sync', async (req, res) => {
 
     // 4. remote set-url or add
     await runCmd('git', ['remote', 'remove', 'origin']);
-    let resAdd = await runCmd('git', ['remote', 'add', 'origin', `"${cleanRepoUrl}"`]);
+    let resAdd = await runCmd('git', ['remote', 'add', 'origin', cleanRepoUrl]);
     logs.push({ step: 'git remote origin', output: resAdd.stdout + resAdd.stderr, exitCode: resAdd.code });
 
     // 5. Fetch remote branch first to integrate existing remote commits if any
-    let resFetch = await runCmd('git', ['fetch', 'origin', branch || 'main']);
+    let resFetch = await runCmd('git', ['fetch', 'origin', safeBranch]);
     logs.push({ step: 'git fetch origin', output: resFetch.stdout + resFetch.stderr, exitCode: resFetch.code });
 
     // 6. If fetch succeeded, merge with allow-unrelated-histories and theirs strategy
     if (resFetch.code === 0) {
       await runCmd('git', ['config', 'pull.rebase', 'false']);
-      let resMerge = await runCmd('git', ['merge', `origin/${branch || 'main'}`, '--allow-unrelated-histories', '-X', 'theirs', '--no-edit']);
+      let resMerge = await runCmd('git', ['merge', `origin/${safeBranch}`, '--allow-unrelated-histories', '-X', 'theirs', '--no-edit']);
       logs.push({ step: 'git merge origin (integrate remote)', output: resMerge.stdout + resMerge.stderr, exitCode: resMerge.code });
     }
 
@@ -8481,24 +8503,23 @@ app.post('/api/github/sync', async (req, res) => {
     // 8. Check status before commit
     let resStatus = await runCmd('git', ['status', '--porcelain']);
     if (resStatus.stdout.trim().length > 0) {
-      const safeMsg = (commitMessage || 'Update configuration').replace(/"/g, '\\"');
-      let resCommit = await runCmd('git', ['commit', '-m', `"${safeMsg}"`]);
+      const safeMsg = typeof commitMessage === 'string' && commitMessage.trim() ? commitMessage.trim() : 'Update configuration';
+      let resCommit = await runCmd('git', ['commit', '-m', safeMsg]);
       logs.push({ step: 'git commit', output: resCommit.stdout + resCommit.stderr, exitCode: resCommit.code });
     } else {
       logs.push({ step: 'git commit', output: 'Working tree clean, no new changes to commit.', exitCode: 0 });
     }
 
     // 9. git branch -M branch
-    await runCmd('git', ['branch', '-M', branch || 'main']);
+    await runCmd('git', ['branch', '-M', safeBranch]);
 
     // 10. git push origin branch (with fallback to force push if divergent)
-    let resPush = await runCmd('git', ['push', '-u', 'origin', branch || 'main']);
-    logs.push({ step: `git push origin ${branch || 'main'}`, output: resPush.stdout + resPush.stderr, exitCode: resPush.code });
+    let resPush = await runCmd('git', ['push', '-u', 'origin', safeBranch]);
+    logs.push({ step: `git push origin ${safeBranch}`, output: resPush.stdout + resPush.stderr, exitCode: resPush.code });
 
     if (resPush.code !== 0) {
-      // Try force with lease as robust fallback for divergent branches
-      let resForcePush = await runCmd('git', ['push', '-u', 'origin', branch || 'main', '--force-with-lease']);
-      logs.push({ step: `git push origin ${branch || 'main'} (--force-with-lease)`, output: resForcePush.stdout + resForcePush.stderr, exitCode: resForcePush.code });
+      let resForcePush = await runCmd('git', ['push', '-u', 'origin', safeBranch, '--force-with-lease']);
+      logs.push({ step: `git push origin ${safeBranch} (--force-with-lease)`, output: resForcePush.stdout + resForcePush.stderr, exitCode: resForcePush.code });
       if (resForcePush.code === 0) {
         resPush = resForcePush;
       }

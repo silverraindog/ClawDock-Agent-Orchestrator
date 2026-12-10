@@ -65,7 +65,7 @@ class MatrixChannelSchema(BaseModel):
 class WebhookChannelSchema(BaseModel):
     enabled: bool = True
     port: int = 8080
-    auth_token: str = 'secret_token_123'
+    auth_token: str = ''
     cors_origin: str = '*'
 
 class ChannelsConfigSchema(BaseModel):

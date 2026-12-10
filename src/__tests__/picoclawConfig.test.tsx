@@ -2,20 +2,67 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
-import { DEFAULT_CONFIGS } from '../data/defaults';
-import { configPatch } from '../components/PicoClawSettings';
+import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
+import { PicoClawSettings, configPatch } from '../components/PicoClawSettings';
 
-describe('PicoClaw configuration', () => {
-  it('uses the launcher sign-in instead of the generic config editor', () => {
-    const html = renderToStaticMarkup(<ConfigTab
-      agentId="picoclaw"
-      config={DEFAULT_CONFIGS.picoclaw}
-      onChangeConfig={vi.fn()}
-      onSaveConfig={vi.fn()}
-      onResetDefaults={vi.fn()}
-    />);
-    expect(html).toContain('Sign in to the PicoClaw launcher');
-    expect(html).not.toContain('Save &amp; Apply to Agent');
+describe('PicoClaw unified configuration interface', () => {
+  it('renders the same unified configuration interface and action toolbar as other agents', () => {
+    const html = renderToStaticMarkup(
+      <ConfigTab
+        agentId="picoclaw"
+        config={DEFAULT_CONFIGS.picoclaw}
+        allAgents={INITIAL_AGENTS}
+        onChangeConfig={vi.fn()}
+        onSaveConfig={vi.fn()}
+        onResetDefaults={vi.fn()}
+        onInjectConfig={vi.fn()}
+        onSaveLastKnownGoodCheckpoint={vi.fn()}
+        onExecuteCommand={vi.fn()}
+      />
+    );
+
+    expect(html).toContain('PicoClaw Configuration');
+    expect(html).toContain('picoclaw.json');
+    expect(html).toContain('Save File');
+    expect(html).toContain('Save &amp; Apply to Agent');
+    expect(html).toContain('Inject from Container');
+    expect(html).toContain('Pin Checkpoint');
+    expect(html).toContain('Launcher Settings');
+    expect(html).toContain('Environment Files');
+    expect(html).toContain('Model &amp; Providers');
+    expect(html).toContain('MoA &amp; Failover');
+    expect(html).toContain('Channels');
+    expect(html).toContain('System &amp; Security');
+    expect(html).toContain('Native (picoclaw.json)');
+    expect(html).toContain('Checkpoints');
+    expect(html).toContain('Primary Model &amp; Provider Endpoint');
+    expect(html).toContain('e.g. picoclaw status');
+    expect(html).not.toContain('PicoClaw saves are disabled');
+  });
+
+  it('opens the picoclaw.json native editor view when initialNative is true', () => {
+    const html = renderToStaticMarkup(
+      <ConfigTab
+        agentId="picoclaw"
+        initialNative
+        config={DEFAULT_CONFIGS.picoclaw}
+        allAgents={INITIAL_AGENTS}
+        onChangeConfig={vi.fn()}
+        onSaveConfig={vi.fn()}
+        onResetDefaults={vi.fn()}
+      />
+    );
+
+    expect(html).toContain('Live editing');
+    expect(html).toContain('picoclaw.json');
+    expect(html).toContain('Regenerate from UI');
+  });
+
+  it('supports embedded PicoClawSettings rendering without duplicate outer header', () => {
+    const embeddedHtml = renderToStaticMarkup(<PicoClawSettings embedded />);
+    expect(embeddedHtml).toContain('Sign in to the PicoClaw launcher');
+    expect(embeddedHtml).toContain('PicoClaw Launcher Sections &amp; Controls');
+    expect(embeddedHtml).not.toContain('PicoClaw Configuration');
   });
 
   it('sends only changed fields, preserving unchanged masked secrets', () => {

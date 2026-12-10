@@ -163,7 +163,7 @@ export interface ConfigTabProps {
   connectionStatus?: { status: string; message: string } | null;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'env';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -304,6 +304,11 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           { id: 'zeroclaw' as const, label: 'Runtime Profile', icon: Sliders },
         ]
       : []),
+    ...(agentId === 'picoclaw'
+      ? [
+          { id: 'picoclaw' as const, label: 'Launcher Settings', icon: Sliders },
+        ]
+      : []),
     { id: 'env', label: 'Environment Files', icon: FileCode },
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
@@ -377,7 +382,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           <button
             type="button"
             onClick={() => onSaveConfig(false, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
+            disabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <Save className="w-3.5 h-3.5 text-indigo-400" />
@@ -388,7 +393,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             type="button"
             id="save-and-apply-config-btn"
             onClick={() => onSaveConfig(true, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-            disabled={isSaving || agentId === 'picoclaw' || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
+            disabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -396,13 +401,6 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           </button>
         </div>
       </div>
-
-      {agentId === 'picoclaw' && (
-        <div role="alert" className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/20 text-xs text-amber-200">
-          PicoClaw saves are disabled because ClawDock cannot validate its native configuration.
-          Edit the native configuration outside ClawDock; changes here cannot be applied.
-        </div>
-      )}
 
       {/* Injection Alert & Optional Verbose Log Toggle */}
       {injectionStatus && onDismissInjectionStatus && (
@@ -470,6 +468,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       {subTab === 'hermes' && <HermesSettings />}
 
       {subTab === 'zeroclaw' && agentId === 'zeroclaw' && <ZeroClawSettings embedded />}
+
+      {subTab === 'picoclaw' && agentId === 'picoclaw' && <PicoClawSettings embedded />}
 
       {subTab === 'discord' && agentId === 'hermes-agent' && (
         <HermesDiscordSetup
@@ -734,7 +734,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     type="text"
                     value={cliCommandInput}
                     onChange={e => setCliCommandInput(e.target.value)}
-                    placeholder={agentId === 'zeroclaw' ? 'e.g. zeroclaw status' : agentId === 'openclaw' ? 'e.g. openclaw status' : 'e.g. hermes config'}
+                    placeholder={agentId === 'zeroclaw' ? 'e.g. zeroclaw status' : agentId === 'openclaw' ? 'e.g. openclaw status' : agentId === 'picoclaw' ? 'e.g. picoclaw status' : 'e.g. hermes config'}
                     className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
                   />
                   <button
@@ -1389,8 +1389,6 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 };
 
 export const ConfigTab: React.FC<ConfigTabProps> = props =>
-  props.agentId === 'picoclaw'
-    ? <PicoClawSettings key={props.agentId} />
-    : <GenericConfigTab key={props.agentId} {...props} />;
+  <GenericConfigTab key={props.agentId} {...props} />;
 
 export default ConfigTab;

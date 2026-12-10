@@ -354,7 +354,7 @@ system_prompt: "You are Hermes Agent, a premier autonomous software engineering 
 
 model:
   provider: custom
-  apiKey: ollama
+  apiKey: ""
   temperature: 0.3
   reasoningEffort: high
   maxTokens: 8192
@@ -433,7 +433,7 @@ channels:
   webhook:
     enabled: true
     port: 8080
-    auth_token: "hermes_secret_token_99"
+    auth_token: ""
 
 security:
   sandbox_mode: "docker_isolated"
@@ -485,7 +485,7 @@ env:
     "bind": "lan",
     "auth": {
       "mode": "token",
-      "token": "openclaw_hub_token"
+      "token": ""
     }
   },
   "models": {
@@ -568,7 +568,7 @@ allowed_users = "@developer"
 [channels.webhook]
 enabled = true
 port = 8080
-auth_token = "secure_bearer_token"
+auth_token = ""
 
 [security]
 sandbox_mode = "docker_isolated"
@@ -619,7 +619,7 @@ vector_db_url = "http://everos:8080"
     "webhook": {
       "enabled": true,
       "port": 8080,
-      "auth_token": "secure_bearer_token"
+      "auth_token": ""
     }
   },
   "security": {
@@ -892,7 +892,7 @@ vector_db_url = "http://everos:8080"
       port: 8082,
       mode: 'local',
       bind: 'lan',
-      auth: { mode: 'token', token: 'openclaw_hub_token' },
+      auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' },
       ...(fallbackGateway && typeof fallbackGateway === 'object' ? fallbackGateway : {}),
       ...(cleaned.gateway && typeof cleaned.gateway === 'object' ? cleaned.gateway : {})
     };
@@ -1001,7 +1001,7 @@ api_key = "${fbKey}"
       const refList = proposers.map((p: string) => `        - provider: custom
           model: ${p}
           base_url: ${localBaseUrlV1}
-          api_key: ${apiKey || 'ollama'}
+          api_key: ${apiKey || ''}
           enabled: true`).join('\n');
 
       return `version: "1.0.0"
@@ -1018,7 +1018,7 @@ model:
   context_window: ${ctxWin}
   base_url: "${localBaseUrlV1}"
   baseUrl: "${localBaseUrl}"
-  api_key: "${apiKey || 'ollama'}"
+  api_key: "${apiKey || ''}"
 
 system:
   system_prompt: "${systemPrompt.replace(/"/g, '\\"')}"
@@ -1041,7 +1041,7 @@ ${refList}
         provider: custom
         model: ${aggMod}
         base_url: ${localBaseUrlV1}
-        api_key: ${apiKey || 'ollama'}
+        api_key: ${apiKey || ''}
       degraded_reference_policy: loud
       fanout: user_turn
   reference_models:
@@ -1050,7 +1050,7 @@ ${refList}
     provider: custom
     model: ${aggMod}
     base_url: ${localBaseUrlV1}
-    api_key: ${apiKey || 'ollama'}
+    api_key: ${apiKey || ''}
   degraded_reference_policy: loud
   max_tokens: 4096
   fanout: user_turn
@@ -1084,7 +1084,7 @@ fallback:
     let parsedProposerModels: string[] | null = null;
     let parsedMoaEnabled = agentId === 'hermes-agent';
     let parsedGateway: any = agentId === 'openclaw'
-      ? { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } }
+      ? { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' } }
       : undefined;
 
     let parsedFallback: any = {
@@ -1391,7 +1391,7 @@ fallback:
         slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true },
         whatsapp: { enabled: false, sessionId: '', webhookUrl: '' },
         matrix: { enabled: false, homeserver: '', accessToken: '', roomIds: '' },
-        webhook: { enabled: true, port: 8080, authToken: 'secure_bearer_token', corsOrigin: '*' }
+        webhook: { enabled: true, port: 8080, authToken: process.env.CLAWDOCK_WEBHOOK_AUTH_TOKEN || '', corsOrigin: '*' }
       },
       system: {
         preset: parsedPreset,
@@ -3337,7 +3337,7 @@ fallback:
             const bind = (typeof body?.bind === 'string' && body.bind.trim()) ? body.bind.trim() : 'lan';
             const auth = (body?.auth && typeof body.auth === 'object')
               ? body.auth
-              : { mode: 'token', token: 'openclaw_hub_token' };
+              : { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' };
             const auto = Boolean(body?.auto);
             const onboardedAt = new Date().toISOString();
 
@@ -3422,7 +3422,7 @@ fallback:
                   port: 8082,
                   mode: 'local',
                   bind: 'lan',
-                  auth: { mode: 'token', token: 'openclaw_hub_token' },
+                  auth: { mode: 'token', token: process.env.OPENCLAW_GATEWAY_TOKEN || '' },
                   ...body.config.gateway
                 };
               }
@@ -3541,16 +3541,21 @@ fallback:
             const agentId = match ? match[1] : 'hermes-agent';
             const command = body.command || parsedUrl.searchParams.get('command');
 
-            if (!command) {
+            if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(agentId)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify({ success: false, agentId, error: 'Invalid container identifier.' }));
+            }
+
+            if (!command || typeof command !== 'string') {
               res.statusCode = 400;
               res.setHeader('Content-Type', 'application/json');
               return res.end(JSON.stringify({ success: false, agentId, error: 'Command is required in request body or as query parameter.' }));
             }
 
             try {
-              const { execSync } = await import('child_process');
-              console.log(`[API Bridge] [${agentId}] Executing command: ${command}`);
-              const output = execSync(`docker exec ${agentId} ${command}`, { encoding: 'utf8', timeout: 10000 });
+              const { execFileSync } = await import('child_process');
+              const output = execFileSync('docker', ['exec', agentId, 'sh', '-c', command], { encoding: 'utf8', timeout: 10000 });
               res.setHeader('Content-Type', 'application/json');
               return res.end(JSON.stringify({ success: true, agentId, command, output }));
             } catch (err: any) {

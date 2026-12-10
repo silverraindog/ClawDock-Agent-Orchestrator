@@ -1188,7 +1188,7 @@ export default function App() {
     const mode = (options?.mode || 'local').trim() || 'local';
     const port = Number(options?.port) || 8082;
     const bind = (options?.bind || 'lan').trim() || 'lan';
-    const authToken = options?.authToken || 'openclaw_hub_token';
+    const authToken = options?.authToken || '';
     const auto = Boolean(options?.auto);
 
     setIsSettingUpGateway(true);
@@ -1794,10 +1794,6 @@ export default function App() {
     skipConfirm: boolean = false,
     webhookNotificationsOverride?: boolean
   ) => {
-    if (selectedAgentId === 'picoclaw') {
-      addToast('error', 'PicoClaw saves disabled', 'ClawDock cannot validate PicoClaw native configuration. Edit it outside ClawDock.');
-      return;
-    }
     // If container restart/execution is requested on an active running container, prompt for confirmation first
     if (restartContainer && !skipConfirm) {
       let isRunning = currentAgent.status === 'running';
@@ -1939,7 +1935,7 @@ export default function App() {
       const existingWebhook = currentConfig.channels?.webhook || {
         enabled: true,
         port: 8080,
-        authToken: 'secure_bearer_token',
+        authToken: '',
         corsOrigin: '*'
       };
       let normalizedConfig = {
@@ -2036,7 +2032,7 @@ export default function App() {
           (configs.openclaw as AgentFullConfig)?.gateway ||
           getLocalPersistence()?.gateway ||
           DEFAULT_CONFIGS.openclaw.gateway ||
-          { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: 'openclaw_hub_token' } };
+          { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: '' } };
         normalizedConfig.gateway = {
           ...fallbackGw,
           ...(normalizedConfig.gateway || {}),

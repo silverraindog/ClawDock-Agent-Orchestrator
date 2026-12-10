@@ -115,7 +115,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
     model: {
       provider: 'custom',
       model: 'gemma4-soul:latest',
-      apiKey: 'ollama',
+      apiKey: '',
       temperature: 0.3,
       reasoningEffort: 'high',
       maxTokens: 8192,
@@ -169,7 +169,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       webhook: {
         enabled: true,
         port: 8080,
-        authToken: 'hermes_secret_token_99',
+        authToken: '',
         corsOrigin: '*',
       },
     },
@@ -291,7 +291,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       webhook: {
         enabled: true,
         port: 8081,
-        authToken: 'zeroclaw_auth_key',
+        authToken: '',
         corsOrigin: '*',
       },
     },
@@ -351,7 +351,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
     model: {
       provider: 'ollama',
       model: 'hermes3-8b-332k:latest',
-      apiKey: 'ollama-local',
+      apiKey: '',
       baseUrl: 'http://192.168.1.49:11434',
       temperature: 0.3,
       reasoningEffort: 'none',
@@ -454,7 +454,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       bind: 'lan',
       auth: {
         mode: 'token',
-        token: 'openclaw_hub_token'
+        token: ''
       }
     },
   },
@@ -506,7 +506,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       webhook: {
         enabled: true,
         port: 8083,
-        authToken: 'picoclaw_token',
+        authToken: '',
         corsOrigin: '*',
       },
     },
@@ -905,7 +905,7 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-github'],
     env: {
-      GITHUB_PERSONAL_ACCESS_TOKEN: 'ghp_example_token_hidden'
+      GITHUB_PERSONAL_ACCESS_TOKEN: ''
     },
     enabled: true,
     category: 'DevOps',
@@ -920,7 +920,7 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-brave-search'],
     env: {
-      BRAVE_API_KEY: 'BSA_example_key'
+      BRAVE_API_KEY: ''
     },
     enabled: false,
     category: 'Search',
@@ -933,7 +933,7 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
     description: 'Read-only and read-write SQL access to relational databases with schema introspection.',
     transport: 'stdio',
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://user:password@localhost:5432/agentdb'],
+    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://localhost:5432/agentdb'],
     env: {},
     enabled: false,
     category: 'Database',
@@ -1072,7 +1072,7 @@ system_prompt: "You are Hermes Agent, a premier autonomous software engineering 
 
 model:
   provider: custom
-  apiKey: ollama
+  apiKey: ""
   temperature: 0.3
   reasoningEffort: high
   maxTokens: 8192
@@ -1151,7 +1151,7 @@ channels:
   webhook:
     enabled: true
     port: 8080
-    auth_token: "hermes_secret_token_99"
+    auth_token: ""
 
 security:
   sandbox_mode: "docker_isolated"
@@ -1211,7 +1211,7 @@ env:
         webhook: {
           enabled: true,
           port: 8082,
-          authToken: "openclaw_hub_token"
+          authToken: ""
         }
       },
       system: {
@@ -1278,7 +1278,7 @@ mode = "polling"
 [channels.webhook]
 enabled = true
 port = 8081
-auth_token = "zeroclaw_auth_key"
+auth_token = ""
 
 [security]
 sandbox_mode = "docker_isolated"
@@ -1328,7 +1328,7 @@ vector_db_url = "http://everos:8080"`
         webhook: {
           enabled: true,
           port: 8083,
-          authToken: "picoclaw_token"
+          authToken: ""
         }
       },
       system: {

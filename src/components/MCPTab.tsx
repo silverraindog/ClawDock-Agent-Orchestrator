@@ -1639,7 +1639,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "env": {
-        "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_..."
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<YOUR_GITHUB_PAT>"
       }
     },
     "postgres": {

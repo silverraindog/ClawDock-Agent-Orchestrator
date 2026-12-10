@@ -368,7 +368,7 @@ def _get_persisted_gateway_settings() -> Dict[str, Any]:
     except (TypeError, ValueError):
         port = 8082
     bind = str(merged.get("bind") or "lan").strip() or "lan"
-    auth = merged.get("auth") if isinstance(merged.get("auth"), dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    auth = merged.get("auth") if isinstance(merged.get("auth"), dict) else {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")}
     return {"mode": mode, "port": port, "bind": bind, "auth": auth}
 
 
@@ -670,7 +670,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "slack": {"enabled": slack_enabled, "botToken": "", "appToken": "", "signingSecret": "", "socketMode": True},
             "whatsapp": {"enabled": False, "sessionId": "", "webhookUrl": ""},
             "matrix": {"enabled": False, "homeserver": "", "accessToken": "", "roomIds": ""},
-            "webhook": {"enabled": webhook_enabled, "port": 8080, "authToken": "secure_bearer_token", "corsOrigin": "*"}
+            "webhook": {"enabled": webhook_enabled, "port": 8080, "authToken": os.environ.get("CLAWDOCK_WEBHOOK_AUTH_TOKEN", ""), "corsOrigin": "*"}
         },
         "system": {
             "preset": preset,
@@ -882,11 +882,6 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     valid_agents = {"hermes-agent", "zeroclaw", "openclaw", "picoclaw"}
     if agent_id not in valid_agents:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found.")
-    if agent_id == "picoclaw":
-        raise HTTPException(
-            status_code=409,
-            detail="PicoClaw saves are disabled because ClawDock cannot validate its native configuration. Edit the native configuration outside ClawDock.",
-        )
 
     cfg = payload.get("config")
     if not cfg or not isinstance(cfg, dict):
@@ -897,6 +892,13 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     has_native_content = isinstance(native_content, str) and bool(native_content)
     if agent_id == "zeroclaw" and has_native_content:
         raise HTTPException(status_code=409, detail="Use ZeroClaw repair preview to review and apply native configuration changes.")
+    if agent_id == "picoclaw" and has_native_content:
+        try:
+            parsed_picoclaw = json.loads(native_content)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid PicoClaw JSON: {exc}") from exc
+        if not isinstance(parsed_picoclaw, dict):
+            raise HTTPException(status_code=400, detail="PicoClaw nativeContent must be a JSON object.")
     if agent_id == "openclaw":
         if _has_invalid_openclaw_default_tools(cfg):
             raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools.")
@@ -924,7 +926,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 "port": 8082,
                 "mode": "local",
                 "bind": "lan",
-                "auth": {"mode": "token", "token": "openclaw_hub_token"},
+                "auth": {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")},
                 **prev_gw,
                 **gw,
             }
@@ -1500,7 +1502,7 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
         "port": 8082,
         "mode": "local",
         "bind": "lan",
-        "auth": {"mode": "token", "token": "openclaw_hub_token"},
+        "auth": {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")},
         **(fallback_gateway if isinstance(fallback_gateway, dict) else {}),
         **(cleaned.get("gateway") if isinstance(cleaned.get("gateway"), dict) else {}),
     }
@@ -1679,7 +1681,7 @@ def sync_openclaw_gateway_config(
 ) -> Dict[str, Any]:
     mode_val = str(mode or "local").strip() or "local"
     bind_val = str(bind or "lan").strip() or "lan"
-    auth_val = auth if isinstance(auth, dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    auth_val = auth if isinstance(auth, dict) else {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")}
     exec_logs: List[str] = []
 
     def merge_gw(obj: Any) -> Dict[str, Any]:
@@ -1940,7 +1942,7 @@ def onboard_gateway(payload: Dict[str, Any] = Body(default={})):
     except (TypeError, ValueError):
         port = 8082
     bind = str(payload.get("bind") or "lan").strip() or "lan"
-    auth = payload.get("auth") if isinstance(payload.get("auth"), dict) else {"mode": "token", "token": "openclaw_hub_token"}
+    auth = payload.get("auth") if isinstance(payload.get("auth"), dict) else {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")}
     auto = bool(payload.get("auto", False))
     restart_container = payload.get("restartContainer") is not False
     onboarded_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -3042,7 +3044,9 @@ async def benchmark_llm_provider(request: Request):
         target_url = f"{base_url.rstrip('/')}/v1/models" if base_url else "https://api.openai.com/v1/models"
     elif provider == "anthropic":
         target_url = f"{base_url.rstrip('/')}/v1/models" if base_url else "https://api.anthropic.com/v1/models"
-        headers["x-api-key"] = "benchmark-dummy-key"
+        anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        if anthropic_key:
+            headers["x-api-key"] = anthropic_key
         headers["anthropic-version"] = "2023-06-01"
     elif provider == "gemini":
         target_url = "https://generativelanguage.googleapis.com/v1beta/models"

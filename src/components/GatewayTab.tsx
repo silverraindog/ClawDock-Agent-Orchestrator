@@ -50,7 +50,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
   const [gatewayMode, setGatewayMode] = useState<string>(effectiveSource?.mode || 'local');
   const [gatewayPort, setGatewayPort] = useState<number>(effectiveSource?.port || 8082);
   const [gatewayBind, setGatewayBind] = useState<string>(effectiveSource?.bind || 'lan');
-  const [authToken, setAuthToken] = useState<string>(effectiveSource?.auth?.token || 'openclaw_hub_token');
+  const [authToken, setAuthToken] = useState<string>(effectiveSource?.auth?.token || '');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localStatus, setLocalStatus] = useState<{
@@ -158,7 +158,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             mode: nextMode,
             port: nextPort,
             bind: nextBind,
-            auth: { mode: 'token', token: authToken || 'openclaw_hub_token' }
+            auth: { mode: 'token', token: authToken || '' }
           })
         });
         const updated: AgentFullConfig = {
@@ -168,7 +168,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             mode: nextMode,
             port: nextPort,
             bind: nextBind,
-            auth: { mode: 'token', token: authToken || 'openclaw_hub_token' }
+            auth: { mode: 'token', token: authToken || '' }
           }
         };
         onUpdateConfig(updated);
@@ -200,7 +200,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
     const nextMode = (gatewayMode || 'local').trim() || 'local';
     const nextPort = Number(gatewayPort) || 8082;
     const nextBind = gatewayBind || 'lan';
-    const nextAuth = { mode: 'token', token: authToken || 'openclaw_hub_token' };
+    const nextAuth = { mode: 'token', token: authToken || '' };
 
     try {
       if (onSetupGateway) {
@@ -497,7 +497,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
               type="text"
               value={authToken}
               onChange={(e) => setAuthToken(e.target.value)}
-              placeholder="openclaw_hub_token"
+              placeholder="Enter gateway token or env:OPENCLAW_GATEWAY_TOKEN"
               className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
             />
             <p className="text-[10px] text-slate-500">

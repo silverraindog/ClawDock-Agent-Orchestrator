@@ -51,7 +51,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return result as T;
 }
 
-export const PicoClawSettings: React.FC = () => {
+export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [view, setView] = useState<'launcher' | 'env'>('launcher');
   const [authenticated, setAuthenticated] = useState(false);
   const [initialized, setInitialized] = useState(true);
@@ -158,15 +158,26 @@ export const PicoClawSettings: React.FC = () => {
   };
   const button = 'rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50';
   const input = 'w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm text-white';
+  const activeView = embedded ? 'launcher' : view;
 
-  return <div className="space-y-4 rounded-xl bg-slate-900 p-4 text-slate-200">
-    <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
-    <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
-    <div className="flex flex-wrap gap-2">
-      <button type="button" className={view === 'launcher' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
-      <button type="button" className={view === 'env' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'env'} onClick={() => setView('env')}>Environment Files</button>
-    </div>
-    {view === 'env' ? (
+  return <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-slate-200">
+    {!embedded && (
+      <>
+        <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
+        <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={view === 'launcher' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
+          <button type="button" className={view === 'env' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'env'} onClick={() => setView('env')}>Environment Files</button>
+        </div>
+      </>
+    )}
+    {embedded && (
+      <div>
+        <h3 className="text-sm font-bold text-white">PicoClaw Launcher Sections &amp; Controls</h3>
+        <p className="text-xs text-slate-400 mt-0.5">Changes here are validated and patched directly through the live PicoClaw launcher API.</p>
+      </div>
+    )}
+    {activeView === 'env' ? (
       <EnvFilesEditor agentId="picoclaw" />
     ) : (
       <>

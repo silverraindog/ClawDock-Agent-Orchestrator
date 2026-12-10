@@ -5,13 +5,13 @@ build/
 coverage/
 .DS_Store
 *.log
-!.env.example
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .Python
 .env.*
+!.env.example
 env/
 venv/
 ENV/

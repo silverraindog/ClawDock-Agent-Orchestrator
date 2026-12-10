@@ -141,23 +141,26 @@ class ApiRepairTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("preview", response.json()["detail"])
 
-    def test_picoclaw_saves_are_rejected_before_writing_or_restarting(self):
-        payloads = (
-            {"config": {"model": {"model": "example"}}},
-            {"config": {"model": {"model": "example"}},
-             "nativeContent": json.dumps({"agentId": "picoclaw", "version": "1.0.0"})},
-            {"nativeContent": json.dumps({"version": 3, "agents": {"defaults": {}}, "model_list": []})},
-        )
+    def test_picoclaw_saves_validate_json_and_persist_config(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(main, "CONFIG_STORE_DIR", directory), \
-             patch.object(main.docker_mgr, "restart_container") as restart:
-            for method in (self.client.post, self.client.put):
-                for payload in payloads:
-                    with self.subTest(method=method.__name__, payload=payload):
-                        response = method("/api/agents/picoclaw/config", json=payload)
-                        self.assertEqual(response.status_code, 409)
-                        self.assertIn("disabled", response.json()["detail"])
+             patch.object(main.docker_mgr, "restart_container", return_value={"success": True, "containerRestarted": False, "emulated": True}) as restart:
+            invalid = self.client.put("/api/agents/picoclaw/config", json={
+                "nativeContent": "{not-valid-json",
+                "restartContainer": False,
+            })
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn("Invalid PicoClaw JSON", invalid.json()["detail"])
             self.assertEqual(os.listdir(directory), [])
+            restart.assert_not_called()
+
+            valid = self.client.put("/api/agents/picoclaw/config", json={
+                "config": {"model": {"model": "qwen2.5-coder:7b", "provider": "ollama"}},
+                "restartContainer": False,
+            })
+            self.assertEqual(valid.status_code, 200)
+            self.assertTrue(valid.json()["success"])
+            self.assertTrue(os.path.isfile(f"{directory}/picoclaw_config.json"))
             restart.assert_not_called()
 
     def test_zeroclaw_preview_surfaces_migration_errors(self):
