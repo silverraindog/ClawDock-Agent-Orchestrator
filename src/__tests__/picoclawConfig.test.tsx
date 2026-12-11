@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
 import { PicoClawSettings, configPatch } from '../components/PicoClawSettings';
-import { generatePicoClawJson } from '../utils/configParser';
+import { generatePicoClawJson, parseNativeConfigToSchema } from '../utils/configParser';
 
 describe('PicoClaw unified configuration interface', () => {
   it('renders the same unified configuration interface and action toolbar as other agents', () => {
@@ -33,6 +33,7 @@ describe('PicoClaw unified configuration interface', () => {
     expect(html).toContain('Model &amp; Providers');
     expect(html).toContain('MoA &amp; Failover');
     expect(html).toContain('Channels');
+    expect(html).toContain('Memory Backend');
     expect(html).toContain('System &amp; Security');
     expect(html).toContain('Native (picoclaw.json)');
     expect(html).toContain('Checkpoints');
@@ -80,6 +81,42 @@ describe('PicoClaw unified configuration interface', () => {
     expect(merged.version).toBe(3);
     expect(merged.agents.defaults.model_name).toBe('qwen2.5-coder:7b');
     expect(merged.channel_list).toEqual({ telegram: { enabled: false } });
+  });
+
+  it('syncs channel_list.discord independently when telegram already exists and custom Discord config is present', () => {
+    const upstreamTelegramOnly = JSON.stringify({
+      version: 2,
+      agents: { defaults: { model_name: 'qwen2.5-coder:7b' } },
+      model_list: [{ model_name: 'qwen2.5-coder:7b', provider: 'ollama', model: 'qwen2.5-coder:7b' }],
+      channel_list: {
+        telegram: { enabled: true, type: 'telegram', allow_from: ['@alice'] },
+      },
+    });
+    const customConfig = {
+      ...DEFAULT_CONFIGS.picoclaw,
+      channels: {
+        ...DEFAULT_CONFIGS.picoclaw.channels,
+        discord: {
+          enabled: true,
+          botToken: 'env:CUSTOM_PICOCLAW_DISCORD',
+          guildIds: '123456789012345678',
+          allowedUsers: '@discord_admin',
+          requireMention: true,
+        },
+      },
+    };
+    const merged = JSON.parse(generatePicoClawJson(customConfig, upstreamTelegramOnly));
+    expect(merged.channel_list.telegram.enabled).toBe(true);
+    expect(merged.channel_list.discord).toBeDefined();
+    expect(merged.channel_list.discord.enabled).toBe(true);
+    expect(merged.channel_list.discord.allow_from).toEqual(['@discord_admin']);
+    expect(merged.channel_list.discord.settings.token).toBe('env:CUSTOM_PICOCLAW_DISCORD');
+    expect(merged.channel_list.discord.settings.mention_only).toBe(true);
+
+    const parsed = parseNativeConfigToSchema('picoclaw', JSON.stringify(merged), 'json');
+    expect(parsed.channels.discord.enabled).toBe(true);
+    expect(parsed.channels.discord.allowedUsers).toBe('@discord_admin');
+    expect(parsed.channels.discord.requireMention).toBe(true);
   });
 
   it('supports embedded PicoClawSettings rendering without duplicate outer header', () => {

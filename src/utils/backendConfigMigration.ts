@@ -382,6 +382,11 @@ export function sanitizePicoClawNativeObjectServer(
   }
   next.model_list = currentModelList;
 
+  const storageObj = src.storage && typeof src.storage === 'object' ? src.storage : null;
+  if (storageObj?.autoSummarizeInterval !== undefined && Number(storageObj.autoSummarizeInterval) > 0) {
+    next.agents.defaults.summarize_message_threshold = Number(storageObj.autoSummarizeInterval);
+  }
+
   const hasBaseChannelList = Boolean(
     base.channel_list &&
     typeof base.channel_list === 'object' &&
@@ -392,8 +397,15 @@ export function sanitizePicoClawNativeObjectServer(
     next.channel_list && typeof next.channel_list === 'object' && !Array.isArray(next.channel_list)
       ? { ...next.channel_list }
       : {};
-  if (!hasBaseChannelList && !src.channel_list) {
-    if (channelsObj?.telegram && typeof channelsObj.telegram === 'object') {
+  if (!src.channel_list) {
+    const tgTokenRaw = String(channelsObj?.telegram?.botToken || '').trim();
+    const shouldSyncTelegram =
+      Boolean(channelsObj?.telegram && typeof channelsObj.telegram === 'object') &&
+      (!hasBaseChannelList ||
+        Boolean(channelsObj?.telegram?.enabled) ||
+        (Boolean(tgTokenRaw) && tgTokenRaw !== 'env:PICOCLAW_TELEGRAM_TOKEN'));
+
+    if (shouldSyncTelegram && channelsObj?.telegram) {
       const prevTg = existingChannelList.telegram && typeof existingChannelList.telegram === 'object'
         ? existingChannelList.telegram
         : {};
@@ -409,19 +421,45 @@ export function sanitizePicoClawNativeObjectServer(
         },
       };
     }
-    if (channelsObj?.discord && typeof channelsObj.discord === 'object' && channelsObj.discord.enabled) {
+
+    const dc = channelsObj?.discord;
+    const discordTokenRaw = String(dc?.botToken || '').trim();
+    const discordGuildsRaw = String(dc?.guildIds || '').trim();
+    const discordWebhookRaw = String(dc?.webhookUrl || '').trim();
+    const discordUsersRaw = String(dc?.allowedUsers || '').trim();
+    const hasCustomDiscord =
+      Boolean(existingChannelList.discord) ||
+      (Boolean(discordTokenRaw) && discordTokenRaw !== 'env:DISCORD_BOT_TOKEN') ||
+      (Boolean(discordGuildsRaw) && discordGuildsRaw !== 'env:DISCORD_GUILD_ID') ||
+      Boolean(discordUsersRaw) ||
+      Boolean(discordWebhookRaw);
+
+    const shouldSyncDiscord =
+      Boolean(dc && typeof dc === 'object') &&
+      ((!hasBaseChannelList && Boolean(dc.enabled)) || hasCustomDiscord);
+
+    if (shouldSyncDiscord && dc) {
       const prevDc = existingChannelList.discord && typeof existingChannelList.discord === 'object'
         ? existingChannelList.discord
         : {};
       const prevSettings = prevDc.settings && typeof prevDc.settings === 'object' ? prevDc.settings : {};
+      const resolvedToken =
+        discordTokenRaw && discordTokenRaw !== '********'
+          ? discordTokenRaw
+          : String(prevSettings.token || 'env:DISCORD_BOT_TOKEN');
+      const allowSource =
+        discordUsersRaw
+          ? dc.allowedUsers
+          : (discordGuildsRaw && discordGuildsRaw !== 'env:DISCORD_GUILD_ID' ? dc.guildIds : undefined);
       existingChannelList.discord = {
         ...prevDc,
-        enabled: Boolean(channelsObj.discord.enabled),
+        enabled: Boolean(dc.enabled),
         type: prevDc.type || 'discord',
-        allow_from: normalizeAllowFromServer(channelsObj.discord.allowedUsers, prevDc.allow_from || []),
+        allow_from: normalizeAllowFromServer(allowSource, Array.isArray(prevDc.allow_from) ? prevDc.allow_from : []),
         settings: {
           ...prevSettings,
-          token: String(channelsObj.discord.botToken || prevSettings.token || 'env:PICOCLAW_DISCORD_TOKEN'),
+          token: resolvedToken,
+          ...(dc.requireMention !== undefined ? { mention_only: Boolean(dc.requireMention) } : {}),
         },
       };
     }

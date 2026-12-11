@@ -57,7 +57,8 @@ import { PicoClawSettings } from './PicoClawSettings';
 import { HermesSettings } from './HermesSettings';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { HermesDiscordSetup } from './HermesDiscordSetup';
-import { DiscordWebhookTestCard } from './DiscordWebhookTestCard';
+import { DiscordGatewayCard } from './DiscordGatewayCard';
+import { MemoryBackendTab } from './MemoryBackendTab';
 import {
   validateDeepLinkSchema,
   applySingleFix,
@@ -165,7 +166,7 @@ export interface ConfigTabProps {
   connectionStatus?: { status: string; message: string } | null;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'memory-backend' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -180,7 +181,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   onDismissInjectionStatus,
   externalVerboseLog = null,
   onExecuteCommand,
+  allConfigs,
   allAgents = [],
+  onUpdateAgentConfig,
   lastKnownGoodSnapshot = null,
   onRestoreLastKnownGood,
   onSaveLastKnownGoodCheckpoint,
@@ -342,6 +345,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
     { id: 'channels', label: 'Channels', icon: Radio },
+    { id: 'memory-backend', label: 'Memory Backend', icon: Database },
     { id: 'system', label: 'System & Security', icon: Shield },
     {
       id: 'native',
@@ -509,6 +513,41 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       )}
 
       {subTab === 'env' && <EnvFilesEditor agentId={agentId} />}
+
+      {subTab === 'memory-backend' && (
+        <MemoryBackendTab
+          embedded
+          agents={allAgents}
+          selectedAgentId={agentId}
+          configs={{
+            ...DEFAULT_CONFIGS,
+            ...(allConfigs || {}),
+            [agentId]: safeConfig,
+          }}
+          onUpdateAgentStorage={(targetId, storage) => {
+            if (targetId === agentId) {
+              onChangeConfig({ ...safeConfig, storage });
+            } else if (onUpdateAgentConfig) {
+              const prevTarget = allConfigs?.[targetId] || DEFAULT_CONFIGS[targetId];
+              onUpdateAgentConfig(targetId, { ...prevTarget, storage });
+            }
+          }}
+          onUpdateFleetStorage={(updatedMap) => {
+            if (updatedMap[agentId]) {
+              onChangeConfig({ ...safeConfig, storage: updatedMap[agentId] });
+            }
+            if (onUpdateAgentConfig) {
+              (Object.keys(updatedMap) as AgentId[]).forEach((id) => {
+                if (id !== agentId) {
+                  const prevTarget = allConfigs?.[id] || DEFAULT_CONFIGS[id];
+                  onUpdateAgentConfig(id, { ...prevTarget, storage: updatedMap[id] });
+                }
+              });
+            }
+          }}
+          onSaveAgentConfig={(restart) => onSaveConfig(restart)}
+        />
+      )}
 
       {/* 1. MODEL & PROVIDERS */}
       {subTab === 'model' && (
@@ -911,74 +950,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               onSaveConfig={(restart) => onSaveConfig(restart)}
             />
           ) : (
-            <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-white">Discord Gateway</h4>
-                <input
-                  type="checkbox"
-                  checked={safeConfig.channels.discord.enabled}
-                  onChange={e =>
-                    onChangeConfig({
-                      ...safeConfig,
-                      channels: {
-                        ...safeConfig.channels,
-                        discord: { ...safeConfig.channels.discord, enabled: e.target.checked }
-                      }
-                    })
-                  }
-                  className="h-4 w-4 accent-indigo-500"
-                />
-              </div>
-              <input
-                type="text"
-                value={safeConfig.channels.discord.botToken}
-                onChange={e =>
-                  onChangeConfig({
-                    ...safeConfig,
-                    channels: {
-                      ...safeConfig.channels,
-                      discord: { ...safeConfig.channels.discord, botToken: e.target.value }
-                    }
-                  })
-                }
-                placeholder="Discord Bot Token"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
-              />
-              <input
-                type="text"
-                value={safeConfig.channels.discord.guildIds}
-                onChange={e =>
-                  onChangeConfig({
-                    ...safeConfig,
-                    channels: {
-                      ...safeConfig.channels,
-                      discord: { ...safeConfig.channels.discord, guildIds: e.target.value }
-                    }
-                  })
-                }
-                placeholder="Guild IDs"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
-              />
-              {agentId === 'openclaw' && (
-                <p className="text-xs text-slate-400">
-                  Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention and sender policies.
-                </p>
-              )}
-              <DiscordWebhookTestCard
-                agentId={agentId}
-                agentLabel={agentId === 'openclaw' ? 'OpenClaw' : agentId === 'zeroclaw' ? 'ZeroClaw' : 'PicoClaw'}
-                webhookUrl={safeConfig.channels.discord.webhookUrl || ''}
-                onChangeWebhookUrl={(nextUrl) =>
-                  onChangeConfig({
-                    ...safeConfig,
-                    channels: {
-                      ...safeConfig.channels,
-                      discord: { ...safeConfig.channels.discord, webhookUrl: nextUrl }
-                    }
-                  })
-                }
-              />
-            </div>
+            <DiscordGatewayCard
+              agentId={agentId}
+              agentLabel={agentId === 'openclaw' ? 'OpenClaw' : agentId === 'zeroclaw' ? 'ZeroClaw' : 'PicoClaw'}
+              config={safeConfig}
+              onChangeConfig={onChangeConfig}
+              onSaveAndApply={() => onSaveConfig(true)}
+            />
           )}
 
           {/* Slack */}

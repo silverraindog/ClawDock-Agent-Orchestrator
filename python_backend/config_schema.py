@@ -101,6 +101,7 @@ class StorageConfigSchema(BaseModel):
     auto_summarize_interval: int = 25
     max_history_turns: int = 100
     vector_db_url: Optional[str] = 'http://everos:8080'
+    embedding_cache_size_mb: Optional[int] = 256
 
 class MoAConfigSchema(BaseModel):
     enabled: bool = True

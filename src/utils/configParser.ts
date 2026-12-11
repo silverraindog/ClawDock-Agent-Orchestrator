@@ -323,10 +323,54 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       },
     };
   }
+  if (raw.channel_list && typeof raw.channel_list === 'object' && !Array.isArray(raw.channel_list)) {
+    const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+    const dc = raw.channel_list.discord;
+    const tg = raw.channel_list.telegram;
+    if (dc && typeof dc === 'object' && !normalized.channels?.discord) {
+      normalized.channels = {
+        ...(normalized.channels || {}),
+        discord: {
+          enabled: Boolean(dc.enabled),
+          botToken: typeof dc.settings?.token === 'string' ? dc.settings.token : '',
+          clientId: '',
+          guildIds: '',
+          allowedUsers: toCsv(dc.allow_from),
+          requireMention: dc.settings?.mention_only !== undefined ? Boolean(dc.settings.mention_only) : false,
+        },
+      };
+    }
+    if (tg && typeof tg === 'object' && !normalized.channels?.telegram) {
+      normalized.channels = {
+        ...(normalized.channels || {}),
+        telegram: {
+          enabled: Boolean(tg.enabled),
+          botToken: typeof tg.settings?.token === 'string' ? tg.settings.token : '',
+          allowedUsers: toCsv(tg.allow_from),
+          mode: 'polling',
+        },
+      };
+    }
+  }
   if (raw.agents?.entries?.openclaw && !normalized.system) {
     normalized.system = {
       agentName: raw.agents.entries.openclaw.name || 'OpenClaw Gateway',
       systemPrompt: raw.agents.entries.openclaw.description || '',
+    };
+  }
+  if (raw.storage && typeof raw.storage === 'object') {
+    const rawCacheMb = raw.storage.embeddingCacheSizeMb ?? raw.storage.embedding_cache_size_mb;
+    const parsedCacheMb = rawCacheMb !== undefined ? Number(rawCacheMb) : undefined;
+    normalized.storage = {
+      ...raw.storage,
+      memoryBackend: raw.storage.memoryBackend || raw.storage.memory_backend || 'everos',
+      dbPath: raw.storage.dbPath || raw.storage.db_path,
+      autoSummarizeInterval: raw.storage.autoSummarizeInterval ?? raw.storage.auto_summarize_interval,
+      maxHistoryTurns: raw.storage.maxHistoryTurns ?? raw.storage.max_history_turns,
+      vectorDbUrl: raw.storage.vectorDbUrl ?? raw.storage.vector_db_url,
+      ...(parsedCacheMb !== undefined && Number.isFinite(parsedCacheMb)
+        ? { embeddingCacheSizeMb: Math.max(16, Math.min(4096, Math.round(parsedCacheMb))) }
+        : {}),
     };
   }
 
@@ -504,6 +548,7 @@ storage:
   auto_summarize_interval: ${sto.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto.maxHistoryTurns ?? 100}
   vector_db_url: "${sto.vectorDbUrl || 'http://everos:8080'}"
+  embedding_cache_size_mb: ${sto.embeddingCacheSizeMb ?? 256}
 
 moa:
   enabled: ${moa.enabled ?? true}
@@ -614,6 +659,7 @@ db_path = "${sto.dbPath || '/data/everos/memories/zeroclaw'}"
 auto_summarize_interval = ${sto.autoSummarizeInterval ?? 50}
 max_history_turns = ${sto.maxHistoryTurns ?? 40}
 vector_db_url = "${sto.vectorDbUrl || 'http://everos:8080'}"
+embedding_cache_size_mb = ${sto.embeddingCacheSizeMb ?? 64}
 `;
 
   return tomlStr;
@@ -1131,6 +1177,11 @@ export function sanitizePicoClawNativeObject(
   }
   next.model_list = currentModelList;
 
+  const storageObj = src.storage && typeof src.storage === 'object' ? src.storage : null;
+  if (storageObj?.autoSummarizeInterval !== undefined && Number(storageObj.autoSummarizeInterval) > 0) {
+    next.agents.defaults.summarize_message_threshold = Number(storageObj.autoSummarizeInterval);
+  }
+
   const hasBaseChannelList = Boolean(
     base.channel_list &&
     typeof base.channel_list === 'object' &&
@@ -1141,8 +1192,16 @@ export function sanitizePicoClawNativeObject(
     next.channel_list && typeof next.channel_list === 'object' && !Array.isArray(next.channel_list)
       ? { ...next.channel_list }
       : {};
-  if (!hasBaseChannelList && !src.channel_list) {
-    if (channelsObj?.telegram && typeof channelsObj.telegram === 'object') {
+
+  if (!src.channel_list) {
+    const tgTokenRaw = String(channelsObj?.telegram?.botToken || '').trim();
+    const shouldSyncTelegram =
+      Boolean(channelsObj?.telegram && typeof channelsObj.telegram === 'object') &&
+      (!hasBaseChannelList ||
+        Boolean(channelsObj?.telegram?.enabled) ||
+        (Boolean(tgTokenRaw) && tgTokenRaw !== 'env:PICOCLAW_TELEGRAM_TOKEN'));
+
+    if (shouldSyncTelegram && channelsObj?.telegram) {
       const prevTg = existingChannelList.telegram && typeof existingChannelList.telegram === 'object'
         ? existingChannelList.telegram
         : {};
@@ -1159,19 +1218,45 @@ export function sanitizePicoClawNativeObject(
         },
       };
     }
-    if (channelsObj?.discord && typeof channelsObj.discord === 'object' && channelsObj.discord.enabled) {
+
+    const dc = channelsObj?.discord;
+    const discordTokenRaw = String(dc?.botToken || '').trim();
+    const discordGuildsRaw = String(dc?.guildIds || '').trim();
+    const discordWebhookRaw = String(dc?.webhookUrl || '').trim();
+    const discordUsersRaw = String(dc?.allowedUsers || '').trim();
+    const hasCustomDiscord =
+      Boolean(existingChannelList.discord) ||
+      (Boolean(discordTokenRaw) && discordTokenRaw !== 'env:DISCORD_BOT_TOKEN') ||
+      (Boolean(discordGuildsRaw) && discordGuildsRaw !== 'env:DISCORD_GUILD_ID') ||
+      Boolean(discordUsersRaw) ||
+      Boolean(discordWebhookRaw);
+
+    const shouldSyncDiscord =
+      Boolean(dc && typeof dc === 'object') &&
+      ((!hasBaseChannelList && Boolean(dc.enabled)) || hasCustomDiscord);
+
+    if (shouldSyncDiscord && dc) {
       const prevDc = existingChannelList.discord && typeof existingChannelList.discord === 'object'
         ? existingChannelList.discord
         : {};
       const prevSettings = prevDc.settings && typeof prevDc.settings === 'object' ? prevDc.settings : {};
+      const resolvedToken =
+        discordTokenRaw && discordTokenRaw !== '********'
+          ? discordTokenRaw
+          : String(prevSettings.token || 'env:DISCORD_BOT_TOKEN');
+      const allowSource =
+        discordUsersRaw
+          ? dc.allowedUsers
+          : (discordGuildsRaw && discordGuildsRaw !== 'env:DISCORD_GUILD_ID' ? dc.guildIds : undefined);
       existingChannelList.discord = {
         ...prevDc,
-        enabled: Boolean(channelsObj.discord.enabled),
+        enabled: Boolean(dc.enabled),
         type: prevDc.type || 'discord',
-        allow_from: normalizeAllowFromList(channelsObj.discord.allowedUsers, prevDc.allow_from || []),
+        allow_from: normalizeAllowFromList(allowSource, Array.isArray(prevDc.allow_from) ? prevDc.allow_from : []),
         settings: {
           ...prevSettings,
-          token: String(channelsObj.discord.botToken || prevSettings.token || 'env:PICOCLAW_DISCORD_TOKEN'),
+          token: resolvedToken,
+          ...(dc.requireMention !== undefined ? { mention_only: Boolean(dc.requireMention) } : {}),
         },
       };
     }

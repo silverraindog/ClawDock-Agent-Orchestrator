@@ -17,6 +17,7 @@ import logging
 import io
 import tarfile
 import datetime
+import socket
 import subprocess
 import time
 import re
@@ -921,6 +922,37 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         if "model" in payload or "system" in payload or "channels" in payload:
             cfg = payload
 
+    runtime_secret_overrides: Dict[str, str] = {}
+    if isinstance(cfg, dict):
+        discord_input = (cfg.get("channels") or {}).get("discord") if isinstance(cfg.get("channels"), dict) else None
+        if isinstance(discord_input, dict):
+            env_upserts: List[Dict[str, Any]] = []
+            raw_bot_tok = str(discord_input.get("botToken") or "").strip()
+            if (
+                raw_bot_tok
+                and raw_bot_tok != env_files.MASK
+                and not raw_bot_tok.startswith("env:")
+                and not re.match(r"^\$\{[A-Z0-9_]+\}$", raw_bot_tok)
+            ):
+                env_upserts.append({"key": "DISCORD_BOT_TOKEN", "value": raw_bot_tok, "enabled": True})
+                runtime_secret_overrides["DISCORD_BOT_TOKEN"] = raw_bot_tok
+                if agent_id == "picoclaw":
+                    env_upserts.append({"key": "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", "value": raw_bot_tok, "enabled": True})
+                    env_upserts.append({"key": "PICOCLAW_DISCORD_TOKEN", "value": raw_bot_tok, "enabled": True})
+                    runtime_secret_overrides["PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN"] = raw_bot_tok
+                    runtime_secret_overrides["PICOCLAW_DISCORD_TOKEN"] = raw_bot_tok
+            raw_wh_url = str(discord_input.get("webhookUrl") or "").strip()
+            if (
+                raw_wh_url
+                and raw_wh_url != env_files.MASK
+                and not raw_wh_url.startswith("env:")
+                and not re.match(r"^\$\{[A-Z0-9_]+\}$", raw_wh_url)
+            ):
+                env_upserts.append({"key": "DISCORD_WEBHOOK_URL", "value": raw_wh_url, "enabled": True})
+                runtime_secret_overrides["DISCORD_WEBHOOK_URL"] = raw_wh_url
+            if env_upserts:
+                _upsert_agent_env_vars_py(agent_id, env_upserts)
+
     presave_sanitized_fields: List[str] = []
     if isinstance(cfg, dict):
         cfg, _, sec_fields = sanitize_pre_save_payload(cfg, agent_id)
@@ -1088,21 +1120,34 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 "/opt/bots/home/openclaw/config.json",
                 os.path.join(CONFIG_STORE_DIR, "openclaw.json"),
             ],
-            "picoclaw": ["/home/picoclaw/.picoclaw/config.json", "/home/picoclaw/config.json", "/home/picoclaw/picoclaw.json"],
+            "picoclaw": [
+                "/home/picoclaw/.picoclaw/config.json",
+                "/home/picoclaw/config.json",
+                "/home/picoclaw/picoclaw.json",
+                "/opt/bots/home/picoclaw/.picoclaw/config.json",
+                "/home/sipeed/.picoclaw/config.json",
+            ],
         }.get(agent_id, [])
+        container_native_content = (
+            _resolve_runtime_config_secrets_py(native_content, agent_id, runtime_secret_overrides)
+            if agent_id == "picoclaw"
+            else native_content
+        )
         for target_path in home_targets:
             parent_dir = os.path.dirname(target_path)
             if target_path.startswith("/opt/bots/home/"):
                 root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
             elif target_path.startswith(CONFIG_STORE_DIR):
                 root_exists = os.path.isdir(CONFIG_STORE_DIR)
+            elif target_path.startswith("/home/sipeed/"):
+                root_exists = os.path.isdir("/home/sipeed")
             else:
                 root_exists = os.path.isdir(f"/home/{agent_id}")
             if root_exists:
                 try:
                     os.makedirs(parent_dir, exist_ok=True)
                     with open(target_path, "w", encoding="utf-8") as f:
-                        f.write(native_content)
+                        f.write(container_native_content)
                 except OSError as exc:
                     logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
 
@@ -3314,7 +3359,7 @@ async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Bo
         fallback_url = _resolve_saved_hermes_webhook_url()
     else:
         try:
-            persisted = load_clawdock_persistence()
+            persisted = read_persistence_all()
             cfg_url = (
                 (persisted.get("configs") or {})
                 .get(agent_id, {})
@@ -3433,6 +3478,471 @@ async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Bo
             },
             headers={"Cache-Control": "no-store"},
         )
+
+
+def _get_agent_env_file_ids_py(agent_id: str) -> List[str]:
+    mapping = {
+        "hermes-agent": ["hermes-home", "hermes-dot-env", "hermes-compose"],
+        "openclaw": ["openclaw-home", "openclaw-compose"],
+        "zeroclaw": ["zeroclaw-home", "zeroclaw-compose"],
+        "picoclaw": ["picoclaw-home", "picoclaw-compose"],
+    }
+    return mapping.get(agent_id, [])
+
+
+def _read_agent_env_map_py(agent_id: str) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    catalog = env_files.catalog()
+    for file_id in _get_agent_env_file_ids_py(agent_id):
+        entry = catalog.get(file_id)
+        if not entry:
+            continue
+        try:
+            raw_bytes = env_files._read(entry["path"])
+            if not raw_bytes:
+                continue
+            for raw_line in env_files._split(env_files._decode(raw_bytes)):
+                parsed = env_files._parse(raw_line)
+                if parsed and parsed.get("enabled") and parsed.get("key"):
+                    val = str(parsed.get("value") or "").strip()
+                    if val and parsed["key"] not in out:
+                        out[parsed["key"]] = val
+        except Exception:
+            continue
+    return out
+
+
+def _upsert_agent_env_vars_py(agent_id: str, upserts: List[Dict[str, Any]]) -> None:
+    if not upserts:
+        return
+    catalog = env_files.catalog()
+    for file_id in _get_agent_env_file_ids_py(agent_id):
+        entry = catalog.get(file_id)
+        if not entry:
+            continue
+        file_path: Path = entry["path"]
+        try:
+            raw_bytes = env_files._read(file_path)
+            lines = env_files._split(env_files._decode(raw_bytes or b""))
+            updated = env_files.apply_changes(lines, {"upserts": upserts})
+            out_bytes = ("\n".join(updated) + "\n" if updated else "").encode("utf-8")
+            if len(out_bytes) > env_files.MAX_FILE:
+                continue
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(file_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(out_bytes)
+            os.chmod(file_path, 0o600)
+        except Exception:
+            continue
+
+
+def _resolve_runtime_config_secrets_py(
+    raw_json: str, agent_id: str, runtime_overrides: Optional[Dict[str, str]] = None
+) -> str:
+    if not raw_json or not raw_json.strip().startswith("{"):
+        return raw_json
+    env_map = _read_agent_env_map_py(agent_id)
+    if runtime_overrides:
+        env_map.update(runtime_overrides)
+    try:
+        parsed = json.loads(raw_json)
+
+        def visit(node: Any) -> Any:
+            if isinstance(node, str):
+                if node.startswith("env:"):
+                    var_name = node[4:].strip()
+                    resolved = (
+                        env_map.get(var_name)
+                        or (env_map.get("DISCORD_BOT_TOKEN") if "DISCORD" in var_name else None)
+                        or os.environ.get(var_name)
+                    )
+                    if isinstance(resolved, str) and resolved.strip():
+                        return resolved.strip()
+                return node
+            if isinstance(node, list):
+                return [visit(v) for v in node]
+            if isinstance(node, dict):
+                return {k: visit(v) for k, v in node.items()}
+            return node
+
+        return json.dumps(visit(parsed), indent=2)
+    except Exception:
+        return raw_json
+
+
+def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "") -> Tuple[str, str]:
+    clean = supplied_token.strip()
+    if clean and clean != env_files.MASK and not clean.startswith("env:") and not re.match(r"^\$\{[A-Z0-9_]+\}$", clean):
+        return clean, "supplied"
+    env_map = _read_agent_env_map_py(agent_id)
+    for key in ("DISCORD_BOT_TOKEN", "PICOCLAW_DISCORD_TOKEN", "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN"):
+        val = env_map.get(key, "").strip()
+        if val and not val.startswith("env:"):
+            return val, "env"
+    try:
+        persisted = read_persistence_all()
+        cfg_tok = str((((persisted.get("configs") or {}).get(agent_id) or {}).get("channels") or {}).get("discord", {}).get("botToken") or "").strip()
+        if cfg_tok and cfg_tok != env_files.MASK and not cfg_tok.startswith("env:"):
+            return cfg_tok, "persistence"
+    except Exception:
+        pass
+    return "", "none"
+
+
+@app.get("/api/agents/{agent_id}/discord/status")
+def get_agent_discord_status(agent_id: str):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+    env_map = _read_agent_env_map_py(agent_id)
+    resolved_token, token_source = _resolve_agent_discord_bot_token_py(agent_id)
+    cfg_data = get_config(agent_id)
+    dc_cfg = ((cfg_data.get("configSchema") or {}).get("channels") or {}).get("discord") or {}
+
+    native_enabled = bool(dc_cfg.get("enabled"))
+    has_channel_list = True
+    token_ref = str(dc_cfg.get("botToken") or "")
+    if agent_id == "picoclaw":
+        has_channel_list = False
+        for cand in ("/data/clawdock/picoclaw.json", os.path.join("data", "clawdock", "picoclaw.json")):
+            if os.path.isfile(cand):
+                try:
+                    parsed_native = json.loads(Path(cand).read_text(encoding="utf-8"))
+                    dc_native = (parsed_native.get("channel_list") or {}).get("discord")
+                    if isinstance(dc_native, dict):
+                        has_channel_list = True
+                        native_enabled = bool(dc_native.get("enabled"))
+                        token_ref = str((dc_native.get("settings") or {}).get("token") or "")
+                    else:
+                        native_enabled = False
+                    break
+                except Exception:
+                    pass
+
+    webhook_configured = bool(env_map.get("DISCORD_WEBHOOK_URL") or str(dc_cfg.get("webhookUrl") or "").strip())
+    bot_token_present = bool(resolved_token)
+    issues: List[str] = []
+    if not bot_token_present:
+        issues.append("No Discord Bot Token is saved in .env. Webhook URLs only send one-way outbound notifications; a Bot Token from the Discord Developer Portal is required for the agent to connect to Discord.")
+    if not has_channel_list:
+        issues.append("channel_list.discord is missing from picoclaw.json. Enable Discord Gateway and click Save & Apply to write it.")
+    elif not native_enabled:
+        issues.append("Discord Gateway is disabled in the agent configuration.")
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "agentId": agent_id,
+            "webhookConfigured": webhook_configured,
+            "botEnabled": native_enabled,
+            "botTokenPresent": bot_token_present,
+            "tokenSource": token_source,
+            "configHasDiscordChannel": has_channel_list,
+            "tokenReferenceInConfig": token_ref,
+            "ready": bot_token_present and has_channel_list and native_enabled,
+            "issues": issues,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/agents/{agent_id}/discord/test-bot")
+async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+    supplied_token = str(payload.get("botToken") or "").strip() if isinstance(payload, dict) else ""
+    token, source = _resolve_agent_discord_bot_token_py(agent_id, supplied_token)
+    if not token:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "No Discord Bot Token configured. A webhook URL only delivers outbound messages—paste your Discord Bot Token from Discord Developer Portal -> Bot and try again."},
+            headers={"Cache-Control": "no-store"},
+        )
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            me_res = await client.get(
+                "https://discord.com/api/v10/users/@me",
+                headers={"Authorization": f"Bot {token}", "Accept": "application/json"},
+            )
+        if not me_res.is_success:
+            try:
+                err_body = me_res.json()
+                reason = err_body.get("message") if isinstance(err_body, dict) else None
+            except Exception:
+                reason = None
+            return JSONResponse(
+                status_code=401 if me_res.status_code == 401 else 502,
+                content={"success": False, "status": me_res.status_code, "error": f"Discord rejected the Bot Token: {reason or f'Discord API HTTP {me_res.status_code}'}."},
+                headers={"Cache-Control": "no-store"},
+            )
+        me_data = me_res.json()
+        if source == "supplied":
+            upserts = [{"key": "DISCORD_BOT_TOKEN", "value": token, "enabled": True}]
+            if agent_id == "picoclaw":
+                upserts.append({"key": "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", "value": token, "enabled": True})
+                upserts.append({"key": "PICOCLAW_DISCORD_TOKEN", "value": token, "enabled": True})
+            _upsert_agent_env_vars_py(agent_id, upserts)
+        guild_count = None
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                g_res = await client.get("https://discord.com/api/v10/users/@me/guilds", headers={"Authorization": f"Bot {token}", "Accept": "application/json"})
+                if g_res.is_success and isinstance(g_res.json(), list):
+                    guild_count = len(g_res.json())
+        except Exception:
+            pass
+        disc = me_data.get("discriminator")
+        bot_handle = f"{me_data.get('username')}#{disc}" if disc and disc != "0" else str(me_data.get("username") or "Discord Bot")
+        suffix = f" ({guild_count} server{'s' if guild_count != 1 else ''})" if guild_count is not None else ""
+        return JSONResponse(
+            content={
+                "success": True,
+                "agentId": agent_id,
+                "botId": me_data.get("id"),
+                "botUsername": bot_handle,
+                "guildCount": guild_count,
+                "tokenSavedToEnv": True,
+                "message": f"Verified Discord Bot @{bot_handle}{suffix}. Click Save & Apply to push channel_list.discord and restart {agent_id}.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    except httpx.TimeoutException:
+        return JSONResponse(status_code=502, content={"success": False, "error": "Timed out connecting to Discord API (users/@me)."}, headers={"Cache-Control": "no-store"})
+    except Exception:
+        return JSONResponse(status_code=502, content={"success": False, "error": "Could not reach Discord API from backend."}, headers={"Cache-Control": "no-store"})
+
+
+MEMORY_BACKEND_DEFINITIONS_PY: Dict[str, Dict[str, Any]] = {
+    "everos": {"label": "EverOS Hybrid mRAG", "defaultUrl": "http://everos:8080", "defaultPathPrefix": "/data/everos/memories", "requiresUrl": True},
+    "sqlite": {"label": "SQLite + FTS5 / BM25", "defaultUrl": "", "defaultPathPrefix": "/data/sqlite", "requiresUrl": False},
+    "chroma": {"label": "ChromaDB Vector Store", "defaultUrl": "http://chromadb:8000", "defaultPathPrefix": "/data/chroma", "requiresUrl": True},
+    "redis": {"label": "Redis Memory Store", "defaultUrl": "redis://redis:6379/0", "defaultPathPrefix": "/data/redis", "requiresUrl": True},
+    "markdown": {"label": "Local Markdown Files", "defaultUrl": "", "defaultPathPrefix": "/workspace/memory", "requiresUrl": False},
+}
+
+
+def _validate_memory_backend_payload_py(agent_id: str, raw_storage: Any) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    if not isinstance(raw_storage, dict):
+        return False, None, "Storage configuration payload is required."
+    backend = str(raw_storage.get("memoryBackend") or "everos").strip()
+    if backend not in MEMORY_BACKEND_DEFINITIONS_PY:
+        return False, None, f"Unsupported memoryBackend: {backend}"
+    defn = MEMORY_BACKEND_DEFINITIONS_PY[backend]
+    db_path = str(raw_storage.get("dbPath") or f"{defn['defaultPathPrefix']}/{agent_id}").strip()
+    if not db_path or any(c in db_path for c in ("\0", "\r", "\n")):
+        return False, None, "Invalid database / memory directory path."
+    try:
+        auto_sum = max(1, min(500, int(raw_storage.get("autoSummarizeInterval") or 25)))
+    except (TypeError, ValueError):
+        auto_sum = 25
+    try:
+        max_turns = max(1, min(2000, int(raw_storage.get("maxHistoryTurns") or 100)))
+    except (TypeError, ValueError):
+        max_turns = 100
+    vec_url = str(raw_storage.get("vectorDbUrl") or "").strip()
+    if vec_url:
+        parsed = urlsplit(vec_url)
+        if parsed.scheme.lower() not in ("http", "https", "redis", "rediss") or not parsed.netloc:
+            return False, None, "vectorDbUrl must be a valid URL (e.g. http://everos:8080 or redis://redis:6379/0)."
+
+    storage_out: Dict[str, Any] = {
+        "memoryBackend": backend,
+        "dbPath": db_path,
+        "autoSummarizeInterval": auto_sum,
+        "maxHistoryTurns": max_turns,
+        "vectorDbUrl": vec_url or defn["defaultUrl"],
+        "syncWithEverOS": bool(raw_storage["syncWithEverOS"]) if "syncWithEverOS" in raw_storage else (backend == "everos"),
+        "autoPrune": bool(raw_storage["autoPrune"]) if "autoPrune" in raw_storage else True,
+    }
+    for str_key in ("embeddingModel", "collectionName", "redisPrefix"):
+        if isinstance(raw_storage.get(str_key), str) and raw_storage[str_key].strip():
+            storage_out[str_key] = raw_storage[str_key].strip()
+    if raw_storage.get("embeddingCacheSizeMb") is not None:
+        try:
+            cache_mb = int(round(float(raw_storage["embeddingCacheSizeMb"])))
+            storage_out["embeddingCacheSizeMb"] = max(16, min(4096, cache_mb))
+        except (TypeError, ValueError):
+            pass
+    if raw_storage.get("hybridAlpha") is not None:
+        try:
+            storage_out["hybridAlpha"] = max(0.0, min(1.0, float(raw_storage["hybridAlpha"])))
+        except (TypeError, ValueError):
+            pass
+    if raw_storage.get("ttlSeconds") is not None:
+        try:
+            ttl = int(raw_storage["ttlSeconds"])
+            if ttl >= 0:
+                storage_out["ttlSeconds"] = ttl
+        except (TypeError, ValueError):
+            pass
+    return True, storage_out, ""
+
+
+@app.get("/api/memory-backend")
+def get_memory_backends():
+    persisted = read_persistence_all()
+    agents_storage: Dict[str, Any] = {}
+    for aid in ("hermes-agent", "zeroclaw", "openclaw", "picoclaw"):
+        cfg_st = ((persisted.get("configs") or {}).get(aid) or {}).get("storage")
+        if isinstance(cfg_st, dict) and cfg_st.get("memoryBackend"):
+            agents_storage[aid] = cfg_st
+        else:
+            agents_storage[aid] = {
+                "memoryBackend": "everos",
+                "dbPath": f"/data/everos/memories/{aid}",
+                "autoSummarizeInterval": 25,
+                "maxHistoryTurns": 100,
+                "vectorDbUrl": "http://everos:8080",
+            }
+    return JSONResponse(
+        content={"success": True, "agents": agents_storage, "backends": MEMORY_BACKEND_DEFINITIONS_PY},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.put("/api/memory-backend/{agent_id}")
+def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+    raw_storage = payload.get("storage") if isinstance(payload, dict) and isinstance(payload.get("storage"), dict) else payload
+    apply_to_all = bool(payload.get("applyToAll")) if isinstance(payload, dict) else False
+    valid, validated_storage, err_msg = _validate_memory_backend_payload_py(agent_id, raw_storage)
+    if not valid or not validated_storage:
+        return JSONResponse(status_code=400, content={"success": False, "error": err_msg}, headers={"Cache-Control": "no-store"})
+
+    targets = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"] if apply_to_all else [agent_id]
+    persisted = read_persistence_all()
+    configs_patch: Dict[str, Any] = {}
+    updated_agents: Dict[str, Any] = {}
+    defn = MEMORY_BACKEND_DEFINITIONS_PY[validated_storage["memoryBackend"]]
+    for tid in targets:
+        existing_cfg = ((persisted.get("configs") or {}).get(tid)) or (get_config(tid).get("configSchema") if tid != agent_id else {})
+        per_storage = (
+            {**validated_storage, "dbPath": f"{defn['defaultPathPrefix']}/{tid}"}
+            if apply_to_all
+            else validated_storage
+        )
+        updated_agents[tid] = per_storage
+        configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "storage": per_storage}
+
+    next_data, is_gw_write, _ = merge_persistence_safely(persisted, {"configs": configs_patch}, f"PUT /api/memory-backend/{agent_id}")
+    write_persistence_all(next_data, f"PUT /api/memory-backend/{agent_id}", force_gateway_audit=is_gw_write)
+    return JSONResponse(
+        content={
+            "success": True,
+            "agentId": agent_id,
+            "applyToAll": apply_to_all,
+            "storage": updated_agents[agent_id],
+            "agents": updated_agents,
+            "message": (
+                f"Applied {defn['label']} across all 4 agents."
+                if apply_to_all
+                else f"Saved {defn['label']} configuration for {agent_id}."
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/memory-backend/{agent_id}/test")
+async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+    raw_storage = payload.get("storage") if isinstance(payload, dict) and isinstance(payload.get("storage"), dict) else payload
+    valid, st, err_msg = _validate_memory_backend_payload_py(agent_id, raw_storage)
+    if not valid or not st:
+        return JSONResponse(status_code=400, content={"success": False, "error": err_msg}, headers={"Cache-Control": "no-store"})
+
+    started = time.time()
+    backend = st["memoryBackend"]
+    defn = MEMORY_BACKEND_DEFINITIONS_PY[backend]
+    check_dir = os.path.dirname(st["dbPath"]) if backend == "sqlite" else st["dbPath"]
+    path_writable = False
+    path_msg = f"Container volume path {check_dir} will be initialized inside the {agent_id} container."
+    if check_dir.startswith(("/data/everos", "/data/clawdock", os.getcwd())):
+        try:
+            os.makedirs(check_dir, exist_ok=True)
+            path_writable = os.access(check_dir, os.W_OK)
+            if path_writable:
+                path_msg = f"Storage directory {check_dir} is writable."
+        except Exception as exc:
+            path_msg = f"Path check note: {exc}"
+
+    if backend in ("sqlite", "markdown"):
+        return JSONResponse(
+            content={
+                "success": True,
+                "reachable": True,
+                "pathWritable": path_writable,
+                "latencyMs": max(1, int((time.time() - started) * 1000)),
+                "checkedAt": datetime.now(timezone.utc).isoformat(),
+                "backend": backend,
+                "message": f"{defn['label']} validated. {path_msg}",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    target_str = st.get("vectorDbUrl") or defn["defaultUrl"]
+    parsed = urlsplit(target_str)
+    hostname = (parsed.hostname or "").lower()
+    if hostname in ("169.254.169.254", "metadata.google.internal"):
+        return JSONResponse(status_code=400, content={"success": False, "error": "Metadata host addresses are not allowed."}, headers={"Cache-Control": "no-store"})
+
+    if parsed.scheme.lower() in ("redis", "rediss"):
+        port = parsed.port or 6379
+        reachable = False
+        try:
+            with socket.create_connection((hostname, port), timeout=2.0):
+                reachable = True
+        except Exception:
+            reachable = False
+        return JSONResponse(
+            content={
+                "success": reachable,
+                "reachable": reachable,
+                "pathWritable": path_writable,
+                "latencyMs": max(1, int((time.time() - started) * 1000)),
+                "checkedAt": datetime.now(timezone.utc).isoformat(),
+                "backend": backend,
+                "target": f"{hostname}:{port}",
+                "message": (
+                    f"Connected to Redis memory store at {hostname}:{port}."
+                    if reachable
+                    else f"Redis server at {hostname}:{port} did not respond (configuration is still valid if Redis runs on another host/container)."
+                ),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    probe_path = "/api/v1/heartbeat" if backend == "chroma" else "/health"
+    probe_url = f"{parsed.scheme}://{parsed.netloc}{probe_path}"
+    reachable = False
+    http_status = None
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            probe_res = await client.get(probe_url)
+            http_status = probe_res.status_code
+            reachable = probe_res.is_success or probe_res.status_code == 404
+    except Exception:
+        reachable = False
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "reachable": reachable,
+            "httpStatus": http_status,
+            "pathWritable": path_writable,
+            "latencyMs": max(1, int((time.time() - started) * 1000)),
+            "checkedAt": datetime.now(timezone.utc).isoformat(),
+            "backend": backend,
+            "target": f"{parsed.scheme}://{parsed.netloc}",
+            "message": (
+                f"{defn['label']} responded at {parsed.scheme}://{parsed.netloc}. {path_msg}"
+                if reachable
+                else f"Saved endpoint {parsed.scheme}://{parsed.netloc} ({defn['label']} service not reachable from this container yet). {path_msg}"
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # =============================================================================

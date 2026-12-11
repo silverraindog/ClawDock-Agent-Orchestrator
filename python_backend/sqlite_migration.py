@@ -340,37 +340,77 @@ def sanitize_picoclaw_native_object(
             current_model_list.append(new_entry)
     next_obj["model_list"] = current_model_list
 
+    storage_obj = src.get("storage") if isinstance(src.get("storage"), dict) else None
+    if storage_obj and storage_obj.get("autoSummarizeInterval") is not None:
+        try:
+            interval_val = int(storage_obj["autoSummarizeInterval"])
+            if interval_val > 0:
+                next_obj["agents"]["defaults"]["summarize_message_threshold"] = interval_val
+        except (TypeError, ValueError):
+            pass
+
     has_base_channel_list = isinstance(base.get("channel_list"), dict) and len(base["channel_list"]) > 0
     existing_channels = dict(next_obj.get("channel_list") or {}) if isinstance(next_obj.get("channel_list"), dict) else {}
-    if not has_base_channel_list and not src.get("channel_list"):
-        if isinstance((channels_obj or {}).get("telegram"), dict):
-            tg = channels_obj["telegram"]
-            prev_tg = dict(existing_channels.get("telegram") or {}) if isinstance(existing_channels.get("telegram"), dict) else {}
-            prev_settings = dict(prev_tg.get("settings") or {}) if isinstance(prev_tg.get("settings"), dict) else {}
-            existing_channels["telegram"] = {
-                **prev_tg,
-                "enabled": bool(tg.get("enabled")),
-                "type": prev_tg.get("type") or "telegram",
-                "allow_from": _normalize_allow_from(tg.get("allowedUsers"), prev_tg.get("allow_from") or ["@sipeed_user"]),
-                "settings": {
-                    **prev_settings,
-                    "token": str(tg.get("botToken") or prev_settings.get("token") or "env:PICOCLAW_TELEGRAM_TOKEN"),
-                },
-            }
-        if isinstance((channels_obj or {}).get("discord"), dict) and channels_obj["discord"].get("enabled"):
-            dc = channels_obj["discord"]
-            prev_dc = dict(existing_channels.get("discord") or {}) if isinstance(existing_channels.get("discord"), dict) else {}
-            prev_settings = dict(prev_dc.get("settings") or {}) if isinstance(prev_dc.get("settings"), dict) else {}
-            existing_channels["discord"] = {
-                **prev_dc,
-                "enabled": bool(dc.get("enabled")),
-                "type": prev_dc.get("type") or "discord",
-                "allow_from": _normalize_allow_from(dc.get("allowedUsers"), prev_dc.get("allow_from") or []),
-                "settings": {
-                    **prev_settings,
-                    "token": str(dc.get("botToken") or prev_settings.get("token") or "env:PICOCLAW_DISCORD_TOKEN"),
-                },
-            }
+    if not src.get("channel_list"):
+        tg = (channels_obj or {}).get("telegram")
+        if isinstance(tg, dict):
+            tg_token_raw = str(tg.get("botToken") or "").strip()
+            should_sync_tg = (
+                not has_base_channel_list
+                or bool(tg.get("enabled"))
+                or (bool(tg_token_raw) and tg_token_raw != "env:PICOCLAW_TELEGRAM_TOKEN")
+            )
+            if should_sync_tg:
+                prev_tg = dict(existing_channels.get("telegram") or {}) if isinstance(existing_channels.get("telegram"), dict) else {}
+                prev_settings = dict(prev_tg.get("settings") or {}) if isinstance(prev_tg.get("settings"), dict) else {}
+                existing_channels["telegram"] = {
+                    **prev_tg,
+                    "enabled": bool(tg.get("enabled")),
+                    "type": prev_tg.get("type") or "telegram",
+                    "allow_from": _normalize_allow_from(tg.get("allowedUsers"), prev_tg.get("allow_from") or ["@sipeed_user"]),
+                    "settings": {
+                        **prev_settings,
+                        "token": str(tg.get("botToken") or prev_settings.get("token") or "env:PICOCLAW_TELEGRAM_TOKEN"),
+                    },
+                }
+
+        dc = (channels_obj or {}).get("discord")
+        if isinstance(dc, dict):
+            dc_token_raw = str(dc.get("botToken") or "").strip()
+            dc_guilds_raw = str(dc.get("guildIds") or "").strip()
+            dc_webhook_raw = str(dc.get("webhookUrl") or "").strip()
+            dc_users_raw = str(dc.get("allowedUsers") or "").strip()
+            has_custom_dc = (
+                bool(existing_channels.get("discord"))
+                or (bool(dc_token_raw) and dc_token_raw != "env:DISCORD_BOT_TOKEN")
+                or (bool(dc_guilds_raw) and dc_guilds_raw != "env:DISCORD_GUILD_ID")
+                or bool(dc_users_raw)
+                or bool(dc_webhook_raw)
+            )
+            should_sync_dc = (not has_base_channel_list and bool(dc.get("enabled"))) or has_custom_dc
+            if should_sync_dc:
+                prev_dc = dict(existing_channels.get("discord") or {}) if isinstance(existing_channels.get("discord"), dict) else {}
+                prev_settings = dict(prev_dc.get("settings") or {}) if isinstance(prev_dc.get("settings"), dict) else {}
+                resolved_token = (
+                    dc_token_raw
+                    if (dc_token_raw and dc_token_raw != "********")
+                    else str(prev_settings.get("token") or "env:DISCORD_BOT_TOKEN")
+                )
+                allow_source = (
+                    dc.get("allowedUsers")
+                    if dc_users_raw
+                    else (dc.get("guildIds") if (dc_guilds_raw and dc_guilds_raw != "env:DISCORD_GUILD_ID") else None)
+                )
+                dc_settings = {**prev_settings, "token": resolved_token}
+                if dc.get("requireMention") is not None:
+                    dc_settings["mention_only"] = bool(dc.get("requireMention"))
+                existing_channels["discord"] = {
+                    **prev_dc,
+                    "enabled": bool(dc.get("enabled")),
+                    "type": prev_dc.get("type") or "discord",
+                    "allow_from": _normalize_allow_from(allow_source, prev_dc.get("allow_from") or []),
+                    "settings": dc_settings,
+                }
     if existing_channels:
         next_obj["channel_list"] = existing_channels
 

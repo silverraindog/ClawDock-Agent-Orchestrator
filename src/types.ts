@@ -136,6 +136,14 @@ export interface StorageConfig {
   autoSummarizeInterval: number;
   maxHistoryTurns: number;
   vectorDbUrl?: string;
+  embeddingModel?: string;
+  embeddingCacheSizeMb?: number;
+  hybridAlpha?: number;
+  collectionName?: string;
+  redisPrefix?: string;
+  ttlSeconds?: number;
+  syncWithEverOS?: boolean;
+  autoPrune?: boolean;
 }
 
 export interface MoAConfig {

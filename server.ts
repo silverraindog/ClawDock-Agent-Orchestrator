@@ -3992,6 +3992,14 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         if (parsedJson.model?.provider) parsedModelProvider = parsedJson.model.provider;
         if (parsedJson.model?.model) parsedModelName = parsedJson.model.model;
         if (parsedJson.model?.temperature !== undefined) parsedTemperature = Number(parsedJson.model.temperature);
+        if (agentId === 'picoclaw' && parsedJson.agents?.defaults) {
+          if (parsedJson.agents.defaults.model_name) parsedModelName = parsedJson.agents.defaults.model_name;
+          if (parsedJson.agents.defaults.temperature !== undefined) parsedTemperature = Number(parsedJson.agents.defaults.temperature);
+        }
+        if (agentId === 'picoclaw' && Array.isArray(parsedJson.model_list) && parsedJson.model_list[0]) {
+          if (parsedJson.model_list[0].provider) parsedModelProvider = parsedJson.model_list[0].provider;
+          if (parsedJson.model_list[0].api_base) parsedModelBaseUrl = parsedJson.model_list[0].api_base;
+        }
         if (parsedJson.security?.sandboxMode || parsedJson.security?.sandbox_mode) {
           parsedSandboxMode = parsedJson.security.sandboxMode || parsedJson.security.sandbox_mode;
         }
@@ -4022,6 +4030,9 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       if (parsedToml.model?.temperature !== undefined) parsedTemperature = Number(parsedToml.model.temperature);
       if (parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt) {
         parsedSystemPrompt = parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt;
+      }
+      if (parsedToml.storage?.memory_backend || parsedToml.storage?.memoryBackend) {
+        parsedMemoryBackend = parsedToml.storage.memory_backend || parsedToml.storage.memoryBackend;
       }
       if (parsedToml.fallback && typeof parsedToml.fallback === 'object') {
         const fb = parsedToml.fallback;
@@ -4168,6 +4179,44 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
     } catch {}
   }
 
+  let persistedAgentCfg: any = null;
+  let parsedNativeDiscord: any = null;
+  let parsedNativeTelegram: any = null;
+  try {
+    persistedAgentCfg = loadClawdockPersistence()?.configs?.[agentId] || null;
+  } catch {}
+  if (nativeFormat === 'json') {
+    try {
+      const parsedJson = JSON.parse(nativeContent);
+      if (agentId === 'picoclaw' && parsedJson?.channel_list && typeof parsedJson.channel_list === 'object') {
+        const dc = parsedJson.channel_list.discord;
+        if (dc && typeof dc === 'object') {
+          parsedNativeDiscord = {
+            enabled: Boolean(dc.enabled),
+            botToken: typeof dc.settings?.token === 'string' ? dc.settings.token : '',
+            allowedUsers: Array.isArray(dc.allow_from) ? dc.allow_from.join(', ') : '',
+            requireMention: dc.settings?.mention_only !== undefined ? Boolean(dc.settings.mention_only) : false,
+          };
+        }
+        const tg = parsedJson.channel_list.telegram;
+        if (tg && typeof tg === 'object') {
+          parsedNativeTelegram = {
+            enabled: Boolean(tg.enabled),
+            botToken: typeof tg.settings?.token === 'string' ? tg.settings.token : '',
+            allowedUsers: Array.isArray(tg.allow_from) ? tg.allow_from.join(', ') : '',
+            mode: 'polling',
+          };
+        }
+      }
+    } catch {}
+  }
+  const persistedChannels = persistedAgentCfg?.channels && typeof persistedAgentCfg.channels === 'object'
+    ? persistedAgentCfg.channels
+    : {};
+  const persistedStorage = persistedAgentCfg?.storage && typeof persistedAgentCfg.storage === 'object'
+    ? persistedAgentCfg.storage
+    : {};
+
   return {
     success: true,
     agentId,
@@ -4195,12 +4244,26 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         topP: 0.95
       },
       channels: {
-        telegram: { enabled: true, botToken: 'env:TELEGRAM_BOT_TOKEN', allowedUsers: '@developer', mode: 'polling' },
-        discord: { enabled: false, botToken: '', clientId: '', guildIds: '' },
-        slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true },
-        whatsapp: { enabled: false, sessionId: '', webhookUrl: '' },
-        matrix: { enabled: false, homeserver: '', accessToken: '', roomIds: '' },
-        webhook: { enabled: true, port: 8080, authToken: process.env.CLAWDOCK_WEBHOOK_AUTH_TOKEN || '', corsOrigin: '*' }
+        telegram: {
+          enabled: true,
+          botToken: 'env:TELEGRAM_BOT_TOKEN',
+          allowedUsers: '@developer',
+          mode: 'polling',
+          ...(persistedChannels.telegram || {}),
+          ...(parsedNativeTelegram || {}),
+        },
+        discord: {
+          enabled: false,
+          botToken: '',
+          clientId: '',
+          guildIds: '',
+          ...(persistedChannels.discord || {}),
+          ...(parsedNativeDiscord || {}),
+        },
+        slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true, ...(persistedChannels.slack || {}) },
+        whatsapp: { enabled: false, sessionId: '', webhookUrl: '', ...(persistedChannels.whatsapp || {}) },
+        matrix: { enabled: false, homeserver: '', accessToken: '', roomIds: '', ...(persistedChannels.matrix || {}) },
+        webhook: { enabled: true, port: 8080, authToken: process.env.CLAWDOCK_WEBHOOK_AUTH_TOKEN || '', corsOrigin: '*', ...(persistedChannels.webhook || {}) }
       },
       system: {
         preset: (agentId === 'openclaw' ? 'researcher' : (agentId === 'zeroclaw' || agentId === 'picoclaw' ? 'edge_assistant' : 'engineer')) as any,
@@ -4219,11 +4282,26 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         securityProfileFile: '.security.yml'
       },
       storage: {
-        memoryBackend: parsedMemoryBackend as any,
-        dbPath: `/data/everos/memories/${agentId}`,
-        autoSummarizeInterval: 25,
-        maxHistoryTurns: 100,
-        vectorDbUrl: 'http://everos:8080'
+        memoryBackend: (persistedStorage.memoryBackend || parsedMemoryBackend || 'everos') as any,
+        dbPath: persistedStorage.dbPath || `/data/everos/memories/${agentId}`,
+        autoSummarizeInterval: persistedStorage.autoSummarizeInterval ?? 25,
+        maxHistoryTurns: persistedStorage.maxHistoryTurns ?? 100,
+        vectorDbUrl: persistedStorage.vectorDbUrl || 'http://everos:8080',
+        embeddingCacheSizeMb:
+          persistedStorage.embeddingCacheSizeMb !== undefined
+            ? persistedStorage.embeddingCacheSizeMb
+            : agentId === 'zeroclaw'
+            ? 64
+            : agentId === 'picoclaw'
+            ? 128
+            : 256,
+        ...(persistedStorage.embeddingModel ? { embeddingModel: persistedStorage.embeddingModel } : {}),
+        ...(persistedStorage.hybridAlpha !== undefined ? { hybridAlpha: persistedStorage.hybridAlpha } : {}),
+        ...(persistedStorage.collectionName ? { collectionName: persistedStorage.collectionName } : {}),
+        ...(persistedStorage.redisPrefix ? { redisPrefix: persistedStorage.redisPrefix } : {}),
+        ...(persistedStorage.ttlSeconds !== undefined ? { ttlSeconds: persistedStorage.ttlSeconds } : {}),
+        ...(persistedStorage.syncWithEverOS !== undefined ? { syncWithEverOS: persistedStorage.syncWithEverOS } : {}),
+        ...(persistedStorage.autoPrune !== undefined ? { autoPrune: persistedStorage.autoPrune } : {}),
       },
       moa: {
         enabled: moaEnabled,
@@ -4914,6 +4992,7 @@ storage:
   auto_summarize_interval: ${sto?.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto?.maxHistoryTurns ?? 100}
   vector_db_url: "${sto?.vectorDbUrl || 'http://everos:8080'}"
+  embedding_cache_size_mb: ${sto?.embeddingCacheSizeMb ?? 256}
 
 moa:
   enabled: ${moa?.enabled ?? true}
@@ -5030,6 +5109,7 @@ db_path = "${sto?.dbPath || '/data/everos/memories/zeroclaw'}"
 auto_summarize_interval = ${sto?.autoSummarizeInterval ?? 50}
 max_history_turns = ${sto?.maxHistoryTurns ?? 40}
 vector_db_url = "${sto?.vectorDbUrl || 'http://everos:8080'}"
+embedding_cache_size_mb = ${sto?.embeddingCacheSizeMb ?? 64}
 `;
 
   return tomlStr;
@@ -5075,6 +5155,30 @@ function generatePicoClawJsonServer(cfg: any, existingPaths: string[]): string {
     },
     baseObj
   );
+  if (
+    cfg?.channels?.discord?.enabled &&
+    (!sanitized.channel_list || !sanitized.channel_list.discord)
+  ) {
+    const { token: envTok } = resolveAgentDiscordBotToken('picoclaw', String(cfg.channels.discord.botToken || ''));
+    if (envTok) {
+      const allowSrc = String(cfg.channels.discord.allowedUsers || cfg.channels.discord.guildIds || '').trim();
+      const allowFrom = allowSrc ? allowSrc.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+      sanitized.channel_list = sanitized.channel_list && typeof sanitized.channel_list === 'object'
+        ? sanitized.channel_list
+        : {};
+      sanitized.channel_list.discord = {
+        enabled: true,
+        type: 'discord',
+        allow_from: allowFrom,
+        settings: {
+          token: 'env:DISCORD_BOT_TOKEN',
+          ...(cfg.channels.discord.requireMention !== undefined
+            ? { mention_only: Boolean(cfg.channels.discord.requireMention) }
+            : {}),
+        },
+      };
+    }
+  }
   return JSON.stringify(sanitized, null, 2);
 }
 
@@ -5084,6 +5188,43 @@ app.put('/api/agents/:id/config', (req, res) => {
   const { nativeContent: rawNativeContent, restartContainer, config: incomingConfig } = req.body;
   const hasRawNativeContent = typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0;
   const preSaveSanitizedFields: string[] = [];
+  const runtimeSecretOverrides: Record<string, string> = {};
+
+  // Persist real Discord bot token / webhook URL into agent .env files before pre-save filter replaces JSON literals with env: placeholders
+  const discordInput = incomingConfig?.channels?.discord;
+  if (discordInput && typeof discordInput === 'object') {
+    const envUpserts: Array<{ key: string; value: string; enabled: boolean }> = [];
+    const rawBotTok = typeof discordInput.botToken === 'string' ? discordInput.botToken.trim() : '';
+    if (
+      rawBotTok &&
+      rawBotTok !== ENV_FILES_MASK &&
+      !rawBotTok.startsWith('env:') &&
+      !/^\$\{[A-Z0-9_]+\}$/.test(rawBotTok)
+    ) {
+      envUpserts.push({ key: 'DISCORD_BOT_TOKEN', value: rawBotTok, enabled: true });
+      runtimeSecretOverrides['DISCORD_BOT_TOKEN'] = rawBotTok;
+      if (agentId === 'picoclaw') {
+        envUpserts.push({ key: 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN', value: rawBotTok, enabled: true });
+        envUpserts.push({ key: 'PICOCLAW_DISCORD_TOKEN', value: rawBotTok, enabled: true });
+        runtimeSecretOverrides['PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN'] = rawBotTok;
+        runtimeSecretOverrides['PICOCLAW_DISCORD_TOKEN'] = rawBotTok;
+      }
+    }
+    const rawWebhookUrl = typeof discordInput.webhookUrl === 'string' ? discordInput.webhookUrl.trim() : '';
+    if (
+      rawWebhookUrl &&
+      rawWebhookUrl !== ENV_FILES_MASK &&
+      !rawWebhookUrl.startsWith('env:') &&
+      !/^\$\{[A-Z0-9_]+\}$/.test(rawWebhookUrl)
+    ) {
+      envUpserts.push({ key: 'DISCORD_WEBHOOK_URL', value: rawWebhookUrl, enabled: true });
+      runtimeSecretOverrides['DISCORD_WEBHOOK_URL'] = rawWebhookUrl;
+    }
+    if (envUpserts.length > 0) {
+      upsertAgentEnvVarsServer(agentId, envUpserts);
+    }
+  }
+
   let config = incomingConfig;
   if (config && typeof config === 'object') {
     const configSanitization = sanitizeConfigPreSave(config, agentId);
@@ -5288,9 +5429,15 @@ app.put('/api/agents/:id/config', (req, res) => {
         ],
         'picoclaw': [
           '/home/picoclaw/.picoclaw/config.json',
-          '/home/picoclaw/config.json'
+          '/home/picoclaw/config.json',
+          '/opt/bots/home/picoclaw/.picoclaw/config.json',
+          '/home/sipeed/.picoclaw/config.json'
         ]
       };
+      const containerNativeContent =
+        agentId === 'picoclaw'
+          ? resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides)
+          : nativeContent;
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
         const parentUserDir = targetFile.startsWith('/opt/bots/home/')
@@ -5301,7 +5448,7 @@ app.put('/api/agents/:id/config', (req, res) => {
         if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
           try {
             fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-            fs.writeFileSync(targetFile, nativeContent, 'utf8');
+            fs.writeFileSync(targetFile, containerNativeContent, 'utf8');
             execLogs.push(`Synced native config to ${targetFile}`);
           } catch {}
         }
@@ -5485,8 +5632,9 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'picoclaw') {
               try {
+                const resolvedPicoNative = resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides);
                 execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.picoclaw /home/picoclaw/.picoclaw /home/sipeed/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/picoclaw/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/sipeed/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json"`, {
-                  input: nativeContent,
+                  input: resolvedPicoNative,
                   encoding: 'utf8',
                   timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
@@ -9514,6 +9662,634 @@ app.post('/api/agents/:agentId/discord/test-webhook', async (req, res) => {
       error: timedOut
         ? 'Timed out while contacting the Discord webhook endpoint.'
         : 'Could not reach the Discord webhook endpoint from the backend.',
+    });
+  }
+});
+
+// =============================================================================
+// Agent Env Secret Sync, Discord Bot Diagnostics, and Memory Backend Endpoints
+// =============================================================================
+function getAgentEnvFileIds(agentId: string): string[] {
+  const short = agentId === 'hermes-agent' ? 'hermes' : agentId;
+  if (agentId === 'hermes-agent') return ['hermes-home', 'hermes-dot-env', 'hermes-compose'];
+  return [`${short}-compose`, `${short}-home`];
+}
+
+function readAgentEnvMapServer(agentId: string): Record<string, string> {
+  const catalog = getEnvCatalog();
+  const out: Record<string, string> = {};
+  for (const fileId of getAgentEnvFileIds(agentId)) {
+    const entry = catalog[fileId];
+    if (!entry) continue;
+    const read = readEnvBufferSafe(entry.filePath);
+    if (!read.data) continue;
+    const lines = splitEnvLines(read.data.toString('utf8'));
+    for (const raw of lines) {
+      const parsed = parseEnvLine(raw);
+      if (parsed && parsed.enabled && parsed.value.trim() && !(parsed.key in out)) {
+        out[parsed.key] = parsed.value.trim();
+      }
+    }
+  }
+  return out;
+}
+
+function upsertAgentEnvVarsServer(
+  agentId: string,
+  upserts: Array<{ key: string; value: string; enabled: boolean }>
+): void {
+  if (!upserts.length) return;
+  const catalog = getEnvCatalog();
+  for (const fileId of getAgentEnvFileIds(agentId)) {
+    const entry = catalog[fileId];
+    if (!entry) continue;
+    const read = readEnvBufferSafe(entry.filePath);
+    if (read.error) continue;
+    const lines = splitEnvLines((read.data || Buffer.alloc(0)).toString('utf8'));
+    const result = [...lines];
+
+    for (const item of upserts) {
+      if (!ENV_KEY_RE.test(item.key)) continue;
+      const checked = validateEnvValue(item.value);
+      if (checked === null) continue;
+      let matchedIdx = -1;
+      let matchedParsed: { isExport: boolean; key: string; value: string; enabled: boolean } | null = null;
+      for (let i = 0; i < result.length; i++) {
+        const p = parseEnvLine(result[i]);
+        if (p && p.key === item.key) {
+          matchedIdx = i;
+          matchedParsed = p;
+          break;
+        }
+      }
+      if (matchedIdx >= 0 && matchedParsed) {
+        const suffix = result[matchedIdx].endsWith('\r') ? '\r' : '';
+        result[matchedIdx] = renderEnvLine(matchedParsed, item.key, checked, item.enabled) + suffix;
+      } else {
+        result.push(`${item.enabled ? '' : '# '}${item.key}=${checked}`);
+      }
+    }
+
+    const outBuf = Buffer.from(result.length > 0 ? `${result.join('\n')}\n` : '', 'utf8');
+    if (outBuf.length > ENV_MAX_FILE_BYTES) continue;
+    try {
+      fs.mkdirSync(path.dirname(entry.filePath), { recursive: true, mode: 0o750 });
+      const fd = fs.openSync(
+        entry.filePath,
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+        0o600
+      );
+      try {
+        fs.writeFileSync(fd, outBuf);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.chmodSync(entry.filePath, 0o600);
+    } catch {}
+  }
+}
+
+function resolveRuntimeConfigSecrets(
+  rawJson: string,
+  agentId: string,
+  runtimeOverrides: Record<string, string> = {}
+): string {
+  if (!rawJson || !rawJson.trim().startsWith('{')) return rawJson;
+  const envMap = {
+    ...readAgentEnvMapServer(agentId),
+    ...runtimeOverrides,
+  };
+  try {
+    const parsed = JSON.parse(rawJson);
+    const visit = (node: any): any => {
+      if (typeof node === 'string') {
+        if (node.startsWith('env:')) {
+          const varName = node.slice(4).trim();
+          const resolved = envMap[varName] || (varName.includes('DISCORD') ? envMap['DISCORD_BOT_TOKEN'] : '') || process.env[varName];
+          return resolved && resolved.trim() ? resolved.trim() : node;
+        }
+        return node;
+      }
+      if (Array.isArray(node)) return node.map(visit);
+      if (node && typeof node === 'object') {
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(node)) {
+          out[k] = visit(v);
+        }
+        return out;
+      }
+      return node;
+    };
+    return JSON.stringify(visit(parsed), null, 2);
+  } catch {
+    return rawJson;
+  }
+}
+
+function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
+  token: string;
+  source: 'supplied' | 'env' | 'persistence' | 'none';
+} {
+  const cleanSupplied = typeof suppliedToken === 'string' ? suppliedToken.trim() : '';
+  if (
+    cleanSupplied &&
+    cleanSupplied !== ENV_FILES_MASK &&
+    !cleanSupplied.startsWith('env:') &&
+    !/^\$\{[A-Z0-9_]+\}$/.test(cleanSupplied)
+  ) {
+    return { token: cleanSupplied, source: 'supplied' };
+  }
+  const envMap = readAgentEnvMapServer(agentId);
+  for (const key of ['DISCORD_BOT_TOKEN', 'PICOCLAW_DISCORD_TOKEN', 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN']) {
+    if (envMap[key] && !envMap[key].startsWith('env:')) {
+      return { token: envMap[key], source: 'env' };
+    }
+  }
+  try {
+    const persisted = loadClawdockPersistence();
+    const cfgTok = String(persisted?.configs?.[agentId]?.channels?.discord?.botToken || '').trim();
+    if (cfgTok && cfgTok !== ENV_FILES_MASK && !cfgTok.startsWith('env:')) {
+      return { token: cfgTok, source: 'persistence' };
+    }
+  } catch {}
+  return { token: '', source: 'none' };
+}
+
+app.get('/api/agents/:agentId/discord/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+
+  const envMap = readAgentEnvMapServer(agentId);
+  const { token: resolvedToken, source: tokenSource } = resolveAgentDiscordBotToken(agentId);
+  const cfgData = getAgentConfigData(agentId);
+  const dcCfg = cfgData?.configSchema?.channels?.discord || {};
+
+  let nativeDiscordEnabled = Boolean(dcCfg.enabled);
+  let configHasDiscordChannel = true;
+  let tokenReferenceInConfig = String(dcCfg.botToken || '');
+  if (agentId === 'picoclaw') {
+    configHasDiscordChannel = false;
+    try {
+      const parsedNative = JSON.parse(cfgData.nativeContent || '{}');
+      const dcNative = parsedNative?.channel_list?.discord;
+      if (dcNative && typeof dcNative === 'object') {
+        configHasDiscordChannel = true;
+        nativeDiscordEnabled = Boolean(dcNative.enabled);
+        tokenReferenceInConfig = String(dcNative.settings?.token || '');
+      } else {
+        nativeDiscordEnabled = false;
+      }
+    } catch {}
+  }
+
+  const webhookConfigured = Boolean(
+    (envMap['DISCORD_WEBHOOK_URL'] && envMap['DISCORD_WEBHOOK_URL'].trim()) ||
+    (dcCfg.webhookUrl && String(dcCfg.webhookUrl).trim())
+  );
+  const botTokenPresent = Boolean(resolvedToken);
+
+  const issues: string[] = [];
+  if (!botTokenPresent) {
+    issues.push(
+      'No Discord Bot Token is saved in .env. Webhook URLs only send one-way outbound notifications; a Bot Token from the Discord Developer Portal is required for the agent to connect to Discord.'
+    );
+  }
+  if (!configHasDiscordChannel) {
+    issues.push('channel_list.discord is missing from picoclaw.json. Enable Discord Gateway and click Save & Apply to write it.');
+  } else if (!nativeDiscordEnabled) {
+    issues.push('Discord Gateway is disabled in the agent configuration.');
+  }
+
+  return res.json({
+    success: true,
+    agentId,
+    webhookConfigured,
+    botEnabled: nativeDiscordEnabled,
+    botTokenPresent,
+    tokenSource,
+    configHasDiscordChannel,
+    tokenReferenceInConfig,
+    ready: botTokenPresent && configHasDiscordChannel && nativeDiscordEnabled,
+    issues,
+  });
+});
+
+app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const suppliedToken = typeof body.botToken === 'string' ? body.botToken.trim() : '';
+  const { token, source } = resolveAgentDiscordBotToken(agentId, suppliedToken);
+
+  if (!token) {
+    return res.status(400).json({
+      success: false,
+      error:
+        'No Discord Bot Token configured. A webhook URL only delivers outbound messages—paste your Discord Bot Token from Discord Developer Portal -> Bot and try again.',
+    });
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  try {
+    const meRes = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: {
+        Authorization: `Bot ${token}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    const meData: any = await meRes.json().catch(() => ({}));
+    if (!meRes.ok) {
+      const reason = typeof meData?.message === 'string' ? meData.message : `Discord API HTTP ${meRes.status}`;
+      return res.status(meRes.status === 401 ? 401 : 502).json({
+        success: false,
+        status: meRes.status,
+        error: `Discord rejected the Bot Token: ${reason}. Verify you pasted a Bot Token (not a webhook token or client secret).`,
+      });
+    }
+
+    // Persist verified bot token into agent .env files if supplied directly
+    if (source === 'supplied') {
+      const upserts: Array<{ key: string; value: string; enabled: boolean }> = [
+        { key: 'DISCORD_BOT_TOKEN', value: token, enabled: true },
+      ];
+      if (agentId === 'picoclaw') {
+        upserts.push({ key: 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN', value: token, enabled: true });
+        upserts.push({ key: 'PICOCLAW_DISCORD_TOKEN', value: token, enabled: true });
+      }
+      upsertAgentEnvVarsServer(agentId, upserts);
+    }
+
+    let guildCount: number | null = null;
+    try {
+      const gRes = await fetch('https://discord.com/api/v10/users/@me/guilds', {
+        headers: { Authorization: `Bot ${token}`, Accept: 'application/json' },
+      });
+      if (gRes.ok) {
+        const gList = await gRes.json().catch(() => null);
+        if (Array.isArray(gList)) guildCount = gList.length;
+      }
+    } catch {}
+
+    const botHandle = meData?.discriminator && meData.discriminator !== '0'
+      ? `${meData.username}#${meData.discriminator}`
+      : String(meData?.username || 'Discord Bot');
+
+    return res.json({
+      success: true,
+      agentId,
+      botId: meData?.id || null,
+      botUsername: botHandle,
+      guildCount,
+      tokenSavedToEnv: true,
+      message: `Verified Discord Bot @${botHandle}${guildCount !== null ? ` (${guildCount} server${guildCount === 1 ? '' : 's'})` : ''}. Click Save & Apply to push channel_list.discord and restart ${agentId}.`,
+    });
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    return res.status(502).json({
+      success: false,
+      error: err?.name === 'AbortError'
+        ? 'Timed out connecting to Discord API (users/@me).'
+        : 'Could not reach Discord API from backend.',
+    });
+  }
+});
+
+const MEMORY_BACKEND_DEFINITIONS: Record<string, { label: string; defaultUrl: string; defaultPathPrefix: string; requiresUrl: boolean }> = {
+  everos: {
+    label: 'EverOS Hybrid mRAG',
+    defaultUrl: 'http://everos:8080',
+    defaultPathPrefix: '/data/everos/memories',
+    requiresUrl: true,
+  },
+  sqlite: {
+    label: 'SQLite + FTS5 / BM25',
+    defaultUrl: '',
+    defaultPathPrefix: '/data/sqlite',
+    requiresUrl: false,
+  },
+  chroma: {
+    label: 'ChromaDB Vector Store',
+    defaultUrl: 'http://chromadb:8000',
+    defaultPathPrefix: '/data/chroma',
+    requiresUrl: true,
+  },
+  redis: {
+    label: 'Redis Memory Store',
+    defaultUrl: 'redis://redis:6379/0',
+    defaultPathPrefix: '/data/redis',
+    requiresUrl: true,
+  },
+  markdown: {
+    label: 'Local Markdown Files',
+    defaultUrl: '',
+    defaultPathPrefix: '/workspace/memory',
+    requiresUrl: false,
+  },
+};
+
+function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid: boolean; storage?: any; error?: string } {
+  if (!rawStorage || typeof rawStorage !== 'object') {
+    return { valid: false, error: 'Storage configuration payload is required.' };
+  }
+  const backend = String(rawStorage.memoryBackend || 'everos').trim();
+  if (!Object.prototype.hasOwnProperty.call(MEMORY_BACKEND_DEFINITIONS, backend)) {
+    return { valid: false, error: `Unsupported memoryBackend: ${backend}` };
+  }
+  const dbPath = String(rawStorage.dbPath || `${MEMORY_BACKEND_DEFINITIONS[backend].defaultPathPrefix}/${agentId}`).trim();
+  if (!dbPath || /[\0\r\n]/.test(dbPath)) {
+    return { valid: false, error: 'Invalid database / memory directory path.' };
+  }
+  const autoSummarizeInterval = Math.max(1, Math.min(500, Number(rawStorage.autoSummarizeInterval) || 25));
+  const maxHistoryTurns = Math.max(1, Math.min(2000, Number(rawStorage.maxHistoryTurns) || 100));
+  const vectorDbUrl = typeof rawStorage.vectorDbUrl === 'string' ? rawStorage.vectorDbUrl.trim() : '';
+
+  if (vectorDbUrl) {
+    try {
+      const parsed = new URL(vectorDbUrl);
+      const allowedSchemes = new Set(['http:', 'https:', 'redis:', 'rediss:']);
+      if (!allowedSchemes.has(parsed.protocol)) {
+        return { valid: false, error: `Unsupported vectorDbUrl scheme: ${parsed.protocol}` };
+      }
+    } catch {
+      return { valid: false, error: 'vectorDbUrl must be a valid URL (e.g. http://everos:8080 or redis://redis:6379/0).' };
+    }
+  }
+
+  const hybridAlphaRaw = rawStorage.hybridAlpha !== undefined ? Number(rawStorage.hybridAlpha) : undefined;
+  const ttlSecondsRaw = rawStorage.ttlSeconds !== undefined ? Number(rawStorage.ttlSeconds) : undefined;
+  const cacheSizeRaw = rawStorage.embeddingCacheSizeMb !== undefined ? Number(rawStorage.embeddingCacheSizeMb) : undefined;
+
+  return {
+    valid: true,
+    storage: {
+      memoryBackend: backend,
+      dbPath,
+      autoSummarizeInterval,
+      maxHistoryTurns,
+      ...(vectorDbUrl ? { vectorDbUrl } : { vectorDbUrl: MEMORY_BACKEND_DEFINITIONS[backend].defaultUrl || '' }),
+      ...(typeof rawStorage.embeddingModel === 'string' && rawStorage.embeddingModel.trim()
+        ? { embeddingModel: rawStorage.embeddingModel.trim() }
+        : {}),
+      ...(cacheSizeRaw !== undefined && Number.isFinite(cacheSizeRaw)
+        ? { embeddingCacheSizeMb: Math.max(16, Math.min(4096, Math.round(cacheSizeRaw))) }
+        : {}),
+      ...(hybridAlphaRaw !== undefined && Number.isFinite(hybridAlphaRaw)
+        ? { hybridAlpha: Math.max(0, Math.min(1, hybridAlphaRaw)) }
+        : {}),
+      ...(typeof rawStorage.collectionName === 'string' && rawStorage.collectionName.trim()
+        ? { collectionName: rawStorage.collectionName.trim() }
+        : {}),
+      ...(typeof rawStorage.redisPrefix === 'string' && rawStorage.redisPrefix.trim()
+        ? { redisPrefix: rawStorage.redisPrefix.trim() }
+        : {}),
+      ...(ttlSecondsRaw !== undefined && Number.isFinite(ttlSecondsRaw) && ttlSecondsRaw >= 0
+        ? { ttlSeconds: Math.floor(ttlSecondsRaw) }
+        : {}),
+      syncWithEverOS: rawStorage.syncWithEverOS !== undefined ? Boolean(rawStorage.syncWithEverOS) : backend === 'everos',
+      autoPrune: rawStorage.autoPrune !== undefined ? Boolean(rawStorage.autoPrune) : true,
+    },
+  };
+}
+
+app.get('/api/memory-backend', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  const agentsStorage: Record<string, any> = {};
+  for (const id of agentIds) {
+    try {
+      agentsStorage[id] = getAgentConfigData(id).configSchema.storage;
+    } catch {}
+  }
+  res.json({
+    success: true,
+    agents: agentsStorage,
+    backends: MEMORY_BACKEND_DEFINITIONS,
+    everos: {
+      serverUrl: everosConfigStore.serverUrl,
+      storagePath: everosConfigStore.storagePath,
+      storageEngine: everosConfigStore.storageEngine,
+      botSync: everosConfigStore.botSync,
+    },
+  });
+});
+
+app.put('/api/memory-backend/:agentId', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const rawStorage = body.storage && typeof body.storage === 'object' ? body.storage : body;
+  const applyToAll = Boolean(body.applyToAll);
+  const validation = validateMemoryBackendPayload(agentId, rawStorage);
+  if (!validation.valid || !validation.storage) {
+    return res.status(400).json({ success: false, error: validation.error || 'Invalid memory backend payload.' });
+  }
+
+  const targets = applyToAll ? ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] : [agentId];
+  const updatedAgents: Record<string, any> = {};
+  const persist = loadClawdockPersistence();
+  const configsPatch: Record<string, any> = {};
+
+  for (const targetId of targets) {
+    const existingCfg = getAgentConfigData(targetId).configSchema;
+    const perAgentStorage = applyToAll
+      ? {
+          ...validation.storage,
+          dbPath: `${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].defaultPathPrefix}/${targetId}`,
+        }
+      : validation.storage;
+    updatedAgents[targetId] = perAgentStorage;
+    configsPatch[targetId] = {
+      ...existingCfg,
+      storage: perAgentStorage,
+    };
+
+    if (everosConfigStore.botSync && (everosConfigStore.botSync as any)[targetId]) {
+      (everosConfigStore.botSync as any)[targetId].enabled = perAgentStorage.memoryBackend === 'everos' || Boolean(perAgentStorage.syncWithEverOS);
+    }
+    if (targetId === agentId && perAgentStorage.memoryBackend === 'everos' && perAgentStorage.vectorDbUrl) {
+      everosConfigStore.serverUrl = perAgentStorage.vectorDbUrl;
+    }
+
+    // Update PicoClaw native summarize_message_threshold cleanly without adding unknown keys
+    if (targetId === 'picoclaw') {
+      try {
+        const nextPico = generatePicoClawJsonServer(configsPatch[targetId], [
+          path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'),
+          '/data/clawdock/picoclaw.json',
+          '/home/picoclaw/.picoclaw/config.json',
+        ]);
+        try { fs.writeFileSync('/data/clawdock/picoclaw.json', nextPico, 'utf8'); } catch {}
+        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'), nextPico, 'utf8'); } catch {}
+      } catch {}
+    } else if (targetId === 'zeroclaw') {
+      try {
+        const nextZero = generateZeroClawToml(configsPatch[targetId]);
+        try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', nextZero, 'utf8'); } catch {}
+        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), nextZero, 'utf8'); } catch {}
+      } catch {}
+    } else if (targetId === 'hermes-agent') {
+      try {
+        const nextHermes = generateHermesYaml(configsPatch[targetId]);
+        try { fs.writeFileSync('/data/clawdock/config.yaml', nextHermes, 'utf8'); } catch {}
+        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'), nextHermes, 'utf8'); } catch {}
+      } catch {}
+    }
+  }
+
+  const { next, isGatewayWrite } = mergePersistenceSafelyServer(
+    persist,
+    { configs: configsPatch },
+    `PUT /api/memory-backend/${agentId}`
+  );
+  saveClawdockPersistence(next, `PUT /api/memory-backend/${agentId}`, isGatewayWrite);
+
+  res.json({
+    success: true,
+    agentId,
+    applyToAll,
+    storage: updatedAgents[agentId],
+    agents: updatedAgents,
+    message: applyToAll
+      ? `Applied ${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].label} across all 4 agents.`
+      : `Saved ${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].label} configuration for ${agentId}.`,
+  });
+});
+
+app.post('/api/memory-backend/:agentId/test', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const validation = validateMemoryBackendPayload(agentId, body.storage || body);
+  if (!validation.valid || !validation.storage) {
+    return res.status(400).json({ success: false, error: validation.error || 'Invalid memory backend parameters.' });
+  }
+
+  const st = validation.storage;
+  const startedAt = Date.now();
+  let pathWritable = false;
+  let pathMessage = '';
+  try {
+    const checkDir = st.memoryBackend === 'sqlite' ? path.dirname(st.dbPath) : st.dbPath;
+    if (checkDir.startsWith('/data/everos') || checkDir.startsWith('/data/clawdock') || checkDir.startsWith(process.cwd())) {
+      fs.mkdirSync(checkDir, { recursive: true });
+      fs.accessSync(checkDir, fs.constants.W_OK);
+      pathWritable = true;
+      pathMessage = `Storage directory ${checkDir} is writable.`;
+    } else {
+      const parent = path.dirname(checkDir);
+      pathWritable = fs.existsSync(checkDir) || fs.existsSync(parent);
+      pathMessage = pathWritable
+        ? `Path ${checkDir} resolved on host.`
+        : `Container volume path ${checkDir} will be initialized inside the ${agentId} container.`;
+    }
+  } catch (err: any) {
+    pathMessage = `Path check note: ${err?.message || 'mounted inside container'}`;
+  }
+
+  if (st.memoryBackend === 'sqlite' || st.memoryBackend === 'markdown') {
+    return res.json({
+      success: true,
+      reachable: true,
+      pathWritable,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      checkedAt: new Date().toISOString(),
+      ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
+      backend: st.memoryBackend,
+      message: `${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} validated. ${pathMessage}`,
+    });
+  }
+
+  // Network probe for everos / chroma / redis
+  const targetUrlStr = st.vectorDbUrl || MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].defaultUrl;
+  try {
+    const target = new URL(targetUrlStr);
+    const host = target.hostname.toLowerCase();
+    // Block cloud metadata SSRF
+    if (host === '169.254.169.254' || host === 'metadata.google.internal') {
+      return res.status(400).json({ success: false, error: 'Metadata host addresses are not allowed.' });
+    }
+    if (target.protocol === 'redis:' || target.protocol === 'rediss:') {
+      const port = Number(target.port || 6379);
+      const reachable = await new Promise<boolean>((resolve) => {
+        const sock = net.createConnection({ host: target.hostname, port, timeout: 2000 }, () => {
+          sock.destroy();
+          resolve(true);
+        });
+        sock.on('error', () => {
+          sock.destroy();
+          resolve(false);
+        });
+        sock.on('timeout', () => {
+          sock.destroy();
+          resolve(false);
+        });
+      });
+      return res.json({
+        success: reachable,
+        reachable,
+        pathWritable,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        checkedAt: new Date().toISOString(),
+        ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
+        backend: st.memoryBackend,
+        target: `${target.hostname}:${port}`,
+        message: reachable
+          ? `Connected to Redis memory store at ${target.hostname}:${port}.`
+          : `Redis server at ${target.hostname}:${port} did not respond (configuration is still valid if Redis runs on another host/container).`,
+      });
+    }
+
+    const probePath = st.memoryBackend === 'chroma' ? '/api/v1/heartbeat' : '/health';
+    const probeUrl = `${target.origin}${probePath}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    let reachable = false;
+    let httpStatus: number | null = null;
+    try {
+      const probeRes = await fetch(probeUrl, { method: 'GET', signal: controller.signal });
+      clearTimeout(timer);
+      httpStatus = probeRes.status;
+      reachable = probeRes.ok || probeRes.status === 404;
+    } catch {
+      clearTimeout(timer);
+      reachable = false;
+    }
+    const elapsedMs = Math.max(1, Date.now() - startedAt);
+    return res.json({
+      success: true,
+      reachable,
+      httpStatus,
+      pathWritable,
+      latencyMs: elapsedMs,
+      checkedAt: new Date().toISOString(),
+      ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
+      backend: st.memoryBackend,
+      target: target.origin,
+      message: reachable
+        ? `${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} responded at ${target.origin} (${elapsedMs}ms). ${pathMessage}`
+        : `Saved endpoint ${target.origin} (${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} service not reachable from this container yet). ${pathMessage}`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || 'Invalid memory backend URL.',
     });
   }
 });

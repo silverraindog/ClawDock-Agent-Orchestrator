@@ -997,7 +997,189 @@ export async function uninstallSkillForAgent(
     return {
       success: false,
       agentId,
+      removedSkillId: undefined,
+      skills: undefined,
       error: err?.message || 'Uninstall skill request failed',
     };
   }
 }
+
+export interface MemoryBackendDefinition {
+  label: string;
+  defaultUrl: string;
+  defaultPathPrefix: string;
+  requiresUrl: boolean;
+}
+
+export interface MemoryBackendOverviewResponse {
+  success: boolean;
+  agents: Record<string, any>;
+  backends?: Record<string, MemoryBackendDefinition>;
+  error?: string;
+}
+
+export interface MemoryBackendSaveResponse {
+  success: boolean;
+  agentId: string;
+  applyToAll?: boolean;
+  storage?: any;
+  agents?: Record<string, any>;
+  message?: string;
+  error?: string;
+}
+
+export interface MemoryBackendTestResponse {
+  success: boolean;
+  reachable: boolean;
+  pathWritable: boolean;
+  latencyMs?: number;
+  checkedAt?: string;
+  embeddingCacheSizeMb?: number;
+  backend?: string;
+  target?: string;
+  httpStatus?: number | null;
+  message?: string;
+  error?: string;
+}
+
+export async function fetchMemoryBackendState(): Promise<MemoryBackendOverviewResponse | null> {
+  try {
+    const res = await fetch('/api/memory-backend', { headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMemoryBackendConfig(
+  agentId: AgentId,
+  storage: any,
+  applyToAll: boolean = false
+): Promise<MemoryBackendSaveResponse> {
+  try {
+    const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ storage, applyToAll }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data?.success),
+      agentId,
+      applyToAll,
+      storage: data?.storage,
+      agents: data?.agents,
+      message: data?.message,
+      error: data?.error || data?.detail || (!res.ok ? `Save failed (HTTP ${res.status})` : undefined),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      agentId,
+      error: err?.message || 'Failed to save memory backend configuration.',
+    };
+  }
+}
+
+export async function testMemoryBackendConnection(
+  agentId: AgentId,
+  storage: any
+): Promise<MemoryBackendTestResponse> {
+  try {
+    const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ storage }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data?.success),
+      reachable: Boolean(data?.reachable),
+      pathWritable: Boolean(data?.pathWritable),
+      latencyMs: typeof data?.latencyMs === 'number' ? data.latencyMs : undefined,
+      backend: data?.backend,
+      target: data?.target,
+      httpStatus: data?.httpStatus,
+      message: data?.message,
+      error: data?.error || data?.detail || (!res.ok ? `Connection test failed (HTTP ${res.status})` : undefined),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      reachable: false,
+      pathWritable: false,
+      error: err?.message || 'Failed to test memory backend.',
+    };
+  }
+}
+
+export interface DiscordGatewayStatusResponse {
+  success: boolean;
+  agentId: string;
+  webhookConfigured: boolean;
+  botEnabled: boolean;
+  botTokenPresent: boolean;
+  tokenSource: 'supplied' | 'env' | 'persistence' | 'none';
+  configHasDiscordChannel: boolean;
+  tokenReferenceInConfig?: string;
+  ready: boolean;
+  issues: string[];
+  error?: string;
+}
+
+export interface DiscordBotTestResponse {
+  success: boolean;
+  agentId: string;
+  botId?: string | null;
+  botUsername?: string;
+  guildCount?: number | null;
+  tokenSavedToEnv?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export async function fetchDiscordGatewayStatus(
+  agentId: AgentId
+): Promise<DiscordGatewayStatusResponse | null> {
+  try {
+    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/status`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function testDiscordBotToken(
+  agentId: AgentId,
+  botToken?: string
+): Promise<DiscordBotTestResponse> {
+  try {
+    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-bot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ botToken: botToken || '' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data?.success),
+      agentId,
+      botId: data?.botId,
+      botUsername: data?.botUsername,
+      guildCount: data?.guildCount ?? null,
+      tokenSavedToEnv: Boolean(data?.tokenSavedToEnv),
+      message: data?.message,
+      error: data?.error || data?.detail || (!res.ok ? `Bot verification failed (HTTP ${res.status})` : undefined),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      agentId,
+      error: err?.message || 'Failed to verify Discord Bot Token.',
+    };
+  }
+}
+

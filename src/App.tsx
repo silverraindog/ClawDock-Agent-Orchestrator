@@ -23,7 +23,8 @@ import {
   Save,
   FolderTree,
   Network,
-  PackageCheck
+  PackageCheck,
+  Database
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -111,6 +112,7 @@ import { ConsoleTab } from './components/ConsoleTab';
 import { ExportTab } from './components/ExportTab';
 import { VerifiedUpdatesTab } from './components/VerifiedUpdatesTab';
 import { EverOSTab } from './components/EverOSTab';
+import { MemoryBackendTab } from './components/MemoryBackendTab';
 import { DiagnosticsTab } from './components/DiagnosticsTab';
 import { AgentLogsTab } from './components/AgentLogsTab';
 import { DockerPathsTab } from './components/DockerPathsTab';
@@ -128,7 +130,7 @@ import {
 } from './utils/configValidator';
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
 
-type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
+type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'memory-backend' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
 export default function App() {
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
@@ -3334,6 +3336,11 @@ export default function App() {
       icon: Brain 
     },
     { 
+      id: 'memory-backend', 
+      label: 'Memory Backend', 
+      icon: Database 
+    },
+    { 
       id: 'agent-skills', 
       label: 'Agent Skills', 
       icon: PackageCheck, 
@@ -3922,6 +3929,42 @@ export default function App() {
                 setSelectedAgentId(agentId);
                 setCurrentTab('config');
               }}
+            />
+          )}
+
+          {currentTab === 'memory-backend' && (
+            <MemoryBackendTab
+              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+              selectedAgentId={selectedAgentId}
+              onSelectAgent={setSelectedAgentId}
+              configs={configs}
+              onUpdateAgentStorage={(targetId, storage) => {
+                setConfigs(prev => {
+                  const base = prev[targetId] || DEFAULT_CONFIGS[targetId];
+                  const next = {
+                    ...prev,
+                    [targetId]: { ...base, storage }
+                  };
+                  saveLocalPersistence('configs', next);
+                  return next;
+                });
+              }}
+              onUpdateFleetStorage={(updatedMap) => {
+                setConfigs(prev => {
+                  const next = { ...prev };
+                  (Object.keys(updatedMap) as AgentId[]).forEach(id => {
+                    const base = prev[id] || DEFAULT_CONFIGS[id];
+                    if (base) {
+                      next[id] = { ...base, storage: updatedMap[id] };
+                    }
+                  });
+                  saveLocalPersistence('configs', next);
+                  return next;
+                });
+              }}
+              onSaveAgentConfig={(restart) => handleSaveConfig(restart)}
+              onAddToast={addToast}
+              onNavigateEverOS={() => setCurrentTab('everos')}
             />
           )}
 

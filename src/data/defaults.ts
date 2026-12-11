@@ -195,6 +195,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       autoSummarizeInterval: 25,
       maxHistoryTurns: 100,
       vectorDbUrl: 'http://everos:8080',
+      embeddingCacheSizeMb: 256,
     },
     customEnv: {
       HERMES_LOG_LEVEL: 'INFO',
@@ -317,6 +318,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       autoSummarizeInterval: 50,
       maxHistoryTurns: 40,
       vectorDbUrl: 'http://everos:8080',
+      embeddingCacheSizeMb: 64,
     },
     customEnv: {
       RUST_LOG: 'info',
@@ -419,6 +421,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       autoSummarizeInterval: 30,
       maxHistoryTurns: 80,
       vectorDbUrl: 'http://everos:8080',
+      embeddingCacheSizeMb: 256,
     },
     customEnv: {
       NODE_ENV: 'production',
@@ -532,6 +535,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       autoSummarizeInterval: 20,
       maxHistoryTurns: 30,
       vectorDbUrl: 'http://everos:8080',
+      embeddingCacheSizeMb: 128,
     },
     customEnv: {
       PICOCLAW_MODE: 'gateway',
