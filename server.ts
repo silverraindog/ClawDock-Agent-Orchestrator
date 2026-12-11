@@ -2716,7 +2716,7 @@ vector_db_url = "http://everos:8080"`
     format: 'json',
     content: JSON.stringify({
       agentId: "picoclaw",
-      version: "1.0.0",
+      version: 2,
       name: "PicoClaw Go",
       persona: "Pico",
       mode: "gateway",
@@ -4926,15 +4926,115 @@ vector_db_url = "${sto?.vectorDbUrl || 'http://everos:8080'}"
   return tomlStr;
 }
 
+function resolvePicoClawIntVersionServer(existingVersion: unknown, cfgVersion: unknown): number {
+  if (typeof existingVersion === 'number' && Number.isInteger(existingVersion) && existingVersion > 0) {
+    return existingVersion;
+  }
+  if (typeof existingVersion === 'string' && /^\d+$/.test(existingVersion.trim())) {
+    const parsed = parseInt(existingVersion.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  if (typeof cfgVersion === 'number' && Number.isInteger(cfgVersion) && cfgVersion > 0) {
+    return cfgVersion;
+  }
+  if (typeof cfgVersion === 'string' && /^\d+$/.test(cfgVersion.trim())) {
+    const parsed = parseInt(cfgVersion.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  return 2;
+}
+
+function generatePicoClawJsonServer(cfg: any, existingPaths: string[]): string {
+  let baseObj: Record<string, any> | null = null;
+  for (const cand of existingPaths) {
+    try {
+      if (fs.existsSync(cand)) {
+        const parsed = JSON.parse(fs.readFileSync(cand, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          baseObj = parsed;
+          break;
+        }
+      }
+    } catch {}
+  }
+
+  const intVersion = resolvePicoClawIntVersionServer(baseObj?.version, cfg?.version);
+
+  if (baseObj && (baseObj.agents || Array.isArray(baseObj.model_list) || baseObj.channel_list)) {
+    const next: Record<string, any> = { ...baseObj, version: intVersion };
+    if (cfg?.model && typeof cfg.model === 'object') {
+      const modelId = String(cfg.model.model || '').trim();
+      const provider = String(cfg.model.provider || '').trim();
+      if (next.agents && typeof next.agents === 'object') {
+        const defaults = next.agents.defaults && typeof next.agents.defaults === 'object' ? { ...next.agents.defaults } : {};
+        if (modelId) defaults.model_name = modelId;
+        if (cfg.model.maxTokens !== undefined) defaults.max_tokens = Number(cfg.model.maxTokens) || defaults.max_tokens;
+        if (cfg.model.contextWindow !== undefined) defaults.context_window = Number(cfg.model.contextWindow) || defaults.context_window;
+        if (cfg.model.temperature !== undefined) defaults.temperature = Number(cfg.model.temperature);
+        next.agents = { ...next.agents, defaults };
+      }
+      if (Array.isArray(next.model_list) && modelId) {
+        const idx = next.model_list.findIndex((m: any) => m && (m.model_name === modelId || m.model === modelId));
+        if (idx >= 0) {
+          next.model_list = next.model_list.map((m: any, i: number) =>
+            i === idx
+              ? {
+                  ...m,
+                  ...(provider ? { provider } : {}),
+                  model: modelId,
+                  ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
+                }
+              : m
+          );
+        } else if (next.model_list.length > 0) {
+          next.model_list = [
+            {
+              ...next.model_list[0],
+              model_name: modelId,
+              model: modelId,
+              ...(provider ? { provider } : {}),
+              ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
+            },
+            ...next.model_list.slice(1),
+          ];
+        }
+      }
+    }
+    return JSON.stringify(next, null, 2);
+  }
+
+  const base = baseObj || {
+    agentId: 'picoclaw',
+    name: 'PicoClaw Go',
+    persona: 'Pico',
+    mode: 'gateway',
+    logLevel: 'info',
+    port: 8083,
+  };
+
+  return JSON.stringify({
+    ...base,
+    agentId: base.agentId || 'picoclaw',
+    version: intVersion,
+    ...(cfg?.model ? { model: { ...(base.model || {}), ...cfg.model } } : {}),
+    ...(cfg?.channels ? { channels: { ...(base.channels || {}), ...cfg.channels } } : {}),
+    ...(cfg?.system ? { system: { ...(base.system || {}), ...cfg.system } } : {}),
+    ...(cfg?.security ? { security: { ...(base.security || {}), ...cfg.security } } : {}),
+    ...(cfg?.storage ? { storage: { ...(base.storage || {}), ...cfg.storage } } : {}),
+    ...(cfg?.customEnv ? { customEnv: { ...(base.customEnv || {}), ...cfg.customEnv } } : {}),
+  }, null, 2);
+}
+
 // Save / update native config file for agent container and restart container
 app.put('/api/agents/:id/config', (req, res) => {
   const agentId = req.params.id;
   const { nativeContent: rawNativeContent, restartContainer, config } = req.body;
+  const hasRawNativeContent = typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0;
 
-  if (agentId === 'zeroclaw' && typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0) {
+  if (agentId === 'zeroclaw' && hasRawNativeContent) {
     return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview to review and apply native configuration changes.' });
   }
-  if (agentId === 'picoclaw' && typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0) {
+  if (agentId === 'picoclaw' && hasRawNativeContent) {
     try {
       const parsedPico = JSON.parse(rawNativeContent);
       if (!parsedPico || typeof parsedPico !== 'object' || Array.isArray(parsedPico)) {
@@ -4988,7 +5088,7 @@ app.put('/api/agents/:id/config', (req, res) => {
   };
 
   if (agentId === 'openclaw') {
-    if (typeof nativeContent === 'string' && nativeContent.trim().startsWith('{')) {
+    if (hasRawNativeContent && nativeContent.trim().startsWith('{')) {
       try {
         const cleanedNative = ensureOpenClawGateway(JSON.parse(nativeContent));
         nativeContent = JSON.stringify(cleanedNative, null, 2);
@@ -4997,7 +5097,7 @@ app.put('/api/agents/:id/config', (req, res) => {
       const cleanedNative = ensureOpenClawGateway(config);
       nativeContent = JSON.stringify(cleanedNative, null, 2);
     }
-  } else if (config) {
+  } else if (config && !hasRawNativeContent) {
     const effectiveConfig = ensureOpenClawGateway(config);
     if (def.format === 'yaml') {
       if (agentId === 'hermes-agent') {
@@ -5020,7 +5120,16 @@ app.put('/api/agents/:id/config', (req, res) => {
         }
       }
     } else if (def.format === 'json') {
-      nativeContent = JSON.stringify(effectiveConfig, null, 2);
+      if (agentId === 'picoclaw') {
+        nativeContent = generatePicoClawJsonServer(effectiveConfig, [
+          relPath,
+          absPath,
+          '/home/picoclaw/.picoclaw/config.json',
+          '/home/picoclaw/config.json'
+        ]);
+      } else {
+        nativeContent = JSON.stringify(effectiveConfig, null, 2);
+      }
     }
   } else if (nativeContent && nativeContent.trim().startsWith('{')) {
     try {
@@ -5383,6 +5492,7 @@ app.put('/api/agents/:id/config', (req, res) => {
       success: true,
       agentId,
       filePath: `data/clawdock/${nativeFileName}`,
+      nativeContent,
       restarted: effectiveRestarted,
       containerRestarted,
       containerName: matchedContainerName || undefined,

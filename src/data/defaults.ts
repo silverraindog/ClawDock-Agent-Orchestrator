@@ -1298,7 +1298,7 @@ vector_db_url = "http://everos:8080"`
     format: 'json',
     content: JSON.stringify({
       agentId: "picoclaw",
-      version: "1.0.0",
+      version: 2,
       name: "PicoClaw Go",
       persona: "Pico",
       mode: "gateway",

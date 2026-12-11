@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
 import { PicoClawSettings, configPatch } from '../components/PicoClawSettings';
+import { generatePicoClawJson } from '../utils/configParser';
 
 describe('PicoClaw unified configuration interface', () => {
   it('renders the same unified configuration interface and action toolbar as other agents', () => {
@@ -40,7 +41,7 @@ describe('PicoClaw unified configuration interface', () => {
     expect(html).not.toContain('PicoClaw saves are disabled');
   });
 
-  it('opens the picoclaw.json native editor view when initialNative is true', () => {
+  it('opens the picoclaw.json native editor view with integer version when initialNative is true', () => {
     const html = renderToStaticMarkup(
       <ConfigTab
         agentId="picoclaw"
@@ -56,6 +57,24 @@ describe('PicoClaw unified configuration interface', () => {
     expect(html).toContain('Live editing');
     expect(html).toContain('picoclaw.json');
     expect(html).toContain('Regenerate from UI');
+    expect(html).not.toContain('&quot;version&quot;: &quot;1.0.0&quot;');
+  });
+
+  it('generates PicoClaw JSON with integer version and preserves custom native versions/sections', () => {
+    const generated = JSON.parse(generatePicoClawJson(DEFAULT_CONFIGS.picoclaw));
+    expect(generated.version).toBe(2);
+    expect(typeof generated.version).toBe('number');
+
+    const upstreamExisting = JSON.stringify({
+      version: 3,
+      agents: { defaults: { model_name: 'old-model', temperature: 0.7 } },
+      model_list: [{ model_name: 'qwen2.5-coder:7b', provider: 'ollama', model: 'qwen2.5-coder:7b' }],
+      channel_list: { telegram: { enabled: false } },
+    });
+    const merged = JSON.parse(generatePicoClawJson(DEFAULT_CONFIGS.picoclaw, upstreamExisting));
+    expect(merged.version).toBe(3);
+    expect(merged.agents.defaults.model_name).toBe('qwen2.5-coder:7b');
+    expect(merged.channel_list).toEqual({ telegram: { enabled: false } });
   });
 
   it('supports embedded PicoClawSettings rendering without duplicate outer header', () => {

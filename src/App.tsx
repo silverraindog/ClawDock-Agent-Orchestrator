@@ -126,7 +126,7 @@ import {
   SchemaValidationError, 
   NetworkTransportError 
 } from './utils/configValidator';
-import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, sanitizeOpenClawNativeObject } from './utils/configParser';
+import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject } from './utils/configParser';
 
 type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
@@ -2060,6 +2060,9 @@ export default function App() {
         } else if (selectedAgentId === 'openclaw') {
           const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
           nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);
+        } else if (selectedAgentId === 'picoclaw') {
+          const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
+          nativeContent = generatePicoClawJson(normalizedConfig, existingLocalNative);
         } else {
           nativeContent = JSON.stringify(normalizedConfig, null, 2);
         }

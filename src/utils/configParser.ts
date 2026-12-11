@@ -272,6 +272,24 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       model: mod,
     };
   }
+  // PicoClaw native schema support (agents.defaults.model_name + model_list[])
+  if (!normalized.model?.model && (raw.agents?.defaults?.model_name || Array.isArray(raw.model_list))) {
+    const defaultModelName = raw.agents?.defaults?.model_name;
+    const matchedEntry = Array.isArray(raw.model_list)
+      ? (raw.model_list.find((m: any) => m && m.model_name === defaultModelName) || raw.model_list[0])
+      : undefined;
+    const rawModelId = matchedEntry?.model || defaultModelName || '';
+    const rawProvider = matchedEntry?.provider || (rawModelId.includes('/') ? rawModelId.split('/')[0] : 'ollama');
+    normalized.model = {
+      ...(normalized.model || {}),
+      provider: rawProvider,
+      model: rawModelId,
+      baseUrl: matchedEntry?.api_base || normalized.model?.baseUrl,
+      temperature: raw.agents?.defaults?.temperature ?? normalized.model?.temperature,
+      maxTokens: raw.agents?.defaults?.max_tokens ?? normalized.model?.maxTokens,
+      contextWindow: raw.agents?.defaults?.context_window ?? normalized.model?.contextWindow,
+    };
+  }
   if (raw.gateway && typeof raw.gateway === 'object') {
     normalized.gateway = { ...raw.gateway };
   }
@@ -939,5 +957,110 @@ export function generateOpenClawJson(
 
   const sanitized = sanitizeOpenClawNativeObject(combined, cfg?.gateway);
   return JSON.stringify(sanitized, null, 2);
+}
+
+function resolvePicoClawIntVersion(existingVersion: unknown, cfgVersion: unknown): number {
+  if (typeof existingVersion === 'number' && Number.isInteger(existingVersion) && existingVersion > 0) {
+    return existingVersion;
+  }
+  if (typeof existingVersion === 'string' && /^\d+$/.test(existingVersion.trim())) {
+    const parsed = parseInt(existingVersion.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  if (typeof cfgVersion === 'number' && Number.isInteger(cfgVersion) && cfgVersion > 0) {
+    return cfgVersion;
+  }
+  if (typeof cfgVersion === 'string' && /^\d+$/.test(cfgVersion.trim())) {
+    const parsed = parseInt(cfgVersion.trim(), 10);
+    if (parsed > 0) return parsed;
+  }
+  return 2;
+}
+
+export function generatePicoClawJson(
+  cfg: Partial<AgentFullConfig> | any,
+  existingNativeContent?: string
+): string {
+  let baseObj: Record<string, any> | null = null;
+  if (existingNativeContent && existingNativeContent.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(existingNativeContent);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        baseObj = parsed;
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+
+  const intVersion = resolvePicoClawIntVersion(baseObj?.version, cfg?.version);
+
+  // If existing native file uses PicoClaw's upstream native structure (agents / model_list / channel_list),
+  // preserve that layout and integer version instead of overwriting it with ClawDock wrapper keys.
+  if (baseObj && (baseObj.agents || Array.isArray(baseObj.model_list) || baseObj.channel_list)) {
+    const next: Record<string, any> = { ...baseObj, version: intVersion };
+    if (cfg?.model && typeof cfg.model === 'object') {
+      const modelId = String(cfg.model.model || '').trim();
+      const provider = String(cfg.model.provider || '').trim();
+      if (next.agents && typeof next.agents === 'object') {
+        const defaults = next.agents.defaults && typeof next.agents.defaults === 'object' ? { ...next.agents.defaults } : {};
+        if (modelId) defaults.model_name = modelId;
+        if (cfg.model.maxTokens !== undefined) defaults.max_tokens = Number(cfg.model.maxTokens) || defaults.max_tokens;
+        if (cfg.model.contextWindow !== undefined) defaults.context_window = Number(cfg.model.contextWindow) || defaults.context_window;
+        if (cfg.model.temperature !== undefined) defaults.temperature = Number(cfg.model.temperature);
+        next.agents = { ...next.agents, defaults };
+      }
+      if (Array.isArray(next.model_list) && modelId) {
+        const existingIdx = next.model_list.findIndex((m: any) => m && (m.model_name === modelId || m.model === modelId));
+        if (existingIdx >= 0) {
+          next.model_list = next.model_list.map((m: any, i: number) =>
+            i === existingIdx
+              ? {
+                  ...m,
+                  ...(provider ? { provider } : {}),
+                  model: modelId,
+                  ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
+                }
+              : m
+          );
+        } else if (next.model_list.length > 0) {
+          next.model_list = [
+            {
+              ...next.model_list[0],
+              model_name: modelId,
+              model: modelId,
+              ...(provider ? { provider } : {}),
+              ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
+            },
+            ...next.model_list.slice(1),
+          ];
+        }
+      }
+    }
+    return JSON.stringify(next, null, 2);
+  }
+
+  const base = baseObj || {
+    agentId: 'picoclaw',
+    name: 'PicoClaw Go',
+    persona: 'Pico',
+    mode: 'gateway',
+    logLevel: 'info',
+    port: 8083,
+  };
+
+  const merged: Record<string, any> = {
+    ...base,
+    agentId: base.agentId || 'picoclaw',
+    version: intVersion,
+    ...(cfg?.model ? { model: { ...(base.model || {}), ...cfg.model } } : {}),
+    ...(cfg?.channels ? { channels: { ...(base.channels || {}), ...cfg.channels } } : {}),
+    ...(cfg?.system ? { system: { ...(base.system || {}), ...cfg.system } } : {}),
+    ...(cfg?.security ? { security: { ...(base.security || {}), ...cfg.security } } : {}),
+    ...(cfg?.storage ? { storage: { ...(base.storage || {}), ...cfg.storage } } : {}),
+    ...(cfg?.customEnv ? { customEnv: { ...(base.customEnv || {}), ...cfg.customEnv } } : {}),
+  };
+
+  return JSON.stringify(merged, null, 2);
 }
 

@@ -588,7 +588,7 @@ vector_db_url = "http://everos:8080"
       format: 'json',
       content: `{
   "agent_id": "picoclaw",
-  "version": "1.0.0",
+  "version": 2,
   "agent_name": "PicoClaw Go",
   "persona": "PicoClaw Go",
   "model": {
@@ -3399,6 +3399,40 @@ fallback:
             const body = await readRequestBody(req);
             let nativeContent = body.nativeContent;
             let resolvedGatewayObj: Record<string, any> | null = null;
+            if (agentId === 'picoclaw') {
+              if (typeof nativeContent === 'string' && nativeContent.trim().length > 0) {
+                try {
+                  const parsedPico = JSON.parse(nativeContent);
+                  if (!parsedPico || typeof parsedPico !== 'object' || Array.isArray(parsedPico)) {
+                    res.statusCode = 400;
+                    return res.end(JSON.stringify({ success: false, error: 'PicoClaw nativeContent must be a valid JSON object.' }));
+                  }
+                  nativeContent = JSON.stringify(parsedPico, null, 2);
+                } catch (e: any) {
+                  res.statusCode = 400;
+                  return res.end(JSON.stringify({ success: false, error: `Invalid PicoClaw JSON: ${e?.message || 'syntax error'}` }));
+                }
+              } else if (body?.config && typeof body.config === 'object') {
+                const fallbackPico = defaultNativeFiles['picoclaw'];
+                const picoFilePath = path.join(dataDir, fallbackPico.fileName);
+                let basePico: Record<string, any> = {};
+                for (const cand of ['/data/clawdock/picoclaw.json', picoFilePath]) {
+                  try {
+                    if (fs.existsSync(cand)) {
+                      const existingPico = JSON.parse(fs.readFileSync(cand, 'utf8'));
+                      if (existingPico && typeof existingPico === 'object' && !Array.isArray(existingPico)) {
+                        basePico = existingPico;
+                        break;
+                      }
+                    }
+                  } catch {}
+                }
+                const intVer = typeof basePico.version === 'number' && Number.isInteger(basePico.version) && basePico.version > 0
+                  ? basePico.version
+                  : (typeof body.config.version === 'number' && Number.isInteger(body.config.version) && body.config.version > 0 ? body.config.version : 2);
+                nativeContent = JSON.stringify({ ...basePico, ...body.config, version: intVer }, null, 2);
+              }
+            }
             if (agentId === 'openclaw') {
               const persistBefore = readPersistenceJson();
               const persistedGw = (persistBefore?.gateway && typeof persistBefore.gateway === 'object' ? persistBefore.gateway : null)
@@ -3448,10 +3482,19 @@ fallback:
             const filePath = path.join(dataDir, fallback.fileName);
             if (typeof nativeContent === 'string') {
               try { fs.writeFileSync(filePath, nativeContent, 'utf8'); } catch {}
+              try { fs.writeFileSync(`/data/clawdock/${fallback.fileName}`, nativeContent, 'utf8'); } catch {}
               if (agentId === 'openclaw') {
                 for (const extraTarget of ['/data/clawdock/openclaw.json', '/home/openclaw/.openclaw/openclaw.json', '/home/openclaw/openclaw.json', '/home/openclaw/.openclaw/config.json']) {
                   try {
                     if (extraTarget.startsWith('/home/openclaw') && !fs.existsSync('/home/openclaw')) continue;
+                    fs.mkdirSync(path.dirname(extraTarget), { recursive: true });
+                    fs.writeFileSync(extraTarget, nativeContent, 'utf8');
+                  } catch {}
+                }
+              } else if (agentId === 'picoclaw') {
+                for (const extraTarget of ['/home/picoclaw/.picoclaw/config.json', '/home/picoclaw/config.json']) {
+                  try {
+                    if (!fs.existsSync('/home/picoclaw')) continue;
                     fs.mkdirSync(path.dirname(extraTarget), { recursive: true });
                     fs.writeFileSync(extraTarget, nativeContent, 'utf8');
                   } catch {}

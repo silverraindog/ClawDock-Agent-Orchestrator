@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Zap,
   Radio,
@@ -69,7 +69,9 @@ import {
 import {
   parseNativeConfigToSchema,
   generateHermesYaml,
-  generateZeroClawToml
+  generateZeroClawToml,
+  generateOpenClawJson,
+  generatePicoClawJson
 } from '../utils/configParser';
 import {
   AgentPurpose,
@@ -204,17 +206,43 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const [customEnvVal, setCustomEnvVal] = useState('');
   const [cliCommandInput, setCliCommandInput] = useState('');
 
-  const buildNativeText = (cfg: AgentFullConfig): string => {
+  const buildNativeText = (cfg: AgentFullConfig, existingNative?: string): string => {
     if (agentId === 'hermes-agent') return generateHermesYaml(cfg);
     if (agentId === 'zeroclaw') return generateZeroClawToml(cfg);
+    if (agentId === 'openclaw') return generateOpenClawJson(cfg, existingNative);
+    if (agentId === 'picoclaw') return generatePicoClawJson(cfg, existingNative);
     return JSON.stringify(cfg, null, 2);
   };
 
   const [nativeContent, setNativeContent] = useState<string>(() => buildNativeText(safeConfig));
+  const hasManualNativeEditRef = useRef(false);
+  const uiSyncKey = JSON.stringify([
+    agentId,
+    safeConfig.model?.model,
+    safeConfig.model?.provider,
+    safeConfig.model?.baseUrl,
+    safeConfig.channels?.discord
+  ]);
+  const lastUiSyncKeyRef = useRef(uiSyncKey);
 
   useEffect(() => {
-    setNativeContent(buildNativeText(safeConfig));
-  }, [agentId, safeConfig.model?.model, safeConfig.model?.provider, safeConfig.model?.baseUrl, safeConfig.channels?.discord]);
+    hasManualNativeEditRef.current = false;
+    if (typeof window === 'undefined') return;
+    let active = true;
+    void fetchAgentLiveConfig(agentId).then(live => {
+      if (active && !hasManualNativeEditRef.current && live?.success && typeof live.nativeContent === 'string' && live.nativeContent.trim()) {
+        setNativeContent(live.nativeContent);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [agentId]);
+
+  useEffect(() => {
+    if (lastUiSyncKeyRef.current === uiSyncKey) return;
+    lastUiSyncKeyRef.current = uiSyncKey;
+    if (subTab === 'native' && hasManualNativeEditRef.current) return;
+    setNativeContent(prev => buildNativeText(safeConfig, prev));
+  }, [uiSyncKey, subTab, safeConfig]);
 
   const diagnostics = useMemo(() => {
     return validateDeepLinkSchema(nativeContent, safeConfig, nativeFormat, agentId);
@@ -283,6 +311,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const handleSyncFromLiveFile = async () => {
     const live = await fetchAgentLiveConfig(agentId);
     if (live.success && live.nativeContent) {
+      hasManualNativeEditRef.current = false;
       setNativeContent(live.nativeContent);
     }
     if (live.success && live.configSchema) {
@@ -1257,7 +1286,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setNativeContent(buildNativeText(safeConfig))}
+                onClick={() => {
+                  hasManualNativeEditRef.current = false;
+                  setNativeContent(prev => buildNativeText(safeConfig, prev));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-indigo-300 border border-slate-700 cursor-pointer"
               >
                 Regenerate from UI
@@ -1268,14 +1300,20 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           {nativeFormat === 'yaml' && (
             <YamlEditor
               initialYaml={nativeContent}
-              onChange={val => setNativeContent(val)}
+              onChange={val => {
+                hasManualNativeEditRef.current = true;
+                setNativeContent(val);
+              }}
               height="320px"
             />
           )}
 
           <InlineDiagnosticsEditor
             content={nativeContent}
-            onChangeContent={setNativeContent}
+            onChangeContent={val => {
+              hasManualNativeEditRef.current = true;
+              setNativeContent(val);
+            }}
             format={nativeFormat}
             rawMode="native"
             fileName={nativeMeta?.fileName || 'config'}
@@ -1285,9 +1323,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             syntaxDetail={diagnostics.syntaxDetail}
             onApplyFix={issue => {
               const fixed = applySingleFix(nativeContent, issue, safeConfig, nativeFormat);
+              hasManualNativeEditRef.current = true;
               setNativeContent(fixed);
             }}
-            onAutoFixSyntax={() => setNativeContent(buildNativeText(safeConfig))}
+            onAutoFixSyntax={() => {
+              hasManualNativeEditRef.current = false;
+              setNativeContent(prev => buildNativeText(safeConfig, prev));
+            }}
             onSyncNativeToSchema={() => {
               const parsed = parseNativeConfigToSchema(agentId, nativeContent, nativeFormat);
               if (parsed.model) {

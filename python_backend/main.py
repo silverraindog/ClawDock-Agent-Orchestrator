@@ -862,6 +862,10 @@ def docker_exec_config(agent_id: str):
         else:
             if agent_id == "openclaw":
                 native_content = json.dumps(sanitize_openclaw_native_obj(schema), indent=2)
+            elif agent_id == "picoclaw":
+                pico_schema = dict(schema)
+                pico_schema["version"] = 2
+                native_content = json.dumps(pico_schema, indent=2)
             else:
                 native_content = json.dumps(schema, indent=2)
 
@@ -950,6 +954,31 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     if agent_id == "openclaw" and not has_native_content and isinstance(cfg, dict):
         persist_gw = read_persistence_all().get("gateway")
         native_content = json.dumps(sanitize_openclaw_native_obj(cfg, persist_gw), indent=2)
+        has_native_content = True
+    elif agent_id == "picoclaw" and not has_native_content and isinstance(cfg, dict):
+        base_pico: Dict[str, Any] = {}
+        for cand in ("/data/clawdock/picoclaw.json", os.path.join("data", "clawdock", "picoclaw.json")):
+            if os.path.exists(cand):
+                try:
+                    with open(cand, "r", encoding="utf-8") as existing_f:
+                        loaded = json.load(existing_f)
+                        if isinstance(loaded, dict):
+                            base_pico = loaded
+                            break
+                except Exception:
+                    pass
+        raw_ver = base_pico.get("version") if base_pico else cfg.get("version")
+        if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver > 0:
+            int_ver = raw_ver
+        elif isinstance(raw_ver, str) and raw_ver.strip().isdigit() and int(raw_ver.strip()) > 0:
+            int_ver = int(raw_ver.strip())
+        else:
+            int_ver = 2
+        if base_pico and ("agents" in base_pico or "model_list" in base_pico or "channel_list" in base_pico):
+            merged_pico = {**base_pico, "version": int_ver}
+        else:
+            merged_pico = {**base_pico, **cfg, "agentId": base_pico.get("agentId", "picoclaw"), "version": int_ver}
+        native_content = json.dumps(merged_pico, indent=2)
         has_native_content = True
 
     if has_native_content:
