@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
 from starlette.responses import PlainTextResponse, Response, FileResponse, JSONResponse, StreamingResponse
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 import os
 import json
 import logging
@@ -39,6 +39,13 @@ import openclaw_doctor
 import picoclaw_launcher
 import hermes_config
 import env_files
+from sqlite_migration import (
+    SqliteConfigMigrator,
+    convert_legacy_version_to_int,
+    sanitize_picoclaw_native_object,
+    sanitize_pre_save_payload,
+    sanitize_raw_config_pre_save,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
@@ -124,6 +131,28 @@ app.state.docker_manager = docker_mgr
 # In-memory or filesystem store
 CONFIG_STORE_DIR = os.environ.get("CONFIG_STORE_DIR", "/tmp/clawdock_configs")
 os.makedirs(CONFIG_STORE_DIR, exist_ok=True)
+
+_MIGRATION_DB_DIR = "/data/clawdock" if os.path.isdir("/data/clawdock") and os.access("/data/clawdock", os.W_OK) else os.path.join("data", "clawdock")
+if not os.path.isdir(_MIGRATION_DB_DIR):
+    _MIGRATION_DB_DIR = CONFIG_STORE_DIR
+CONFIG_MIGRATOR = SqliteConfigMigrator(os.path.join(_MIGRATION_DB_DIR, "clawdock_migrations.db"))
+try:
+    _STARTUP_MIGRATION_REPORT = CONFIG_MIGRATOR.run_migrations([
+        "/data/clawdock",
+        os.path.join("data", "clawdock"),
+        CONFIG_STORE_DIR,
+        "/home/picoclaw/.picoclaw",
+        "/home/picoclaw",
+        "/home/sipeed/.picoclaw",
+    ])
+    if _STARTUP_MIGRATION_REPORT.get("migratedFilesCount") or _STARTUP_MIGRATION_REPORT.get("sanitizedFieldsCount"):
+        logger.info(
+            "[SqliteConfigMigrator] Startup migration applied: files=%s sanitized=%s",
+            _STARTUP_MIGRATION_REPORT.get("migratedFilesCount"),
+            _STARTUP_MIGRATION_REPORT.get("sanitizedFieldsCount"),
+        )
+except Exception as _mig_exc:
+    logger.warning("[SqliteConfigMigrator] Startup migration skipped: %s", _mig_exc)
 
 AGENT_STATES: Dict[str, Dict[str, Any]] = {
     "hermes-agent": {
@@ -892,6 +921,13 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         if "model" in payload or "system" in payload or "channels" in payload:
             cfg = payload
 
+    presave_sanitized_fields: List[str] = []
+    if isinstance(cfg, dict):
+        cfg, _, sec_fields = sanitize_pre_save_payload(cfg, agent_id)
+        presave_sanitized_fields.extend(sec_fields)
+        if agent_id in ("picoclaw", "zeroclaw") and isinstance(cfg.get("version"), str):
+            cfg["version"] = convert_legacy_version_to_int(cfg["version"], agent_id)
+
     native_content = payload.get("nativeContent")
     has_native_content = isinstance(native_content, str) and bool(native_content)
     if agent_id == "zeroclaw" and has_native_content:
@@ -957,7 +993,11 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         has_native_content = True
     elif agent_id == "picoclaw" and not has_native_content and isinstance(cfg, dict):
         base_pico: Dict[str, Any] = {}
-        for cand in ("/data/clawdock/picoclaw.json", os.path.join("data", "clawdock", "picoclaw.json")):
+        for cand in (
+            "/data/clawdock/picoclaw.json",
+            os.path.join("data", "clawdock", "picoclaw.json"),
+            "/home/picoclaw/.picoclaw/config.json",
+        ):
             if os.path.exists(cand):
                 try:
                     with open(cand, "r", encoding="utf-8") as existing_f:
@@ -967,18 +1007,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                             break
                 except Exception:
                     pass
-        raw_ver = base_pico.get("version") if base_pico else cfg.get("version")
-        if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver > 0:
-            int_ver = raw_ver
-        elif isinstance(raw_ver, str) and raw_ver.strip().isdigit() and int(raw_ver.strip()) > 0:
-            int_ver = int(raw_ver.strip())
-        else:
-            int_ver = 2
-        if base_pico and ("agents" in base_pico or "model_list" in base_pico or "channel_list" in base_pico):
-            merged_pico = {**base_pico, "version": int_ver}
-        else:
-            merged_pico = {**base_pico, **cfg, "agentId": base_pico.get("agentId", "picoclaw"), "version": int_ver}
-        native_content = json.dumps(merged_pico, indent=2)
+        cleaned_pico, _ = sanitize_picoclaw_native_object(cfg, base_pico)
+        native_content = json.dumps(cleaned_pico, indent=2)
         has_native_content = True
 
     if has_native_content:
@@ -991,13 +1021,42 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                     native_content = json.dumps(cleaned_native, indent=2)
             except Exception:
                 pass
+        elif agent_id == "picoclaw":
+            try:
+                parsed_native = json.loads(native_content)
+                if isinstance(parsed_native, dict):
+                    cleaned_native, _ = sanitize_picoclaw_native_object(parsed_native)
+                    native_content = json.dumps(cleaned_native, indent=2)
+            except Exception:
+                pass
         file_map = {
             "hermes-agent": "config.yaml",
             "zeroclaw": "zeroclaw.toml",
             "openclaw": "openclaw.json",
             "picoclaw": "picoclaw.json",
         }
+        fmt_map = {
+            "hermes-agent": "yaml",
+            "zeroclaw": "toml",
+            "openclaw": "json",
+            "picoclaw": "json",
+        }
         fname = file_map[agent_id]
+        raw_content, raw_mod, raw_sec_fields = sanitize_raw_config_pre_save(
+            native_content, fmt_map[agent_id], agent_id
+        )
+        if raw_mod:
+            native_content = raw_content
+            for f in raw_sec_fields:
+                if f not in presave_sanitized_fields:
+                    presave_sanitized_fields.append(f)
+
+        if presave_sanitized_fields:
+            try:
+                CONFIG_MIGRATOR.record_runtime_sanitization(agent_id, fname, presave_sanitized_fields)
+            except Exception:
+                pass
+
         saved = False
         last_error = None
         for dir_path in ["/data/clawdock", os.path.join("data", "clawdock")]:
@@ -1086,6 +1145,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         "containerId": restart_result.get("containerId"),
         "containerName": restart_result.get("containerName"),
         "status": restart_result.get("status"),
+        "sanitizedFields": presave_sanitized_fields,
         "execLogs": exec_logs,
         "message": (
             f"Saved config for {agent_id} and restarted container {restart_result.get('containerName', agent_id)}."
@@ -1413,17 +1473,28 @@ def merge_persistence_safely(existing_input: Dict[str, Any], patch_input: Dict[s
     return next_data, is_gw_write, clobber_prevented
 
 
+def _normalize_persistence_versions_and_secrets(data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
+    sanitized, _modified, sec_fields = sanitize_pre_save_payload(data, "clawdock")
+    if isinstance(sanitized, dict) and isinstance(sanitized.get("configs"), dict):
+        for aid in ("picoclaw", "zeroclaw"):
+            cfg = sanitized["configs"].get(aid)
+            if isinstance(cfg, dict) and isinstance(cfg.get("version"), str):
+                cfg["version"] = convert_legacy_version_to_int(cfg["version"], aid)
+    return sanitized, sec_fields
+
+
 def write_persistence_all(data: Dict[str, Any], context_label: str = "write_persistence_all", force_gateway_audit: bool = False) -> None:
+    sanitized_data, sec_fields = _normalize_persistence_versions_and_secrets(data)
     target_paths = get_persistence_target_paths()
     should_audit = (
         force_gateway_audit
-        or bool(data.get("gateway") or ((data.get("configs") or {}).get("openclaw") or {}).get("gateway"))
+        or bool(sanitized_data.get("gateway") or ((sanitized_data.get("configs") or {}).get("openclaw") or {}).get("gateway"))
         or "gateway" in context_label.lower()
         or "openclaw" in context_label.lower()
     )
     if should_audit:
         log_persistence_gateway_audit("PRE_WRITE", context_label, read_persistence_all(), target_paths)
-    serialized = json.dumps(data, indent=2)
+    serialized = json.dumps(sanitized_data, indent=2)
     for p_file in target_paths:
         try:
             os.makedirs(os.path.dirname(p_file), exist_ok=True)
@@ -1431,6 +1502,11 @@ def write_persistence_all(data: Dict[str, Any], context_label: str = "write_pers
                 f.write(serialized)
         except Exception as exc:
             logger.warning("Failed writing persistence.json to %s: %s", p_file, exc)
+    if sec_fields:
+        try:
+            CONFIG_MIGRATOR.record_runtime_sanitization("persistence", target_paths[0] if target_paths else "persistence.json", sec_fields)
+        except Exception:
+            pass
     if should_audit:
         log_persistence_gateway_audit("POST_WRITE", context_label, read_persistence_all(), target_paths)
 
@@ -1546,6 +1622,24 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
     return cleaned
 
 
+@app.get("/api/migrations/status")
+def get_migrations_status():
+    return {"success": True, **CONFIG_MIGRATOR.get_status()}
+
+
+@app.post("/api/migrations/run")
+def run_migrations_endpoint():
+    report = CONFIG_MIGRATOR.run_migrations([
+        "/data/clawdock",
+        os.path.join("data", "clawdock"),
+        CONFIG_STORE_DIR,
+        "/home/picoclaw/.picoclaw",
+        "/home/picoclaw",
+        "/home/sipeed/.picoclaw",
+    ])
+    return {**report, "status": CONFIG_MIGRATOR.get_status()}
+
+
 @app.api_route("/api/persistence", methods=["GET", "POST", "PUT"])
 def handle_persistence(request: Request, payload: Dict[str, Any] = Body(default={})):
     data = read_persistence_all()
@@ -1555,16 +1649,16 @@ def handle_persistence(request: Request, payload: Dict[str, Any] = Body(default=
         if "data" in payload and isinstance(payload["data"], dict):
             next_data, is_gw_write, _ = merge_persistence_safely(data, payload["data"], f"{context_label} (data)")
             write_persistence_all(next_data, f"{context_label} (data)", force_gateway_audit=is_gw_write)
-            data = next_data
+            data, _ = _normalize_persistence_versions_and_secrets(next_data)
         elif "key" in payload:
             k = payload["key"]
             next_data, is_gw_write, _ = merge_persistence_safely(data, {k: payload.get("value")}, f"{context_label} (key={k})")
             write_persistence_all(next_data, f"{context_label} (key={k})", force_gateway_audit=is_gw_write or k in ("gateway", "configs"))
-            data = next_data
+            data, _ = _normalize_persistence_versions_and_secrets(next_data)
         else:
             next_data, is_gw_write, _ = merge_persistence_safely(data, payload, context_label)
             write_persistence_all(next_data, context_label, force_gateway_audit=is_gw_write)
-            data = next_data
+            data, _ = _normalize_persistence_versions_and_secrets(next_data)
 
     return {"success": True, "data": data}
 
@@ -2079,6 +2173,7 @@ async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = 
     context_label = f"{request.method} /api/persistence/commit ({agent_id or 'global'})"
     next_data, is_gw_write, _ = merge_persistence_safely(data, patch, context_label)
     write_persistence_all(next_data, context_label, force_gateway_audit=is_gw_write)
+    sanitized_data, sec_fields = _normalize_persistence_versions_and_secrets(next_data)
     logger.info(f"[Persistence Commit] Successfully committed state for agent '{agent_id}' via HTTP {request.method}")
 
     return {
@@ -2087,7 +2182,8 @@ async def handle_persistence_commit(request: Request, payload: Dict[str, Any] = 
         "method": request.method,
         "agentId": agent_id,
         "timestamp": timestamp,
-        "data": next_data
+        "sanitizedFields": sec_fields,
+        "data": sanitized_data
     }
 
 @app.get("/api/diagnostics/request-logs")

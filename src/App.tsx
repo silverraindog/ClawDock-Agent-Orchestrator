@@ -126,7 +126,7 @@ import {
   SchemaValidationError, 
   NetworkTransportError 
 } from './utils/configValidator';
-import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject } from './utils/configParser';
+import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
 
 type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
@@ -2070,6 +2070,17 @@ export default function App() {
         try {
           const parsedManual = JSON.parse(nativeContent);
           nativeContent = JSON.stringify(sanitizeOpenClawNativeObject(parsedManual, normalizedConfig.gateway), null, 2);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+      } else if (selectedAgentId === 'picoclaw' && nativeContent.trim().startsWith('{')) {
+        try {
+          const parsedManual = JSON.parse(nativeContent);
+          const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
+          const existingBase = existingLocalNative && existingLocalNative.trim().startsWith('{')
+            ? JSON.parse(existingLocalNative)
+            : undefined;
+          nativeContent = JSON.stringify(sanitizePicoClawNativeObject(parsedManual, existingBase), null, 2);
         } catch (error) {
           if (!(error instanceof SyntaxError)) throw error;
         }

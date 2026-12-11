@@ -33,6 +33,13 @@ import {
   normalizeSemver,
 } from './src/data/agentDefaultSkills';
 import type { AgentId, AgentInstalledSkill } from './src/types';
+import {
+  SqliteSchemaMigrator,
+  convertLegacyVersionToInt,
+  sanitizeConfigPreSave,
+  sanitizePicoClawNativeObjectServer,
+  sanitizeRawConfigContentPreSave,
+} from './src/utils/backendConfigMigration';
 
 const app = express();
 const PORT = 3000;
@@ -2664,9 +2671,11 @@ env:
   'zeroclaw': {
     fileName: 'zeroclaw.toml',
     format: 'toml',
-    content: `[agent]
+    content: `schema_version = 1
+
+[agent]
 id = "zeroclaw"
-version = "1.0.0"
+version = 1
 name = "ZeroClaw Edge"
 persona = "Zero"
 
@@ -2715,50 +2724,60 @@ vector_db_url = "http://everos:8080"`
     fileName: 'picoclaw.json',
     format: 'json',
     content: JSON.stringify({
-      agentId: "picoclaw",
       version: 2,
-      name: "PicoClaw Go",
-      persona: "Pico",
-      mode: "gateway",
-      logLevel: "info",
-      port: 8083,
-      model: {
-        provider: "ollama",
-        model: "qwen2.5-coder:7b",
-        baseUrl: "http://localhost:11434",
-        temperature: 0.4,
-        maxTokens: 2048,
-        contextWindow: 32000
-      },
-      channels: {
-        telegram: {
-          enabled: true,
-          botToken: "env:PICOCLAW_TELEGRAM_TOKEN",
-          allowedUsers: ["@sipeed_user"],
-          mode: "polling"
+      agents: {
+        defaults: {
+          workspace: "/home/sipeed/.picoclaw",
+          restrict_to_workspace: true,
+          model_name: "qwen2.5-coder:7b",
+          max_tokens: 2048,
+          context_window: 32000,
+          temperature: 0.4
         },
-        webhook: {
-          enabled: true,
-          port: 8083,
-          authToken: ""
+        list: [],
+        dispatch: {
+          rules: []
         }
       },
-      system: {
-        preset: "edge_assistant",
-        systemPrompt: "You are PicoClaw by Sipeed. You run on lightweight edge hardware like RISC-V and ARM boards. Be smart, snappy, and hardware-friendly."
+      model_list: [
+        {
+          model_name: "qwen2.5-coder:7b",
+          provider: "ollama",
+          model: "qwen2.5-coder:7b",
+          api_base: "http://localhost:11434"
+        }
+      ],
+      channel_list: {
+        telegram: {
+          enabled: false,
+          type: "telegram",
+          allow_from: ["@sipeed_user"],
+          settings: {
+            token: "env:PICOCLAW_TELEGRAM_TOKEN"
+          }
+        },
+        discord: {
+          enabled: true,
+          type: "discord",
+          allow_from: [],
+          settings: {
+            token: "env:DISCORD_BOT_TOKEN"
+          }
+        }
       },
-      security: {
-        sandboxMode: "host_restricted",
-        allowedDirectories: ["/home/sipeed/.picoclaw"],
-        maxExecutionTimeSec: 45,
-        requireApprovalForCommands: true
+      tools: {
+        skills: { enabled: true },
+        read_file: { enabled: true, mode: "bytes" }
       },
-      storage: {
-        memoryBackend: "everos",
-        dbPath: "/data/everos/memories/picoclaw",
-        autoSummarizeInterval: 20,
-        maxHistoryTurns: 30,
-        vectorDbUrl: "http://everos:8080"
+      heartbeat: {
+        enabled: true,
+        interval: 30
+      },
+      gateway: {
+        host: "localhost",
+        port: 8083,
+        hot_reload: false,
+        log_level: "info"
       }
     }, null, 2)
   }
@@ -2795,6 +2814,27 @@ function ensureNativeConfigFiles() {
 
 // Run initial file creation
 ensureNativeConfigFiles();
+
+const migrationDbDir = fs.existsSync('/data/clawdock')
+  ? '/data/clawdock'
+  : path.join(process.cwd(), 'data', 'clawdock');
+const configMigrator = new SqliteSchemaMigrator(
+  path.join(migrationDbDir, 'clawdock_migrations.db')
+);
+const startupMigrationReport = configMigrator.runMigrations([
+  path.join(process.cwd(), 'data', 'clawdock'),
+  '/data/clawdock',
+  '/home/picoclaw/.picoclaw',
+  '/home/picoclaw',
+  '/home/sipeed/.picoclaw',
+]);
+if (startupMigrationReport.migratedFilesCount > 0 || startupMigrationReport.sanitizedFieldsCount > 0) {
+  jsonConsoleLog('INFO', 'SqliteSchemaMigrator', 'Applied automated startup schema migrations', {
+    dbPath: startupMigrationReport.dbPath,
+    migratedFilesCount: startupMigrationReport.migratedFilesCount,
+    sanitizedFieldsCount: startupMigrationReport.sanitizedFieldsCount,
+  });
+}
 
 function getPersistenceTargetPaths(): string[] {
   const localPath = path.resolve(PERSISTENCE_FILE_PATH);
@@ -2941,21 +2981,46 @@ function mergePersistenceSafelyServer(
   return { next, isGatewayWrite, clobberPrevented };
 }
 
+function normalizePersistenceVersionsAndSecrets(data: Record<string, any>): {
+  sanitizedData: Record<string, any>;
+  sanitizedFields: string[];
+} {
+  const { sanitized, sanitizedFields } = sanitizeConfigPreSave(data, 'clawdock');
+  const nextObj = sanitized && typeof sanitized === 'object' ? { ...sanitized } : {};
+
+  if (nextObj.configs && typeof nextObj.configs === 'object') {
+    const nextConfigs = { ...nextObj.configs };
+    for (const aid of ['picoclaw', 'zeroclaw'] as const) {
+      const cfg = nextConfigs[aid];
+      if (cfg && typeof cfg === 'object' && typeof cfg.version === 'string') {
+        nextConfigs[aid] = {
+          ...cfg,
+          version: convertLegacyVersionToInt(cfg.version, aid),
+        };
+      }
+    }
+    nextObj.configs = nextConfigs;
+  }
+
+  return { sanitizedData: nextObj, sanitizedFields };
+}
+
 function saveClawdockPersistence(
   data: Record<string, any>,
   contextLabel = 'saveClawdockPersistence',
   forceGatewayAudit = false
 ) {
+  const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(data);
   const targetPaths = getPersistenceTargetPaths();
   const shouldAudit =
     forceGatewayAudit ||
-    Boolean(data?.gateway || data?.configs?.openclaw?.gateway) ||
+    Boolean(sanitizedData?.gateway || sanitizedData?.configs?.openclaw?.gateway) ||
     contextLabel.toLowerCase().includes('gateway') ||
     contextLabel.toLowerCase().includes('openclaw');
   if (shouldAudit) {
     logServerPersistenceGatewayAudit('PRE_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
   }
-  const serialized = JSON.stringify(data, null, 2);
+  const serialized = JSON.stringify(sanitizedData, null, 2);
   for (const pFile of targetPaths) {
     try {
       fs.mkdirSync(path.dirname(pFile), { recursive: true });
@@ -2963,6 +3028,11 @@ function saveClawdockPersistence(
     } catch (e) {
       console.error(`Failed to save persistence data to ${pFile}:`, e);
     }
+  }
+  if (sanitizedFields.length > 0) {
+    try {
+      configMigrator.recordRuntimeSanitization('persistence', targetPaths[0] || 'persistence.json', sanitizedFields);
+    } catch {}
   }
   if (shouldAudit) {
     logServerPersistenceGatewayAudit('POST_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
@@ -3567,17 +3637,49 @@ app.all(['/api/persistence/commit', '/api/persistence/commit/'], (req, res) => {
 
     const contextLabel = `${method} /api/persistence/commit (${agentId || 'global'})`;
     const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, patch, contextLabel);
-    saveClawdockPersistence(next, contextLabel, isGatewayWrite);
+    const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(next);
+    saveClawdockPersistence(sanitizedData, contextLabel, isGatewayWrite);
 
     return res.json({
       success: true,
       committed: true,
       agentId,
       timestamp: commitTs,
-      data: next
+      sanitizedFields,
+      data: sanitizedData
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, committed: false, error: err.message });
+  }
+});
+
+// Automated SQLite Schema Migration Status & Manual Trigger Endpoints
+app.get('/api/migrations/status', (_req, res) => {
+  try {
+    return res.json({
+      success: true,
+      ...configMigrator.getMigrationStatus(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to read migration status' });
+  }
+});
+
+app.post('/api/migrations/run', (_req, res) => {
+  try {
+    const report = configMigrator.runMigrations([
+      path.join(process.cwd(), 'data', 'clawdock'),
+      '/data/clawdock',
+      '/home/picoclaw/.picoclaw',
+      '/home/picoclaw',
+      '/home/sipeed/.picoclaw',
+    ]);
+    return res.json({
+      ...report,
+      status: configMigrator.getMigrationStatus(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to execute migrations' });
   }
 });
 
@@ -3602,22 +3704,25 @@ app.all('/api/persistence', (req, res, next) => {
       if (data && typeof data === 'object') {
         const contextLabel = `${req.method} /api/persistence (data)`;
         const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, data, contextLabel);
-        saveClawdockPersistence(next, contextLabel, isGatewayWrite);
-        return res.json({ success: true, data: next });
+        const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(next);
+        saveClawdockPersistence(sanitizedData, contextLabel, isGatewayWrite);
+        return res.json({ success: true, sanitizedFields, data: sanitizedData });
       }
 
       if (key) {
         const contextLabel = `${req.method} /api/persistence (key=${key})`;
         const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, { [key]: value }, contextLabel);
-        saveClawdockPersistence(next, contextLabel, isGatewayWrite || key === 'gateway' || key === 'configs');
-        return res.json({ success: true, key, value: next[key], data: next });
+        const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(next);
+        saveClawdockPersistence(sanitizedData, contextLabel, isGatewayWrite || key === 'gateway' || key === 'configs');
+        return res.json({ success: true, key, value: sanitizedData[key], sanitizedFields, data: sanitizedData });
       }
 
       if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
         const contextLabel = `${req.method} /api/persistence`;
         const { next, isGatewayWrite } = mergePersistenceSafelyServer(current, req.body, contextLabel);
-        saveClawdockPersistence(next, contextLabel, isGatewayWrite);
-        return res.json({ success: true, data: next });
+        const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(next);
+        saveClawdockPersistence(sanitizedData, contextLabel, isGatewayWrite);
+        return res.json({ success: true, sanitizedFields, data: sanitizedData });
       }
 
       return res.json({ success: true, data: current });
@@ -4866,9 +4971,13 @@ function generateZeroClawToml(cfg: any): string {
   const maxTokens = m.maxTokens ?? 4096;
   const contextWindow = m.contextWindow ?? 64000;
 
-  let tomlStr = `[agent]
+  const intVersion = convertLegacyVersionToInt(cfg?.schema_version ?? cfg?.version, 'zeroclaw');
+
+  let tomlStr = `schema_version = ${intVersion}
+
+[agent]
 id = "${cfg?.agentId || 'zeroclaw'}"
-version = "${cfg?.version || '1.0.0'}"
+version = ${intVersion}
 name = "${sys?.agentName || 'ZeroClaw Edge'}"
 persona = "${sys?.personaName || 'Zero'}"
 
@@ -4959,77 +5068,34 @@ function generatePicoClawJsonServer(cfg: any, existingPaths: string[]): string {
   }
 
   const intVersion = resolvePicoClawIntVersionServer(baseObj?.version, cfg?.version);
-
-  if (baseObj && (baseObj.agents || Array.isArray(baseObj.model_list) || baseObj.channel_list)) {
-    const next: Record<string, any> = { ...baseObj, version: intVersion };
-    if (cfg?.model && typeof cfg.model === 'object') {
-      const modelId = String(cfg.model.model || '').trim();
-      const provider = String(cfg.model.provider || '').trim();
-      if (next.agents && typeof next.agents === 'object') {
-        const defaults = next.agents.defaults && typeof next.agents.defaults === 'object' ? { ...next.agents.defaults } : {};
-        if (modelId) defaults.model_name = modelId;
-        if (cfg.model.maxTokens !== undefined) defaults.max_tokens = Number(cfg.model.maxTokens) || defaults.max_tokens;
-        if (cfg.model.contextWindow !== undefined) defaults.context_window = Number(cfg.model.contextWindow) || defaults.context_window;
-        if (cfg.model.temperature !== undefined) defaults.temperature = Number(cfg.model.temperature);
-        next.agents = { ...next.agents, defaults };
-      }
-      if (Array.isArray(next.model_list) && modelId) {
-        const idx = next.model_list.findIndex((m: any) => m && (m.model_name === modelId || m.model === modelId));
-        if (idx >= 0) {
-          next.model_list = next.model_list.map((m: any, i: number) =>
-            i === idx
-              ? {
-                  ...m,
-                  ...(provider ? { provider } : {}),
-                  model: modelId,
-                  ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
-                }
-              : m
-          );
-        } else if (next.model_list.length > 0) {
-          next.model_list = [
-            {
-              ...next.model_list[0],
-              model_name: modelId,
-              model: modelId,
-              ...(provider ? { provider } : {}),
-              ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
-            },
-            ...next.model_list.slice(1),
-          ];
-        }
-      }
-    }
-    return JSON.stringify(next, null, 2);
-  }
-
-  const base = baseObj || {
-    agentId: 'picoclaw',
-    name: 'PicoClaw Go',
-    persona: 'Pico',
-    mode: 'gateway',
-    logLevel: 'info',
-    port: 8083,
-  };
-
-  return JSON.stringify({
-    ...base,
-    agentId: base.agentId || 'picoclaw',
-    version: intVersion,
-    ...(cfg?.model ? { model: { ...(base.model || {}), ...cfg.model } } : {}),
-    ...(cfg?.channels ? { channels: { ...(base.channels || {}), ...cfg.channels } } : {}),
-    ...(cfg?.system ? { system: { ...(base.system || {}), ...cfg.system } } : {}),
-    ...(cfg?.security ? { security: { ...(base.security || {}), ...cfg.security } } : {}),
-    ...(cfg?.storage ? { storage: { ...(base.storage || {}), ...cfg.storage } } : {}),
-    ...(cfg?.customEnv ? { customEnv: { ...(base.customEnv || {}), ...cfg.customEnv } } : {}),
-  }, null, 2);
+  const { sanitized } = sanitizePicoClawNativeObjectServer(
+    {
+      ...(cfg && typeof cfg === 'object' ? cfg : {}),
+      version: intVersion,
+    },
+    baseObj
+  );
+  return JSON.stringify(sanitized, null, 2);
 }
 
 // Save / update native config file for agent container and restart container
 app.put('/api/agents/:id/config', (req, res) => {
   const agentId = req.params.id;
-  const { nativeContent: rawNativeContent, restartContainer, config } = req.body;
+  const { nativeContent: rawNativeContent, restartContainer, config: incomingConfig } = req.body;
   const hasRawNativeContent = typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0;
+  const preSaveSanitizedFields: string[] = [];
+  let config = incomingConfig;
+  if (config && typeof config === 'object') {
+    const configSanitization = sanitizeConfigPreSave(config, agentId);
+    config = configSanitization.sanitized;
+    preSaveSanitizedFields.push(...configSanitization.sanitizedFields);
+    if ((agentId === 'picoclaw' || agentId === 'zeroclaw') && typeof config.version === 'string') {
+      config = {
+        ...config,
+        version: convertLegacyVersionToInt(config.version, agentId),
+      };
+    }
+  }
 
   if (agentId === 'zeroclaw' && hasRawNativeContent) {
     return res.status(409).json({ success: false, error: 'Use ZeroClaw repair preview to review and apply native configuration changes.' });
@@ -5151,13 +5217,43 @@ app.put('/api/agents/:id/config', (req, res) => {
           }
         }
       } else if (def.format === 'json') {
-        nativeContent = JSON.stringify(parsed, null, 2);
+        if (agentId === 'picoclaw') {
+          nativeContent = generatePicoClawJsonServer(parsed, [
+            relPath,
+            absPath,
+            '/home/picoclaw/.picoclaw/config.json',
+            '/home/picoclaw/config.json'
+          ]);
+        } else {
+          nativeContent = JSON.stringify(parsed, null, 2);
+        }
       }
     } catch {}
   }
 
   const execLogs: string[] = [];
   const hasDockerSocket = hasDockerControlChannel();
+
+  // Pre-save validation filter: sanitize hardcoded secrets & normalize integer versions before writing
+  if (typeof nativeContent === 'string' && nativeContent.trim()) {
+    const rawFormat = (def.format === 'toml' || def.format === 'yaml' ? def.format : 'json') as 'json' | 'toml' | 'yaml';
+    const rawSanitized = sanitizeRawConfigContentPreSave(nativeContent, rawFormat, agentId);
+    if (rawSanitized.modified) {
+      nativeContent = rawSanitized.content;
+      for (const f of rawSanitized.sanitizedFields) {
+        if (!preSaveSanitizedFields.includes(f)) {
+          preSaveSanitizedFields.push(f);
+        }
+      }
+    }
+  }
+
+  if (preSaveSanitizedFields.length > 0) {
+    execLogs.push(`Pre-save filter sanitized ${preSaveSanitizedFields.length} credential field(s).`);
+    try {
+      configMigrator.recordRuntimeSanitization(agentId, `data/clawdock/${nativeFileName}`, preSaveSanitizedFields);
+    } catch {}
+  }
 
   try {
     try { fs.mkdirSync('/data/clawdock', { recursive: true }); } catch {}
@@ -5498,6 +5594,7 @@ app.put('/api/agents/:id/config', (req, res) => {
       containerName: matchedContainerName || undefined,
       containerId: matchedContainerId || agentStates[agentId]?.containerId || undefined,
       simulated: !hasDockerSocket,
+      sanitizedFields: preSaveSanitizedFields,
       execLogs,
       message: !shouldRestart
         ? `Configuration saved to ${nativeFileName} without container restart.`

@@ -6,6 +6,7 @@ import net from 'net';
 import { execSync, exec } from 'child_process';
 import { defineConfig, Plugin } from 'vite';
 import { OFFICIAL_MCP_REGISTRY, OFFICIAL_MCP_CATEGORIES } from './src/data/officialMcpServers';
+import { generatePicoClawJson } from './src/utils/configParser';
 
 function readRequestBody(req: any): Promise<any> {
   if (req.bodyPayload !== undefined) {
@@ -543,7 +544,8 @@ env:
       fileName: 'zeroclaw.toml',
       format: 'toml',
       content: `agent_id = "zeroclaw"
-version = "1.0.0"
+schema_version = 1
+version = 1
 agent_name = "ZeroClaw Edge"
 persona = "ZeroClaw Edge"
 
@@ -586,55 +588,61 @@ vector_db_url = "http://everos:8080"
     'picoclaw': {
       fileName: 'picoclaw.json',
       format: 'json',
-      content: `{
-  "agent_id": "picoclaw",
-  "version": 2,
-  "agent_name": "PicoClaw Go",
-  "persona": "PicoClaw Go",
-  "model": {
-    "provider": "ollama",
-    "model": "qwen2.5-coder:7b",
-    "temperature": 0.4,
-    "max_tokens": 4096,
-    "context_window": 128000,
-    "reasoning_effort": "high"
-  },
-  "system": {
-    "system_prompt": "You are PicoClaw by Sipeed. You run on lightweight edge hardware like RISC-V and ARM boards. Be smart, snappy, and hardware-friendly.",
-    "preset": "edge_assistant",
-    "language": "en-US"
-  },
-  "channels": {
-    "telegram": {
-      "enabled": false,
-      "bot_token": "env:TELEGRAM_BOT_TOKEN",
-      "allowed_users": "@developer"
-    },
-    "discord": {
-      "enabled": true,
-      "bot_token": "env:DISCORD_BOT_TOKEN",
-      "client_id": "env:DISCORD_CLIENT_ID",
-      "guild_ids": "env:DISCORD_GUILD_ID"
-    },
-    "webhook": {
-      "enabled": true,
-      "port": 8080,
-      "auth_token": ""
-    }
-  },
-  "security": {
-    "sandbox_mode": "host_restricted",
-    "allowed_directories": ["/workspace", "/data"],
-    "block_network_access": false,
-    "max_execution_time_sec": 120
-  },
-  "storage": {
-    "memory_backend": "everos",
-    "db_path": "/data/everos/memories/picoclaw",
-    "auto_summarize_interval": 25,
-    "vector_db_url": "http://everos:8080"
-  }
-}`
+      content: JSON.stringify({
+        version: 2,
+        agents: {
+          defaults: {
+            workspace: '/home/sipeed/.picoclaw',
+            restrict_to_workspace: true,
+            model_name: 'qwen2.5-coder:7b',
+            max_tokens: 2048,
+            context_window: 32000,
+            temperature: 0.4,
+          },
+          list: [],
+          dispatch: { rules: [] },
+        },
+        model_list: [
+          {
+            model_name: 'qwen2.5-coder:7b',
+            provider: 'ollama',
+            model: 'qwen2.5-coder:7b',
+            api_base: 'http://localhost:11434',
+          },
+        ],
+        channel_list: {
+          telegram: {
+            enabled: false,
+            type: 'telegram',
+            allow_from: ['@developer'],
+            settings: {
+              token: 'env:TELEGRAM_BOT_TOKEN',
+            },
+          },
+          discord: {
+            enabled: true,
+            type: 'discord',
+            allow_from: [],
+            settings: {
+              token: 'env:DISCORD_BOT_TOKEN',
+            },
+          },
+        },
+        tools: {
+          skills: { enabled: true },
+          read_file: { enabled: true, mode: 'bytes' },
+        },
+        heartbeat: {
+          enabled: true,
+          interval: 30,
+        },
+        gateway: {
+          host: 'localhost',
+          port: 8083,
+          hot_reload: false,
+          log_level: 'info',
+        },
+      }, null, 2)
     }
   };
 
@@ -3400,6 +3408,20 @@ fallback:
             let nativeContent = body.nativeContent;
             let resolvedGatewayObj: Record<string, any> | null = null;
             if (agentId === 'picoclaw') {
+              const fallbackPico = defaultNativeFiles['picoclaw'];
+              const picoFilePath = path.join(dataDir, fallbackPico.fileName);
+              let basePico: Record<string, any> = {};
+              for (const cand of ['/data/clawdock/picoclaw.json', picoFilePath]) {
+                try {
+                  if (fs.existsSync(cand)) {
+                    const existingPico = JSON.parse(fs.readFileSync(cand, 'utf8'));
+                    if (existingPico && typeof existingPico === 'object' && !Array.isArray(existingPico)) {
+                      basePico = existingPico;
+                      break;
+                    }
+                  }
+                } catch {}
+              }
               if (typeof nativeContent === 'string' && nativeContent.trim().length > 0) {
                 try {
                   const parsedPico = JSON.parse(nativeContent);
@@ -3407,30 +3429,13 @@ fallback:
                     res.statusCode = 400;
                     return res.end(JSON.stringify({ success: false, error: 'PicoClaw nativeContent must be a valid JSON object.' }));
                   }
-                  nativeContent = JSON.stringify(parsedPico, null, 2);
+                  nativeContent = generatePicoClawJson(parsedPico, JSON.stringify(basePico));
                 } catch (e: any) {
                   res.statusCode = 400;
                   return res.end(JSON.stringify({ success: false, error: `Invalid PicoClaw JSON: ${e?.message || 'syntax error'}` }));
                 }
               } else if (body?.config && typeof body.config === 'object') {
-                const fallbackPico = defaultNativeFiles['picoclaw'];
-                const picoFilePath = path.join(dataDir, fallbackPico.fileName);
-                let basePico: Record<string, any> = {};
-                for (const cand of ['/data/clawdock/picoclaw.json', picoFilePath]) {
-                  try {
-                    if (fs.existsSync(cand)) {
-                      const existingPico = JSON.parse(fs.readFileSync(cand, 'utf8'));
-                      if (existingPico && typeof existingPico === 'object' && !Array.isArray(existingPico)) {
-                        basePico = existingPico;
-                        break;
-                      }
-                    }
-                  } catch {}
-                }
-                const intVer = typeof basePico.version === 'number' && Number.isInteger(basePico.version) && basePico.version > 0
-                  ? basePico.version
-                  : (typeof body.config.version === 'number' && Number.isInteger(body.config.version) && body.config.version > 0 ? body.config.version : 2);
-                nativeContent = JSON.stringify({ ...basePico, ...body.config, version: intVer }, null, 2);
+                nativeContent = generatePicoClawJson(body.config, JSON.stringify(basePico));
               }
             }
             if (agentId === 'openclaw') {

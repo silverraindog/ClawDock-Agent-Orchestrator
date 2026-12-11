@@ -521,6 +521,25 @@ ${envLines || '  HERMES_LOG_LEVEL: "INFO"'}
 `;
 }
 
+export function resolveZeroClawIntVersion(cfgVersion: unknown): number {
+  if (typeof cfgVersion === 'number' && Number.isInteger(cfgVersion) && cfgVersion > 0) {
+    return cfgVersion;
+  }
+  if (typeof cfgVersion === 'string') {
+    const trimmed = cfgVersion.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = parseInt(trimmed, 10);
+      if (parsed > 0) return parsed;
+    }
+    const semver = trimmed.match(/^v?(\d+)\.\d+/i);
+    if (semver) {
+      const major = parseInt(semver[1], 10);
+      if (major > 0) return major;
+    }
+  }
+  return 1;
+}
+
 export function generateZeroClawToml(cfg: Partial<AgentFullConfig> | any): string {
   const m = cfg?.model || {};
   const sys = cfg?.system || {};
@@ -536,10 +555,13 @@ export function generateZeroClawToml(cfg: Partial<AgentFullConfig> | any): strin
   const temperature = m.temperature ?? 0.2;
   const maxTokens = m.maxTokens ?? 4096;
   const contextWindow = m.contextWindow ?? 64000;
+  const intVersion = resolveZeroClawIntVersion(cfg?.schema_version ?? cfg?.version);
 
-  let tomlStr = `[agent]
+  let tomlStr = `schema_version = ${intVersion}
+
+[agent]
 id = "${cfg?.agentId || 'zeroclaw'}"
-version = "${cfg?.version || '1.0.0'}"
+version = ${intVersion}
 name = "${sys.agentName || 'ZeroClaw Edge'}"
 persona = "${sys.personaName || 'Zero'}"
 
@@ -977,6 +999,200 @@ function resolvePicoClawIntVersion(existingVersion: unknown, cfgVersion: unknown
   return 2;
 }
 
+export const PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = new Set([
+  'version',
+  'agents',
+  'session',
+  'evolution',
+  'model_list',
+  'channel_list',
+  'tools',
+  'heartbeat',
+  'devices',
+  'voice',
+  'hooks',
+  'events',
+  'gateway',
+  'isolation',
+]);
+
+function normalizeAllowFromList(val: unknown, fallback: string[]): string[] {
+  if (Array.isArray(val)) {
+    const cleaned = val.map(v => String(v || '').trim()).filter(Boolean);
+    return cleaned.length > 0 ? cleaned : fallback;
+  }
+  if (typeof val === 'string') {
+    const cleaned = val.split(',').map(v => v.trim()).filter(Boolean);
+    return cleaned.length > 0 ? cleaned : fallback;
+  }
+  return fallback;
+}
+
+export function sanitizePicoClawNativeObject(
+  inputObj: any,
+  existingBase?: Record<string, any> | null
+): Record<string, any> {
+  const src = inputObj && typeof inputObj === 'object' && !Array.isArray(inputObj) ? inputObj : {};
+  const base = existingBase && typeof existingBase === 'object' && !Array.isArray(existingBase) ? existingBase : {};
+  const intVersion = resolvePicoClawIntVersion(src.version, base.version);
+
+  const next: Record<string, any> = {};
+  for (const key of PICOCLAW_ALLOWED_TOP_LEVEL_KEYS) {
+    if (key in base && base[key] !== undefined) {
+      next[key] = JSON.parse(JSON.stringify(base[key]));
+    }
+    if (key in src && src[key] !== undefined) {
+      next[key] = JSON.parse(JSON.stringify(src[key]));
+    }
+  }
+  next.version = intVersion;
+
+  const modelObj = src.model && typeof src.model === 'object' ? src.model : null;
+  const securityObj = src.security && typeof src.security === 'object' ? src.security : null;
+  const channelsObj = src.channels && typeof src.channels === 'object' ? src.channels : null;
+
+  const existingAgents = next.agents && typeof next.agents === 'object' ? next.agents : {};
+  const existingDefaults = existingAgents.defaults && typeof existingAgents.defaults === 'object'
+    ? existingAgents.defaults
+    : {};
+
+  const modelId = String(modelObj?.model || existingDefaults.model_name || 'qwen2.5-coder:7b').trim();
+  const provider = String(modelObj?.provider || '').trim();
+  const apiBase = String(modelObj?.baseUrl || modelObj?.base_url || '').trim();
+  const apiKey = String(modelObj?.apiKey || modelObj?.api_key || '').trim();
+
+  const workspaceDir =
+    existingDefaults.workspace ||
+    (Array.isArray(securityObj?.allowedDirectories) && securityObj.allowedDirectories[0]) ||
+    '~/.picoclaw/workspace';
+
+  next.agents = {
+    list: Array.isArray(existingAgents.list) ? existingAgents.list : [],
+    dispatch: existingAgents.dispatch && typeof existingAgents.dispatch === 'object'
+      ? existingAgents.dispatch
+      : { rules: [] },
+    ...existingAgents,
+    defaults: {
+      workspace: workspaceDir,
+      restrict_to_workspace:
+        existingDefaults.restrict_to_workspace ?? (securityObj?.sandboxMode !== 'unrestricted'),
+      model_name: modelId,
+      max_tokens:
+        modelObj?.maxTokens !== undefined
+          ? Number(modelObj.maxTokens) || existingDefaults.max_tokens || 2048
+          : (existingDefaults.max_tokens ?? 2048),
+      context_window:
+        modelObj?.contextWindow !== undefined
+          ? Number(modelObj.contextWindow) || existingDefaults.context_window || 32000
+          : (existingDefaults.context_window ?? 32000),
+      temperature:
+        modelObj?.temperature !== undefined
+          ? Number(modelObj.temperature)
+          : (existingDefaults.temperature ?? 0.4),
+      ...existingDefaults,
+      ...(modelObj?.model ? { model_name: modelId } : {}),
+      ...(modelObj?.maxTokens !== undefined ? { max_tokens: Number(modelObj.maxTokens) || 2048 } : {}),
+      ...(modelObj?.contextWindow !== undefined ? { context_window: Number(modelObj.contextWindow) || 32000 } : {}),
+      ...(modelObj?.temperature !== undefined ? { temperature: Number(modelObj.temperature) } : {}),
+    },
+  };
+
+  const currentModelList = Array.isArray(next.model_list) ? [...next.model_list] : [];
+  if (modelId) {
+    const existingIdx = currentModelList.findIndex(
+      (m: any) => m && (m.model_name === modelId || m.model === modelId)
+    );
+    if (existingIdx >= 0) {
+      currentModelList[existingIdx] = {
+        ...currentModelList[existingIdx],
+        ...(provider ? { provider } : {}),
+        model: modelId,
+        ...(apiBase ? { api_base: apiBase } : {}),
+        ...(apiKey ? { api_keys: [apiKey] } : {}),
+      };
+    } else if (currentModelList.length > 0 && modelObj) {
+      currentModelList[0] = {
+        ...currentModelList[0],
+        model_name: modelId,
+        model: modelId,
+        ...(provider ? { provider } : {}),
+        ...(apiBase ? { api_base: apiBase } : {}),
+        ...(apiKey ? { api_keys: [apiKey] } : {}),
+      };
+    } else if (currentModelList.length === 0) {
+      currentModelList.push({
+        model_name: modelId,
+        provider: provider || 'ollama',
+        model: modelId,
+        ...(apiBase ? { api_base: apiBase } : { api_base: 'http://localhost:11434' }),
+        ...(apiKey ? { api_keys: [apiKey] } : {}),
+      });
+    }
+  }
+  next.model_list = currentModelList;
+
+  const hasBaseChannelList = Boolean(
+    base.channel_list &&
+    typeof base.channel_list === 'object' &&
+    !Array.isArray(base.channel_list) &&
+    Object.keys(base.channel_list).length > 0
+  );
+  const existingChannelList =
+    next.channel_list && typeof next.channel_list === 'object' && !Array.isArray(next.channel_list)
+      ? { ...next.channel_list }
+      : {};
+  if (!hasBaseChannelList && !src.channel_list) {
+    if (channelsObj?.telegram && typeof channelsObj.telegram === 'object') {
+      const prevTg = existingChannelList.telegram && typeof existingChannelList.telegram === 'object'
+        ? existingChannelList.telegram
+        : {};
+      const prevSettings = prevTg.settings && typeof prevTg.settings === 'object' ? prevTg.settings : {};
+      const tgToken = String(channelsObj.telegram.botToken || prevSettings.token || 'env:PICOCLAW_TELEGRAM_TOKEN');
+      existingChannelList.telegram = {
+        ...prevTg,
+        enabled: Boolean(channelsObj.telegram.enabled),
+        type: prevTg.type || 'telegram',
+        allow_from: normalizeAllowFromList(channelsObj.telegram.allowedUsers, prevTg.allow_from || ['@sipeed_user']),
+        settings: {
+          ...prevSettings,
+          token: tgToken,
+        },
+      };
+    }
+    if (channelsObj?.discord && typeof channelsObj.discord === 'object' && channelsObj.discord.enabled) {
+      const prevDc = existingChannelList.discord && typeof existingChannelList.discord === 'object'
+        ? existingChannelList.discord
+        : {};
+      const prevSettings = prevDc.settings && typeof prevDc.settings === 'object' ? prevDc.settings : {};
+      existingChannelList.discord = {
+        ...prevDc,
+        enabled: Boolean(channelsObj.discord.enabled),
+        type: prevDc.type || 'discord',
+        allow_from: normalizeAllowFromList(channelsObj.discord.allowedUsers, prevDc.allow_from || []),
+        settings: {
+          ...prevSettings,
+          token: String(channelsObj.discord.botToken || prevSettings.token || 'env:PICOCLAW_DISCORD_TOKEN'),
+        },
+      };
+    }
+  }
+  if (Object.keys(existingChannelList).length > 0) {
+    next.channel_list = existingChannelList;
+  }
+
+  const existingGw = next.gateway && typeof next.gateway === 'object' ? next.gateway : {};
+  if (Object.keys(existingGw).length > 0 || src.port !== undefined || src.logLevel !== undefined) {
+    next.gateway = {
+      host: existingGw.host || 'localhost',
+      port: Number(existingGw.port || src.port || 8083),
+      hot_reload: existingGw.hot_reload ?? false,
+      log_level: existingGw.log_level || src.logLevel || 'info',
+    };
+  }
+
+  return next;
+}
+
 export function generatePicoClawJson(
   cfg: Partial<AgentFullConfig> | any,
   existingNativeContent?: string
@@ -993,74 +1209,14 @@ export function generatePicoClawJson(
     }
   }
 
-  const intVersion = resolvePicoClawIntVersion(baseObj?.version, cfg?.version);
+  const normalized = sanitizePicoClawNativeObject(
+    {
+      ...(cfg && typeof cfg === 'object' ? cfg : {}),
+      version: resolvePicoClawIntVersion(baseObj?.version, cfg?.version),
+    },
+    baseObj
+  );
 
-  // If existing native file uses PicoClaw's upstream native structure (agents / model_list / channel_list),
-  // preserve that layout and integer version instead of overwriting it with ClawDock wrapper keys.
-  if (baseObj && (baseObj.agents || Array.isArray(baseObj.model_list) || baseObj.channel_list)) {
-    const next: Record<string, any> = { ...baseObj, version: intVersion };
-    if (cfg?.model && typeof cfg.model === 'object') {
-      const modelId = String(cfg.model.model || '').trim();
-      const provider = String(cfg.model.provider || '').trim();
-      if (next.agents && typeof next.agents === 'object') {
-        const defaults = next.agents.defaults && typeof next.agents.defaults === 'object' ? { ...next.agents.defaults } : {};
-        if (modelId) defaults.model_name = modelId;
-        if (cfg.model.maxTokens !== undefined) defaults.max_tokens = Number(cfg.model.maxTokens) || defaults.max_tokens;
-        if (cfg.model.contextWindow !== undefined) defaults.context_window = Number(cfg.model.contextWindow) || defaults.context_window;
-        if (cfg.model.temperature !== undefined) defaults.temperature = Number(cfg.model.temperature);
-        next.agents = { ...next.agents, defaults };
-      }
-      if (Array.isArray(next.model_list) && modelId) {
-        const existingIdx = next.model_list.findIndex((m: any) => m && (m.model_name === modelId || m.model === modelId));
-        if (existingIdx >= 0) {
-          next.model_list = next.model_list.map((m: any, i: number) =>
-            i === existingIdx
-              ? {
-                  ...m,
-                  ...(provider ? { provider } : {}),
-                  model: modelId,
-                  ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
-                }
-              : m
-          );
-        } else if (next.model_list.length > 0) {
-          next.model_list = [
-            {
-              ...next.model_list[0],
-              model_name: modelId,
-              model: modelId,
-              ...(provider ? { provider } : {}),
-              ...(cfg.model.baseUrl ? { api_base: cfg.model.baseUrl } : {}),
-            },
-            ...next.model_list.slice(1),
-          ];
-        }
-      }
-    }
-    return JSON.stringify(next, null, 2);
-  }
-
-  const base = baseObj || {
-    agentId: 'picoclaw',
-    name: 'PicoClaw Go',
-    persona: 'Pico',
-    mode: 'gateway',
-    logLevel: 'info',
-    port: 8083,
-  };
-
-  const merged: Record<string, any> = {
-    ...base,
-    agentId: base.agentId || 'picoclaw',
-    version: intVersion,
-    ...(cfg?.model ? { model: { ...(base.model || {}), ...cfg.model } } : {}),
-    ...(cfg?.channels ? { channels: { ...(base.channels || {}), ...cfg.channels } } : {}),
-    ...(cfg?.system ? { system: { ...(base.system || {}), ...cfg.system } } : {}),
-    ...(cfg?.security ? { security: { ...(base.security || {}), ...cfg.security } } : {}),
-    ...(cfg?.storage ? { storage: { ...(base.storage || {}), ...cfg.storage } } : {}),
-    ...(cfg?.customEnv ? { customEnv: { ...(base.customEnv || {}), ...cfg.customEnv } } : {}),
-  };
-
-  return JSON.stringify(merged, null, 2);
+  return JSON.stringify(normalized, null, 2);
 }
 

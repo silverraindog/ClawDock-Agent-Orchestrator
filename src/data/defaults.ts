@@ -1246,9 +1246,11 @@ env:
   'zeroclaw': {
     fileName: 'zeroclaw.toml',
     format: 'toml',
-    content: `[agent]
+    content: `schema_version = 1
+
+[agent]
 id = "zeroclaw"
-version = "1.0.0"
+version = 1
 name = "ZeroClaw Edge"
 persona = "Zero"
 
@@ -1297,56 +1299,60 @@ vector_db_url = "http://everos:8080"`
     fileName: 'picoclaw.json',
     format: 'json',
     content: JSON.stringify({
-      agentId: "picoclaw",
       version: 2,
-      name: "PicoClaw Go",
-      persona: "Pico",
-      mode: "gateway",
-      logLevel: "info",
-      port: 8083,
-      model: {
-        provider: "ollama",
-        model: "qwen2.5-coder:7b",
-        baseUrl: "http://localhost:11434",
-        temperature: 0.4,
-        maxTokens: 2048,
-        contextWindow: 32000
+      agents: {
+        defaults: {
+          workspace: "/home/sipeed/.picoclaw",
+          restrict_to_workspace: true,
+          model_name: "qwen2.5-coder:7b",
+          max_tokens: 2048,
+          context_window: 32000,
+          temperature: 0.4
+        },
+        list: [],
+        dispatch: {
+          rules: []
+        }
       },
-      channels: {
+      model_list: [
+        {
+          model_name: "qwen2.5-coder:7b",
+          provider: "ollama",
+          model: "qwen2.5-coder:7b",
+          api_base: "http://localhost:11434"
+        }
+      ],
+      channel_list: {
         telegram: {
           enabled: false,
-          botToken: "env:PICOCLAW_TELEGRAM_TOKEN",
-          allowedUsers: ["@sipeed_user"],
-          mode: "polling"
+          type: "telegram",
+          allow_from: ["@sipeed_user"],
+          settings: {
+            token: "env:PICOCLAW_TELEGRAM_TOKEN"
+          }
         },
         discord: {
           enabled: true,
-          botToken: "env:DISCORD_BOT_TOKEN",
-          clientId: "env:DISCORD_CLIENT_ID",
-          guildIds: "env:DISCORD_GUILD_ID"
-        },
-        webhook: {
-          enabled: true,
-          port: 8083,
-          authToken: ""
+          type: "discord",
+          allow_from: [],
+          settings: {
+            token: "env:DISCORD_BOT_TOKEN"
+          }
         }
       },
-      system: {
-        preset: "edge_assistant",
-        systemPrompt: "You are PicoClaw by Sipeed. You run on lightweight edge hardware like RISC-V and ARM boards. Be smart, snappy, and hardware-friendly."
+      tools: {
+        skills: { enabled: true },
+        read_file: { enabled: true, mode: "bytes" }
       },
-      security: {
-        sandboxMode: "host_restricted",
-        allowedDirectories: ["/home/sipeed/.picoclaw"],
-        maxExecutionTimeSec: 45,
-        requireApprovalForCommands: true
+      heartbeat: {
+        enabled: true,
+        interval: 30
       },
-      storage: {
-        memoryBackend: "everos",
-        dbPath: "/data/everos/memories/picoclaw",
-        autoSummarizeInterval: 20,
-        maxHistoryTurns: 30,
-        vectorDbUrl: "http://everos:8080"
+      gateway: {
+        host: "localhost",
+        port: 8083,
+        hot_reload: false,
+        log_level: "info"
       }
     }, null, 2)
   }

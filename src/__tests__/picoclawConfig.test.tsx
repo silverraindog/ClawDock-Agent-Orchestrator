@@ -60,10 +60,15 @@ describe('PicoClaw unified configuration interface', () => {
     expect(html).not.toContain('&quot;version&quot;: &quot;1.0.0&quot;');
   });
 
-  it('generates PicoClaw JSON with integer version and preserves custom native versions/sections', () => {
+  it('generates PicoClaw JSON with integer version, strict native fields, and preserves custom native versions/sections', () => {
     const generated = JSON.parse(generatePicoClawJson(DEFAULT_CONFIGS.picoclaw));
     expect(generated.version).toBe(2);
     expect(typeof generated.version).toBe('number');
+    expect(generated.agents?.defaults?.model_name).toBe('qwen2.5-coder:7b');
+    expect(Array.isArray(generated.model_list)).toBe(true);
+    for (const disallowed of ['agentId', 'customEnv', 'fallback', 'moa', 'model', 'providerMapping', 'security', 'storage', 'system']) {
+      expect(generated).not.toHaveProperty(disallowed);
+    }
 
     const upstreamExisting = JSON.stringify({
       version: 3,
