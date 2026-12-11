@@ -4316,7 +4316,10 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       providerMapping: parsedMoaMapping,
       customEnv: {
         CONTAINER_MOUNT_DIR: `/workspace/${agentId}`,
-        LOG_LEVEL: 'info'
+        LOG_LEVEL: 'info',
+        ...(persistedAgentCfg?.customEnv && typeof persistedAgentCfg.customEnv === 'object'
+          ? persistedAgentCfg.customEnv
+          : {}),
       },
       fallback: parsedFallback
     }
@@ -5190,39 +5193,13 @@ app.put('/api/agents/:id/config', (req, res) => {
   const preSaveSanitizedFields: string[] = [];
   const runtimeSecretOverrides: Record<string, string> = {};
 
-  // Persist real Discord bot token / webhook URL into agent .env files before pre-save filter replaces JSON literals with env: placeholders
+  // Persist Discord bot token, webhook URL, and channel metadata into agent .env files before pre-save filter replaces JSON literals with env: placeholders
   const discordInput = incomingConfig?.channels?.discord;
   if (discordInput && typeof discordInput === 'object') {
-    const envUpserts: Array<{ key: string; value: string; enabled: boolean }> = [];
-    const rawBotTok = typeof discordInput.botToken === 'string' ? discordInput.botToken.trim() : '';
-    if (
-      rawBotTok &&
-      rawBotTok !== ENV_FILES_MASK &&
-      !rawBotTok.startsWith('env:') &&
-      !/^\$\{[A-Z0-9_]+\}$/.test(rawBotTok)
-    ) {
-      envUpserts.push({ key: 'DISCORD_BOT_TOKEN', value: rawBotTok, enabled: true });
-      runtimeSecretOverrides['DISCORD_BOT_TOKEN'] = rawBotTok;
-      if (agentId === 'picoclaw') {
-        envUpserts.push({ key: 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN', value: rawBotTok, enabled: true });
-        envUpserts.push({ key: 'PICOCLAW_DISCORD_TOKEN', value: rawBotTok, enabled: true });
-        runtimeSecretOverrides['PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN'] = rawBotTok;
-        runtimeSecretOverrides['PICOCLAW_DISCORD_TOKEN'] = rawBotTok;
-      }
-    }
-    const rawWebhookUrl = typeof discordInput.webhookUrl === 'string' ? discordInput.webhookUrl.trim() : '';
-    if (
-      rawWebhookUrl &&
-      rawWebhookUrl !== ENV_FILES_MASK &&
-      !rawWebhookUrl.startsWith('env:') &&
-      !/^\$\{[A-Z0-9_]+\}$/.test(rawWebhookUrl)
-    ) {
-      envUpserts.push({ key: 'DISCORD_WEBHOOK_URL', value: rawWebhookUrl, enabled: true });
-      runtimeSecretOverrides['DISCORD_WEBHOOK_URL'] = rawWebhookUrl;
-    }
-    if (envUpserts.length > 0) {
-      upsertAgentEnvVarsServer(agentId, envUpserts);
-    }
+    const syncRes = syncAgentDiscordEnvVarsServer(agentId, discordInput, {
+      ensureTemplateKeys: Boolean(discordInput.enabled || agentId === 'picoclaw' || agentId === 'zeroclaw'),
+    });
+    Object.assign(runtimeSecretOverrides, syncRes.runtimeOverrides);
   }
 
   let config = incomingConfig;
@@ -9560,17 +9537,23 @@ app.post('/api/agents/:agentId/discord/test-webhook', async (req, res) => {
   if (agentId === 'hermes-agent') {
     resolvedFallback = resolveSavedHermesWebhookUrl();
   } else {
-    try {
-      const persisted = loadClawdockPersistence();
-      const cfgUrl = persisted?.configs?.[agentId]?.channels?.discord?.webhookUrl;
-      if (typeof cfgUrl === 'string' && cfgUrl.trim() && cfgUrl.trim() !== ENV_FILES_MASK) {
-        resolvedFallback = cfgUrl.trim();
-      }
-    } catch {}
+    const envMap = readAgentEnvMapServer(agentId);
+    if (envMap['DISCORD_WEBHOOK_URL'] && envMap['DISCORD_WEBHOOK_URL'].trim()) {
+      resolvedFallback = envMap['DISCORD_WEBHOOK_URL'].trim();
+    }
+    if (!resolvedFallback) {
+      try {
+        const persisted = loadClawdockPersistence();
+        const cfgUrl = persisted?.configs?.[agentId]?.channels?.discord?.webhookUrl;
+        if (typeof cfgUrl === 'string' && cfgUrl.trim() && cfgUrl.trim() !== ENV_FILES_MASK && !cfgUrl.startsWith('env:')) {
+          resolvedFallback = cfgUrl.trim();
+        }
+      } catch {}
+    }
   }
 
   const effectiveUrl =
-    suppliedUrl && suppliedUrl !== ENV_FILES_MASK ? suppliedUrl : resolvedFallback;
+    suppliedUrl && suppliedUrl !== ENV_FILES_MASK && !suppliedUrl.startsWith('env:') ? suppliedUrl : resolvedFallback;
 
   const validation = validateDiscordWebhookTarget(effectiveUrl);
   if (!validation.valid || !validation.targetUrl) {
@@ -9623,13 +9606,16 @@ app.post('/api/agents/:agentId/discord/test-webhook', async (req, res) => {
     }
 
     if (upstream.status === 200 || upstream.status === 204) {
+      if (isRealLiteralSecretValue(suppliedUrl)) {
+        upsertAgentEnvVarsServer(agentId, [{ key: 'DISCORD_WEBHOOK_URL', value: suppliedUrl, enabled: true }]);
+      }
       let data: any = null;
       if (upstream.status === 200) {
         data = await upstream.json().catch(() => null);
       }
-      if (agentStates['hermes-agent']) {
-        agentStates['hermes-agent'].logs.push(
-          `${new Date().toISOString()} [Hermes Discord] Test message delivered to ${validation.maskedTarget} (HTTP ${upstream.status}).`
+      if (agentStates[agentId]) {
+        agentStates[agentId].logs.push(
+          `${new Date().toISOString()} [${agentDisplayName} Discord] Test message delivered to ${validation.maskedTarget} (HTTP ${upstream.status}).`
         );
       }
       return res.json({
@@ -9694,9 +9680,20 @@ function readAgentEnvMapServer(agentId: string): Record<string, string> {
   return out;
 }
 
+function isRealLiteralSecretValue(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return Boolean(
+    trimmed &&
+      trimmed !== ENV_FILES_MASK &&
+      !trimmed.startsWith('env:') &&
+      !/^\$\{[A-Z0-9_]+\}$/.test(trimmed)
+  );
+}
+
 function upsertAgentEnvVarsServer(
   agentId: string,
-  upserts: Array<{ key: string; value: string; enabled: boolean }>
+  upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }>
 ): void {
   if (!upserts.length) return;
   const catalog = getEnvCatalog();
@@ -9723,6 +9720,7 @@ function upsertAgentEnvVarsServer(
         }
       }
       if (matchedIdx >= 0 && matchedParsed) {
+        if (item.onlyIfMissing) continue;
         const suffix = result[matchedIdx].endsWith('\r') ? '\r' : '';
         result[matchedIdx] = renderEnvLine(matchedParsed, item.key, checked, item.enabled) + suffix;
       } else {
@@ -9786,6 +9784,16 @@ function resolveRuntimeConfigSecrets(
   }
 }
 
+function getAgentDiscordBotTokenKeys(agentId: string): string[] {
+  if (agentId === 'picoclaw') {
+    return ['DISCORD_BOT_TOKEN', 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN', 'PICOCLAW_DISCORD_TOKEN'];
+  }
+  if (agentId === 'zeroclaw') {
+    return ['DISCORD_BOT_TOKEN', 'ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN', 'ZEROCLAW_DISCORD_TOKEN'];
+  }
+  return ['DISCORD_BOT_TOKEN'];
+}
+
 function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
   token: string;
   source: 'supplied' | 'env' | 'persistence' | 'none';
@@ -9800,7 +9808,16 @@ function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
     return { token: cleanSupplied, source: 'supplied' };
   }
   const envMap = readAgentEnvMapServer(agentId);
-  for (const key of ['DISCORD_BOT_TOKEN', 'PICOCLAW_DISCORD_TOKEN', 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN']) {
+  const candidateKeys = Array.from(
+    new Set([
+      ...getAgentDiscordBotTokenKeys(agentId),
+      'PICOCLAW_DISCORD_TOKEN',
+      'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN',
+      'ZEROCLAW_DISCORD_TOKEN',
+      'ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN',
+    ])
+  );
+  for (const key of candidateKeys) {
     if (envMap[key] && !envMap[key].startsWith('env:')) {
       return { token: envMap[key], source: 'env' };
     }
@@ -9877,6 +9894,102 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
   });
 });
 
+function syncAgentDiscordEnvVarsServer(
+  agentId: string,
+  discordInput: Record<string, any> | null | undefined,
+  options: { ensureTemplateKeys?: boolean } = {}
+): { syncedKeys: string[]; runtimeOverrides: Record<string, string>; envFiles: string[] } {
+  if (!discordInput || typeof discordInput !== 'object') {
+    return { syncedKeys: [], runtimeOverrides: {}, envFiles: getAgentEnvFileIds(agentId) };
+  }
+
+  const runtimeOverrides: Record<string, string> = {};
+  const existingEnvMap = readAgentEnvMapServer(agentId);
+  const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [];
+
+  const rawBotTok = typeof discordInput.botToken === 'string' ? discordInput.botToken.trim() : '';
+  const botKeys = getAgentDiscordBotTokenKeys(agentId);
+  const autoEnsureAgent = agentId === 'picoclaw' || agentId === 'zeroclaw';
+
+  if (isRealLiteralSecretValue(rawBotTok)) {
+    for (const k of botKeys) {
+      upserts.push({ key: k, value: rawBotTok, enabled: true });
+      runtimeOverrides[k] = rawBotTok;
+    }
+  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || autoEnsureAgent) {
+    const existingDiscordTok = botKeys.map((k) => existingEnvMap[k]).find((v) => Boolean(v)) || '';
+    for (const k of botKeys) {
+      if (existingDiscordTok) {
+        if (!existingEnvMap[k]) {
+          upserts.push({ key: k, value: existingDiscordTok, enabled: true, onlyIfMissing: true });
+        }
+      } else {
+        upserts.push({ key: k, value: '', enabled: true, onlyIfMissing: true });
+      }
+    }
+  }
+
+  const rawWebhookUrl = typeof discordInput.webhookUrl === 'string' ? discordInput.webhookUrl.trim() : '';
+  if (isRealLiteralSecretValue(rawWebhookUrl)) {
+    upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: rawWebhookUrl, enabled: true });
+    runtimeOverrides['DISCORD_WEBHOOK_URL'] = rawWebhookUrl;
+  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || Boolean(discordInput.webhookUrl)) {
+    upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: '', enabled: true, onlyIfMissing: true });
+  }
+
+  const guildIds = typeof discordInput.guildIds === 'string' ? discordInput.guildIds.trim() : '';
+  if (guildIds) {
+    upserts.push({ key: 'DISCORD_GUILD_ID', value: guildIds, enabled: true });
+  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled)) {
+    upserts.push({ key: 'DISCORD_GUILD_ID', value: '', enabled: true, onlyIfMissing: true });
+  }
+
+  const allowedUsers = typeof discordInput.allowedUsers === 'string' ? discordInput.allowedUsers.trim() : '';
+  if (allowedUsers) {
+    upserts.push({ key: 'DISCORD_ALLOWED_USERS', value: allowedUsers, enabled: true });
+  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled)) {
+    upserts.push({ key: 'DISCORD_ALLOWED_USERS', value: '', enabled: true, onlyIfMissing: true });
+  }
+
+  const clientId = typeof discordInput.clientId === 'string' ? discordInput.clientId.trim() : '';
+  if (clientId) {
+    upserts.push({ key: 'DISCORD_CLIENT_ID', value: clientId, enabled: true });
+  }
+
+  if (discordInput.requireMention !== undefined) {
+    upserts.push({
+      key: 'DISCORD_REQUIRE_MENTION',
+      value: Boolean(discordInput.requireMention) ? 'true' : 'false',
+      enabled: true,
+    });
+  }
+
+  if (upserts.length > 0) {
+    upsertAgentEnvVarsServer(agentId, upserts);
+  }
+  return {
+    syncedKeys: Array.from(new Set(upserts.map((u) => u.key))),
+    runtimeOverrides,
+    envFiles: getAgentEnvFileIds(agentId),
+  };
+}
+
+app.post('/api/agents/:agentId/discord/sync-env', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const result = syncAgentDiscordEnvVarsServer(agentId, body, { ensureTemplateKeys: true });
+  return res.json({
+    success: true,
+    agentId,
+    syncedKeys: result.syncedKeys,
+    envFiles: result.envFiles,
+  });
+});
+
 app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const agentId = String(req.params.agentId || '').trim();
@@ -9920,13 +10033,11 @@ app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
 
     // Persist verified bot token into agent .env files if supplied directly
     if (source === 'supplied') {
-      const upserts: Array<{ key: string; value: string; enabled: boolean }> = [
-        { key: 'DISCORD_BOT_TOKEN', value: token, enabled: true },
-      ];
-      if (agentId === 'picoclaw') {
-        upserts.push({ key: 'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN', value: token, enabled: true });
-        upserts.push({ key: 'PICOCLAW_DISCORD_TOKEN', value: token, enabled: true });
-      }
+      const upserts = getAgentDiscordBotTokenKeys(agentId).map((key) => ({
+        key,
+        value: token,
+        enabled: true,
+      }));
       upsertAgentEnvVarsServer(agentId, upserts);
     }
 

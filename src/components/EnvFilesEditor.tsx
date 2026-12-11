@@ -65,6 +65,26 @@ const HERMES_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
   { key: "DISCORD_IGNORE_NO_MENTION", value: "true" },
 ];
 
+const PICOCLAW_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
+  { key: "DISCORD_BOT_TOKEN", value: "" },
+  { key: "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", value: "" },
+  { key: "PICOCLAW_DISCORD_TOKEN", value: "" },
+  { key: "DISCORD_WEBHOOK_URL", value: "" },
+  { key: "DISCORD_GUILD_ID", value: "" },
+  { key: "DISCORD_ALLOWED_USERS", value: "" },
+  { key: "DISCORD_REQUIRE_MENTION", value: "true" },
+];
+
+const ZEROCLAW_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
+  { key: "DISCORD_BOT_TOKEN", value: "" },
+  { key: "ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN", value: "" },
+  { key: "ZEROCLAW_DISCORD_TOKEN", value: "" },
+  { key: "DISCORD_WEBHOOK_URL", value: "" },
+  { key: "DISCORD_GUILD_ID", value: "" },
+  { key: "DISCORD_ALLOWED_USERS", value: "" },
+  { key: "DISCORD_REQUIRE_MENTION", value: "true" },
+];
+
 async function parseJsonResponse<T>(res: Response, fallbackError: string): Promise<T> {
   const contentType = res.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
@@ -293,6 +313,13 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
 
   const handleStageDiscordVars = useCallback(() => {
     if (!fileData) return;
+    const effectiveAgent = selectedEntry?.agent || agentId;
+    const templateKeys =
+      effectiveAgent === "picoclaw"
+        ? PICOCLAW_DISCORD_TEMPLATE_KEYS
+        : effectiveAgent === "zeroclaw"
+          ? ZEROCLAW_DISCORD_TEMPLATE_KEYS
+          : HERMES_DISCORD_TEMPLATE_KEYS;
     const existingKeys = new Set(
       fileData.lines
         .filter((l): l is EnvVarLine => l.kind === "var")
@@ -300,7 +327,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
     );
     setAdditions((prev) => {
       const stagedKeys = new Set(prev.map((p) => p.key));
-      const toAdd = HERMES_DISCORD_TEMPLATE_KEYS.filter(
+      const toAdd = templateKeys.filter(
         (item) => !existingKeys.has(item.key) && !stagedKeys.has(item.key)
       ).map((item, idx) => ({
         tempId: `discord-${Date.now()}-${idx}`,
@@ -309,7 +336,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
       }));
       return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
     });
-  }, [fileData]);
+  }, [fileData, selectedEntry, agentId]);
 
   const hasUnsavedChanges = useMemo(() => {
     return (
@@ -450,7 +477,12 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
             <Plus className="w-3.5 h-3.5" />
             <span>Add Variable</span>
           </button>
-          {(agentId === "hermes-agent" || selectedEntry?.agent === "hermes-agent") && (
+          {(agentId === "hermes-agent" ||
+            agentId === "picoclaw" ||
+            agentId === "zeroclaw" ||
+            selectedEntry?.agent === "hermes-agent" ||
+            selectedEntry?.agent === "picoclaw" ||
+            selectedEntry?.agent === "zeroclaw") && (
             <button
               type="button"
               onClick={handleStageDiscordVars}

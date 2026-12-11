@@ -119,11 +119,26 @@ describe('PicoClaw unified configuration interface', () => {
     expect(parsed.channels.discord.requireMention).toBe(true);
   });
 
-  it('supports embedded PicoClawSettings rendering without duplicate outer header', () => {
-    const embeddedHtml = renderToStaticMarkup(<PicoClawSettings embedded />);
+  it('supports embedded PicoClawSettings rendering with Memory Backend quick access and without duplicate outer header', () => {
+    const embeddedHtml = renderToStaticMarkup(
+      <PicoClawSettings
+        embedded
+        config={DEFAULT_CONFIGS.picoclaw}
+        allAgents={INITIAL_AGENTS}
+        onChangeConfig={vi.fn()}
+        onOpenMemoryBackendTab={vi.fn()}
+      />
+    );
     expect(embeddedHtml).toContain('Sign in to the PicoClaw launcher');
     expect(embeddedHtml).toContain('PicoClaw Launcher Sections &amp; Controls');
+    expect(embeddedHtml).toContain('data-testid="picoclaw-settings-memory-backend-btn"');
+    expect(embeddedHtml).toContain('Memory Backend (everos)');
+    expect(embeddedHtml).toContain('Full Memory Tab');
     expect(embeddedHtml).not.toContain('PicoClaw Configuration');
+
+    const standaloneHtml = renderToStaticMarkup(<PicoClawSettings config={DEFAULT_CONFIGS.picoclaw} />);
+    expect(standaloneHtml).toContain('Memory Backend');
+    expect(standaloneHtml).toContain('Environment Files');
   });
 
   it('sends only changed fields, preserving unchanged masked secrets', () => {
@@ -135,3 +150,4 @@ describe('PicoClaw unified configuration interface', () => {
     expect(() => configPatch({ accounts: [{ token: '[NOT_HERE]' }] }, { accounts: [] })).toThrow('masked secrets');
   });
 });
+

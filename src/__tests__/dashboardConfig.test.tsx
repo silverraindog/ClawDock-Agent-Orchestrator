@@ -26,5 +26,9 @@ describe('Dashboard configuration', () => {
     />);
     expect(html).toContain('Isolation mode unavailable');
     expect(html).toContain('Unknown');
+    expect(html).toContain('data-testid="dashboard-memory-backend-card"');
+    expect(html).toContain('Memory Backend');
+    expect(html).toContain('/data/everos/memories/picoclaw');
   });
 });
+

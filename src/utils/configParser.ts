@@ -641,7 +641,37 @@ enabled = ${ch.telegram?.enabled ?? true}
 bot_token = "${ch.telegram?.botToken || 'env:ZEROCLAW_TELEGRAM_TOKEN'}"
 allowed_users = ${JSON.stringify(ch.telegram?.allowedUsers || ['@edge_admin'])}
 mode = "${ch.telegram?.mode || 'polling'}"
-
+${(() => {
+  const dc = ch.discord;
+  if (
+    !dc ||
+    (!dc.enabled && !dc.botToken && !dc.guildIds && !dc.allowedUsers && !dc.webhookUrl)
+  ) {
+    return '';
+  }
+  const rawTok = String(dc.botToken || '').trim();
+  const safeTok = rawTok.startsWith('env:') ? rawTok : 'env:ZEROCLAW_DISCORD_TOKEN';
+  const allowList = Array.isArray(dc.allowedUsers)
+    ? dc.allowedUsers
+    : String(dc.allowedUsers || '')
+        .split(',')
+        .map((s: string) => s.trim())
+        .filter(Boolean);
+  const guildIds = Array.isArray(dc.guildIds)
+    ? dc.guildIds
+    : String(dc.guildIds || '')
+        .split(',')
+        .map((s: string) => s.trim())
+        .filter(Boolean);
+  return `
+[channels.discord]
+enabled = ${Boolean(dc.enabled)}
+bot_token = "${safeTok}"
+guild_ids = ${JSON.stringify(guildIds)}
+allowed_users = ${JSON.stringify(allowList)}
+require_mention = ${Boolean(dc.requireMention ?? true)}
+`;
+})()}
 [channels.webhook]
 enabled = ${ch.webhook?.enabled ?? true}
 port = ${ch.webhook?.port ?? 8081}

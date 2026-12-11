@@ -1,11 +1,25 @@
 import React, { useEffect, useState } from 'react';
+import { AgentFullConfig, AgentId, AgentInfo, StorageConfig } from '../types';
+import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
+import { fetchMemoryBackendState } from '../utils/apiBridge';
 import { EnvFilesEditor } from './EnvFilesEditor';
+import { MemoryBackendTab } from './MemoryBackendTab';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
 import { loadNativeSchema, picoClawSchema } from '../utils/nativeSchema';
 
 const BASE = '/api/picoclaw/launcher';
-type Section = 'config' | 'models' | 'channels' | 'tools' | 'gateway' | 'skills' | 'credentials';
+type Section = 'config' | 'models' | 'channels' | 'tools' | 'gateway' | 'skills' | 'credentials' | 'memory';
 type JsonObject = Record<string, unknown>;
+
+export interface PicoClawSettingsProps {
+  embedded?: boolean;
+  config?: AgentFullConfig;
+  allAgents?: AgentInfo[];
+  allConfigs?: Record<AgentId, AgentFullConfig>;
+  onChangeConfig?: (nextConfig: AgentFullConfig) => void;
+  onUpdateAgentConfig?: (agentId: AgentId, nextCfg: AgentFullConfig) => void;
+  onOpenMemoryBackendTab?: () => void;
+}
 
 function object(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,8 +65,16 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return result as T;
 }
 
-export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
-  const [view, setView] = useState<'launcher' | 'env'>('launcher');
+export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
+  embedded = false,
+  config,
+  allAgents,
+  allConfigs,
+  onChangeConfig,
+  onUpdateAgentConfig,
+  onOpenMemoryBackendTab,
+}) => {
+  const [view, setView] = useState<'launcher' | 'memory' | 'env'>('launcher');
   const [authenticated, setAuthenticated] = useState(false);
   const [initialized, setInitialized] = useState(true);
   const [password, setPassword] = useState('');
@@ -66,6 +88,9 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [exampleSections, setExampleSections] = useState<string[]>([]);
+  const [standaloneStorage, setStandaloneStorage] = useState<StorageConfig>(
+    () => config?.storage || DEFAULT_CONFIGS.picoclaw.storage
+  );
 
   const status = async () => {
     const result = await request<{ authenticated: boolean; initialized: boolean }>('auth/status');
@@ -80,12 +105,31 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
     })
       .catch(err => setError(err instanceof Error ? err.message : 'Could not load PicoClaw example.'));
   }, []);
+  useEffect(() => {
+    if (config?.storage) {
+      setStandaloneStorage(config.storage);
+      return;
+    }
+    let active = true;
+    void fetchMemoryBackendState().then(res => {
+      const pico = res?.agents?.picoclaw?.storage;
+      if (active && pico && typeof pico === 'object') {
+        setStandaloneStorage(prev => ({ ...prev, ...pico }));
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [config?.storage]);
 
-  const paths: Record<Section, string> = {
+  const paths: Record<Exclude<Section, 'memory'>, string> = {
     config: 'config', models: 'models', channels: 'channels/catalog', tools: 'tools',
     gateway: 'gateway/status', skills: 'skills', credentials: 'oauth/providers',
   };
   const load = async (target: Section) => {
+    if (target === 'memory') {
+      setError('');
+      setData(null);
+      return;
+    }
     setBusy(true);
     setError('');
     setData(null);
@@ -99,7 +143,7 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
       setError(err instanceof Error ? err.message : 'Could not load PicoClaw.');
     } finally { setBusy(false); }
   };
-  useEffect(() => { if (authenticated) void load(section); }, [authenticated, section]);
+  useEffect(() => { if (authenticated && view === 'launcher') void load(section); }, [authenticated, section, view]);
 
   const authenticate = async () => {
     setBusy(true);
@@ -156,9 +200,44 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
       });
     } catch (err) { setError(err instanceof Error ? err.message : 'Invalid model JSON.'); }
   };
-  const button = 'rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50';
+
+  const resolvedStorage = config?.storage || standaloneStorage;
+  const resolvedConfigs: Record<AgentId, AgentFullConfig> = {
+    ...DEFAULT_CONFIGS,
+    ...(allConfigs || {}),
+    picoclaw: {
+      ...(allConfigs?.picoclaw || DEFAULT_CONFIGS.picoclaw),
+      ...(config || {}),
+      storage: resolvedStorage,
+    },
+  };
+
+  const renderEmbeddedMemoryBackend = () => (
+    <MemoryBackendTab
+      embedded
+      agents={allAgents && allAgents.length > 0 ? allAgents : INITIAL_AGENTS}
+      selectedAgentId="picoclaw"
+      configs={resolvedConfigs}
+      onUpdateAgentStorage={(targetId, storage) => {
+        if (targetId === 'picoclaw') {
+          setStandaloneStorage(storage);
+          if (config && onChangeConfig) {
+            onChangeConfig({ ...config, storage });
+            return;
+          }
+        }
+        if (onUpdateAgentConfig) {
+          const base = resolvedConfigs[targetId] || DEFAULT_CONFIGS[targetId];
+          onUpdateAgentConfig(targetId, { ...base, storage });
+        }
+      }}
+    />
+  );
+
+  const button = 'rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50 cursor-pointer';
+  const activeButton = 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white cursor-pointer';
   const input = 'w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm text-white';
-  const activeView = embedded ? 'launcher' : view;
+  const activeView = embedded ? (view === 'memory' ? 'memory' : 'launcher') : view;
 
   return <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-slate-200">
     {!embedded && (
@@ -166,19 +245,52 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
         <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
         <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={view === 'launcher' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
-          <button type="button" className={view === 'env' ? 'rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white' : button} aria-pressed={view === 'env'} onClick={() => setView('env')}>Environment Files</button>
+          <button type="button" className={view === 'launcher' ? activeButton : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
+          <button type="button" className={view === 'memory' ? activeButton : button} aria-pressed={view === 'memory'} onClick={() => setView('memory')}>Memory Backend</button>
+          <button type="button" className={view === 'env' ? activeButton : button} aria-pressed={view === 'env'} onClick={() => setView('env')}>Environment Files</button>
         </div>
       </>
     )}
     {embedded && (
-      <div>
-        <h3 className="text-sm font-bold text-white">PicoClaw Launcher Sections &amp; Controls</h3>
-        <p className="text-xs text-slate-400 mt-0.5">Changes here are validated and patched directly through the live PicoClaw launcher API.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-white">PicoClaw Launcher Sections &amp; Controls</h3>
+          <p className="text-xs text-slate-400 mt-0.5">Changes here are validated and patched directly through the live PicoClaw launcher API.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={activeView === 'launcher' ? activeButton : button}
+            aria-pressed={activeView === 'launcher'}
+            onClick={() => setView('launcher')}
+          >
+            Launcher
+          </button>
+          <button
+            type="button"
+            data-testid="picoclaw-settings-memory-backend-btn"
+            className={activeView === 'memory' ? activeButton : button}
+            aria-pressed={activeView === 'memory'}
+            onClick={() => setView('memory')}
+          >
+            Memory Backend ({resolvedStorage.memoryBackend})
+          </button>
+          {onOpenMemoryBackendTab && (
+            <button
+              type="button"
+              onClick={onOpenMemoryBackendTab}
+              className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-2 text-xs text-indigo-300 hover:bg-indigo-900/50 cursor-pointer"
+            >
+              Full Memory Tab
+            </button>
+          )}
+        </div>
       </div>
     )}
     {activeView === 'env' ? (
       <EnvFilesEditor agentId="picoclaw" />
+    ) : activeView === 'memory' ? (
+      renderEmbeddedMemoryBackend()
     ) : (
       <>
         {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
@@ -190,9 +302,9 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
           <button className={button} disabled={busy || !password} onClick={() => void authenticate()}>{initialized ? 'Sign in' : 'Set password and sign in'}</button>
         </div> : <>
           <div className="flex flex-wrap gap-2">
-            {(['config', 'models', 'channels', 'tools', 'gateway', 'skills', 'credentials'] as Section[]).map(item =>
-              <button key={item} className={button} disabled={busy} aria-pressed={section === item} onClick={() => setSection(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
-            <button className={button} disabled={busy} onClick={() => void load(section)}>Refresh</button>
+            {(['config', 'models', 'channels', 'tools', 'gateway', 'skills', 'credentials', 'memory'] as Section[]).map(item =>
+              <button key={item} className={section === item ? activeButton : button} disabled={busy} aria-pressed={section === item} onClick={() => setSection(item)}>{item === 'memory' ? 'Memory Backend' : item[0].toUpperCase() + item.slice(1)}</button>)}
+            {section !== 'memory' && <button className={button} disabled={busy} onClick={() => void load(section)}>Refresh</button>}
             <button className={button} disabled={busy} onClick={() => void request('auth/logout', 'POST', {}).then(() => {
               setAuthenticated(false);
               setData(null);
@@ -200,6 +312,7 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
               setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
             }).catch(err => setError(err instanceof Error ? err.message : 'Logout failed.'))}>Sign out</button>
           </div>
+          {section === 'memory' && renderEmbeddedMemoryBackend()}
           {section === 'config' && data && <>
             <p className="text-xs text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
             <label className="block text-xs">Configuration section
@@ -244,7 +357,7 @@ export const PicoClawSettings: React.FC<{ embedded?: boolean }> = ({ embedded = 
             <button key={command} className={button} disabled={busy} onClick={() => {
               if (window.confirm(`${command} the PicoClaw gateway?`)) void action(`gateway/${command}`, 'POST');
             }}>{command}</button>)}</div>}
-          {section !== 'config' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
+          {section !== 'config' && section !== 'memory' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
         </>}
       </>
     )}

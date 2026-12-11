@@ -8,7 +8,7 @@ import {
 } from '../components/MemoryBackendTab';
 import { EmbeddingCacheSlider } from '../components/EmbeddingCacheSlider';
 import { MemoryConnectionStatusIndicator } from '../components/MemoryConnectionStatusIndicator';
-import { DiscordGatewayCard } from '../components/DiscordGatewayCard';
+import { DiscordGatewayCard, buildSyncedDiscordCustomEnv } from '../components/DiscordGatewayCard';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
 import { generateZeroClawToml, parseNativeConfigToSchema } from '../utils/configParser';
 
@@ -124,7 +124,29 @@ describe('MemoryBackendTab & DiscordGatewayCard', () => {
     expect(buildDefaultStorageForBackend('everos', 'zeroclaw').embeddingCacheSizeMb).toBe(64);
   });
 
-  it('renders DiscordGatewayCard distinguishing bot gateway verification from outbound webhook tests', () => {
+  it('automatically builds safe PicoClaw Discord env variables and renders synced env strip in DiscordGatewayCard', () => {
+    const discordState = {
+      ...DEFAULT_CONFIGS.picoclaw.channels.discord,
+      enabled: true,
+      botToken: 'env:DISCORD_BOT_TOKEN',
+      webhookUrl: 'env:DISCORD_WEBHOOK_URL',
+      guildIds: '100000000000000001',
+      allowedUsers: '@pico_admin',
+      requireMention: true,
+    };
+    const syncedCustomEnv = buildSyncedDiscordCustomEnv('picoclaw', discordState, {
+      LOG_LEVEL: 'info',
+    });
+
+    expect(syncedCustomEnv.LOG_LEVEL).toBe('info');
+    expect(syncedCustomEnv.DISCORD_BOT_TOKEN).toBe('${DISCORD_BOT_TOKEN}');
+    expect(syncedCustomEnv.PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN).toBe('${PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN}');
+    expect(syncedCustomEnv.PICOCLAW_DISCORD_TOKEN).toBe('${PICOCLAW_DISCORD_TOKEN}');
+    expect(syncedCustomEnv.DISCORD_WEBHOOK_URL).toBe('${DISCORD_WEBHOOK_URL}');
+    expect(syncedCustomEnv.DISCORD_GUILD_ID).toBe('100000000000000001');
+    expect(syncedCustomEnv.DISCORD_ALLOWED_USERS).toBe('@pico_admin');
+    expect(syncedCustomEnv.DISCORD_REQUIRE_MENTION).toBe('true');
+
     const html = renderToStaticMarkup(
       <DiscordGatewayCard
         agentId="picoclaw"
@@ -133,13 +155,9 @@ describe('MemoryBackendTab & DiscordGatewayCard', () => {
           ...DEFAULT_CONFIGS.picoclaw,
           channels: {
             ...DEFAULT_CONFIGS.picoclaw.channels,
-            discord: {
-              ...DEFAULT_CONFIGS.picoclaw.channels.discord,
-              enabled: true,
-              botToken: 'env:DISCORD_BOT_TOKEN',
-              webhookUrl: 'https://discord.com/api/webhooks/100000000000000000/placeholder-webhook-path',
-            },
+            discord: discordState,
           },
+          customEnv: syncedCustomEnv,
         }}
         onChangeConfig={vi.fn()}
         onSaveAndApply={vi.fn()}
@@ -148,7 +166,11 @@ describe('MemoryBackendTab & DiscordGatewayCard', () => {
 
     expect(html).toContain('Discord Gateway');
     expect(html).toContain('Verify Bot Token');
+    expect(html).toContain('Sync .env');
+    expect(html).toContain('Auto-synced Env:');
+    expect(html).toContain('PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN');
     expect(html).toContain('Channel Webhook &amp; Markdown Test Notification');
     expect(html).toContain('Send Test Message');
   });
 });
+

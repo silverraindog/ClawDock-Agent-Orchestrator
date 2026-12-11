@@ -1183,3 +1183,47 @@ export async function testDiscordBotToken(
   }
 }
 
+export interface DiscordSyncEnvResponse {
+  success: boolean;
+  agentId: string;
+  syncedKeys: string[];
+  envFiles: string[];
+  error?: string;
+}
+
+export async function syncAgentDiscordEnvVars(
+  agentId: AgentId,
+  discord: {
+    enabled?: boolean;
+    botToken?: string;
+    webhookUrl?: string;
+    guildIds?: string;
+    allowedUsers?: string;
+    clientId?: string;
+    requireMention?: boolean;
+  }
+): Promise<DiscordSyncEnvResponse> {
+  try {
+    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/sync-env`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(discord),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(res.ok && data?.success),
+      agentId,
+      syncedKeys: Array.isArray(data?.syncedKeys) ? data.syncedKeys : [],
+      envFiles: Array.isArray(data?.envFiles) ? data.envFiles : [],
+      error: data?.error || data?.detail || (!res.ok ? `Sync failed (HTTP ${res.status})` : undefined),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      agentId,
+      syncedKeys: [],
+      envFiles: [],
+      error: err?.message || 'Failed to sync Discord environment variables.',
+    };
+  }
+}

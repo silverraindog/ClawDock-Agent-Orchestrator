@@ -201,6 +201,8 @@ def apply_changes(lines: List[str], payload: Dict[str, Any]) -> List[str]:
                 matched_parsed = parsed
                 break
         if matched_index is not None and matched_parsed is not None:
+            if item.get("onlyIfMissing"):
+                continue
             suffix = "\r" if result[matched_index].endswith("\r") else ""
             result[matched_index] = _render(matched_parsed, key, value, enabled) + suffix
         else:

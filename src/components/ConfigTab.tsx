@@ -224,7 +224,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     safeConfig.model?.model,
     safeConfig.model?.provider,
     safeConfig.model?.baseUrl,
-    safeConfig.channels?.discord
+    safeConfig.channels?.discord,
+    safeConfig.storage
   ]);
   const lastUiSyncKeyRef = useRef(uiSyncKey);
 
@@ -500,9 +501,29 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
       {subTab === 'hermes' && <HermesSettings />}
 
-      {subTab === 'zeroclaw' && agentId === 'zeroclaw' && <ZeroClawSettings embedded />}
+      {subTab === 'zeroclaw' && agentId === 'zeroclaw' && (
+        <ZeroClawSettings
+          embedded
+          config={safeConfig}
+          allAgents={allAgents}
+          allConfigs={allConfigs}
+          onChangeConfig={onChangeConfig}
+          onUpdateAgentConfig={onUpdateAgentConfig}
+          onOpenMemoryBackendTab={() => setSubTab('memory-backend')}
+        />
+      )}
 
-      {subTab === 'picoclaw' && agentId === 'picoclaw' && <PicoClawSettings embedded />}
+      {subTab === 'picoclaw' && agentId === 'picoclaw' && (
+        <PicoClawSettings
+          embedded
+          config={safeConfig}
+          allAgents={allAgents}
+          allConfigs={allConfigs}
+          onChangeConfig={onChangeConfig}
+          onUpdateAgentConfig={onUpdateAgentConfig}
+          onOpenMemoryBackendTab={() => setSubTab('memory-backend')}
+        />
+      )}
 
       {subTab === 'discord' && agentId === 'hermes-agent' && (
         <HermesDiscordSetup
@@ -1147,7 +1168,16 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Memory Backend</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs text-slate-400">Memory Backend</label>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('memory-backend')}
+                    className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                  >
+                    Open Memory Backend
+                  </button>
+                </div>
                 <select
                   value={safeConfig.storage.memoryBackend}
                   onChange={e =>
@@ -1164,6 +1194,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     </option>
                   ))}
                 </select>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span className="truncate">{safeConfig.storage.dbPath || `/data/everos/memories/${agentId}`}</span>
+                  {safeConfig.storage.embeddingCacheSizeMb !== undefined && (
+                    <span className="text-indigo-300 shrink-0 ml-2">
+                      {safeConfig.storage.embeddingCacheSizeMb} MB cache
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

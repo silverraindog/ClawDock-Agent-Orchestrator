@@ -926,32 +926,12 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     if isinstance(cfg, dict):
         discord_input = (cfg.get("channels") or {}).get("discord") if isinstance(cfg.get("channels"), dict) else None
         if isinstance(discord_input, dict):
-            env_upserts: List[Dict[str, Any]] = []
-            raw_bot_tok = str(discord_input.get("botToken") or "").strip()
-            if (
-                raw_bot_tok
-                and raw_bot_tok != env_files.MASK
-                and not raw_bot_tok.startswith("env:")
-                and not re.match(r"^\$\{[A-Z0-9_]+\}$", raw_bot_tok)
-            ):
-                env_upserts.append({"key": "DISCORD_BOT_TOKEN", "value": raw_bot_tok, "enabled": True})
-                runtime_secret_overrides["DISCORD_BOT_TOKEN"] = raw_bot_tok
-                if agent_id == "picoclaw":
-                    env_upserts.append({"key": "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", "value": raw_bot_tok, "enabled": True})
-                    env_upserts.append({"key": "PICOCLAW_DISCORD_TOKEN", "value": raw_bot_tok, "enabled": True})
-                    runtime_secret_overrides["PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN"] = raw_bot_tok
-                    runtime_secret_overrides["PICOCLAW_DISCORD_TOKEN"] = raw_bot_tok
-            raw_wh_url = str(discord_input.get("webhookUrl") or "").strip()
-            if (
-                raw_wh_url
-                and raw_wh_url != env_files.MASK
-                and not raw_wh_url.startswith("env:")
-                and not re.match(r"^\$\{[A-Z0-9_]+\}$", raw_wh_url)
-            ):
-                env_upserts.append({"key": "DISCORD_WEBHOOK_URL", "value": raw_wh_url, "enabled": True})
-                runtime_secret_overrides["DISCORD_WEBHOOK_URL"] = raw_wh_url
-            if env_upserts:
-                _upsert_agent_env_vars_py(agent_id, env_upserts)
+            sync_res = _sync_agent_discord_env_vars_py(
+                agent_id,
+                discord_input,
+                ensure_template_keys=bool(discord_input.get("enabled") or agent_id in ("picoclaw", "zeroclaw")),
+            )
+            runtime_secret_overrides.update(sync_res.get("runtimeOverrides") or {})
 
     presave_sanitized_fields: List[str] = []
     if isinstance(cfg, dict):
@@ -3358,20 +3338,33 @@ async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Bo
     if agent_id == "hermes-agent":
         fallback_url = _resolve_saved_hermes_webhook_url()
     else:
-        try:
-            persisted = read_persistence_all()
-            cfg_url = (
-                (persisted.get("configs") or {})
-                .get(agent_id, {})
-                .get("channels", {})
-                .get("discord", {})
-                .get("webhookUrl", "")
-            )
-            if isinstance(cfg_url, str) and cfg_url.strip() and cfg_url.strip() != env_files.MASK:
-                fallback_url = cfg_url.strip()
-        except Exception:
-            pass
-    effective_url = supplied_url if (supplied_url and supplied_url != env_files.MASK) else fallback_url
+        env_map = _read_agent_env_map_py(agent_id)
+        if env_map.get("DISCORD_WEBHOOK_URL"):
+            fallback_url = env_map["DISCORD_WEBHOOK_URL"].strip()
+        if not fallback_url:
+            try:
+                persisted = read_persistence_all()
+                cfg_url = (
+                    (persisted.get("configs") or {})
+                    .get(agent_id, {})
+                    .get("channels", {})
+                    .get("discord", {})
+                    .get("webhookUrl", "")
+                )
+                if (
+                    isinstance(cfg_url, str)
+                    and cfg_url.strip()
+                    and cfg_url.strip() != env_files.MASK
+                    and not cfg_url.strip().startswith("env:")
+                ):
+                    fallback_url = cfg_url.strip()
+            except Exception:
+                pass
+    effective_url = (
+        supplied_url
+        if (supplied_url and supplied_url != env_files.MASK and not supplied_url.startswith("env:"))
+        else fallback_url
+    )
 
     validation = _validate_discord_webhook_url(effective_url)
     if not validation.get("valid"):
@@ -3418,15 +3411,17 @@ async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Bo
             )
 
         if upstream.status_code in (200, 204):
+            if _is_real_literal_secret_py(supplied_url):
+                _upsert_agent_env_vars_py(agent_id, [{"key": "DISCORD_WEBHOOK_URL", "value": supplied_url, "enabled": True}])
             data = {}
             if upstream.status_code == 200:
                 try:
                     data = upstream.json()
                 except Exception:
                     data = {}
-            if "hermes-agent" in AGENT_STATES:
-                AGENT_STATES["hermes-agent"]["logs"].append(
-                    f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [Hermes Discord] Test message delivered to {masked_target} (HTTP {upstream.status_code})."
+            if agent_id in AGENT_STATES:
+                AGENT_STATES[agent_id]["logs"].append(
+                    f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [{agent_label} Discord] Test message delivered to {masked_target} (HTTP {upstream.status_code})."
                 )
             return JSONResponse(
                 status_code=200,
@@ -3571,12 +3566,27 @@ def _resolve_runtime_config_secrets_py(
         return raw_json
 
 
+def _get_agent_discord_bot_token_keys_py(agent_id: str) -> List[str]:
+    if agent_id == "picoclaw":
+        return ["DISCORD_BOT_TOKEN", "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", "PICOCLAW_DISCORD_TOKEN"]
+    if agent_id == "zeroclaw":
+        return ["DISCORD_BOT_TOKEN", "ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN", "ZEROCLAW_DISCORD_TOKEN"]
+    return ["DISCORD_BOT_TOKEN"]
+
+
 def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "") -> Tuple[str, str]:
     clean = supplied_token.strip()
     if clean and clean != env_files.MASK and not clean.startswith("env:") and not re.match(r"^\$\{[A-Z0-9_]+\}$", clean):
         return clean, "supplied"
     env_map = _read_agent_env_map_py(agent_id)
-    for key in ("DISCORD_BOT_TOKEN", "PICOCLAW_DISCORD_TOKEN", "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN"):
+    candidate_keys = list(dict.fromkeys([
+        *_get_agent_discord_bot_token_keys_py(agent_id),
+        "PICOCLAW_DISCORD_TOKEN",
+        "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN",
+        "ZEROCLAW_DISCORD_TOKEN",
+        "ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN",
+    ]))
+    for key in candidate_keys:
         val = env_map.get(key, "").strip()
         if val and not val.startswith("env:"):
             return val, "env"
@@ -3646,6 +3656,105 @@ def get_agent_discord_status(agent_id: str):
     )
 
 
+def _is_real_literal_secret_py(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return False
+    trimmed = raw.strip()
+    return bool(
+        trimmed
+        and trimmed != env_files.MASK
+        and not trimmed.startswith("env:")
+        and not re.match(r"^\$\{[A-Z0-9_]+\}$", trimmed)
+    )
+
+
+def _sync_agent_discord_env_vars_py(
+    agent_id: str, discord_input: Optional[Dict[str, Any]], ensure_template_keys: bool = False
+) -> Dict[str, Any]:
+    if not isinstance(discord_input, dict):
+        return {"syncedKeys": [], "runtimeOverrides": {}, "envFiles": _get_agent_env_file_ids_py(agent_id)}
+
+    runtime_overrides: Dict[str, str] = {}
+    existing_env_map = _read_agent_env_map_py(agent_id)
+    upserts: List[Dict[str, Any]] = []
+
+    raw_bot_tok = str(discord_input.get("botToken") or "").strip()
+    bot_keys = _get_agent_discord_bot_token_keys_py(agent_id)
+    if _is_real_literal_secret_py(raw_bot_tok):
+        for k in bot_keys:
+            upserts.append({"key": k, "value": raw_bot_tok, "enabled": True})
+            runtime_overrides[k] = raw_bot_tok
+    elif ensure_template_keys or bool(discord_input.get("enabled")) or agent_id in ("picoclaw", "zeroclaw"):
+        existing_tok = next((existing_env_map.get(k) for k in bot_keys if existing_env_map.get(k)), "")
+        for k in bot_keys:
+            if existing_tok:
+                if not existing_env_map.get(k):
+                    upserts.append({"key": k, "value": existing_tok, "enabled": True, "onlyIfMissing": True})
+            else:
+                upserts.append({"key": k, "value": "", "enabled": True, "onlyIfMissing": True})
+
+    raw_wh_url = str(discord_input.get("webhookUrl") or "").strip()
+    if _is_real_literal_secret_py(raw_wh_url):
+        upserts.append({"key": "DISCORD_WEBHOOK_URL", "value": raw_wh_url, "enabled": True})
+        runtime_overrides["DISCORD_WEBHOOK_URL"] = raw_wh_url
+    elif ensure_template_keys or bool(discord_input.get("enabled")) or bool(raw_wh_url):
+        upserts.append({"key": "DISCORD_WEBHOOK_URL", "value": "", "enabled": True, "onlyIfMissing": True})
+
+    guild_ids = str(discord_input.get("guildIds") or "").strip()
+    if guild_ids:
+        upserts.append({"key": "DISCORD_GUILD_ID", "value": guild_ids, "enabled": True})
+    elif ensure_template_keys or bool(discord_input.get("enabled")):
+        upserts.append({"key": "DISCORD_GUILD_ID", "value": "", "enabled": True, "onlyIfMissing": True})
+
+    allowed_users = str(discord_input.get("allowedUsers") or "").strip()
+    if allowed_users:
+        upserts.append({"key": "DISCORD_ALLOWED_USERS", "value": allowed_users, "enabled": True})
+    elif ensure_template_keys or bool(discord_input.get("enabled")):
+        upserts.append({"key": "DISCORD_ALLOWED_USERS", "value": "", "enabled": True, "onlyIfMissing": True})
+
+    client_id = str(discord_input.get("clientId") or "").strip()
+    if client_id:
+        upserts.append({"key": "DISCORD_CLIENT_ID", "value": client_id, "enabled": True})
+
+    if "requireMention" in discord_input and discord_input.get("requireMention") is not None:
+        upserts.append({
+            "key": "DISCORD_REQUIRE_MENTION",
+            "value": "true" if bool(discord_input.get("requireMention")) else "false",
+            "enabled": True,
+        })
+
+    if upserts:
+        _upsert_agent_env_vars_py(agent_id, upserts)
+
+    seen_keys = []
+    for item in upserts:
+        if item["key"] not in seen_keys:
+            seen_keys.append(item["key"])
+
+    return {
+        "syncedKeys": seen_keys,
+        "runtimeOverrides": runtime_overrides,
+        "envFiles": _get_agent_env_file_ids_py(agent_id),
+    }
+
+
+@app.post("/api/agents/{agent_id}/discord/sync-env")
+def sync_agent_discord_env_endpoint(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+    body = payload if isinstance(payload, dict) else {}
+    res = _sync_agent_discord_env_vars_py(agent_id, body, ensure_template_keys=True)
+    return JSONResponse(
+        content={
+            "success": True,
+            "agentId": agent_id,
+            "syncedKeys": res["syncedKeys"],
+            "envFiles": res["envFiles"],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/agents/{agent_id}/discord/test-bot")
 async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(default={})):
     if agent_id not in _DISCORD_TEST_AGENT_IDS:
@@ -3677,10 +3786,7 @@ async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(d
             )
         me_data = me_res.json()
         if source == "supplied":
-            upserts = [{"key": "DISCORD_BOT_TOKEN", "value": token, "enabled": True}]
-            if agent_id == "picoclaw":
-                upserts.append({"key": "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN", "value": token, "enabled": True})
-                upserts.append({"key": "PICOCLAW_DISCORD_TOKEN", "value": token, "enabled": True})
+            upserts = [{"key": k, "value": token, "enabled": True} for k in _get_agent_discord_bot_token_keys_py(agent_id)]
             _upsert_agent_env_vars_py(agent_id, upserts)
         guild_count = None
         try:

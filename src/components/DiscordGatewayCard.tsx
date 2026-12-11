@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import {
   DiscordBotTestResponse,
   DiscordGatewayStatusResponse,
   fetchDiscordGatewayStatus,
+  syncAgentDiscordEnvVars,
   testDiscordBotToken,
 } from '../utils/apiBridge';
 
@@ -24,6 +26,61 @@ export interface DiscordGatewayCardProps {
   config: AgentFullConfig;
   onChangeConfig: (nextConfig: AgentFullConfig) => void;
   onSaveAndApply?: () => Promise<void> | void;
+}
+
+export function buildSyncedDiscordCustomEnv(
+  agentId: AgentId,
+  discord: AgentFullConfig['channels']['discord'],
+  existingCustomEnv: Record<string, string> = {}
+): Record<string, string> {
+  const nextEnv: Record<string, string> = { ...(existingCustomEnv || {}) };
+  const hasAnyDiscordField = Boolean(
+    discord.enabled ||
+      (discord.botToken || '').trim() ||
+      (discord.webhookUrl || '').trim() ||
+      (discord.guildIds || '').trim() ||
+      (discord.allowedUsers || '').trim() ||
+      (discord.clientId || '').trim()
+  );
+
+  if (!hasAnyDiscordField) {
+    return nextEnv;
+  }
+
+  // Always store safe variable placeholders in config JSON so real secrets live exclusively in .env
+  nextEnv.DISCORD_BOT_TOKEN = '${DISCORD_BOT_TOKEN}';
+  if (agentId === 'picoclaw') {
+    nextEnv.PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN = '${PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN}';
+    nextEnv.PICOCLAW_DISCORD_TOKEN = '${PICOCLAW_DISCORD_TOKEN}';
+  } else if (agentId === 'zeroclaw') {
+    nextEnv.ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN = '${ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN}';
+    nextEnv.ZEROCLAW_DISCORD_TOKEN = '${ZEROCLAW_DISCORD_TOKEN}';
+  }
+
+  if ((discord.webhookUrl || '').trim() || discord.enabled) {
+    nextEnv.DISCORD_WEBHOOK_URL = '${DISCORD_WEBHOOK_URL}';
+  }
+
+  const guildIds = (discord.guildIds || '').trim();
+  if (guildIds) {
+    nextEnv.DISCORD_GUILD_ID = guildIds;
+  }
+
+  const allowedUsers = (discord.allowedUsers || '').trim();
+  if (allowedUsers) {
+    nextEnv.DISCORD_ALLOWED_USERS = allowedUsers;
+  }
+
+  const clientId = (discord.clientId || '').trim();
+  if (clientId) {
+    nextEnv.DISCORD_CLIENT_ID = clientId;
+  }
+
+  if (discord.requireMention !== undefined) {
+    nextEnv.DISCORD_REQUIRE_MENTION = discord.requireMention ? 'true' : 'false';
+  }
+
+  return nextEnv;
 }
 
 export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
@@ -38,7 +95,10 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
   const [status, setStatus] = useState<DiscordGatewayStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [verifyingBot, setVerifyingBot] = useState(false);
+  const [syncingEnv, setSyncingEnv] = useState(false);
+  const [envSyncNote, setEnvSyncNote] = useState<string | null>(null);
   const [botTestResult, setBotTestResult] = useState<DiscordBotTestResponse | null>(null);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshStatus = useCallback(async () => {
     setLoadingStatus(true);
@@ -52,26 +112,84 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
 
   useEffect(() => {
     setBotTestResult(null);
+    setEnvSyncNote(null);
     void refreshStatus();
   }, [refreshStatus]);
 
-  const updateDiscordField = (patch: Partial<AgentFullConfig['channels']['discord']>) => {
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const persistEnvSync = useCallback(
+    async (discordPayload: AgentFullConfig['channels']['discord']) => {
+      setSyncingEnv(true);
+      try {
+        const res = await syncAgentDiscordEnvVars(agentId, discordPayload);
+        if (res.success && res.syncedKeys.length > 0) {
+          setEnvSyncNote(`Synced ${res.syncedKeys.length} var${res.syncedKeys.length === 1 ? '' : 's'} to .env`);
+          await refreshStatus();
+        }
+      } finally {
+        setSyncingEnv(false);
+      }
+    },
+    [agentId, refreshStatus]
+  );
+
+  const scheduleEnvSync = useCallback(
+    (discordPayload: AgentFullConfig['channels']['discord'], immediate = false) => {
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      if (immediate) {
+        void persistEnvSync(discordPayload);
+        return;
+      }
+      syncTimerRef.current = setTimeout(() => {
+        void persistEnvSync(discordPayload);
+      }, 450);
+    },
+    [persistEnvSync]
+  );
+
+  const updateDiscordField = (
+    patch: Partial<AgentFullConfig['channels']['discord']>,
+    immediateEnvSync = false
+  ) => {
+    const nextDiscord: AgentFullConfig['channels']['discord'] = {
+      ...dc,
+      ...patch,
+    };
+    const nextCustomEnv = buildSyncedDiscordCustomEnv(agentId, nextDiscord, config.customEnv);
     onChangeConfig({
       ...config,
       channels: {
         ...config.channels,
-        discord: {
-          ...dc,
-          ...patch,
-        },
+        discord: nextDiscord,
       },
+      customEnv: nextCustomEnv,
     });
+    if (
+      nextDiscord.enabled ||
+      agentId === 'picoclaw' ||
+      agentId === 'zeroclaw' ||
+      Boolean((nextDiscord.botToken || '').trim()) ||
+      Boolean((nextDiscord.webhookUrl || '').trim())
+    ) {
+      scheduleEnvSync(nextDiscord, immediateEnvSync || patch.enabled !== undefined);
+    }
   };
 
   const handleVerifyBotToken = async () => {
     setVerifyingBot(true);
     setBotTestResult(null);
     try {
+      await persistEnvSync(dc);
       const result = await testDiscordBotToken(agentId, dc.botToken);
       setBotTestResult(result);
       await refreshStatus();
@@ -88,6 +206,20 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
     (status?.webhookConfigured || (dc.webhookUrl || '').trim()) &&
       (!hasBotToken || !dc.enabled || (agentId === 'picoclaw' && status && !status.configHasDiscordChannel))
   );
+  const trackedDiscordEnvKeys = Object.keys(config.customEnv || {}).filter(
+    (k) =>
+      k.startsWith('DISCORD_') ||
+      k.startsWith('PICOCLAW_DISCORD_') ||
+      k.startsWith('PICOCLAW_CHANNELS_DISCORD_') ||
+      k.startsWith('ZEROCLAW_DISCORD_') ||
+      k.startsWith('ZEROCLAW_CHANNELS_DISCORD_')
+  );
+  const nativeDiscordSectionLabel =
+    agentId === 'picoclaw'
+      ? 'channel_list.discord'
+      : agentId === 'zeroclaw'
+      ? '[channels.discord]'
+      : 'channels.discord';
 
   return (
     <div
@@ -114,6 +246,25 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            data-testid={`${agentId}-sync-discord-env-btn`}
+            onClick={() => {
+              const syncedCustomEnv = buildSyncedDiscordCustomEnv(
+                agentId,
+                { ...dc, enabled: dc.enabled },
+                config.customEnv
+              );
+              onChangeConfig({ ...config, customEnv: syncedCustomEnv });
+              void persistEnvSync(dc);
+            }}
+            disabled={syncingEnv}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 cursor-pointer disabled:opacity-50"
+            title="Sync Discord variables to .env and environment map"
+          >
+            <KeyRound className={`w-3 h-3 ${syncingEnv ? 'animate-pulse' : ''}`} />
+            <span>{syncingEnv ? 'Syncing...' : 'Sync .env'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void refreshStatus()}
             disabled={loadingStatus}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 cursor-pointer"
@@ -127,7 +278,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
               type="checkbox"
               aria-label="Enable Discord Gateway"
               checked={Boolean(dc.enabled)}
-              onChange={(e) => updateDiscordField({ enabled: e.target.checked })}
+              onChange={(e) => updateDiscordField({ enabled: e.target.checked }, true)}
               className="h-4 w-4 accent-indigo-500"
             />
           </label>
@@ -151,10 +302,31 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
                 Sending a webhook test only posts an outbound HTTPS notification to a channel URL and does not bring{' '}
                 {agentLabel} online in Discord. Paste a Discord <strong>Bot Token</strong> (from Discord Developer Portal
                 → Bot), verify it below, then click <strong>Save &amp; Apply to Agent</strong> so the container writes{' '}
-                <code className="font-mono text-amber-100">channel_list.discord</code> and restarts.
+                <code className="font-mono text-amber-100">{nativeDiscordSectionLabel}</code> and restarts.
               </p>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Auto-Synced Environment Variables Strip */}
+      {(trackedDiscordEnvKeys.length > 0 || envSyncNote) && (
+        <div
+          data-testid={`${agentId}-discord-synced-env`}
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/90 text-[11px]"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-400 font-medium">Auto-synced Env:</span>
+            {trackedDiscordEnvKeys.map((envKey) => (
+              <code
+                key={envKey}
+                className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-cyan-300"
+              >
+                {envKey}
+              </code>
+            ))}
+          </div>
+          {envSyncNote && <span className="text-emerald-400 font-mono text-[10px]">{envSyncNote}</span>}
         </div>
       )}
 
@@ -180,7 +352,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
           <div>
             <span className="text-slate-500 block">Native Config</span>
             <span className={status.configHasDiscordChannel ? 'text-emerald-400' : 'text-amber-300'}>
-              {status.configHasDiscordChannel ? 'channel_list.discord' : 'Not written'}
+              {status.configHasDiscordChannel ? nativeDiscordSectionLabel : 'Not written'}
             </span>
           </div>
           <div>
@@ -210,6 +382,11 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
                 data-testid={`${agentId}-discord-bot-token`}
                 value={dc.botToken}
                 onChange={(e) => updateDiscordField({ botToken: e.target.value })}
+                onBlur={() => {
+                  if ((dc.botToken || '').trim()) {
+                    void persistEnvSync(dc);
+                  }
+                }}
                 placeholder="Discord Bot Token"
                 className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
@@ -265,7 +442,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
             <input
               type="checkbox"
               checked={Boolean(dc.requireMention)}
-              onChange={(e) => updateDiscordField({ requireMention: e.target.checked })}
+              onChange={(e) => updateDiscordField({ requireMention: e.target.checked }, true)}
               className="h-3.5 w-3.5 accent-indigo-500"
             />
             <span>Require @mention in server channels</span>
@@ -318,6 +495,11 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
           webhookUrl={dc.webhookUrl || ''}
           savedInEnvMasked={Boolean(status?.webhookConfigured)}
           onChangeWebhookUrl={(nextUrl) => updateDiscordField({ webhookUrl: nextUrl })}
+          onResult={(type) => {
+            if (type === 'success') {
+              void persistEnvSync(dc);
+            }
+          }}
         />
       </div>
     </div>

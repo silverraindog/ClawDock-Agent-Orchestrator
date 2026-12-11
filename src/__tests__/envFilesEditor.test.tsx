@@ -11,5 +11,13 @@ describe('EnvFilesEditor', () => {
     expect(html).toContain('Recreate Agent');
     expect(html).toContain('Add Variable');
     expect(html).toContain('Show secrets');
+
+    const picoHtml = renderToStaticMarkup(<EnvFilesEditor agentId="picoclaw" />);
+    expect(picoHtml).toContain('Stage Discord Vars');
+
+    const zeroHtml = renderToStaticMarkup(<EnvFilesEditor agentId="zeroclaw" />);
+    expect(zeroHtml).toContain('Stage Discord Vars');
   });
 });
+
+

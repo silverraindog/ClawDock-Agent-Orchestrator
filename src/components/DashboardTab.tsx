@@ -1998,6 +1998,32 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </p>
         </div>
 
+        {/* Metric 2: Memory Backend */}
+        <button
+          type="button"
+          data-testid="dashboard-memory-backend-card"
+          onClick={() => onNavigateTab('memory-backend')}
+          className="text-left p-5 rounded-2xl border border-slate-800 bg-slate-900 hover:border-indigo-500/40 transition-colors space-y-2 cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-slate-400 text-xs">
+            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Brain className="w-3.5 h-3.5 text-indigo-400" />
+              Memory Backend
+            </span>
+            <span className="uppercase text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              {config.storage?.memoryBackend || 'everos'}
+            </span>
+          </div>
+          <div className="text-xl font-bold text-white font-mono truncate">
+            {config.storage?.embeddingCacheSizeMb !== undefined
+              ? `${config.storage.embeddingCacheSizeMb} MB Cache`
+              : config.storage?.memoryBackend || 'everos'}
+          </div>
+          <p className="text-[11px] text-slate-500 font-mono truncate">
+            {config.storage?.dbPath || `/data/everos/memories/${agent.id}`}
+          </p>
+        </button>
+
         {/* Metric 3: Model & Provider */}
         <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-2">
           <div className="flex items-center justify-between text-slate-400 text-xs">
@@ -2366,7 +2392,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </div>
 
             <div 
-              onClick={() => onNavigateTab('everos')}
+              onClick={() => onNavigateTab('memory-backend')}
               className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition-colors"
             >
               <div>
@@ -2379,6 +2405,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </div>
                 <div className="text-[11px] text-slate-500 font-mono">
                   {config.storage?.dbPath || 'Unavailable'}
+                  {config.storage?.embeddingCacheSizeMb !== undefined
+                    ? ` · ${config.storage.embeddingCacheSizeMb} MB cache`
+                    : ''}
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
