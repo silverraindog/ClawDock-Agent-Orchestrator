@@ -21,6 +21,8 @@ import socket
 import subprocess
 import time
 import re
+from contextlib import asynccontextmanager
+import errno
 from pathlib import Path
 from urllib.parse import urlsplit
 import yaml
@@ -51,10 +53,17 @@ from sqlite_migration import (
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
 
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    _bootstrap_everos_for_agents_py()
+    yield
+
+
 app = FastAPI(
     title="ClawDock Agent Orchestrator",
     description="Docker orchestrator and full schema manager for Hermes Agent, ZeroClaw, OpenClaw, and PicoClaw",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=_app_lifespan,
 )
 app.include_router(picoclaw_launcher.router)
 app.include_router(hermes_config.router)
@@ -267,12 +276,36 @@ def _build_memory_probe_candidates_py(target_str: str, backend: str) -> Tuple[st
 
 
 def _describe_http_probe_error_py(exc: Exception, hostname: str, host_port: str, port: int) -> Tuple[str, bool]:
-    text = str(exc).strip()
-    lower = text.lower()
-    if isinstance(exc, httpx.TimeoutException) or "timed out" in lower or "timeout" in lower:
+    chain: List[BaseException] = []
+    stack: List[BaseException] = [exc]
+    seen = set()
+    while stack:
+        cur = stack.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        chain.append(cur)
+        sub_exceptions = getattr(cur, "exceptions", None)
+        if isinstance(sub_exceptions, (tuple, list)):
+            stack.extend(sub_exceptions)
+        if cur.__cause__ is not None:
+            stack.append(cur.__cause__)
+        if cur.__context__ is not None:
+            stack.append(cur.__context__)
+
+    combined_text = " | ".join(str(item).strip() for item in chain if str(item).strip())
+    lower = combined_text.lower()
+    errnos = {getattr(item, "errno", None) for item in chain}
+
+    if (
+        any(isinstance(item, (httpx.TimeoutException, TimeoutError, socket.timeout)) for item in chain)
+        or "timed out" in lower
+        or "timeout" in lower
+    ):
         return f"timed out connecting to {host_port}", False
     if (
-        "name or service not known" in lower
+        any(isinstance(item, socket.gaierror) for item in chain)
+        or "name or service not known" in lower
         or "temporary failure in name resolution" in lower
         or "nodename nor servname" in lower
         or "getaddrinfo failed" in lower
@@ -283,8 +316,17 @@ def _describe_http_probe_error_py(exc: Exception, hostname: str, host_port: str,
             f"DNS lookup failed for host '{hostname}' (verify EverOS is on the same Docker network or use its reachable host/IP)",
             True,
         )
-    if "connection refused" in lower or "econnrefused" in lower:
+    if errno.ENETUNREACH in errnos or errno.EHOSTUNREACH in errnos or "network is unreachable" in lower or "no route to host" in lower:
+        return f"host or network unreachable for {host_port}", True
+    if (
+        any(isinstance(item, ConnectionRefusedError) for item in chain)
+        or errno.ECONNREFUSED in errnos
+        or "connection refused" in lower
+        or "econnrefused" in lower
+        or "all connection attempts failed" in lower
+    ):
         return f"connection refused by {host_port} (check that the service is listening on port {port})", True
+    text = str(exc).strip()
     return (text[:160] if text else f"could not connect to {host_port}"), False
 
 
@@ -363,11 +405,6 @@ def _bootstrap_everos_for_agents_py() -> None:
             write_persistence_all(next_data, "startup:auto-configure-everos", force_gateway_audit=is_gw_write)
     except Exception as exc:
         logger.debug("EverOS startup auto-configure skipped: %s", exc)
-
-
-@app.on_event("startup")
-def _on_startup_auto_configure_everos() -> None:
-    _bootstrap_everos_for_agents_py()
 
 @app.middleware("http")
 async def log_requests(request, call_next):
