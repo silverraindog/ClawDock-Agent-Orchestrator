@@ -26,6 +26,7 @@ export interface DiscordGatewayCardProps {
   config: AgentFullConfig;
   onChangeConfig: (nextConfig: AgentFullConfig) => void;
   onSaveAndApply?: () => Promise<void> | void;
+  initialStatus?: DiscordGatewayStatusResponse | null;
 }
 
 export function buildSyncedDiscordCustomEnv(
@@ -92,10 +93,11 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
   config,
   onChangeConfig,
   onSaveAndApply,
+  initialStatus = null,
 }) => {
   const dc = config.channels.discord;
   const [showBotToken, setShowBotToken] = useState(false);
-  const [status, setStatus] = useState<DiscordGatewayStatusResponse | null>(null);
+  const [status, setStatus] = useState<DiscordGatewayStatusResponse | null>(initialStatus);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [verifyingBot, setVerifyingBot] = useState(false);
   const [syncingEnv, setSyncingEnv] = useState(false);
@@ -211,7 +213,9 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
         !dc.enabled ||
         ((agentId === 'picoclaw' || agentId === 'zeroclaw') &&
           status &&
-          (!status.configHasDiscordChannel || status.runtimeTokenResolved === false)))
+          (!status.configHasDiscordChannel ||
+            status.runtimeTokenResolved === false ||
+            status.runtimeTokenMatchesEnv === false)))
   );
   const trackedDiscordEnvKeys = Object.keys(config.customEnv || {}).filter(
     (k) =>
@@ -225,7 +229,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
     agentId === 'picoclaw'
       ? 'channel_list.discord'
       : agentId === 'zeroclaw'
-      ? '[channels.discord.main]'
+      ? `[channels.discord.${status?.activeDiscordAlias || 'main'}]`
       : 'channels.discord';
 
   return (
@@ -358,7 +362,13 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
           </div>
           <div>
             <span className="text-slate-500 block">Native Config</span>
-            <span className={status.configHasDiscordChannel ? 'text-emerald-400' : 'text-amber-300'}>
+            <span
+              className={
+                status.configHasDiscordChannel && status.runtimeTokenMatchesEnv !== false
+                  ? 'text-emerald-400'
+                  : 'text-amber-300'
+              }
+            >
               {status.configHasDiscordChannel ? nativeDiscordSectionLabel : 'Not written'}
             </span>
           </div>
@@ -368,6 +378,36 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
               {status.webhookConfigured ? 'Active (outbound)' : 'Optional'}
             </span>
           </div>
+        </div>
+      )}
+
+      {/* Concrete Runtime Sync / Token Mismatch / Binding Issues */}
+      {status && !status.ready && Array.isArray(status.issues) && status.issues.length > 0 && (
+        <div
+          role="alert"
+          data-testid={`${agentId}-discord-status-issues`}
+          className="p-3 rounded-xl bg-rose-950/35 border border-rose-700/50 text-xs text-rose-100 space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
+              {status.issues.map((issue, idx) => (
+                <li key={idx}>{issue}</li>
+              ))}
+            </ul>
+          </div>
+          {onSaveAndApply && hasBotToken && dc.enabled && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid={`${agentId}-discord-sync-restart-btn`}
+                onClick={() => void onSaveAndApply()}
+                className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
+              >
+                Sync Config &amp; Restart {agentLabel}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -476,18 +516,22 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
 
         {botTestResult && (
           <div
-            role={botTestResult.success ? 'status' : 'alert'}
+            role={botTestResult.success && botTestResult.liveConfigSynced !== false ? 'status' : 'alert'}
             data-testid={`${agentId}-discord-bot-test-feedback`}
             className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
-              botTestResult.success
-                ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
-                : 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+              !botTestResult.success
+                ? 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+                : botTestResult.liveConfigSynced === false
+                ? 'bg-amber-950/40 border-amber-700/50 text-amber-200'
+                : 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
             }`}
           >
-            {botTestResult.success ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
+            {!botTestResult.success ? (
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : botTestResult.liveConfigSynced === false ? (
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             )}
             <span>{botTestResult.message || botTestResult.error}</span>
           </div>

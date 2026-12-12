@@ -137,5 +137,49 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(parsed.channels.discord.guildIds).toBe('200000000000000002');
     expect(parsed.channels.discord.requireMention).toBe(true);
   });
-});
 
+  it('surfaces runtime token mismatches, bound ZeroClaw alias, and actionable status issues inside DiscordGatewayCard', () => {
+    const discordState = {
+      ...DEFAULT_CONFIGS.zeroclaw.channels.discord,
+      enabled: true,
+      botToken: 'env:ZEROCLAW_DISCORD_TOKEN',
+      webhookUrl: 'env:DISCORD_WEBHOOK_URL',
+    };
+
+    const html = renderToStaticMarkup(
+      <DiscordGatewayCard
+        agentId="zeroclaw"
+        agentLabel="ZeroClaw"
+        config={{
+          ...DEFAULT_CONFIGS.zeroclaw,
+          channels: { ...DEFAULT_CONFIGS.zeroclaw.channels, discord: discordState },
+        }}
+        initialStatus={{
+          success: true,
+          agentId: 'zeroclaw',
+          webhookConfigured: true,
+          botEnabled: true,
+          botTokenPresent: true,
+          tokenSource: 'env',
+          configHasDiscordChannel: true,
+          runtimeTokenResolved: false,
+          runtimeTokenMatchesEnv: false,
+          activeDiscordAlias: 'discord',
+          tokenReferenceInConfig: 'resolved in runtime config',
+          ready: false,
+          issues: [
+            'The bot token inside [channels.discord.discord] in config.toml does not match the Bot Token in .env (causing 401 Unauthorized on Discord gateway/bot). Click Save & Apply to sync and restart zeroclaw.',
+          ],
+        }}
+        onChangeConfig={vi.fn()}
+        onSaveAndApply={vi.fn()}
+      />
+    );
+
+    expect(html).toContain('[channels.discord.discord]');
+    expect(html).toContain('data-testid="zeroclaw-discord-status-issues"');
+    expect(html).toContain('401 Unauthorized on Discord gateway/bot');
+    expect(html).toContain('data-testid="zeroclaw-discord-sync-restart-btn"');
+    expect(html).toContain('Sync Config &amp; Restart ZeroClaw');
+  });
+});

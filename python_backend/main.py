@@ -4283,11 +4283,39 @@ async def test_agent_discord_webhook(agent_id: str, payload: Dict[str, Any] = Bo
 def _get_agent_env_file_ids_py(agent_id: str) -> List[str]:
     mapping = {
         "hermes-agent": ["hermes-home", "hermes-dot-env", "hermes-compose"],
-        "openclaw": ["openclaw-home", "openclaw-compose"],
-        "zeroclaw": ["zeroclaw-home", "zeroclaw-compose"],
-        "picoclaw": ["picoclaw-home", "picoclaw-compose"],
+        "openclaw": ["openclaw-compose", "openclaw-home"],
+        "zeroclaw": ["zeroclaw-compose", "zeroclaw-home"],
+        "picoclaw": ["picoclaw-compose", "picoclaw-home"],
     }
     return mapping.get(agent_id, [])
+
+
+def _is_env_placeholder_or_mask_py(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return True
+    trimmed = raw.strip()
+    if not trimmed:
+        return True
+    if trimmed in (env_files.MASK, "[REDACTED]", "REDACTED", "***", "<redacted>", "undefined", "null"):
+        return True
+    if trimmed.startswith("env:") or trimmed.startswith("enc2:"):
+        return True
+    if re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", trimmed):
+        return True
+    return False
+
+
+def _normalize_discord_bot_token_py(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    val = raw.strip()
+    if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+        val = val[1:-1].strip()
+    if re.match(r"^bot\s+", val, flags=re.IGNORECASE):
+        val = re.sub(r"^bot\s+", "", val, flags=re.IGNORECASE).strip()
+    if _is_env_placeholder_or_mask_py(val):
+        return ""
+    return val
 
 
 def _read_agent_env_map_py(agent_id: str) -> Dict[str, str]:
@@ -4304,9 +4332,14 @@ def _read_agent_env_map_py(agent_id: str) -> Dict[str, str]:
             for raw_line in env_files._split(env_files._decode(raw_bytes)):
                 parsed = env_files._parse(raw_line)
                 if parsed and parsed.get("enabled") and parsed.get("key"):
+                    key = parsed["key"]
                     val = str(parsed.get("value") or "").strip()
-                    if val and parsed["key"] not in out:
-                        out[parsed["key"]] = val
+                    if not val:
+                        continue
+                    prev = out.get(key)
+                    # Never let a placeholder/mask in one .env file shadow a real literal value in another
+                    if prev is None or (_is_env_placeholder_or_mask_py(prev) and not _is_env_placeholder_or_mask_py(val)):
+                        out[key] = val
         except Exception:
             continue
     return out
@@ -4339,20 +4372,27 @@ def _upsert_agent_env_vars_py(agent_id: str, upserts: List[Dict[str, Any]]) -> N
 
 def _resolve_discord_env_value_py(var_name: str, env_map: Dict[str, str], agent_id: str) -> Optional[str]:
     direct = env_map.get(var_name)
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
     upper = var_name.upper()
     if "DISCORD" in upper and "WEBHOOK" not in upper:
+        norm_direct = _normalize_discord_bot_token_py(direct)
+        if norm_direct:
+            return norm_direct
         for key in _get_agent_discord_bot_token_keys_py(agent_id):
-            val = env_map.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    elif "DISCORD" in upper and "WEBHOOK" in upper:
+            norm_val = _normalize_discord_bot_token_py(env_map.get(key))
+            if norm_val:
+                return norm_val
+        proc_norm = _normalize_discord_bot_token_py(os.environ.get(var_name))
+        if proc_norm:
+            return proc_norm
+        return None
+    if isinstance(direct, str) and direct.strip() and not _is_env_placeholder_or_mask_py(direct):
+        return direct.strip()
+    if "DISCORD" in upper and "WEBHOOK" in upper:
         val = env_map.get("DISCORD_WEBHOOK_URL")
-        if isinstance(val, str) and val.strip():
+        if isinstance(val, str) and val.strip() and not _is_env_placeholder_or_mask_py(val):
             return val.strip()
     proc_val = os.environ.get(var_name)
-    if isinstance(proc_val, str) and proc_val.strip():
+    if isinstance(proc_val, str) and proc_val.strip() and not _is_env_placeholder_or_mask_py(proc_val):
         return proc_val.strip()
     return None
 
@@ -4433,7 +4473,7 @@ def _ensure_picoclaw_discord_channel_py(
     overrides = runtime_overrides or {}
     supplied_tok = str(discord_input.get("botToken") or "").strip()
     env_tok = next(
-        (str(overrides[k]).strip() for k in _get_agent_discord_bot_token_keys_py("picoclaw") if str(overrides.get(k) or "").strip()),
+        (_normalize_discord_bot_token_py(overrides.get(k)) for k in _get_agent_discord_bot_token_keys_py("picoclaw") if _normalize_discord_bot_token_py(overrides.get(k))),
         "",
     )
     if not env_tok:
@@ -4487,10 +4527,77 @@ _ZEROCLAW_DISCORD_MANAGED_KEYS = {
 }
 
 
+def _inspect_zeroclaw_toml_discord_py(raw_toml: str) -> Dict[str, Any]:
+    result: Dict[str, Any] = {
+        "bound_aliases": [],
+        "agent_has_channels_key": False,
+        "has_any_discord_binding": False,
+        "aliases": [],
+        "legacy_unaliased": False,
+        "selected_alias": "main",
+        "selected_cfg": None,
+        "selected_bot_token": "",
+    }
+    if not raw_toml or not raw_toml.strip():
+        return result
+    try:
+        import tomllib as _toml_reader
+        parsed = _toml_reader.loads(raw_toml)
+    except Exception:
+        return result
+
+    agents_tbl = parsed.get("agents")
+    bound_aliases: List[str] = []
+    if isinstance(agents_tbl, dict):
+        for agent_cfg in agents_tbl.values():
+            if not isinstance(agent_cfg, dict):
+                continue
+            ch_list = agent_cfg.get("channels")
+            if isinstance(ch_list, list):
+                result["agent_has_channels_key"] = True
+                for item in ch_list:
+                    if isinstance(item, str) and item.startswith("discord."):
+                        result["has_any_discord_binding"] = True
+                        al = item.split(".", 1)[1].strip()
+                        if al and al not in bound_aliases:
+                            bound_aliases.append(al)
+    result["bound_aliases"] = bound_aliases
+
+    dc_table = (parsed.get("channels") or {}).get("discord")
+    if not isinstance(dc_table, dict):
+        if bound_aliases:
+            result["selected_alias"] = bound_aliases[0]
+        return result
+
+    aliased_entries = {
+        k: v for k, v in dc_table.items()
+        if isinstance(k, str) and isinstance(v, dict)
+    }
+    result["aliases"] = list(aliased_entries.keys())
+    if aliased_entries:
+        chosen_alias = next((a for a in bound_aliases if a in aliased_entries), None)
+        if chosen_alias is None:
+            chosen_alias = next(iter(aliased_entries.keys()))
+        chosen_cfg = aliased_entries[chosen_alias]
+        result["selected_alias"] = chosen_alias
+        result["selected_cfg"] = chosen_cfg
+        result["selected_bot_token"] = str(chosen_cfg.get("bot_token") or "").strip()
+    elif "enabled" in dc_table or "bot_token" in dc_table:
+        result["legacy_unaliased"] = True
+        result["selected_alias"] = bound_aliases[0] if bound_aliases else "main"
+        result["selected_cfg"] = dc_table
+        result["selected_bot_token"] = str(dc_table.get("bot_token") or "").strip()
+    elif bound_aliases:
+        result["selected_alias"] = bound_aliases[0]
+    return result
+
+
 def _upsert_zeroclaw_discord_toml_py(
     raw_toml: str,
     discord_input: Dict[str, Any],
     bot_token_value: str,
+    *,
+    preserve_existing_if_empty: bool = False,
 ) -> Tuple[str, str]:
     """Merge a schema-valid [channels.discord.<alias>] table into ZeroClaw TOML without clobbering other sections."""
     lines = raw_toml.splitlines() if raw_toml else []
@@ -4507,21 +4614,30 @@ def _upsert_zeroclaw_discord_toml_py(
     if current_name is not None:
         sections.append((current_name, current_start, len(lines)))
 
-    alias = "main"
-    alias_span: Optional[Tuple[int, int]] = None
+    inspected = _inspect_zeroclaw_toml_discord_py(raw_toml)
+    bound_aliases: List[str] = inspected["bound_aliases"]
+
+    discord_alias_spans: List[Tuple[str, int, int]] = []
     bare_span: Optional[Tuple[int, int]] = None
     for name, start, end in sections:
         alias_match = re.fullmatch(r"channels\.discord\.([A-Za-z0-9_-]+)", name)
-        if alias_match and alias_span is None:
-            alias = alias_match.group(1)
-            alias_span = (start, end)
+        if alias_match:
+            discord_alias_spans.append((alias_match.group(1), start, end))
         elif name == "channels.discord" and bare_span is None:
             bare_span = (start, end)
+
+    chosen_alias_entry = next(
+        ((al, st, en) for (al, st, en) in discord_alias_spans if al in bound_aliases),
+        discord_alias_spans[0] if discord_alias_spans else None,
+    )
+    alias = chosen_alias_entry[0] if chosen_alias_entry else (bound_aliases[0] if bound_aliases else "main")
+    alias_span: Optional[Tuple[int, int]] = (chosen_alias_entry[1], chosen_alias_entry[2]) if chosen_alias_entry else None
 
     source_span = alias_span or bare_span
     preserved_lines: List[str] = []
     existing_channel_ids_line: Optional[str] = None
     existing_mention_only: Optional[bool] = None
+    existing_raw_bot_token = ""
     if source_span is not None:
         for body_line in lines[source_span[0] + 1 : source_span[1]]:
             key_match = _TOML_KEY_ASSIGN_RE.match(body_line)
@@ -4529,6 +4645,13 @@ def _upsert_zeroclaw_discord_toml_py(
                 key_name = key_match.group(1)
                 if key_name == "channel_ids":
                     existing_channel_ids_line = body_line
+                elif key_name == "bot_token":
+                    raw_rhs = body_line.split("=", 1)[1].split("#", 1)[0].strip()
+                    try:
+                        import tomllib as _toml_val
+                        existing_raw_bot_token = str(_toml_val.loads(f"v = {raw_rhs}").get("v") or "").strip()
+                    except Exception:
+                        existing_raw_bot_token = raw_rhs.strip("\"' ")
                 elif key_name in ("mention_only", "require_mention"):
                     val_part = body_line.split("=", 1)[1].split("#", 1)[0].strip().lower()
                     if val_part in ("true", "false"):
@@ -4537,6 +4660,13 @@ def _upsert_zeroclaw_discord_toml_py(
                     continue
             if body_line.strip():
                 preserved_lines.append(body_line)
+
+    effective_bot_token = bot_token_value
+    if preserve_existing_if_empty and not bot_token_value:
+        if existing_raw_bot_token.startswith("enc2:") or _normalize_discord_bot_token_py(existing_raw_bot_token):
+            effective_bot_token = existing_raw_bot_token
+        else:
+            effective_bot_token = ""
 
     guild_ids = _parse_csv_or_list_py(discord_input.get("guildIds"), ignore_values=("env:DISCORD_GUILD_ID",))
     channel_ids = _parse_csv_or_list_py(discord_input.get("allowedChannels"))
@@ -4550,7 +4680,7 @@ def _upsert_zeroclaw_discord_toml_py(
     block_lines = [
         f"[channels.discord.{alias}]",
         f"enabled = {'true' if bool(discord_input.get('enabled')) else 'false'}",
-        f"bot_token = {json.dumps(bot_token_value)}",
+        f"bot_token = {json.dumps(effective_bot_token)}",
         f"guild_ids = {json.dumps(guild_ids)}",
     ]
     if channel_ids:
@@ -4587,6 +4717,46 @@ def _upsert_zeroclaw_discord_toml_py(
             new_lines.append("")
         new_lines.extend(block_lines)
 
+    # Also resolve unresolved placeholders in any secondary [channels.discord.<other>] section
+    if effective_bot_token and not _is_env_placeholder_or_mask_py(effective_bot_token):
+        in_other_discord = False
+        for idx, line in enumerate(new_lines):
+            sec_match = _TOML_SECTION_HEADER_RE.match(line)
+            if sec_match:
+                sec_name = sec_match.group(1).strip()
+                in_other_discord = (
+                    sec_name.startswith("channels.discord.")
+                    and sec_name != f"channels.discord.{alias}"
+                )
+                continue
+            if in_other_discord:
+                km = _TOML_KEY_ASSIGN_RE.match(line)
+                if km and km.group(1) == "bot_token":
+                    rhs_val = line.split("=", 1)[1].split("#", 1)[0].strip().strip("\"' ")
+                    if not rhs_val or rhs_val.startswith("env:") or re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", rhs_val):
+                        new_lines[idx] = f"bot_token = {json.dumps(effective_bot_token)}"
+
+    # Ensure ZeroClaw v2+ [agents.<name>] channels binding includes discord.<alias> when enabled
+    if bool(discord_input.get("enabled")) and inspected["agent_has_channels_key"] and not inspected["has_any_discord_binding"]:
+        in_agent_sec = False
+        for idx, line in enumerate(new_lines):
+            sec_match = _TOML_SECTION_HEADER_RE.match(line)
+            if sec_match:
+                sec_name = sec_match.group(1).strip()
+                in_agent_sec = bool(re.fullmatch(r"agents\.[A-Za-z0-9_-]+", sec_name))
+                continue
+            if in_agent_sec:
+                km = _TOML_KEY_ASSIGN_RE.match(line)
+                if km and km.group(1) == "channels":
+                    try:
+                        import tomllib as _toml_ch
+                        parsed_ch = _toml_ch.loads(line).get("channels")
+                        if isinstance(parsed_ch, list) and not any(isinstance(c, str) and c.startswith("discord.") for c in parsed_ch):
+                            new_lines[idx] = f"channels = {json.dumps([*parsed_ch, f'discord.{alias}'])}"
+                            break
+                    except Exception:
+                        pass
+
     rendered = "\n".join(new_lines).rstrip() + "\n"
     try:
         import tomllib as _toml_check
@@ -4604,7 +4774,7 @@ def _sync_zeroclaw_discord_toml_files_py(
     overrides = runtime_overrides or {}
     supplied_tok = str(discord_input.get("botToken") or "").strip()
     resolved_tok = next(
-        (str(overrides[k]).strip() for k in _get_agent_discord_bot_token_keys_py("zeroclaw") if str(overrides.get(k) or "").strip()),
+        (_normalize_discord_bot_token_py(overrides.get(k)) for k in _get_agent_discord_bot_token_keys_py("zeroclaw") if _normalize_discord_bot_token_py(overrides.get(k))),
         "",
     )
     if not resolved_tok:
@@ -4650,7 +4820,6 @@ def _sync_zeroclaw_discord_toml_files_py(
         except OSError:
             continue
 
-    runtime_token_value = resolved_tok if resolved_tok else "env:ZEROCLAW_DISCORD_TOKEN"
     written_realpaths = set()
     for cand in (*runtime_candidates, "/home/zeroclaw/.zeroclaw/config.toml"):
         parent_dir = os.path.dirname(cand)
@@ -4663,7 +4832,12 @@ def _sync_zeroclaw_discord_toml_files_py(
             continue
         try:
             base_raw = Path(cand).read_text(encoding="utf-8") if os.path.isfile(cand) else existing_store_raw
-            updated_runtime, alias = _upsert_zeroclaw_discord_toml_py(base_raw, discord_input, runtime_token_value)
+            updated_runtime, alias = _upsert_zeroclaw_discord_toml_py(
+                base_raw,
+                discord_input,
+                resolved_tok,
+                preserve_existing_if_empty=True,
+            )
             Path(cand).write_text(updated_runtime, encoding="utf-8")
             os.chmod(cand, 0o600)
             written_realpaths.add(real_target)
@@ -4692,8 +4866,8 @@ def _get_agent_discord_bot_token_keys_py(agent_id: str) -> List[str]:
 
 
 def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "") -> Tuple[str, str]:
-    clean = supplied_token.strip()
-    if clean and clean != env_files.MASK and not clean.startswith("env:") and not re.match(r"^\$\{[A-Z0-9_]+\}$", clean):
+    clean = _normalize_discord_bot_token_py(supplied_token)
+    if clean:
         return clean, "supplied"
     env_map = _read_agent_env_map_py(agent_id)
     candidate_keys = list(dict.fromkeys([
@@ -4706,13 +4880,15 @@ def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "")
         "ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN",
     ]))
     for key in candidate_keys:
-        val = env_map.get(key, "").strip()
-        if val and not val.startswith("env:") and not re.match(r"^\$\{[A-Z0-9_]+\}$", val):
+        val = _normalize_discord_bot_token_py(env_map.get(key))
+        if val:
             return val, "env"
     try:
         persisted = read_persistence_all()
-        cfg_tok = str((((persisted.get("configs") or {}).get(agent_id) or {}).get("channels") or {}).get("discord", {}).get("botToken") or "").strip()
-        if cfg_tok and cfg_tok != env_files.MASK and not cfg_tok.startswith("env:") and not re.match(r"^\$\{[A-Z0-9_]+\}$", cfg_tok):
+        cfg_tok = _normalize_discord_bot_token_py(
+            (((persisted.get("configs") or {}).get(agent_id) or {}).get("channels") or {}).get("discord", {}).get("botToken")
+        )
+        if cfg_tok:
             return cfg_tok, "persistence"
     except Exception:
         pass
@@ -4725,7 +4901,64 @@ def _mask_token_ref_for_status_py(raw_value: str) -> str:
         return ""
     if trimmed.startswith("env:") or re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", trimmed):
         return trimmed
+    if trimmed.startswith("enc2:"):
+        return "encrypted (enc2) in runtime config"
     return "resolved in runtime config"
+
+
+def _check_live_runtime_discord_token_sync_py(agent_id: str, expected_token: str) -> Tuple[bool, str]:
+    """Verify whether the live container config has a usable token (without leaking it)."""
+    if agent_id == "zeroclaw":
+        for cand in ("/home/zeroclaw/config.toml", "/opt/bots/home/zeroclaw/config.toml"):
+            if not os.path.isfile(cand):
+                continue
+            try:
+                raw_toml = Path(cand).read_text(encoding="utf-8")
+            except OSError:
+                continue
+            insp = _inspect_zeroclaw_toml_discord_py(raw_toml)
+            if insp["legacy_unaliased"]:
+                return False, "ZeroClaw config.toml uses legacy [channels.discord] instead of an aliased [channels.discord.<alias>] section."
+            if not insp["aliases"]:
+                return False, "ZeroClaw config.toml is missing [channels.discord.<alias>]."
+            raw_tok = insp["selected_bot_token"]
+            if not raw_tok or raw_tok.startswith("env:") or re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", raw_tok):
+                return False, f"ZeroClaw config.toml ([channels.discord.{insp['selected_alias']}]) still contains an unresolved placeholder instead of a live bot_token."
+            if raw_tok.startswith("enc2:"):
+                return True, ""
+            norm_live = _normalize_discord_bot_token_py(raw_tok)
+            if not norm_live:
+                return False, f"ZeroClaw config.toml ([channels.discord.{insp['selected_alias']}]) has an invalid or empty bot_token."
+            if expected_token and norm_live != expected_token:
+                return False, f"ZeroClaw config.toml ([channels.discord.{insp['selected_alias']}]) holds a different token than the verified .env Bot Token."
+            return True, ""
+        return False, "ZeroClaw runtime config.toml was not found on disk."
+    if agent_id == "picoclaw":
+        for cand in ("/home/picoclaw/.picoclaw/config.json", "/opt/bots/home/picoclaw/.picoclaw/config.json"):
+            if not os.path.isfile(cand):
+                continue
+            try:
+                parsed_native = json.loads(Path(cand).read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            dc_native = (parsed_native.get("channel_list") or {}).get("discord")
+            if not isinstance(dc_native, dict):
+                return False, "PicoClaw runtime config.json is missing channel_list.discord."
+            raw_tok = str((dc_native.get("settings") or {}).get("token") or "").strip()
+            env_map = _read_agent_env_map_py("picoclaw")
+            env_picoclaw_tok = _normalize_discord_bot_token_py(env_map.get("PICOCLAW_CHANNELS_DISCORD_TOKEN"))
+            if raw_tok.startswith("env:") or re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", raw_tok):
+                if env_picoclaw_tok and (not expected_token or env_picoclaw_tok == expected_token):
+                    return True, ""
+                return False, "PicoClaw runtime config.json has an unresolved token reference and PICOCLAW_CHANNELS_DISCORD_TOKEN is not synced."
+            norm_live = _normalize_discord_bot_token_py(raw_tok)
+            if not norm_live:
+                return False, "PicoClaw runtime config.json has an empty channel_list.discord.settings.token."
+            if expected_token and norm_live != expected_token:
+                return False, "PicoClaw runtime config.json holds a different token than the verified .env Bot Token."
+            return True, ""
+        return False, "PicoClaw runtime config.json was not found on disk."
+    return True, ""
 
 
 @app.get("/api/agents/{agent_id}/discord/status")
@@ -4740,7 +4973,10 @@ def get_agent_discord_status(agent_id: str):
     native_enabled = bool(dc_cfg.get("enabled"))
     has_channel_list = True
     runtime_token_resolved = bool(resolved_token)
+    runtime_token_matches_env = True
     legacy_unaliased_zeroclaw = False
+    missing_agent_binding = False
+    active_discord_alias = "main" if agent_id == "zeroclaw" else ""
     token_ref = _mask_token_ref_for_status_py(str(dc_cfg.get("botToken") or ""))
     if agent_id == "picoclaw":
         has_channel_list = False
@@ -4760,7 +4996,12 @@ def get_agent_discord_status(agent_id: str):
                         raw_tok_in_file = str((dc_native.get("settings") or {}).get("token") or "").strip()
                         token_ref = _mask_token_ref_for_status_py(raw_tok_in_file)
                         if is_runtime:
-                            runtime_token_resolved = _is_real_literal_secret_py(raw_tok_in_file) or bool(env_map.get("PICOCLAW_CHANNELS_DISCORD_TOKEN"))
+                            norm_live = _normalize_discord_bot_token_py(raw_tok_in_file)
+                            env_pico_tok = _normalize_discord_bot_token_py(env_map.get("PICOCLAW_CHANNELS_DISCORD_TOKEN"))
+                            runtime_token_resolved = bool(norm_live or env_pico_tok)
+                            if norm_live and resolved_token and norm_live != resolved_token:
+                                runtime_token_matches_env = False
+                                runtime_token_resolved = False
                     else:
                         native_enabled = False
                         runtime_token_resolved = False
@@ -4777,25 +5018,30 @@ def get_agent_discord_status(agent_id: str):
         ):
             if os.path.isfile(cand):
                 try:
-                    import tomllib as _toml_reader
-                    parsed_toml = _toml_reader.loads(Path(cand).read_text(encoding="utf-8"))
-                    dc_table = (parsed_toml.get("channels") or {}).get("discord")
-                    if isinstance(dc_table, dict):
-                        alias_cfg = next((v for v in dc_table.values() if isinstance(v, dict)), None)
-                        if isinstance(alias_cfg, dict):
-                            has_channel_list = True
-                            native_enabled = bool(alias_cfg.get("enabled"))
-                            raw_tok_in_file = str(alias_cfg.get("bot_token") or "").strip()
-                            token_ref = _mask_token_ref_for_status_py(raw_tok_in_file)
-                            if is_runtime:
-                                runtime_token_resolved = _is_real_literal_secret_py(raw_tok_in_file)
-                        elif "enabled" in dc_table or "bot_token" in dc_table:
-                            legacy_unaliased_zeroclaw = True
-                            native_enabled = bool(dc_table.get("enabled"))
-                            runtime_token_resolved = False
-                        else:
-                            native_enabled = False
-                            runtime_token_resolved = False
+                    insp = _inspect_zeroclaw_toml_discord_py(Path(cand).read_text(encoding="utf-8"))
+                    active_discord_alias = insp["selected_alias"] or "main"
+                    if insp["aliases"]:
+                        has_channel_list = True
+                        alias_cfg = insp["selected_cfg"] or {}
+                        native_enabled = bool(alias_cfg.get("enabled"))
+                        raw_tok_in_file = insp["selected_bot_token"]
+                        token_ref = _mask_token_ref_for_status_py(raw_tok_in_file)
+                        if insp["agent_has_channels_key"] and native_enabled and not insp["has_any_discord_binding"]:
+                            missing_agent_binding = True
+                        if is_runtime:
+                            if raw_tok_in_file.startswith("enc2:"):
+                                runtime_token_resolved = True
+                            else:
+                                norm_live = _normalize_discord_bot_token_py(raw_tok_in_file)
+                                runtime_token_resolved = bool(norm_live)
+                                if norm_live and resolved_token and norm_live != resolved_token:
+                                    runtime_token_matches_env = False
+                                    runtime_token_resolved = False
+                    elif insp["legacy_unaliased"]:
+                        legacy_unaliased_zeroclaw = True
+                        alias_cfg = insp["selected_cfg"] or {}
+                        native_enabled = bool(alias_cfg.get("enabled"))
+                        runtime_token_resolved = False
                     else:
                         native_enabled = False
                         runtime_token_resolved = False
@@ -4811,12 +5057,17 @@ def get_agent_discord_status(agent_id: str):
     if legacy_unaliased_zeroclaw:
         issues.append("ZeroClaw config.toml uses a legacy [channels.discord] section instead of an aliased [channels.discord.main] block. Click Save & Apply to upgrade it.")
     elif not has_channel_list:
-        section_hint = "channel_list.discord in config.json" if agent_id == "picoclaw" else "[channels.discord.main] in config.toml"
+        section_hint = "channel_list.discord in config.json" if agent_id == "picoclaw" else f"[channels.discord.{active_discord_alias or 'main'}] in config.toml"
         issues.append(f"Discord channel section ({section_hint}) is missing. Enable Discord Gateway and click Save & Apply to write it.")
+    elif missing_agent_binding:
+        issues.append(f"ZeroClaw config.toml is missing 'discord.{active_discord_alias}' inside [agents.<name>].channels, so ZeroClaw will not activate Discord. Click Save & Apply to bind it.")
     elif not native_enabled:
         issues.append("Discord Gateway is disabled in the agent configuration.")
+    elif bot_token_present and not runtime_token_matches_env:
+        target_label = f"[channels.discord.{active_discord_alias or 'main'}] in config.toml" if agent_id == "zeroclaw" else "channel_list.discord in config.json"
+        issues.append(f"The bot token inside {target_label} does not match the Bot Token in .env (causing 401 Unauthorized on Discord gateway/bot). Click Save & Apply to sync and restart {agent_id}.")
     elif bot_token_present and not runtime_token_resolved:
-        issues.append(f"The container runtime config for {agent_id} still contains an unresolved token placeholder instead of the bot token. Click Save & Apply to sync and recreate the container.")
+        issues.append(f"The container runtime config for {agent_id} still contains an unresolved or empty token instead of the bot token. Click Save & Apply to sync and recreate the container.")
 
     return JSONResponse(
         content={
@@ -4828,8 +5079,10 @@ def get_agent_discord_status(agent_id: str):
             "tokenSource": token_source,
             "configHasDiscordChannel": has_channel_list,
             "runtimeTokenResolved": runtime_token_resolved,
+            "runtimeTokenMatchesEnv": runtime_token_matches_env,
+            "activeDiscordAlias": active_discord_alias or None,
             "tokenReferenceInConfig": token_ref,
-            "ready": bot_token_present and has_channel_list and native_enabled and runtime_token_resolved,
+            "ready": bot_token_present and has_channel_list and native_enabled and runtime_token_resolved and runtime_token_matches_env and not missing_agent_binding,
             "issues": issues,
         },
         headers={"Cache-Control": "no-store"},
@@ -4839,13 +5092,7 @@ def get_agent_discord_status(agent_id: str):
 def _is_real_literal_secret_py(raw: Any) -> bool:
     if not isinstance(raw, str):
         return False
-    trimmed = raw.strip()
-    return bool(
-        trimmed
-        and trimmed != env_files.MASK
-        and not trimmed.startswith("env:")
-        and not re.match(r"^\$\{[A-Z0-9_]+\}$", trimmed)
-    )
+    return not _is_env_placeholder_or_mask_py(raw)
 
 
 def _sync_agent_discord_env_vars_py(
@@ -4858,18 +5105,21 @@ def _sync_agent_discord_env_vars_py(
     existing_env_map = _read_agent_env_map_py(agent_id)
     upserts: List[Dict[str, Any]] = []
 
-    raw_bot_tok = str(discord_input.get("botToken") or "").strip()
+    raw_bot_tok = _normalize_discord_bot_token_py(discord_input.get("botToken"))
     bot_keys = _get_agent_discord_bot_token_keys_py(agent_id)
-    if _is_real_literal_secret_py(raw_bot_tok):
+    if raw_bot_tok:
         for k in bot_keys:
             upserts.append({"key": k, "value": raw_bot_tok, "enabled": True})
             runtime_overrides[k] = raw_bot_tok
     elif ensure_template_keys or bool(discord_input.get("enabled")) or agent_id in ("picoclaw", "zeroclaw"):
-        existing_tok = next((existing_env_map.get(k) for k in bot_keys if existing_env_map.get(k)), "")
+        existing_tok = next(
+            (_normalize_discord_bot_token_py(existing_env_map.get(k)) for k in bot_keys if _normalize_discord_bot_token_py(existing_env_map.get(k))),
+            "",
+        )
         for k in bot_keys:
             if existing_tok:
                 runtime_overrides[k] = existing_tok
-                if not existing_env_map.get(k):
+                if _normalize_discord_bot_token_py(existing_env_map.get(k)) != existing_tok:
                     upserts.append({"key": k, "value": existing_tok, "enabled": True})
             else:
                 upserts.append({"key": k, "value": "", "enabled": True, "onlyIfMissing": True})
@@ -4980,6 +5230,31 @@ async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(d
                 headers={"Cache-Control": "no-store"},
             )
         me_data = me_res.json()
+
+        gateway_verified = False
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            gw_res = await client.get(
+                "https://discord.com/api/v10/gateway/bot",
+                headers={"Authorization": f"Bot {token}", "Accept": "application/json"},
+            )
+        if not gw_res.is_success:
+            try:
+                gw_err = gw_res.json()
+                gw_reason = gw_err.get("message") if isinstance(gw_err, dict) else None
+            except Exception:
+                gw_reason = None
+            return JSONResponse(
+                status_code=401 if gw_res.status_code == 401 else 502,
+                content={
+                    "success": False,
+                    "status": gw_res.status_code,
+                    "gatewayVerified": False,
+                    "error": f"Discord Gateway (/api/v10/gateway/bot) rejected the Bot Token: {gw_reason or f'HTTP {gw_res.status_code}'}. Verify you pasted a Bot Token (not an OAuth client secret or webhook token).",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        gateway_verified = True
+
         if source == "supplied":
             upserts = [{"key": k, "value": token, "enabled": True} for k in _get_agent_discord_bot_token_keys_py(agent_id)]
             _upsert_agent_env_vars_py(agent_id, upserts)
@@ -4991,9 +5266,14 @@ async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(d
                     guild_count = len(g_res.json())
         except Exception:
             pass
+        live_synced, live_issue = _check_live_runtime_discord_token_sync_py(agent_id, token)
         disc = me_data.get("discriminator")
         bot_handle = f"{me_data.get('username')}#{disc}" if disc and disc != "0" else str(me_data.get("username") or "Discord Bot")
         suffix = f" ({guild_count} server{'s' if guild_count != 1 else ''})" if guild_count is not None else ""
+        if live_synced:
+            msg = f"Verified Discord Bot @{bot_handle}{suffix} on Discord Gateway (/gateway/bot). If you changed settings, click Save & Apply to reload {agent_id}."
+        else:
+            msg = f"Verified Discord Bot @{bot_handle}{suffix} on Discord Gateway (/gateway/bot), but {agent_id} cannot log in yet: {live_issue} Click Save & Apply to push it and restart {agent_id}."
         return JSONResponse(
             content={
                 "success": True,
@@ -5002,12 +5282,14 @@ async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(d
                 "botUsername": bot_handle,
                 "guildCount": guild_count,
                 "tokenSavedToEnv": True,
-                "message": f"Verified Discord Bot @{bot_handle}{suffix}. Click Save & Apply to write {'channel_list.discord' if agent_id == 'picoclaw' else '[channels.discord.main]' if agent_id == 'zeroclaw' else 'channels.discord'} and reload {agent_id}.",
+                "gatewayVerified": gateway_verified,
+                "liveConfigSynced": live_synced,
+                "message": msg,
             },
             headers={"Cache-Control": "no-store"},
         )
     except httpx.TimeoutException:
-        return JSONResponse(status_code=502, content={"success": False, "error": "Timed out connecting to Discord API (users/@me)."}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(status_code=502, content={"success": False, "error": "Timed out connecting to Discord API (gateway/bot)."}, headers={"Cache-Control": "no-store"})
     except Exception:
         return JSONResponse(status_code=502, content={"success": False, "error": "Could not reach Discord API from backend."}, headers={"Cache-Control": "no-store"})
 

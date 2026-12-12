@@ -1239,6 +1239,8 @@ export interface DiscordGatewayStatusResponse {
   tokenSource: 'supplied' | 'env' | 'persistence' | 'none';
   configHasDiscordChannel: boolean;
   runtimeTokenResolved?: boolean;
+  runtimeTokenMatchesEnv?: boolean;
+  activeDiscordAlias?: string | null;
   tokenReferenceInConfig?: string;
   ready: boolean;
   issues: string[];
@@ -1251,6 +1253,8 @@ export interface DiscordBotTestResponse {
   botId?: string | null;
   botUsername?: string;
   guildCount?: number | null;
+  gatewayVerified?: boolean;
+  liveConfigSynced?: boolean;
   tokenSavedToEnv?: boolean;
   message?: string;
   error?: string;
@@ -1287,6 +1291,8 @@ export async function testDiscordBotToken(
       botId: data?.botId,
       botUsername: data?.botUsername,
       guildCount: data?.guildCount ?? null,
+      gatewayVerified: typeof data?.gatewayVerified === 'boolean' ? data.gatewayVerified : undefined,
+      liveConfigSynced: typeof data?.liveConfigSynced === 'boolean' ? data.liveConfigSynced : undefined,
       tokenSavedToEnv: Boolean(data?.tokenSavedToEnv),
       message: data?.message,
       error: data?.error || data?.detail || (!res.ok ? `Bot verification failed (HTTP ${res.status})` : undefined),

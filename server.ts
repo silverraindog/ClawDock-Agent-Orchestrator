@@ -5487,7 +5487,9 @@ app.put('/api/agents/:id/config', (req, res) => {
               runtimeSecretOverrides
             )
           : agentId === 'zeroclaw' && discordInput && typeof discordInput === 'object'
-          ? resolveZeroClawRuntimeTomlSecretsServer(nativeContent, discordInput, runtimeSecretOverrides)
+          ? resolveZeroClawRuntimeTomlSecretsServer(nativeContent, discordInput, runtimeSecretOverrides, {
+              preserveExistingIfEmpty: true,
+            })
           : nativeContent;
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
@@ -5504,7 +5506,8 @@ app.put('/api/agents/:id/config', (req, res) => {
                 ? resolveZeroClawRuntimeTomlSecretsServer(
                     fs.readFileSync(targetFile, 'utf8'),
                     discordInput,
-                    runtimeSecretOverrides
+                    runtimeSecretOverrides,
+                    { preserveExistingIfEmpty: true }
                   )
                 : containerNativeContent;
             fs.writeFileSync(targetFile, contentToWrite, 'utf8');
@@ -10097,6 +10100,42 @@ function getAgentEnvFileIds(agentId: string): string[] {
   return [`${short}-compose`, `${short}-home`];
 }
 
+function isEnvPlaceholderOrMaskServer(raw: unknown): boolean {
+  if (typeof raw !== 'string') return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (
+    trimmed === ENV_FILES_MASK ||
+    trimmed === '[REDACTED]' ||
+    trimmed === 'REDACTED' ||
+    trimmed === '***' ||
+    trimmed === '<redacted>' ||
+    trimmed === 'undefined' ||
+    trimmed === 'null'
+  ) {
+    return true;
+  }
+  if (trimmed.startsWith('env:') || trimmed.startsWith('enc2:')) return true;
+  if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(trimmed)) return true;
+  return false;
+}
+
+function normalizeDiscordBotTokenServer(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let val = raw.trim();
+  if (
+    val.length >= 2 &&
+    ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  if (/^bot\s+/i.test(val)) {
+    val = val.replace(/^bot\s+/i, '').trim();
+  }
+  if (isEnvPlaceholderOrMaskServer(val)) return '';
+  return val;
+}
+
 function readAgentEnvMapServer(agentId: string): Record<string, string> {
   const catalog = getEnvCatalog();
   const out: Record<string, string> = {};
@@ -10108,8 +10147,14 @@ function readAgentEnvMapServer(agentId: string): Record<string, string> {
     const lines = splitEnvLines(read.data.toString('utf8'));
     for (const raw of lines) {
       const parsed = parseEnvLine(raw);
-      if (parsed && parsed.enabled && parsed.value.trim() && !(parsed.key in out)) {
-        out[parsed.key] = parsed.value.trim();
+      if (parsed && parsed.enabled && parsed.key) {
+        const val = parsed.value.trim();
+        if (!val) continue;
+        const prev = out[parsed.key];
+        // Never let a placeholder/mask in one .env file shadow a real literal value in another
+        if (prev === undefined || (isEnvPlaceholderOrMaskServer(prev) && !isEnvPlaceholderOrMaskServer(val))) {
+          out[parsed.key] = val;
+        }
       }
     }
   }
@@ -10117,14 +10162,7 @@ function readAgentEnvMapServer(agentId: string): Record<string, string> {
 }
 
 function isRealLiteralSecretValue(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  return Boolean(
-    trimmed &&
-      trimmed !== ENV_FILES_MASK &&
-      !trimmed.startsWith('env:') &&
-      !/^\$\{[A-Z0-9_]+\}$/.test(trimmed)
-  );
+  return typeof raw === 'string' && !isEnvPlaceholderOrMaskServer(raw);
 }
 
 function upsertAgentEnvVarsServer(
@@ -10188,18 +10226,33 @@ function resolveDiscordEnvValueServer(
   envMap: Record<string, string>,
   agentId: string
 ): string {
-  if (envMap[varName] && envMap[varName].trim()) return envMap[varName].trim();
+  const direct = envMap[varName];
   const upper = varName.toUpperCase();
   if (upper.includes('DISCORD') && !upper.includes('WEBHOOK')) {
+    const normDirect = normalizeDiscordBotTokenServer(direct);
+    if (normDirect) return normDirect;
     for (const key of getAgentDiscordBotTokenKeys(agentId)) {
-      if (envMap[key] && envMap[key].trim()) return envMap[key].trim();
+      const normVal = normalizeDiscordBotTokenServer(envMap[key]);
+      if (normVal) return normVal;
     }
-  } else if (upper.includes('DISCORD') && upper.includes('WEBHOOK')) {
-    if (envMap['DISCORD_WEBHOOK_URL'] && envMap['DISCORD_WEBHOOK_URL'].trim()) {
-      return envMap['DISCORD_WEBHOOK_URL'].trim();
+    const procNorm = normalizeDiscordBotTokenServer(process.env[varName]);
+    if (procNorm) return procNorm;
+    return '';
+  }
+  if (typeof direct === 'string' && direct.trim() && !isEnvPlaceholderOrMaskServer(direct)) {
+    return direct.trim();
+  }
+  if (upper.includes('DISCORD') && upper.includes('WEBHOOK')) {
+    const whVal = envMap['DISCORD_WEBHOOK_URL'];
+    if (typeof whVal === 'string' && whVal.trim() && !isEnvPlaceholderOrMaskServer(whVal)) {
+      return whVal.trim();
     }
   }
-  return (process.env[varName] || '').trim();
+  const procVal = process.env[varName];
+  if (typeof procVal === 'string' && procVal.trim() && !isEnvPlaceholderOrMaskServer(procVal)) {
+    return procVal.trim();
+  }
+  return '';
 }
 
 function resolveRuntimeConfigSecrets(
@@ -10256,7 +10309,7 @@ function ensurePicoclawDiscordChannelJsonServer(
     const parsed = JSON.parse(rawJson);
     if (!parsed || typeof parsed !== 'object') return rawJson;
     const overrideTok = getAgentDiscordBotTokenKeys('picoclaw')
-      .map((k) => (runtimeOverrides[k] || '').trim())
+      .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
       .find(Boolean) || '';
     const envTok = overrideTok || resolveAgentDiscordBotToken('picoclaw', String(discordInput.botToken || '')).token;
     const channelList = parsed.channel_list && typeof parsed.channel_list === 'object' ? { ...parsed.channel_list } : {};
@@ -10266,6 +10319,10 @@ function ensurePicoclawDiscordChannelJsonServer(
     const allowFrom = 'allowedUsers' in discordInput
       ? (allowSrc ? allowSrc.split(',').map((s: string) => s.trim()).filter(Boolean) : [])
       : (Array.isArray(existingDc?.allow_from) ? existingDc.allow_from : []);
+    let tokenPlaceholder = 'env:PICOCLAW_CHANNELS_DISCORD_TOKEN';
+    if (!envTok && typeof existingDc?.settings?.token === 'string' && existingDc.settings.token.trim()) {
+      tokenPlaceholder = existingDc.settings.token.trim();
+    }
     channelList.discord = {
       ...(existingDc || {}),
       enabled: Boolean(discordInput.enabled),
@@ -10273,7 +10330,7 @@ function ensurePicoclawDiscordChannelJsonServer(
       allow_from: allowFrom,
       settings: {
         ...(existingDc?.settings && typeof existingDc.settings === 'object' ? existingDc.settings : {}),
-        token: envTok ? 'env:PICOCLAW_CHANNELS_DISCORD_TOKEN' : String(existingDc?.settings?.token || 'env:PICOCLAW_CHANNELS_DISCORD_TOKEN'),
+        token: tokenPlaceholder,
         ...(discordInput.requireMention !== undefined ? { mention_only: Boolean(discordInput.requireMention) } : {}),
       },
     };
@@ -10283,16 +10340,96 @@ function ensurePicoclawDiscordChannelJsonServer(
   }
 }
 
+interface ZeroClawDiscordTomlInspection {
+  boundAliases: string[];
+  agentHasChannelsKey: boolean;
+  hasAnyDiscordBinding: boolean;
+  aliases: string[];
+  legacyUnaliased: boolean;
+  selectedAlias: string;
+  selectedCfg: Record<string, any> | null;
+  selectedBotToken: string;
+}
+
+function inspectZeroClawTomlDiscordServer(rawToml: string): ZeroClawDiscordTomlInspection {
+  const result: ZeroClawDiscordTomlInspection = {
+    boundAliases: [],
+    agentHasChannelsKey: false,
+    hasAnyDiscordBinding: false,
+    aliases: [],
+    legacyUnaliased: false,
+    selectedAlias: 'main',
+    selectedCfg: null,
+    selectedBotToken: '',
+  };
+  if (!rawToml || !rawToml.trim()) return result;
+  let parsed: any;
+  try {
+    parsed = TOML.parse(rawToml);
+  } catch {
+    return result;
+  }
+
+  const agentsTbl = parsed?.agents;
+  const boundAliases: string[] = [];
+  if (agentsTbl && typeof agentsTbl === 'object' && !Array.isArray(agentsTbl)) {
+    for (const agentCfg of Object.values(agentsTbl) as any[]) {
+      if (!agentCfg || typeof agentCfg !== 'object' || Array.isArray(agentCfg)) continue;
+      if (Array.isArray(agentCfg.channels)) {
+        result.agentHasChannelsKey = true;
+        for (const item of agentCfg.channels) {
+          if (typeof item === 'string' && item.startsWith('discord.')) {
+            result.hasAnyDiscordBinding = true;
+            const al = item.slice('discord.'.length).trim();
+            if (al && !boundAliases.includes(al)) {
+              boundAliases.push(al);
+            }
+          }
+        }
+      }
+    }
+  }
+  result.boundAliases = boundAliases;
+
+  const dcTable = parsed?.channels?.discord;
+  if (!dcTable || typeof dcTable !== 'object' || Array.isArray(dcTable)) {
+    if (boundAliases.length > 0) result.selectedAlias = boundAliases[0];
+    return result;
+  }
+
+  const aliasedEntries: Array<[string, Record<string, any>]> = Object.entries(dcTable).filter(
+    ([k, v]) => Boolean(k) && Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+  ) as Array<[string, Record<string, any>]>;
+  result.aliases = aliasedEntries.map(([k]) => k);
+
+  if (aliasedEntries.length > 0) {
+    const matched =
+      aliasedEntries.find(([k]) => boundAliases.includes(k)) || aliasedEntries[0];
+    result.selectedAlias = matched[0];
+    result.selectedCfg = matched[1];
+    result.selectedBotToken = String(matched[1].bot_token || '').trim();
+  } else if ('enabled' in dcTable || 'bot_token' in dcTable) {
+    result.legacyUnaliased = true;
+    result.selectedAlias = boundAliases[0] || 'main';
+    result.selectedCfg = dcTable as Record<string, any>;
+    result.selectedBotToken = String(dcTable.bot_token || '').trim();
+  } else if (boundAliases.length > 0) {
+    result.selectedAlias = boundAliases[0];
+  }
+  return result;
+}
+
 function resolveZeroClawRuntimeTomlSecretsServer(
   rawToml: string,
   discordInput: Record<string, any>,
-  runtimeOverrides: Record<string, string> = {}
+  runtimeOverrides: Record<string, string> = {},
+  options: { preserveExistingIfEmpty?: boolean } = {}
 ): string {
   const overrideTok = getAgentDiscordBotTokenKeys('zeroclaw')
-    .map((k) => (runtimeOverrides[k] || '').trim())
+    .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
     .find(Boolean) || '';
   const resolvedTok = overrideTok || resolveAgentDiscordBotToken('zeroclaw', String(discordInput.botToken || '')).token;
-  const tokenValue = resolvedTok || 'env:ZEROCLAW_DISCORD_TOKEN';
+  const preserveExistingIfEmpty = options.preserveExistingIfEmpty ?? true;
   const lines = rawToml ? rawToml.split(/\r?\n/) : [];
   const headerRe = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/;
   const keyRe = /^\s*([A-Za-z0-9_-]+)\s*=/;
@@ -10317,30 +10454,65 @@ function resolveZeroClawRuntimeTomlSecretsServer(
   }
   if (current) sections.push({ ...current, end: lines.length });
 
-  let alias = 'main';
-  let aliasSpan: { start: number; end: number } | null = null;
+  const inspected = inspectZeroClawTomlDiscordServer(rawToml);
+  const boundAliases = inspected.boundAliases;
+
+  const aliasSpans: Array<{ alias: string; start: number; end: number }> = [];
   let bareSpan: { start: number; end: number } | null = null;
   for (const s of sections) {
     const am = /^channels\.discord\.([A-Za-z0-9_-]+)$/.exec(s.name);
-    if (am && !aliasSpan) {
-      alias = am[1];
-      aliasSpan = { start: s.start, end: s.end };
+    if (am) {
+      aliasSpans.push({ alias: am[1], start: s.start, end: s.end });
     } else if (s.name === 'channels.discord' && !bareSpan) {
       bareSpan = { start: s.start, end: s.end };
     }
   }
 
+  const chosenAliasEntry =
+    aliasSpans.find((sp) => boundAliases.includes(sp.alias)) || aliasSpans[0] || null;
+  const alias = chosenAliasEntry ? chosenAliasEntry.alias : (boundAliases[0] || 'main');
+  const aliasSpan = chosenAliasEntry ? { start: chosenAliasEntry.start, end: chosenAliasEntry.end } : null;
+
   const preserved: string[] = [];
   let existingChannelIdsLine: string | null = null;
+  let existingMentionOnly: boolean | null = null;
+  let existingRawBotToken = '';
   const srcSpan = aliasSpan || bareSpan;
   if (srcSpan) {
     for (const line of lines.slice(srcSpan.start + 1, srcSpan.end)) {
       const km = keyRe.exec(line);
       if (km) {
         if (km[1] === 'channel_ids') existingChannelIdsLine = line;
+        else if (km[1] === 'bot_token') {
+          const rawRhs = line.split('=', 2)[1]?.split('#')[0]?.trim() || '';
+          try {
+            const parsedVal: any = TOML.parse(`v = ${rawRhs}`);
+            existingRawBotToken = String(parsedVal?.v || '').trim();
+          } catch {
+            existingRawBotToken = rawRhs.replace(/^["'\s]+|["'\s]+$/g, '');
+          }
+        } else if (km[1] === 'mention_only' || km[1] === 'require_mention') {
+          const valPart = (line.split('=', 2)[1]?.split('#')[0] || '').trim().toLowerCase();
+          if (valPart === 'true' || valPart === 'false') {
+            existingMentionOnly = valPart === 'true';
+          }
+        }
         if (managedKeys.has(km[1])) continue;
       }
       if (line.trim()) preserved.push(line);
+    }
+  }
+
+  let effectiveBotToken = resolvedTok;
+  if (!effectiveBotToken) {
+    if (preserveExistingIfEmpty) {
+      if (existingRawBotToken.startsWith('enc2:') || normalizeDiscordBotTokenServer(existingRawBotToken)) {
+        effectiveBotToken = existingRawBotToken;
+      } else {
+        effectiveBotToken = '';
+      }
+    } else {
+      effectiveBotToken = 'env:ZEROCLAW_DISCORD_TOKEN';
     }
   }
 
@@ -10350,18 +10522,24 @@ function resolveZeroClawRuntimeTomlSecretsServer(
   const channelIds = (Array.isArray(discordInput.allowedChannels) ? discordInput.allowedChannels : String(discordInput.allowedChannels || '').split(','))
     .map((s: any) => String(s || '').trim())
     .filter(Boolean);
+  const mentionOnly =
+    discordInput.requireMention !== undefined
+      ? Boolean(discordInput.requireMention)
+      : existingMentionOnly !== null
+      ? existingMentionOnly
+      : false;
 
   const block = [
     `[channels.discord.${alias}]`,
     `enabled = ${Boolean(discordInput.enabled) ? 'true' : 'false'}`,
-    `bot_token = ${JSON.stringify(tokenValue)}`,
+    `bot_token = ${JSON.stringify(effectiveBotToken)}`,
     `guild_ids = ${JSON.stringify(guildIds)}`,
     ...(channelIds.length > 0
       ? [`channel_ids = ${JSON.stringify(channelIds)}`]
       : !('allowedChannels' in discordInput) && existingChannelIdsLine
       ? [existingChannelIdsLine]
       : []),
-    `mention_only = ${Boolean(discordInput.requireMention ?? false) ? 'true' : 'false'}`,
+    `mention_only = ${mentionOnly ? 'true' : 'false'}`,
     ...preserved,
   ];
 
@@ -10392,6 +10570,56 @@ function resolveZeroClawRuntimeTomlSecretsServer(
     if (out.length > 0 && out[out.length - 1].trim()) out.push('');
     out.push(...block);
   }
+
+  // Also resolve unresolved placeholders in any secondary [channels.discord.<other>] section
+  if (effectiveBotToken && !isEnvPlaceholderOrMaskServer(effectiveBotToken)) {
+    let inOtherDiscord = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const sm = headerRe.exec(out[i]);
+      if (sm) {
+        const secName = sm[1].trim();
+        inOtherDiscord = secName.startsWith('channels.discord.') && secName !== `channels.discord.${alias}`;
+        continue;
+      }
+      if (inOtherDiscord) {
+        const km = keyRe.exec(out[i]);
+        if (km && km[1] === 'bot_token') {
+          const rhsVal = (out[i].split('=', 2)[1]?.split('#')[0] || '').trim().replace(/^["'\s]+|["'\s]+$/g, '');
+          if (!rhsVal || rhsVal.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rhsVal)) {
+            out[i] = `bot_token = ${JSON.stringify(effectiveBotToken)}`;
+          }
+        }
+      }
+    }
+  }
+
+  // Ensure ZeroClaw v2+ [agents.<name>].channels binding includes discord.<alias> when enabled
+  if (Boolean(discordInput.enabled) && inspected.agentHasChannelsKey && !inspected.hasAnyDiscordBinding) {
+    let inAgentSec = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const sm = headerRe.exec(out[i]);
+      if (sm) {
+        inAgentSec = /^agents\.[A-Za-z0-9_-]+$/.test(sm[1].trim());
+        continue;
+      }
+      if (inAgentSec) {
+        const km = keyRe.exec(out[i]);
+        if (km && km[1] === 'channels') {
+          try {
+            const parsedCh: any = TOML.parse(out[i]);
+            if (
+              Array.isArray(parsedCh?.channels) &&
+              !parsedCh.channels.some((c: unknown) => typeof c === 'string' && c.startsWith('discord.'))
+            ) {
+              out[i] = `channels = ${JSON.stringify([...parsedCh.channels, `discord.${alias}`])}`;
+              break;
+            }
+          } catch {}
+        }
+      }
+    }
+  }
+
   return `${out.join('\n').trimEnd()}\n`;
 }
 
@@ -10419,13 +10647,8 @@ function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
   token: string;
   source: 'supplied' | 'env' | 'persistence' | 'none';
 } {
-  const cleanSupplied = typeof suppliedToken === 'string' ? suppliedToken.trim() : '';
-  if (
-    cleanSupplied &&
-    cleanSupplied !== ENV_FILES_MASK &&
-    !cleanSupplied.startsWith('env:') &&
-    !/^\$\{[A-Z0-9_]+\}$/.test(cleanSupplied)
-  ) {
+  const cleanSupplied = normalizeDiscordBotTokenServer(suppliedToken);
+  if (cleanSupplied) {
     return { token: cleanSupplied, source: 'supplied' };
   }
   const envMap = readAgentEnvMapServer(agentId);
@@ -10441,14 +10664,15 @@ function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
     ])
   );
   for (const key of candidateKeys) {
-    if (envMap[key] && !envMap[key].startsWith('env:') && !/^\$\{[A-Z0-9_]+\}$/.test(envMap[key])) {
-      return { token: envMap[key], source: 'env' };
+    const cleanEnv = normalizeDiscordBotTokenServer(envMap[key]);
+    if (cleanEnv) {
+      return { token: cleanEnv, source: 'env' };
     }
   }
   try {
     const persisted = loadClawdockPersistence();
-    const cfgTok = String(persisted?.configs?.[agentId]?.channels?.discord?.botToken || '').trim();
-    if (cfgTok && cfgTok !== ENV_FILES_MASK && !cfgTok.startsWith('env:') && !/^\$\{[A-Z0-9_]+\}$/.test(cfgTok)) {
+    const cfgTok = normalizeDiscordBotTokenServer(persisted?.configs?.[agentId]?.channels?.discord?.botToken);
+    if (cfgTok) {
       return { token: cfgTok, source: 'persistence' };
     }
   } catch {}
@@ -10461,7 +10685,105 @@ function maskTokenRefForStatusServer(rawValue: string): string {
   if (trimmed.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(trimmed)) {
     return trimmed;
   }
+  if (trimmed.startsWith('enc2:')) {
+    return 'encrypted (enc2) in runtime config';
+  }
   return 'resolved in runtime config';
+}
+
+function checkLiveRuntimeDiscordTokenSyncServer(
+  agentId: string,
+  expectedToken: string
+): { synced: boolean; issue: string } {
+  if (agentId === 'zeroclaw') {
+    for (const cand of ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']) {
+      if (!fs.existsSync(cand)) continue;
+      let rawToml = '';
+      try {
+        rawToml = fs.readFileSync(cand, 'utf8');
+      } catch {
+        continue;
+      }
+      const insp = inspectZeroClawTomlDiscordServer(rawToml);
+      if (insp.legacyUnaliased) {
+        return {
+          synced: false,
+          issue: 'ZeroClaw config.toml uses legacy [channels.discord] instead of an aliased [channels.discord.<alias>] section.',
+        };
+      }
+      if (insp.aliases.length === 0) {
+        return {
+          synced: false,
+          issue: 'ZeroClaw config.toml is missing [channels.discord.<alias>].',
+        };
+      }
+      const rawTok = insp.selectedBotToken;
+      if (!rawTok || rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
+        return {
+          synced: false,
+          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) still contains an unresolved placeholder instead of a live bot_token.`,
+        };
+      }
+      if (rawTok.startsWith('enc2:')) {
+        return { synced: true, issue: '' };
+      }
+      const normLive = normalizeDiscordBotTokenServer(rawTok);
+      if (!normLive) {
+        return {
+          synced: false,
+          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) has an invalid or empty bot_token.`,
+        };
+      }
+      if (expectedToken && normLive !== expectedToken) {
+        return {
+          synced: false,
+          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) holds a different token than the verified .env Bot Token.`,
+        };
+      }
+      return { synced: true, issue: '' };
+    }
+    return { synced: false, issue: 'ZeroClaw runtime config.toml was not found on disk.' };
+  }
+  if (agentId === 'picoclaw') {
+    for (const cand of ['/home/picoclaw/.picoclaw/config.json', '/opt/bots/home/picoclaw/.picoclaw/config.json']) {
+      if (!fs.existsSync(cand)) continue;
+      let parsedNative: any;
+      try {
+        parsedNative = JSON.parse(fs.readFileSync(cand, 'utf8'));
+      } catch {
+        continue;
+      }
+      const dcNative = parsedNative?.channel_list?.discord;
+      if (!dcNative || typeof dcNative !== 'object') {
+        return { synced: false, issue: 'PicoClaw runtime config.json is missing channel_list.discord.' };
+      }
+      const rawTok = String(dcNative?.settings?.token || '').trim();
+      const envMap = readAgentEnvMapServer('picoclaw');
+      const envPicoTok = normalizeDiscordBotTokenServer(envMap['PICOCLAW_CHANNELS_DISCORD_TOKEN']);
+      if (rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
+        if (envPicoTok && (!expectedToken || envPicoTok === expectedToken)) {
+          return { synced: true, issue: '' };
+        }
+        return {
+          synced: false,
+          issue: 'PicoClaw runtime config.json has an unresolved token reference and PICOCLAW_CHANNELS_DISCORD_TOKEN is not synced.',
+        };
+      }
+      const normLive = normalizeDiscordBotTokenServer(rawTok);
+      if (!normLive) {
+        return { synced: false, issue: 'PicoClaw runtime config.json has an empty channel_list.discord.settings.token.' };
+      }
+      if (expectedToken && normLive !== expectedToken) {
+        return {
+          synced: false,
+          issue: 'PicoClaw runtime config.json holds a different token than the verified .env Bot Token.',
+        };
+      }
+      return { synced: true, issue: '' };
+    }
+    return { synced: false, issue: 'PicoClaw runtime config.json was not found on disk.' };
+  }
+  return { synced: true, issue: '' };
 }
 
 app.get('/api/agents/:agentId/discord/status', (req, res) => {
@@ -10479,7 +10801,10 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
   let nativeDiscordEnabled = Boolean(dcCfg.enabled);
   let configHasDiscordChannel = true;
   let runtimeTokenResolved = Boolean(resolvedToken);
+  let runtimeTokenMatchesEnv = true;
   let legacyUnaliasedZeroClaw = false;
+  let missingAgentBinding = false;
+  let activeDiscordAlias = agentId === 'zeroclaw' ? 'main' : '';
   let tokenReferenceInConfig = maskTokenRefForStatusServer(String(dcCfg.botToken || ''));
   if (agentId === 'picoclaw') {
     configHasDiscordChannel = false;
@@ -10500,7 +10825,13 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
             const rawTok = String(dcNative.settings?.token || '').trim();
             tokenReferenceInConfig = maskTokenRefForStatusServer(rawTok);
             if (isRuntime) {
-              runtimeTokenResolved = isRealLiteralSecretValue(rawTok) || Boolean(envMap['PICOCLAW_CHANNELS_DISCORD_TOKEN']);
+              const normLive = normalizeDiscordBotTokenServer(rawTok);
+              const envPicoTok = normalizeDiscordBotTokenServer(envMap['PICOCLAW_CHANNELS_DISCORD_TOKEN']);
+              runtimeTokenResolved = Boolean(normLive || envPicoTok);
+              if (normLive && resolvedToken && normLive !== resolvedToken) {
+                runtimeTokenMatchesEnv = false;
+                runtimeTokenResolved = false;
+              }
             }
           } else {
             nativeDiscordEnabled = false;
@@ -10534,26 +10865,34 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
     for (const [cand, isRuntime] of candidates) {
       if (fs.existsSync(cand)) {
         try {
-          const parsedToml: any = TOML.parse(fs.readFileSync(cand, 'utf8'));
-          const dcTable = parsedToml?.channels?.discord;
-          if (dcTable && typeof dcTable === 'object') {
-            const aliasCfg = Object.values(dcTable).find((v: any) => v && typeof v === 'object' && !Array.isArray(v)) as any;
-            if (aliasCfg) {
-              configHasDiscordChannel = true;
-              nativeDiscordEnabled = Boolean(aliasCfg.enabled);
-              const rawTok = String(aliasCfg.bot_token || '').trim();
-              tokenReferenceInConfig = maskTokenRefForStatusServer(rawTok);
-              if (isRuntime) {
-                runtimeTokenResolved = isRealLiteralSecretValue(rawTok);
-              }
-            } else if ('enabled' in dcTable || 'bot_token' in dcTable) {
-              legacyUnaliasedZeroClaw = true;
-              nativeDiscordEnabled = Boolean(dcTable.enabled);
-              runtimeTokenResolved = false;
-            } else {
-              nativeDiscordEnabled = false;
-              runtimeTokenResolved = false;
+          const insp = inspectZeroClawTomlDiscordServer(fs.readFileSync(cand, 'utf8'));
+          activeDiscordAlias = insp.selectedAlias || 'main';
+          if (insp.aliases.length > 0) {
+            configHasDiscordChannel = true;
+            const aliasCfg = insp.selectedCfg || {};
+            nativeDiscordEnabled = Boolean(aliasCfg.enabled);
+            const rawTok = insp.selectedBotToken;
+            tokenReferenceInConfig = maskTokenRefForStatusServer(rawTok);
+            if (insp.agentHasChannelsKey && nativeDiscordEnabled && !insp.hasAnyDiscordBinding) {
+              missingAgentBinding = true;
             }
+            if (isRuntime) {
+              if (rawTok.startsWith('enc2:')) {
+                runtimeTokenResolved = true;
+              } else {
+                const normLive = normalizeDiscordBotTokenServer(rawTok);
+                runtimeTokenResolved = Boolean(normLive);
+                if (normLive && resolvedToken && normLive !== resolvedToken) {
+                  runtimeTokenMatchesEnv = false;
+                  runtimeTokenResolved = false;
+                }
+              }
+            }
+          } else if (insp.legacyUnaliased) {
+            legacyUnaliasedZeroClaw = true;
+            const aliasCfg = insp.selectedCfg || {};
+            nativeDiscordEnabled = Boolean(aliasCfg.enabled);
+            runtimeTokenResolved = false;
           } else {
             nativeDiscordEnabled = false;
             runtimeTokenResolved = false;
@@ -10577,14 +10916,19 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
     );
   }
   if (legacyUnaliasedZeroClaw) {
-    issues.push('ZeroClaw config.toml uses a legacy [channels.discord] section instead of [channels.discord.main]. Click Save & Apply to upgrade it.');
+    issues.push('ZeroClaw config.toml uses a legacy [channels.discord] section instead of an aliased [channels.discord.main] block. Click Save & Apply to upgrade it.');
   } else if (!configHasDiscordChannel) {
-    const sectionHint = agentId === 'picoclaw' ? 'channel_list.discord in config.json' : '[channels.discord.main] in config.toml';
+    const sectionHint = agentId === 'picoclaw' ? 'channel_list.discord in config.json' : `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml`;
     issues.push(`Discord channel section (${sectionHint}) is missing. Enable Discord Gateway and click Save & Apply to write it.`);
+  } else if (missingAgentBinding) {
+    issues.push(`ZeroClaw config.toml is missing 'discord.${activeDiscordAlias}' inside [agents.<name>].channels, so ZeroClaw will not activate Discord. Click Save & Apply to bind it.`);
   } else if (!nativeDiscordEnabled) {
     issues.push('Discord Gateway is disabled in the agent configuration.');
+  } else if (botTokenPresent && !runtimeTokenMatchesEnv) {
+    const targetLabel = agentId === 'zeroclaw' ? `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml` : 'channel_list.discord in config.json';
+    issues.push(`The bot token inside ${targetLabel} does not match the Bot Token in .env (causing 401 Unauthorized on Discord gateway/bot). Click Save & Apply to sync and restart ${agentId}.`);
   } else if (botTokenPresent && !runtimeTokenResolved) {
-    issues.push(`The container runtime config for ${agentId} still contains an unresolved token placeholder instead of the bot token. Click Save & Apply to sync and reload the container.`);
+    issues.push(`The container runtime config for ${agentId} still contains an unresolved or empty token instead of the bot token. Click Save & Apply to sync and recreate the container.`);
   }
 
   return res.json({
@@ -10596,8 +10940,16 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
     tokenSource,
     configHasDiscordChannel,
     runtimeTokenResolved,
+    runtimeTokenMatchesEnv,
+    activeDiscordAlias: activeDiscordAlias || null,
     tokenReferenceInConfig,
-    ready: botTokenPresent && configHasDiscordChannel && nativeDiscordEnabled && runtimeTokenResolved,
+    ready:
+      botTokenPresent &&
+      configHasDiscordChannel &&
+      nativeDiscordEnabled &&
+      runtimeTokenResolved &&
+      runtimeTokenMatchesEnv &&
+      !missingAgentBinding,
     issues,
   });
 });
@@ -10615,21 +10967,23 @@ function syncAgentDiscordEnvVarsServer(
   const existingEnvMap = readAgentEnvMapServer(agentId);
   const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [];
 
-  const rawBotTok = typeof discordInput.botToken === 'string' ? discordInput.botToken.trim() : '';
+  const rawBotTok = normalizeDiscordBotTokenServer(discordInput.botToken);
   const botKeys = getAgentDiscordBotTokenKeys(agentId);
   const autoEnsureAgent = agentId === 'picoclaw' || agentId === 'zeroclaw';
 
-  if (isRealLiteralSecretValue(rawBotTok)) {
+  if (rawBotTok) {
     for (const k of botKeys) {
       upserts.push({ key: k, value: rawBotTok, enabled: true });
       runtimeOverrides[k] = rawBotTok;
     }
   } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || autoEnsureAgent) {
-    const existingDiscordTok = botKeys.map((k) => existingEnvMap[k]).find((v) => Boolean(v)) || '';
+    const existingDiscordTok = botKeys
+      .map((k) => normalizeDiscordBotTokenServer(existingEnvMap[k]))
+      .find(Boolean) || '';
     for (const k of botKeys) {
       if (existingDiscordTok) {
         runtimeOverrides[k] = existingDiscordTok;
-        if (!existingEnvMap[k]) {
+        if (normalizeDiscordBotTokenServer(existingEnvMap[k]) !== existingDiscordTok) {
           upserts.push({ key: k, value: existingDiscordTok, enabled: true });
         }
       } else {
@@ -10650,7 +11004,7 @@ function syncAgentDiscordEnvVarsServer(
   if (isRealLiteralSecretValue(rawWebhookUrl)) {
     upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: rawWebhookUrl, enabled: true });
     runtimeOverrides['DISCORD_WEBHOOK_URL'] = rawWebhookUrl;
-  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || Boolean(discordInput.webhookUrl)) {
+  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || Boolean(rawWebhookUrl)) {
     upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: '', enabled: true, onlyIfMissing: true });
   }
 
@@ -10755,6 +11109,32 @@ app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
       });
     }
 
+    const gwController = new AbortController();
+    const gwTimeoutId = setTimeout(() => gwController.abort(), 8000);
+    let gwRes: Response;
+    try {
+      gwRes = await fetch('https://discord.com/api/v10/gateway/bot', {
+        headers: {
+          Authorization: `Bot ${token}`,
+          Accept: 'application/json',
+        },
+        signal: gwController.signal,
+      });
+    } finally {
+      clearTimeout(gwTimeoutId);
+    }
+
+    if (!gwRes.ok) {
+      const gwErr: any = await gwRes.json().catch(() => ({}));
+      const gwReason = typeof gwErr?.message === 'string' ? gwErr.message : `HTTP ${gwRes.status}`;
+      return res.status(gwRes.status === 401 ? 401 : 502).json({
+        success: false,
+        status: gwRes.status,
+        gatewayVerified: false,
+        error: `Discord Gateway (/api/v10/gateway/bot) rejected the Bot Token: ${gwReason}. Verify you pasted a Bot Token (not an OAuth client secret or webhook token).`,
+      });
+    }
+
     // Persist verified bot token into agent .env files if supplied directly
     if (source === 'supplied') {
       const upserts = getAgentDiscordBotTokenKeys(agentId).map((key) => ({
@@ -10776,9 +11156,14 @@ app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
       }
     } catch {}
 
+    const { synced: liveConfigSynced, issue: liveIssue } = checkLiveRuntimeDiscordTokenSyncServer(agentId, token);
     const botHandle = meData?.discriminator && meData.discriminator !== '0'
       ? `${meData.username}#${meData.discriminator}`
       : String(meData?.username || 'Discord Bot');
+    const suffix = guildCount !== null ? ` (${guildCount} server${guildCount === 1 ? '' : 's'})` : '';
+    const message = liveConfigSynced
+      ? `Verified Discord Bot @${botHandle}${suffix} on Discord Gateway (/gateway/bot). If you changed settings, click Save & Apply to reload ${agentId}.`
+      : `Verified Discord Bot @${botHandle}${suffix} on Discord Gateway (/gateway/bot), but ${agentId} cannot log in yet: ${liveIssue} Click Save & Apply to push it and restart ${agentId}.`;
 
     return res.json({
       success: true,
@@ -10786,15 +11171,17 @@ app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
       botId: meData?.id || null,
       botUsername: botHandle,
       guildCount,
+      gatewayVerified: true,
+      liveConfigSynced,
       tokenSavedToEnv: true,
-      message: `Verified Discord Bot @${botHandle}${guildCount !== null ? ` (${guildCount} server${guildCount === 1 ? '' : 's'})` : ''}. Click Save & Apply to push ${agentId === 'zeroclaw' ? '[channels.discord.main]' : 'channel_list.discord'} and restart ${agentId}.`,
+      message,
     });
   } catch (err: any) {
     clearTimeout(timeoutId);
     return res.status(502).json({
       success: false,
       error: err?.name === 'AbortError'
-        ? 'Timed out connecting to Discord API (users/@me).'
+        ? 'Timed out connecting to Discord API (gateway/bot).'
         : 'Could not reach Discord API from backend.',
     });
   }
