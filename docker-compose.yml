@@ -141,7 +141,7 @@ services:
     networks: [claw-network]
 
   zeroclaw:
-    image: ghcr.io/zeroclaw-labs/zeroclaw:latest
+    image: ghcr.io/zeroclaw-labs/zeroclaw:debian
     container_name: zeroclaw
     user: "1000:1000"
     command: [daemon]
