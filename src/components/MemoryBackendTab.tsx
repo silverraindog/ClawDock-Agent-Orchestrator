@@ -18,6 +18,7 @@ import {
 import { AgentFullConfig, AgentId, AgentInfo, MemoryBackend, StorageConfig } from '../types';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
 import {
+  autoConfigureEverosMemory,
   fetchMemoryBackendState,
   saveMemoryBackendConfig,
   testMemoryBackendConnection,
@@ -50,7 +51,7 @@ export const MEMORY_BACKEND_META: Record<MemoryBackend, MemoryBackendPresetMeta>
     label: 'EverOS Hybrid mRAG',
     tagline: 'BM25 + LanceDB dense hybrid retrieval synchronized with EverOS hub',
     defaultPathPrefix: '/data/everos/memories',
-    defaultUrl: 'http://everos:8080',
+    defaultUrl: 'http://everos:8888',
     requiresUrl: true,
     defaultEmbeddingModel: 'text-embedding-3-small',
     highlights: ['Cross-agent sync', 'BM25 + Dense RRF', 'Episodic consolidation'],
@@ -180,9 +181,11 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   }, [configs, selectedAgentId]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isAutoConfiguring, setIsAutoConfiguring] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isApplyingAll, setIsApplyingAll] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [detectedEverosUrl, setDetectedEverosUrl] = useState<string>(MEMORY_BACKEND_META.everos.defaultUrl);
   const [testResult, setTestResult] = useState<MemoryBackendTestResponse | null>(null);
   const [saveNotice, setSaveNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [connectionState, setConnectionState] = useState<MemoryConnectionHealthState>('standby');
@@ -259,6 +262,9 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
     setIsRefreshing(true);
     try {
       const overview = await fetchMemoryBackendState();
+      if (overview?.everos?.serverUrl) {
+        setDetectedEverosUrl(overview.everos.serverUrl);
+      }
       if (overview?.success && overview.agents) {
         if (onUpdateFleetStorage) {
           onUpdateFleetStorage(overview.agents);
@@ -274,14 +280,77 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   };
 
   useEffect(() => {
-    if (embedded) return;
     void fetchMemoryBackendState().then((overview) => {
-      if (overview?.success && overview.agents && onUpdateFleetStorage) {
-        onUpdateFleetStorage(overview.agents);
+      const resolvedUrl = overview?.everos?.serverUrl;
+      if (resolvedUrl) {
+        setDetectedEverosUrl(resolvedUrl);
+      }
+      if (overview?.success && overview.agents) {
+        if (!embedded && onUpdateFleetStorage) {
+          onUpdateFleetStorage(overview.agents);
+        } else if (
+          embedded &&
+          resolvedUrl &&
+          rawStorage.memoryBackend === 'everos' &&
+          (!rawStorage.vectorDbUrl || rawStorage.vectorDbUrl === 'http://everos:8080')
+        ) {
+          onUpdateAgentStorage(selectedAgentId, { ...rawStorage, vectorDbUrl: resolvedUrl });
+        }
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [embedded]);
+  }, [embedded, selectedAgentId]);
+
+  const handleAutoConfigureEveros = async (applyAll: boolean) => {
+    setIsAutoConfiguring(true);
+    setSaveNotice(null);
+    try {
+      const res = await autoConfigureEverosMemory(applyAll ? {} : { agentId: selectedAgentId });
+      if (!res.success) {
+        const err = res.error || 'Failed to auto-configure bundled EverOS.';
+        setSaveNotice({ ok: false, text: err });
+        onAddToast?.('error', 'Auto-Configure Failed', err);
+        return;
+      }
+      if (res.serverUrl) {
+        setDetectedEverosUrl(res.serverUrl);
+      }
+      if (applyAll && res.agents && onUpdateFleetStorage) {
+        onUpdateFleetStorage(res.agents);
+      } else if (res.agents?.[selectedAgentId]) {
+        onUpdateAgentStorage(selectedAgentId, res.agents[selectedAgentId]);
+      } else if (res.serverUrl) {
+        onUpdateAgentStorage(selectedAgentId, {
+          ...buildDefaultStorageForBackend('everos', selectedAgentId, rawStorage),
+          vectorDbUrl: res.serverUrl,
+        });
+      }
+      if (res.probe) {
+        if (typeof res.probe.latencyMs === 'number') setLiveLatencyMs(res.probe.latencyMs);
+        setPingCount((prev) => prev + 1);
+        setLastCheckedAt(res.probe.checkedAt || new Date().toISOString());
+        setConnectionState(res.probe.reachable ? 'connected' : 'standby');
+        setTestResult({
+          success: true,
+          reachable: res.probe.reachable,
+          pathWritable: true,
+          latencyMs: res.probe.latencyMs,
+          checkedAt: res.probe.checkedAt,
+          backend: 'everos',
+          target: res.probe.target || res.serverUrl,
+          probedUrl: res.probe.probedUrl,
+          httpStatus: res.probe.httpStatus,
+          errorDetail: res.probe.errorDetail || undefined,
+          message: res.message,
+        });
+      }
+      const msg = res.message || `Configured bundled EverOS (${res.serverUrl || detectedEverosUrl}).`;
+      setSaveNotice({ ok: true, text: msg });
+      onAddToast?.(res.probe?.reachable ? 'success' : 'info', 'EverOS Auto-Configured', msg);
+    } finally {
+      setIsAutoConfiguring(false);
+    }
+  };
 
   const updateField = <K extends keyof StorageConfig>(key: K, value: StorageConfig[K]) => {
     setSaveNotice(null);
@@ -304,8 +373,11 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
         : rawStorage.dbPath;
     const isAutoUrl =
       !rawStorage.vectorDbUrl ||
+      rawStorage.vectorDbUrl === 'http://everos:8080' ||
+      rawStorage.vectorDbUrl === detectedEverosUrl ||
       Object.values(MEMORY_BACKEND_META).some((m) => m.defaultUrl && rawStorage.vectorDbUrl === m.defaultUrl);
-    const nextUrl = isAutoUrl ? meta.defaultUrl : rawStorage.vectorDbUrl;
+    const targetDefaultUrl = backend === 'everos' ? detectedEverosUrl : meta.defaultUrl;
+    const nextUrl = isAutoUrl ? targetDefaultUrl : rawStorage.vectorDbUrl;
 
     onUpdateAgentStorage(selectedAgentId, {
       ...rawStorage,
@@ -383,6 +455,18 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                data-testid="auto-configure-everos-btn"
+                onClick={() => void handleAutoConfigureEveros(true)}
+                disabled={isAutoConfiguring}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 text-emerald-200 border border-emerald-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title={`Configure all 4 agents to use bundled EverOS at ${detectedEverosUrl} and sync .env files`}
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${isAutoConfiguring ? 'animate-spin' : ''}`} />
+                <span>{isAutoConfiguring ? 'Configuring EverOS...' : 'Auto-Configure EverOS'}</span>
+              </button>
+
               <button
                 type="button"
                 data-testid="refresh-memory-backend-btn"
@@ -591,9 +675,29 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 type="text"
                 value={rawStorage.vectorDbUrl || ''}
                 onChange={(e) => updateField('vectorDbUrl', e.target.value)}
-                placeholder={activeMeta.defaultUrl || 'http://everos:8080 (optional for local-only)'}
+                placeholder={
+                  rawStorage.memoryBackend === 'everos'
+                    ? detectedEverosUrl
+                    : activeMeta.defaultUrl || `${detectedEverosUrl} (optional for local-only)`
+                }
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+              {rawStorage.memoryBackend === 'everos' && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>
+                    Bundled Docker EverOS: <code className="font-mono text-slate-300">{detectedEverosUrl}</code>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="use-bundled-everos-btn"
+                    onClick={() => void handleAutoConfigureEveros(false)}
+                    disabled={isAutoConfiguring}
+                    className="text-indigo-400 hover:text-indigo-300 disabled:opacity-50 font-medium cursor-pointer"
+                  >
+                    {isAutoConfiguring ? 'Syncing...' : 'Use bundled URL & sync .env'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -803,13 +907,21 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                       : 'bg-rose-950/40 border-rose-700/50 text-rose-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {testResult.success ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <div className="flex items-start gap-2 min-w-0">
+                    {testResult.success && testResult.reachable ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     )}
-                    <span>{testResult.message || testResult.error}</span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div>{testResult.message || testResult.error}</div>
+                      {testResult.probedUrl && (
+                        <div className="font-mono text-[10px] opacity-80 truncate">
+                          Probed: {testResult.probedUrl}
+                          {typeof testResult.httpStatus === 'number' ? ` (HTTP ${testResult.httpStatus})` : ''}
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {typeof testResult.latencyMs === 'number' && (
                     <span className="font-mono tabular-nums text-[11px] shrink-0">

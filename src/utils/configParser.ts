@@ -547,7 +547,7 @@ storage:
   db_path: "${sto.dbPath || '/data/everos/memories'}"
   auto_summarize_interval: ${sto.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto.maxHistoryTurns ?? 100}
-  vector_db_url: "${sto.vectorDbUrl || 'http://everos:8080'}"
+  vector_db_url: "${sto.vectorDbUrl || 'http://everos:8888'}"
   embedding_cache_size_mb: ${sto.embeddingCacheSizeMb ?? 256}
 
 moa:
@@ -688,7 +688,7 @@ memory_backend = "${sto.memoryBackend || 'everos'}"
 db_path = "${sto.dbPath || '/data/everos/memories/zeroclaw'}"
 auto_summarize_interval = ${sto.autoSummarizeInterval ?? 50}
 max_history_turns = ${sto.maxHistoryTurns ?? 40}
-vector_db_url = "${sto.vectorDbUrl || 'http://everos:8080'}"
+vector_db_url = "${sto.vectorDbUrl || 'http://everos:8888'}"
 embedding_cache_size_mb = ${sto.embeddingCacheSizeMb ?? 64}
 `;
 
@@ -734,7 +734,7 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
       NODE_ENV: 'production',
       OPENCLAW_ENABLE_PLUGINS: 'true',
       OPENCLAW_PLUGIN_EVEROS: 'true',
-      EVEROS_ENDPOINT: 'http://everos:8080',
+      EVEROS_ENDPOINT: 'http://everos:8888',
       OPENCLAW_REMOTE_SKILLS_URL: 'https://openclawvps.io/skills',
       OPENCLAW_REMOTE_MCP_URL: 'https://openclawvps.io/skills/mcp'
     }

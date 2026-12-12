@@ -1006,7 +1006,8 @@ app.get('/api/everos/status', (req, res) => {
     daemonVersion: 'v2.1.0',
     backend: 'everos-vector-graph',
     totalMemories: 1420,
-    activeBots: ['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw']
+    activeBots: ['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw'],
+    serverUrl: resolveDefaultEverosUrl(),
   });
 });
 
@@ -2230,7 +2231,7 @@ storage:
   db_path: "/data/everos/memories"
   auto_summarize_interval: 25
   max_history_turns: 100
-  vector_db_url: "http://everos:8080"
+  vector_db_url: "http://everos:8888"
 
 env:
   HERMES_LOG_LEVEL: "INFO"
@@ -2257,7 +2258,7 @@ env:
           "NODE_ENV": "production",
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
-          "EVEROS_ENDPOINT": "http://everos:8080",
+          "EVEROS_ENDPOINT": "http://everos:8888",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -2476,13 +2477,13 @@ env:
         dbPath: "/data/everos/memories/openclaw",
         autoSummarizeInterval: 30,
         maxHistoryTurns: 80,
-        vectorDbUrl: "http://everos:8080"
+        vectorDbUrl: "http://everos:8888"
       },
       customEnv: {
         NODE_ENV: "production",
         OPENCLAW_ENABLE_PLUGINS: "true",
         OPENCLAW_PLUGIN_EVEROS: "true",
-        EVEROS_ENDPOINT: "http://everos:8080"
+        EVEROS_ENDPOINT: "http://everos:8888"
       }
     }, null, 2)
   },
@@ -2506,7 +2507,7 @@ env:
           "NODE_ENV": "production",
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
-          "EVEROS_ENDPOINT": "http://everos:8080",
+          "EVEROS_ENDPOINT": "http://everos:8888",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -2718,7 +2719,7 @@ memory_backend = "everos"
 db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
-vector_db_url = "http://everos:8080"`
+vector_db_url = "http://everos:8888"`
   },
   'picoclaw': {
     fileName: 'picoclaw.json',
@@ -4286,7 +4287,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         dbPath: persistedStorage.dbPath || `/data/everos/memories/${agentId}`,
         autoSummarizeInterval: persistedStorage.autoSummarizeInterval ?? 25,
         maxHistoryTurns: persistedStorage.maxHistoryTurns ?? 100,
-        vectorDbUrl: persistedStorage.vectorDbUrl || 'http://everos:8080',
+        vectorDbUrl: normalizeEverosUrlServer(persistedStorage.vectorDbUrl, persistedStorage.memoryBackend || parsedMemoryBackend || 'everos'),
         embeddingCacheSizeMb:
           persistedStorage.embeddingCacheSizeMb !== undefined
             ? persistedStorage.embeddingCacheSizeMb
@@ -4994,7 +4995,7 @@ storage:
   db_path: "${sto?.dbPath || '/data/everos/memories'}"
   auto_summarize_interval: ${sto?.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto?.maxHistoryTurns ?? 100}
-  vector_db_url: "${sto?.vectorDbUrl || 'http://everos:8080'}"
+  vector_db_url: "${sto?.vectorDbUrl || resolveDefaultEverosUrl()}"
   embedding_cache_size_mb: ${sto?.embeddingCacheSizeMb ?? 256}
 
 moa:
@@ -5111,7 +5112,7 @@ memory_backend = "${sto?.memoryBackend || 'everos'}"
 db_path = "${sto?.dbPath || '/data/everos/memories/zeroclaw'}"
 auto_summarize_interval = ${sto?.autoSummarizeInterval ?? 50}
 max_history_turns = ${sto?.maxHistoryTurns ?? 40}
-vector_db_url = "${sto?.vectorDbUrl || 'http://everos:8080'}"
+vector_db_url = "${sto?.vectorDbUrl || resolveDefaultEverosUrl()}"
 embedding_cache_size_mb = ${sto?.embeddingCacheSizeMb ?? 64}
 `;
 
@@ -5200,6 +5201,16 @@ app.put('/api/agents/:id/config', (req, res) => {
       ensureTemplateKeys: Boolean(discordInput.enabled || agentId === 'picoclaw' || agentId === 'zeroclaw'),
     });
     Object.assign(runtimeSecretOverrides, syncRes.runtimeOverrides);
+  }
+  const storageInput = incomingConfig?.storage;
+  if (storageInput && typeof storageInput === 'object') {
+    const normalizedStorage = {
+      ...storageInput,
+      vectorDbUrl: normalizeEverosUrlServer(storageInput.vectorDbUrl, storageInput.memoryBackend || 'everos'),
+    };
+    if (normalizedStorage.memoryBackend === 'everos' || normalizedStorage.syncWithEverOS) {
+      syncAgentEverosEnvVarsServer(agentId, normalizedStorage, { onlyIfMissing: false });
+    }
   }
 
   let config = incomingConfig;
@@ -7948,7 +7959,7 @@ let everosMemoriesStore = [
   {
     id: 'mem-001',
     title: 'ClawStack Network Topology & Docker Socket Permissions',
-    content: `# ClawStack Network Topology & Docker Socket Permissions\n\nAll agent containers reside inside the bridge network \`claw-network\`.\n- Hermes core listens on \`http://hermes-agent:8080\`\n- ZeroClaw Rust daemon runs on port 8081\n- OpenClaw gateway routes on port 8082\n- PicoClaw runs on port 8083\n- EverOS memory runtime daemon listens on \`http://everos:8080\`\n\n**Docker Socket Rule:**\nContainers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,
+    content: `# ClawStack Network Topology & Docker Socket Permissions\n\nAll agent containers reside inside the bridge network \`claw-network\`.\n- Hermes core listens on \`http://hermes-agent:8080\`\n- ZeroClaw Rust daemon runs on port 8081\n- OpenClaw gateway routes on port 8082\n- PicoClaw runs on port 8083\n- EverOS memory runtime daemon listens on \`http://everos:8888\`\n\n**Docker Socket Rule:**\nContainers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,
     type: 'fact',
     sourceBot: 'hermes-agent',
     targetBots: ['all'],
@@ -8096,7 +8107,7 @@ let everosSkillsStore = [
 
 let everosConfigStore = {
   enabled: true,
-  serverUrl: 'http://everos:8080',
+  serverUrl: 'http://everos:8888',
   storagePath: '/data/everos',
   storageEngine: 'markdown_sqlite_lancedb',
   hybridMragAlpha: 0.60,
@@ -8204,7 +8215,7 @@ let everosRelationshipsStore = [
   { id: 'rel-07', memoryId: 'mem-004', taskId: 'task-openclaw-01', weight: 0.93, reason: 'Token-bucket rate limit algorithm & Telegram 429 jitter backoff pattern', accessFrequency: 48, lastReinforced: '3m ago' },
   { id: 'rel-08', memoryId: 'mem-005', taskId: 'task-picoclaw-01', weight: 0.92, reason: 'RISC-V build flags and EverOS REST transmission specification for Sipeed edge boards', accessFrequency: 19, lastReinforced: '15m ago' },
   { id: 'rel-09', memoryId: 'mem-002', taskId: 'task-everos-01', weight: 0.78, reason: 'User preference guidelines referenced for markdown memory storage structure', accessFrequency: 22, lastReinforced: '25m ago' },
-  { id: 'rel-10', memoryId: 'mem-001', taskId: 'task-everos-01', weight: 0.85, reason: 'EverOS daemon port 8080 binding and volume mount mapping', accessFrequency: 35, lastReinforced: '18m ago' },
+  { id: 'rel-10', memoryId: 'mem-001', taskId: 'task-everos-01', weight: 0.85, reason: 'EverOS daemon port 8888 binding and volume mount mapping', accessFrequency: 35, lastReinforced: '18m ago' },
   { id: 'rel-11', memoryId: 'mem-004', taskId: 'task-everos-01', weight: 0.74, reason: 'Offline batch consolidation queue used to buffer high-burst conversational traces', accessFrequency: 16, lastReinforced: '30m ago' },
   { id: 'rel-12', memoryId: 'mem-005', taskId: 'task-zeroclaw-01', weight: 0.65, reason: 'Cross-edge memory sharing between Sipeed RISC-V and Rust Tokio runtimes', accessFrequency: 11, lastReinforced: '45m ago' }
 ];
@@ -10076,48 +10087,383 @@ app.post('/api/agents/:agentId/discord/test-bot', async (req, res) => {
   }
 });
 
-const MEMORY_BACKEND_DEFINITIONS: Record<string, { label: string; defaultUrl: string; defaultPathPrefix: string; requiresUrl: boolean }> = {
-  everos: {
-    label: 'EverOS Hybrid mRAG',
-    defaultUrl: 'http://everos:8080',
-    defaultPathPrefix: '/data/everos/memories',
-    requiresUrl: true,
-  },
-  sqlite: {
-    label: 'SQLite + FTS5 / BM25',
-    defaultUrl: '',
-    defaultPathPrefix: '/data/sqlite',
-    requiresUrl: false,
-  },
-  chroma: {
-    label: 'ChromaDB Vector Store',
-    defaultUrl: 'http://chromadb:8000',
-    defaultPathPrefix: '/data/chroma',
-    requiresUrl: true,
-  },
-  redis: {
-    label: 'Redis Memory Store',
-    defaultUrl: 'redis://redis:6379/0',
-    defaultPathPrefix: '/data/redis',
-    requiresUrl: true,
-  },
-  markdown: {
-    label: 'Local Markdown Files',
-    defaultUrl: '',
-    defaultPathPrefix: '/workspace/memory',
-    requiresUrl: false,
-  },
-};
+const EVEROS_AGENT_IDS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
+const DEFAULT_EVEROS_PORT = 8888;
+const DEFAULT_EVEROS_STORAGE_ROOT = '/data/everos';
+const LEGACY_EVEROS_URLS = new Set(['http://everos:8080', 'http://everos:8080/']);
+
+function resolveDefaultEverosUrl(): string {
+  for (const key of ['EVEROS_URL', 'EVEROS_ENDPOINT']) {
+    const raw = String(process.env[key] || '').trim();
+    if (raw) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return raw.replace(/\/+$/, '');
+        }
+      } catch {}
+    }
+  }
+  const rawPort = String(process.env.EVEROS_PORT || '').trim();
+  if (/^\d+$/.test(rawPort)) {
+    const num = Number(rawPort);
+    if (num >= 1 && num <= 65535) {
+      return `http://everos:${num}`;
+    }
+  }
+  const composeCandidates = [
+    ...(process.env.CLAWDOCK_COMPOSE_DIR ? [path.join(process.env.CLAWDOCK_COMPOSE_DIR, 'docker-compose.yml')] : []),
+    '/app/docker-compose.yml',
+    path.resolve(process.cwd(), 'docker-compose.yml'),
+  ];
+  for (const candidate of composeCandidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const parsed = YAML.parse(fs.readFileSync(candidate, 'utf8'));
+      const service = parsed?.services?.everos;
+      if (!service || typeof service !== 'object') continue;
+      const envBlock = service.environment;
+      if (envBlock && !Array.isArray(envBlock) && typeof envBlock === 'object') {
+        const val = String(envBlock.EVEROS_PORT ?? '').trim();
+        if (/^\d+$/.test(val) && Number(val) >= 1 && Number(val) <= 65535) {
+          return `http://everos:${Number(val)}`;
+        }
+      } else if (Array.isArray(envBlock)) {
+        for (const entry of envBlock) {
+          const text = String(entry || '').trim();
+          if (text.startsWith('EVEROS_PORT=')) {
+            const val = text.slice('EVEROS_PORT='.length).trim().replace(/^["']|["']$/g, '');
+            if (/^\d+$/.test(val) && Number(val) >= 1 && Number(val) <= 65535) {
+              return `http://everos:${Number(val)}`;
+            }
+          }
+        }
+      }
+      if (Array.isArray(service.ports) && service.ports.length > 0) {
+        const firstPort = String(service.ports[0] || '').trim().replace(/^["']|["']$/g, '');
+        const containerPart = (firstPort.split(':').pop() || '').split('/')[0].trim();
+        if (/^\d+$/.test(containerPart) && Number(containerPart) >= 1 && Number(containerPart) <= 65535) {
+          return `http://everos:${Number(containerPart)}`;
+        }
+      }
+    } catch {}
+  }
+  return `http://everos:${DEFAULT_EVEROS_PORT}`;
+}
+
+function normalizeEverosUrlServer(rawUrl: unknown, backend: unknown = 'everos'): string {
+  const text = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (String(backend || 'everos') === 'everos') {
+    if (!text || LEGACY_EVEROS_URLS.has(text.toLowerCase())) {
+      return resolveDefaultEverosUrl();
+    }
+  }
+  return text;
+}
+
+function getMemoryBackendDefinitionsServer(): Record<string, { label: string; defaultUrl: string; defaultPathPrefix: string; requiresUrl: boolean }> {
+  return {
+    everos: {
+      label: 'EverOS Hybrid mRAG',
+      defaultUrl: resolveDefaultEverosUrl(),
+      defaultPathPrefix: `${DEFAULT_EVEROS_STORAGE_ROOT}/memories`,
+      requiresUrl: true,
+    },
+    sqlite: {
+      label: 'SQLite + FTS5 / BM25',
+      defaultUrl: '',
+      defaultPathPrefix: '/data/sqlite',
+      requiresUrl: false,
+    },
+    chroma: {
+      label: 'ChromaDB Vector Store',
+      defaultUrl: 'http://chromadb:8000',
+      defaultPathPrefix: '/data/chroma',
+      requiresUrl: true,
+    },
+    redis: {
+      label: 'Redis Memory Store',
+      defaultUrl: 'redis://redis:6379/0',
+      defaultPathPrefix: '/data/redis',
+      requiresUrl: true,
+    },
+    markdown: {
+      label: 'Local Markdown Files',
+      defaultUrl: '',
+      defaultPathPrefix: '/workspace/memory',
+      requiresUrl: false,
+    },
+  };
+}
+
+function syncAgentEverosEnvVarsServer(
+  agentId: string,
+  storage: any,
+  opts: { onlyIfMissing?: boolean } = {}
+): boolean {
+  if (!storage || typeof storage !== 'object') return false;
+  const onlyIfMissing = Boolean(opts.onlyIfMissing);
+  const backend = String(storage.memoryBackend || 'everos').trim();
+  const syncEveros = backend === 'everos' || Boolean(storage.syncWithEverOS);
+  const resolvedUrl = normalizeEverosUrlServer(backend === 'everos' ? storage.vectorDbUrl : '', 'everos');
+  const dbPath = String(storage.dbPath || `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${agentId}`).trim();
+  const alpha = storage.hybridAlpha !== undefined ? storage.hybridAlpha : 0.6;
+
+  const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [
+    { key: 'MEMORY_BACKEND', value: backend, enabled: true, onlyIfMissing },
+  ];
+  if (syncEveros) {
+    upserts.push(
+      { key: 'EVEROS_URL', value: resolvedUrl, enabled: true, onlyIfMissing },
+      { key: 'EVEROS_ENDPOINT', value: resolvedUrl, enabled: true, onlyIfMissing },
+      { key: 'EVEROS_STORAGE_DIR', value: dbPath, enabled: true, onlyIfMissing },
+      { key: 'EVEROS_HYBRID_MRAG_ALPHA', value: String(alpha), enabled: true, onlyIfMissing },
+    );
+    if (storage.embeddingCacheSizeMb !== undefined && Number.isFinite(Number(storage.embeddingCacheSizeMb))) {
+      upserts.push({
+        key: 'EVEROS_EMBEDDING_CACHE_MB',
+        value: String(Math.round(Number(storage.embeddingCacheSizeMb))),
+        enabled: true,
+        onlyIfMissing,
+      });
+    }
+  }
+
+  if (onlyIfMissing && syncEveros) {
+    try {
+      const catalog = getEnvCatalog();
+      const shouldUpgrade: Record<string, boolean> = { EVEROS_URL: false, EVEROS_ENDPOINT: false };
+      for (const fileId of getAgentEnvFileIds(agentId)) {
+        const entry = catalog[fileId];
+        if (!entry) continue;
+        const read = readEnvBufferSafe(entry.filePath);
+        if (read.error || !read.data) continue;
+        for (const line of splitEnvLines(read.data.toString('utf8'))) {
+          const parsed = parseEnvLine(line);
+          if (parsed && Object.prototype.hasOwnProperty.call(shouldUpgrade, parsed.key)) {
+            const cleaned = parsed.value.trim().replace(/^["']|["']$/g, '').toLowerCase();
+            if (!cleaned || LEGACY_EVEROS_URLS.has(cleaned)) {
+              shouldUpgrade[parsed.key] = true;
+            }
+          }
+        }
+      }
+      for (const item of upserts) {
+        if (shouldUpgrade[item.key]) {
+          item.onlyIfMissing = false;
+        }
+      }
+    } catch {}
+  }
+
+  try {
+    upsertAgentEnvVarsServer(agentId, upserts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildMemoryProbeCandidatesServer(targetUrlStr: string, backend: string): { displayTarget: string; candidates: string[] } {
+  const parsed = new URL(targetUrlStr.trim());
+  const origin = parsed.origin;
+  const trimmedPath = (parsed.pathname || '').replace(/\/+$/, '');
+  const displayTarget = trimmedPath ? `${origin}${trimmedPath}` : origin;
+  const rawCandidates: string[] = [];
+  if (backend === 'chroma') {
+    if (trimmedPath) {
+      rawCandidates.push(`${origin}${trimmedPath}/heartbeat`, `${origin}${trimmedPath}`);
+    }
+    rawCandidates.push(
+      `${origin}/api/v2/heartbeat`,
+      `${origin}/api/v1/heartbeat`,
+      `${origin}/health`,
+      `${origin}/`,
+    );
+  } else {
+    if (trimmedPath) {
+      rawCandidates.push(`${origin}${trimmedPath}/health`, `${origin}${trimmedPath}`);
+    }
+    rawCandidates.push(
+      `${origin}/health`,
+      `${origin}/api/v2/health`,
+      `${origin}/api/v2`,
+      `${origin}/healthz`,
+      `${origin}/`,
+    );
+  }
+  const candidates = Array.from(new Set(rawCandidates));
+  return { displayTarget, candidates };
+}
+
+function describeHttpProbeErrorServer(err: any, hostname: string, hostPort: string, port: number): { detail: string; abortHost: boolean } {
+  if (err?.name === 'AbortError') {
+    return { detail: `timed out connecting to ${hostPort}`, abortHost: false };
+  }
+  const code = String(err?.cause?.code || err?.code || '').toUpperCase();
+  const rawMsg = String(err?.cause?.message || err?.message || '').trim();
+  const lower = rawMsg.toLowerCase();
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || lower.includes('getaddrinfo') || lower.includes('enotfound')) {
+    return {
+      detail: `DNS lookup failed for host '${hostname}' (verify EverOS is on the same Docker network or use its reachable host/IP)`,
+      abortHost: true,
+    };
+  }
+  if (code === 'ECONNREFUSED' || lower.includes('econnrefused') || lower.includes('connection refused')) {
+    return {
+      detail: `connection refused by ${hostPort} (check that the service is listening on port ${port})`,
+      abortHost: true,
+    };
+  }
+  return { detail: rawMsg ? rawMsg.slice(0, 160) : `could not connect to ${hostPort}`, abortHost: false };
+}
+
+async function probeMemoryHttpEndpointServer(targetUrlStr: string, backend: string): Promise<{
+  reachable: boolean;
+  httpStatus: number | null;
+  target: string;
+  probedUrl: string;
+  errorDetail: string | null;
+}> {
+  const parsed = new URL(targetUrlStr.trim());
+  const hostname = parsed.hostname.toLowerCase();
+  const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+  const hostPort = `${hostname}:${port}`;
+  const { displayTarget, candidates } = buildMemoryProbeCandidatesServer(targetUrlStr, backend);
+
+  let bestResponse: { status: number; url: string } | null = null;
+  let lastError: string | null = null;
+
+  for (const candidateUrl of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const probeRes = await fetch(candidateUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      const status = probeRes.status;
+      if (status >= 200 && status < 300) {
+        return {
+          reachable: true,
+          httpStatus: status,
+          target: displayTarget,
+          probedUrl: candidateUrl,
+          errorDetail: null,
+        };
+      }
+      if (!bestResponse || (bestResponse.status >= 500 && status < 500)) {
+        bestResponse = { status, url: candidateUrl };
+      }
+    } catch (err: any) {
+      clearTimeout(timer);
+      const info = describeHttpProbeErrorServer(err, hostname, hostPort, port);
+      lastError = info.detail;
+      if (info.abortHost) break;
+    }
+  }
+
+  if (bestResponse) {
+    if (bestResponse.status >= 300 && bestResponse.status < 500) {
+      return {
+        reachable: true,
+        httpStatus: bestResponse.status,
+        target: displayTarget,
+        probedUrl: bestResponse.url,
+        errorDetail: `HTTP ${bestResponse.status} at ${bestResponse.url} (service is listening; verify endpoint path or auth if unexpected)`,
+      };
+    }
+    return {
+      reachable: false,
+      httpStatus: bestResponse.status,
+      target: displayTarget,
+      probedUrl: bestResponse.url,
+      errorDetail: `HTTP ${bestResponse.status} server error at ${bestResponse.url}`,
+    };
+  }
+
+  return {
+    reachable: false,
+    httpStatus: null,
+    target: displayTarget,
+    probedUrl: candidates[0] || displayTarget,
+    errorDetail: lastError || `no response from ${hostPort}`,
+  };
+}
+
+function writeAgentNativeStorageFileServer(targetId: string, fullCfg: any): void {
+  if (targetId === 'picoclaw') {
+    try {
+      const nextPico = generatePicoClawJsonServer(fullCfg, [
+        path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'),
+        '/data/clawdock/picoclaw.json',
+        '/home/picoclaw/.picoclaw/config.json',
+      ]);
+      try { fs.writeFileSync('/data/clawdock/picoclaw.json', nextPico, 'utf8'); } catch {}
+      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'), nextPico, 'utf8'); } catch {}
+    } catch {}
+  } else if (targetId === 'zeroclaw') {
+    try {
+      const nextZero = generateZeroClawToml(fullCfg);
+      try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', nextZero, 'utf8'); } catch {}
+      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), nextZero, 'utf8'); } catch {}
+    } catch {}
+  } else if (targetId === 'hermes-agent') {
+    try {
+      const nextHermes = generateHermesYaml(fullCfg);
+      try { fs.writeFileSync('/data/clawdock/config.yaml', nextHermes, 'utf8'); } catch {}
+      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'), nextHermes, 'utf8'); } catch {}
+    } catch {}
+  }
+}
+
+function bootstrapEverosForAgentsServer(): void {
+  try {
+    const resolvedUrl = resolveDefaultEverosUrl();
+    if (!everosConfigStore.serverUrl || LEGACY_EVEROS_URLS.has(everosConfigStore.serverUrl.toLowerCase())) {
+      everosConfigStore.serverUrl = resolvedUrl;
+    }
+    const persist = loadClawdockPersistence();
+    const configsPatch: Record<string, any> = {};
+    for (const id of EVEROS_AGENT_IDS) {
+      const existingCfg = getAgentConfigData(id).configSchema;
+      const persistedStorage = persist?.configs?.[id]?.storage;
+      const normalizedUrl = normalizeEverosUrlServer(existingCfg.storage?.vectorDbUrl, existingCfg.storage?.memoryBackend || 'everos');
+      const nextStorage = {
+        ...existingCfg.storage,
+        memoryBackend: existingCfg.storage?.memoryBackend || 'everos',
+        dbPath: existingCfg.storage?.dbPath || `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${id}`,
+        vectorDbUrl: normalizedUrl,
+        syncWithEverOS: existingCfg.storage?.syncWithEverOS !== undefined ? existingCfg.storage.syncWithEverOS : (existingCfg.storage?.memoryBackend || 'everos') === 'everos',
+      };
+      if (!persistedStorage || persistedStorage.vectorDbUrl !== normalizedUrl) {
+        configsPatch[id] = { ...existingCfg, storage: nextStorage };
+      }
+      syncAgentEverosEnvVarsServer(id, nextStorage, { onlyIfMissing: true });
+    }
+    if (Object.keys(configsPatch).length > 0) {
+      const { next, isGatewayWrite } = mergePersistenceSafelyServer(
+        persist,
+        { configs: configsPatch },
+        'startup:auto-configure-everos'
+      );
+      saveClawdockPersistence(next, 'startup:auto-configure-everos', isGatewayWrite);
+    }
+  } catch {}
+}
 
 function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid: boolean; storage?: any; error?: string } {
   if (!rawStorage || typeof rawStorage !== 'object') {
     return { valid: false, error: 'Storage configuration payload is required.' };
   }
+  const defs = getMemoryBackendDefinitionsServer();
   const backend = String(rawStorage.memoryBackend || 'everos').trim();
-  if (!Object.prototype.hasOwnProperty.call(MEMORY_BACKEND_DEFINITIONS, backend)) {
+  if (!Object.prototype.hasOwnProperty.call(defs, backend)) {
     return { valid: false, error: `Unsupported memoryBackend: ${backend}` };
   }
-  const dbPath = String(rawStorage.dbPath || `${MEMORY_BACKEND_DEFINITIONS[backend].defaultPathPrefix}/${agentId}`).trim();
+  const dbPath = String(rawStorage.dbPath || `${defs[backend].defaultPathPrefix}/${agentId}`).trim();
   if (!dbPath || /[\0\r\n]/.test(dbPath)) {
     return { valid: false, error: 'Invalid database / memory directory path.' };
   }
@@ -10133,7 +10479,7 @@ function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid
         return { valid: false, error: `Unsupported vectorDbUrl scheme: ${parsed.protocol}` };
       }
     } catch {
-      return { valid: false, error: 'vectorDbUrl must be a valid URL (e.g. http://everos:8080 or redis://redis:6379/0).' };
+      return { valid: false, error: `vectorDbUrl must be a valid URL (e.g. ${defs[backend].defaultUrl || resolveDefaultEverosUrl()} or redis://redis:6379/0).` };
     }
   }
 
@@ -10148,7 +10494,7 @@ function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid
       dbPath,
       autoSummarizeInterval,
       maxHistoryTurns,
-      ...(vectorDbUrl ? { vectorDbUrl } : { vectorDbUrl: MEMORY_BACKEND_DEFINITIONS[backend].defaultUrl || '' }),
+      ...(vectorDbUrl ? { vectorDbUrl } : { vectorDbUrl: defs[backend].defaultUrl || '' }),
       ...(typeof rawStorage.embeddingModel === 'string' && rawStorage.embeddingModel.trim()
         ? { embeddingModel: rawStorage.embeddingModel.trim() }
         : {}),
@@ -10175,23 +10521,121 @@ function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid
 
 app.get('/api/memory-backend', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  const defs = getMemoryBackendDefinitionsServer();
+  const everosUrl = normalizeEverosUrlServer(everosConfigStore.serverUrl, 'everos');
   const agentsStorage: Record<string, any> = {};
-  for (const id of agentIds) {
+  for (const id of EVEROS_AGENT_IDS) {
     try {
-      agentsStorage[id] = getAgentConfigData(id).configSchema.storage;
+      const st = getAgentConfigData(id).configSchema.storage;
+      agentsStorage[id] = {
+        ...st,
+        vectorDbUrl: normalizeEverosUrlServer(st?.vectorDbUrl, st?.memoryBackend || 'everos'),
+      };
     } catch {}
   }
   res.json({
     success: true,
     agents: agentsStorage,
-    backends: MEMORY_BACKEND_DEFINITIONS,
+    backends: defs,
     everos: {
-      serverUrl: everosConfigStore.serverUrl,
+      serverUrl: everosUrl,
       storagePath: everosConfigStore.storagePath,
       storageEngine: everosConfigStore.storageEngine,
       botSync: everosConfigStore.botSync,
+      autoConfigured: true,
     },
+  });
+});
+
+app.post('/api/memory-backend/auto-configure-everos', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const requestedAgent = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+  if (requestedAgent && !DISCORD_TEST_AGENT_IDS.has(requestedAgent)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agent identifier.' });
+  }
+  let everosUrl = resolveDefaultEverosUrl();
+  if (typeof body.serverUrl === 'string' && body.serverUrl.trim()) {
+    try {
+      const parsed = new URL(body.serverUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return res.status(400).json({ success: false, error: 'serverUrl must be a valid http or https URL.' });
+      }
+      const host = parsed.hostname.toLowerCase();
+      if (host === '169.254.169.254' || host === 'metadata.google.internal') {
+        return res.status(400).json({ success: false, error: 'Metadata host addresses are not allowed.' });
+      }
+      everosUrl = body.serverUrl.trim().replace(/\/+$/, '');
+    } catch {
+      return res.status(400).json({ success: false, error: 'serverUrl must be a valid http or https URL.' });
+    }
+  }
+
+  const targets = requestedAgent ? [requestedAgent] : [...EVEROS_AGENT_IDS];
+  const persist = loadClawdockPersistence();
+  const configsPatch: Record<string, any> = {};
+  const updatedAgents: Record<string, any> = {};
+  for (const targetId of targets) {
+    const existingCfg = getAgentConfigData(targetId).configSchema;
+    const existingSt: Record<string, any> = existingCfg.storage || {};
+    const prevPath = typeof existingSt.dbPath === 'string' ? existingSt.dbPath.trim() : '';
+    const dbPath = prevPath.startsWith(DEFAULT_EVEROS_STORAGE_ROOT)
+      ? prevPath
+      : `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${targetId}`;
+    const nextStorage = {
+      ...existingSt,
+      memoryBackend: 'everos',
+      dbPath,
+      autoSummarizeInterval: existingSt.autoSummarizeInterval ?? 25,
+      maxHistoryTurns: existingSt.maxHistoryTurns ?? 100,
+      vectorDbUrl: everosUrl,
+      hybridAlpha: existingSt.hybridAlpha ?? 0.6,
+      syncWithEverOS: true,
+      autoPrune: existingSt.autoPrune !== undefined ? existingSt.autoPrune : true,
+    };
+    updatedAgents[targetId] = nextStorage;
+    configsPatch[targetId] = { ...existingCfg, storage: nextStorage };
+    if (everosConfigStore.botSync && (everosConfigStore.botSync as any)[targetId]) {
+      (everosConfigStore.botSync as any)[targetId].enabled = true;
+    }
+    syncAgentEverosEnvVarsServer(targetId, nextStorage, { onlyIfMissing: false });
+    writeAgentNativeStorageFileServer(targetId, configsPatch[targetId]);
+  }
+  everosConfigStore.serverUrl = everosUrl;
+
+  const { next, isGatewayWrite } = mergePersistenceSafelyServer(
+    persist,
+    { configs: configsPatch },
+    'POST /api/memory-backend/auto-configure-everos'
+  );
+  saveClawdockPersistence(next, 'POST /api/memory-backend/auto-configure-everos', isGatewayWrite);
+
+  const startedAt = Date.now();
+  const probe = await probeMemoryHttpEndpointServer(everosUrl, 'everos');
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  const scopeLabel = requestedAgent || 'all 4 agents';
+  const statusSuffix = probe.reachable
+    ? `Verified HTTP ${probe.httpStatus} at ${probe.probedUrl}.`
+    : `Endpoint not reachable yet (${probe.errorDetail}).`;
+
+  return res.json({
+    success: true,
+    serverUrl: everosUrl,
+    envSynced: true,
+    agents: updatedAgents,
+    everos: {
+      serverUrl: everosUrl,
+      storagePath: everosConfigStore.storagePath,
+      storageEngine: everosConfigStore.storageEngine,
+      botSync: everosConfigStore.botSync,
+      autoConfigured: true,
+    },
+    probe: {
+      ...probe,
+      latencyMs,
+      checkedAt: new Date().toISOString(),
+    },
+    message: `Configured bundled EverOS (${everosUrl}) and synced .env variables for ${scopeLabel}. ${statusSuffix}`,
   });
 });
 
@@ -10209,7 +10653,9 @@ app.put('/api/memory-backend/:agentId', (req, res) => {
     return res.status(400).json({ success: false, error: validation.error || 'Invalid memory backend payload.' });
   }
 
-  const targets = applyToAll ? ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] : [agentId];
+  const defs = getMemoryBackendDefinitionsServer();
+  const defn = defs[validation.storage.memoryBackend];
+  const targets = applyToAll ? [...EVEROS_AGENT_IDS] : [agentId];
   const updatedAgents: Record<string, any> = {};
   const persist = loadClawdockPersistence();
   const configsPatch: Record<string, any> = {};
@@ -10219,7 +10665,7 @@ app.put('/api/memory-backend/:agentId', (req, res) => {
     const perAgentStorage = applyToAll
       ? {
           ...validation.storage,
-          dbPath: `${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].defaultPathPrefix}/${targetId}`,
+          dbPath: `${defn.defaultPathPrefix}/${targetId}`,
         }
       : validation.storage;
     updatedAgents[targetId] = perAgentStorage;
@@ -10235,30 +10681,8 @@ app.put('/api/memory-backend/:agentId', (req, res) => {
       everosConfigStore.serverUrl = perAgentStorage.vectorDbUrl;
     }
 
-    // Update PicoClaw native summarize_message_threshold cleanly without adding unknown keys
-    if (targetId === 'picoclaw') {
-      try {
-        const nextPico = generatePicoClawJsonServer(configsPatch[targetId], [
-          path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'),
-          '/data/clawdock/picoclaw.json',
-          '/home/picoclaw/.picoclaw/config.json',
-        ]);
-        try { fs.writeFileSync('/data/clawdock/picoclaw.json', nextPico, 'utf8'); } catch {}
-        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'), nextPico, 'utf8'); } catch {}
-      } catch {}
-    } else if (targetId === 'zeroclaw') {
-      try {
-        const nextZero = generateZeroClawToml(configsPatch[targetId]);
-        try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', nextZero, 'utf8'); } catch {}
-        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), nextZero, 'utf8'); } catch {}
-      } catch {}
-    } else if (targetId === 'hermes-agent') {
-      try {
-        const nextHermes = generateHermesYaml(configsPatch[targetId]);
-        try { fs.writeFileSync('/data/clawdock/config.yaml', nextHermes, 'utf8'); } catch {}
-        try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'), nextHermes, 'utf8'); } catch {}
-      } catch {}
-    }
+    syncAgentEverosEnvVarsServer(targetId, perAgentStorage, { onlyIfMissing: false });
+    writeAgentNativeStorageFileServer(targetId, configsPatch[targetId]);
   }
 
   const { next, isGatewayWrite } = mergePersistenceSafelyServer(
@@ -10268,15 +10692,19 @@ app.put('/api/memory-backend/:agentId', (req, res) => {
   );
   saveClawdockPersistence(next, `PUT /api/memory-backend/${agentId}`, isGatewayWrite);
 
+  const envNote = validation.storage.memoryBackend === 'everos' || validation.storage.syncWithEverOS
+    ? ' and synced .env variables'
+    : '';
   res.json({
     success: true,
     agentId,
     applyToAll,
+    envSynced: true,
     storage: updatedAgents[agentId],
     agents: updatedAgents,
     message: applyToAll
-      ? `Applied ${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].label} across all 4 agents.`
-      : `Saved ${MEMORY_BACKEND_DEFINITIONS[validation.storage.memoryBackend].label} configuration for ${agentId}.`,
+      ? `Applied ${defn.label} across all 4 agents${envNote}.`
+      : `Saved ${defn.label} configuration for ${agentId}${envNote}.`,
   });
 });
 
@@ -10292,13 +10720,15 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
     return res.status(400).json({ success: false, error: validation.error || 'Invalid memory backend parameters.' });
   }
 
+  const defs = getMemoryBackendDefinitionsServer();
   const st = validation.storage;
+  const defn = defs[st.memoryBackend];
   const startedAt = Date.now();
   let pathWritable = false;
   let pathMessage = '';
   try {
     const checkDir = st.memoryBackend === 'sqlite' ? path.dirname(st.dbPath) : st.dbPath;
-    if (checkDir.startsWith('/data/everos') || checkDir.startsWith('/data/clawdock') || checkDir.startsWith(process.cwd())) {
+    if (checkDir.startsWith(DEFAULT_EVEROS_STORAGE_ROOT) || checkDir.startsWith('/data/clawdock') || checkDir.startsWith(process.cwd())) {
       fs.mkdirSync(checkDir, { recursive: true });
       fs.accessSync(checkDir, fs.constants.W_OK);
       pathWritable = true;
@@ -10323,12 +10753,12 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
       checkedAt: new Date().toISOString(),
       ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
       backend: st.memoryBackend,
-      message: `${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} validated. ${pathMessage}`,
+      message: `${defn.label} validated. ${pathMessage}`,
     });
   }
 
   // Network probe for everos / chroma / redis
-  const targetUrlStr = st.vectorDbUrl || MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].defaultUrl;
+  const targetUrlStr = st.vectorDbUrl || defn.defaultUrl;
   try {
     const target = new URL(targetUrlStr);
     const host = target.hostname.toLowerCase();
@@ -10338,64 +10768,57 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
     }
     if (target.protocol === 'redis:' || target.protocol === 'rediss:') {
       const port = Number(target.port || 6379);
-      const reachable = await new Promise<boolean>((resolve) => {
+      const redisProbe = await new Promise<{ reachable: boolean; errorDetail?: string }>((resolve) => {
         const sock = net.createConnection({ host: target.hostname, port, timeout: 2000 }, () => {
           sock.destroy();
-          resolve(true);
+          resolve({ reachable: true });
         });
-        sock.on('error', () => {
+        sock.on('error', (sockErr: any) => {
           sock.destroy();
-          resolve(false);
+          resolve({ reachable: false, errorDetail: String(sockErr?.message || 'connection error').slice(0, 160) });
         });
         sock.on('timeout', () => {
           sock.destroy();
-          resolve(false);
+          resolve({ reachable: false, errorDetail: `timed out connecting to ${target.hostname}:${port}` });
         });
       });
       return res.json({
-        success: reachable,
-        reachable,
+        success: redisProbe.reachable,
+        reachable: redisProbe.reachable,
         pathWritable,
         latencyMs: Math.max(1, Date.now() - startedAt),
         checkedAt: new Date().toISOString(),
         ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
         backend: st.memoryBackend,
         target: `${target.hostname}:${port}`,
-        message: reachable
+        ...(redisProbe.errorDetail ? { errorDetail: redisProbe.errorDetail } : {}),
+        message: redisProbe.reachable
           ? `Connected to Redis memory store at ${target.hostname}:${port}.`
-          : `Redis server at ${target.hostname}:${port} did not respond (configuration is still valid if Redis runs on another host/container).`,
+          : `Redis server at ${target.hostname}:${port} did not respond (${redisProbe.errorDetail || 'unreachable'}).`,
       });
     }
 
-    const probePath = st.memoryBackend === 'chroma' ? '/api/v1/heartbeat' : '/health';
-    const probeUrl = `${target.origin}${probePath}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
-    let reachable = false;
-    let httpStatus: number | null = null;
-    try {
-      const probeRes = await fetch(probeUrl, { method: 'GET', signal: controller.signal });
-      clearTimeout(timer);
-      httpStatus = probeRes.status;
-      reachable = probeRes.ok || probeRes.status === 404;
-    } catch {
-      clearTimeout(timer);
-      reachable = false;
-    }
+    const probe = await probeMemoryHttpEndpointServer(targetUrlStr, st.memoryBackend);
     const elapsedMs = Math.max(1, Date.now() - startedAt);
+    const message = probe.reachable && probe.httpStatus !== null && probe.httpStatus >= 200 && probe.httpStatus < 300
+      ? `${defn.label} responded (HTTP ${probe.httpStatus}) at ${probe.probedUrl} (${elapsedMs}ms). ${pathMessage}`
+      : probe.reachable
+      ? `${defn.label} is listening at ${probe.probedUrl} (HTTP ${probe.httpStatus}; verify endpoint path or auth if unexpected) (${elapsedMs}ms). ${pathMessage}`
+      : `Could not reach ${defn.label} at ${probe.target}${probe.errorDetail ? ` (${probe.errorDetail})` : ''}. ${pathMessage}`;
+
     return res.json({
       success: true,
-      reachable,
-      httpStatus,
+      reachable: probe.reachable,
+      httpStatus: probe.httpStatus,
       pathWritable,
       latencyMs: elapsedMs,
       checkedAt: new Date().toISOString(),
       ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
       backend: st.memoryBackend,
-      target: target.origin,
-      message: reachable
-        ? `${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} responded at ${target.origin} (${elapsedMs}ms). ${pathMessage}`
-        : `Saved endpoint ${target.origin} (${MEMORY_BACKEND_DEFINITIONS[st.memoryBackend].label} service not reachable from this container yet). ${pathMessage}`,
+      target: probe.target,
+      probedUrl: probe.probedUrl,
+      ...(probe.errorDetail ? { errorDetail: probe.errorDetail } : {}),
+      message,
     });
   } catch (err: any) {
     return res.status(400).json({
@@ -11182,6 +11605,8 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  bootstrapEverosForAgentsServer();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ClawDock Agent Orchestrator running on http://0.0.0.0:${PORT}`);

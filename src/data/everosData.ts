@@ -9,7 +9,7 @@ import {
 
 export const DEFAULT_EVEROS_CONFIG: EverOSConfig = {
   enabled: true,
-  serverUrl: 'http://everos:8080',
+  serverUrl: 'http://everos:8888',
   storagePath: '/data/everos',
   storageEngine: 'markdown_sqlite_lancedb',
   hybridMragAlpha: 0.60,
@@ -72,7 +72,7 @@ All agent containers reside inside the bridge network \`claw-network\`.
 - ZeroClaw Rust daemon runs on port 8081
 - OpenClaw gateway routes on port 8082
 - PicoClaw runs on port 8083
-- EverOS memory runtime daemon listens on \`http://everos:8080\`
+- EverOS memory runtime daemon listens on \`http://everos:8888\`
 
 **Docker Socket Rule:**
 Containers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,

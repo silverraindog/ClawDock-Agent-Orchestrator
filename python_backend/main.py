@@ -70,6 +70,305 @@ app.add_middleware(
 
 REQUEST_LOGS: List[Dict[str, Any]] = []
 
+_EVEROS_AGENT_IDS = ("hermes-agent", "zeroclaw", "openclaw", "picoclaw")
+_DEFAULT_EVEROS_PORT = 8888
+_DEFAULT_EVEROS_STORAGE_ROOT = "/data/everos"
+_LEGACY_EVEROS_URLS = {"http://everos:8080", "http://everos:8080/"}
+
+
+def _resolve_default_everos_url_py() -> str:
+    for env_key in ("EVEROS_URL", "EVEROS_ENDPOINT"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw:
+            parsed = urlsplit(raw)
+            if parsed.scheme.lower() in ("http", "https") and parsed.netloc:
+                return raw.rstrip("/")
+
+    raw_port = os.environ.get("EVEROS_PORT", "").strip()
+    if raw_port.isdigit():
+        port_num = int(raw_port)
+        if 1 <= port_num <= 65535:
+            return f"http://everos:{port_num}"
+
+    compose_candidates: List[Path] = []
+    compose_dir = os.environ.get("CLAWDOCK_COMPOSE_DIR", "").strip()
+    if compose_dir:
+        compose_candidates.append(Path(compose_dir) / "docker-compose.yml")
+    compose_candidates.extend([
+        Path("/app/docker-compose.yml"),
+        Path(os.getcwd()) / "docker-compose.yml",
+        Path(__file__).resolve().parent.parent / "docker-compose.yml",
+    ])
+    for compose_path in compose_candidates:
+        try:
+            if not compose_path.is_file():
+                continue
+            data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+            service = ((data or {}).get("services") or {}).get("everos")
+            if not isinstance(service, dict):
+                continue
+            env_block = service.get("environment")
+            if isinstance(env_block, dict):
+                val = str(env_block.get("EVEROS_PORT", "")).strip()
+                if val.isdigit() and 1 <= int(val) <= 65535:
+                    return f"http://everos:{int(val)}"
+            elif isinstance(env_block, list):
+                for entry in env_block:
+                    text = str(entry).strip()
+                    if text.startswith("EVEROS_PORT="):
+                        val = text.split("=", 1)[1].strip().strip("\"'")
+                        if val.isdigit() and 1 <= int(val) <= 65535:
+                            return f"http://everos:{int(val)}"
+            ports_block = service.get("ports")
+            if isinstance(ports_block, list) and ports_block:
+                first_port = str(ports_block[0]).strip().strip("\"'")
+                container_part = first_port.split(":")[-1].split("/", 1)[0].strip()
+                if container_part.isdigit() and 1 <= int(container_part) <= 65535:
+                    return f"http://everos:{int(container_part)}"
+        except Exception:
+            continue
+
+    return f"http://everos:{_DEFAULT_EVEROS_PORT}"
+
+
+def _normalize_everos_url_py(raw_url: Any, backend: Optional[str] = "everos") -> str:
+    text = str(raw_url or "").strip()
+    if (backend or "everos") == "everos":
+        if not text or text.lower() in _LEGACY_EVEROS_URLS:
+            return _resolve_default_everos_url_py()
+    return text
+
+
+def _normalize_storage_for_read_py(agent_id: str, raw_storage: Any) -> Dict[str, Any]:
+    default_url = _resolve_default_everos_url_py()
+    if isinstance(raw_storage, dict) and raw_storage.get("memoryBackend"):
+        backend = str(raw_storage.get("memoryBackend")).strip()
+        out = dict(raw_storage)
+        if backend == "everos":
+            out["vectorDbUrl"] = _normalize_everos_url_py(out.get("vectorDbUrl"), "everos")
+            if "syncWithEverOS" not in out:
+                out["syncWithEverOS"] = True
+        elif out.get("syncWithEverOS") and str(out.get("vectorDbUrl") or "").strip().lower() in _LEGACY_EVEROS_URLS:
+            out["vectorDbUrl"] = default_url
+        return out
+    return {
+        "memoryBackend": "everos",
+        "dbPath": f"{_DEFAULT_EVEROS_STORAGE_ROOT}/memories/{agent_id}",
+        "autoSummarizeInterval": 25,
+        "maxHistoryTurns": 100,
+        "vectorDbUrl": default_url,
+        "syncWithEverOS": True,
+        "autoPrune": True,
+    }
+
+
+def _get_memory_backend_definitions_py() -> Dict[str, Dict[str, Any]]:
+    default_url = _resolve_default_everos_url_py()
+    return {
+        "everos": {"label": "EverOS Hybrid mRAG", "defaultUrl": default_url, "defaultPathPrefix": f"{_DEFAULT_EVEROS_STORAGE_ROOT}/memories", "requiresUrl": True},
+        "sqlite": {"label": "SQLite + FTS5 / BM25", "defaultUrl": "", "defaultPathPrefix": "/data/sqlite", "requiresUrl": False},
+        "chroma": {"label": "ChromaDB Vector Store", "defaultUrl": "http://chromadb:8000", "defaultPathPrefix": "/data/chroma", "requiresUrl": True},
+        "redis": {"label": "Redis Memory Store", "defaultUrl": "redis://redis:6379/0", "defaultPathPrefix": "/data/redis", "requiresUrl": True},
+        "markdown": {"label": "Local Markdown Files", "defaultUrl": "", "defaultPathPrefix": "/workspace/memory", "requiresUrl": False},
+    }
+
+
+def _sync_agent_everos_env_vars_py(agent_id: str, storage: Dict[str, Any], only_if_missing: bool = False) -> bool:
+    if not isinstance(storage, dict):
+        return False
+    backend = str(storage.get("memoryBackend") or "everos").strip()
+    sync_everos = backend == "everos" or bool(storage.get("syncWithEverOS"))
+    resolved_url = _normalize_everos_url_py(storage.get("vectorDbUrl") if backend == "everos" else "", "everos")
+    db_path = str(storage.get("dbPath") or f"{_DEFAULT_EVEROS_STORAGE_ROOT}/memories/{agent_id}").strip()
+    alpha = storage.get("hybridAlpha", 0.6)
+
+    upserts: List[Dict[str, Any]] = [
+        {"key": "MEMORY_BACKEND", "value": backend, "enabled": True, "onlyIfMissing": only_if_missing},
+    ]
+    if sync_everos:
+        upserts.extend([
+            {"key": "EVEROS_URL", "value": resolved_url, "enabled": True, "onlyIfMissing": only_if_missing},
+            {"key": "EVEROS_ENDPOINT", "value": resolved_url, "enabled": True, "onlyIfMissing": only_if_missing},
+            {"key": "EVEROS_STORAGE_DIR", "value": db_path, "enabled": True, "onlyIfMissing": only_if_missing},
+            {"key": "EVEROS_HYBRID_MRAG_ALPHA", "value": str(alpha), "enabled": True, "onlyIfMissing": only_if_missing},
+        ])
+        if storage.get("embeddingCacheSizeMb") is not None:
+            upserts.append({
+                "key": "EVEROS_EMBEDDING_CACHE_MB",
+                "value": str(storage["embeddingCacheSizeMb"]),
+                "enabled": True,
+                "onlyIfMissing": only_if_missing,
+            })
+
+    if only_if_missing and sync_everos:
+        try:
+            catalog = env_files.catalog()
+            has_legacy_or_blank: Dict[str, bool] = {"EVEROS_URL": False, "EVEROS_ENDPOINT": False}
+            for file_id in _get_agent_env_file_ids_py(agent_id):
+                entry = catalog.get(file_id)
+                if not entry:
+                    continue
+                raw_bytes = env_files._read(entry["path"])
+                if not raw_bytes:
+                    continue
+                for line in env_files._split(env_files._decode(raw_bytes)):
+                    parsed = env_files._parse(line)
+                    if parsed and parsed["key"] in has_legacy_or_blank:
+                        val = parsed["value"].strip().strip("\"'").lower()
+                        if not val or val in _LEGACY_EVEROS_URLS:
+                            has_legacy_or_blank[parsed["key"]] = True
+            for item in upserts:
+                if has_legacy_or_blank.get(item["key"]):
+                    item["onlyIfMissing"] = False
+        except Exception:
+            pass
+
+    try:
+        _upsert_agent_env_vars_py(agent_id, upserts)
+        return True
+    except Exception:
+        return False
+
+
+def _build_memory_probe_candidates_py(target_str: str, backend: str) -> Tuple[str, List[str]]:
+    parsed = urlsplit(target_str.strip())
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    trimmed_path = (parsed.path or "").rstrip("/")
+    display_target = f"{origin}{trimmed_path}" if trimmed_path else origin
+
+    raw_candidates: List[str] = []
+    if backend == "chroma":
+        if trimmed_path:
+            raw_candidates.extend([f"{origin}{trimmed_path}/heartbeat", f"{origin}{trimmed_path}"])
+        raw_candidates.extend([
+            f"{origin}/api/v2/heartbeat",
+            f"{origin}/api/v1/heartbeat",
+            f"{origin}/health",
+            f"{origin}/",
+        ])
+    else:
+        if trimmed_path:
+            raw_candidates.extend([f"{origin}{trimmed_path}/health", f"{origin}{trimmed_path}"])
+        raw_candidates.extend([
+            f"{origin}/health",
+            f"{origin}/api/v2/health",
+            f"{origin}/api/v2",
+            f"{origin}/healthz",
+            f"{origin}/",
+        ])
+
+    candidates: List[str] = []
+    seen = set()
+    for url in raw_candidates:
+        if url not in seen:
+            seen.add(url)
+            candidates.append(url)
+    return display_target, candidates
+
+
+def _describe_http_probe_error_py(exc: Exception, hostname: str, host_port: str, port: int) -> Tuple[str, bool]:
+    text = str(exc).strip()
+    lower = text.lower()
+    if isinstance(exc, httpx.TimeoutException) or "timed out" in lower or "timeout" in lower:
+        return f"timed out connecting to {host_port}", False
+    if (
+        "name or service not known" in lower
+        or "temporary failure in name resolution" in lower
+        or "nodename nor servname" in lower
+        or "getaddrinfo failed" in lower
+        or "eai_again" in lower
+        or "enotfound" in lower
+    ):
+        return (
+            f"DNS lookup failed for host '{hostname}' (verify EverOS is on the same Docker network or use its reachable host/IP)",
+            True,
+        )
+    if "connection refused" in lower or "econnrefused" in lower:
+        return f"connection refused by {host_port} (check that the service is listening on port {port})", True
+    return (text[:160] if text else f"could not connect to {host_port}"), False
+
+
+async def _probe_memory_http_endpoint_py(target_str: str, backend: str) -> Dict[str, Any]:
+    parsed = urlsplit(target_str.strip())
+    hostname = (parsed.hostname or "").lower()
+    default_port = 443 if parsed.scheme.lower() == "https" else 80
+    port = parsed.port or default_port
+    host_port = f"{hostname}:{port}"
+    display_target, candidates = _build_memory_probe_candidates_py(target_str, backend)
+
+    best_response: Optional[Tuple[int, str]] = None
+    last_error: Optional[str] = None
+    async with httpx.AsyncClient(timeout=2.5, follow_redirects=False) as client:
+        for candidate_url in candidates:
+            try:
+                probe_res = await client.get(candidate_url)
+                status = probe_res.status_code
+                if 200 <= status < 300:
+                    return {
+                        "reachable": True,
+                        "httpStatus": status,
+                        "target": display_target,
+                        "probedUrl": candidate_url,
+                        "errorDetail": None,
+                    }
+                if best_response is None or (best_response[0] >= 500 and status < 500):
+                    best_response = (status, candidate_url)
+            except Exception as exc:
+                detail, abort_host = _describe_http_probe_error_py(exc, hostname, host_port, port)
+                last_error = detail
+                if abort_host:
+                    break
+
+    if best_response is not None:
+        status, url = best_response
+        if 300 <= status < 500:
+            return {
+                "reachable": True,
+                "httpStatus": status,
+                "target": display_target,
+                "probedUrl": url,
+                "errorDetail": f"HTTP {status} at {url} (service is listening; verify endpoint path or auth if unexpected)",
+            }
+        return {
+            "reachable": False,
+            "httpStatus": status,
+            "target": display_target,
+            "probedUrl": url,
+            "errorDetail": f"HTTP {status} server error at {url}",
+        }
+
+    return {
+        "reachable": False,
+        "httpStatus": None,
+        "target": display_target,
+        "probedUrl": candidates[0] if candidates else display_target,
+        "errorDetail": last_error or f"no response from {host_port}",
+    }
+
+
+def _bootstrap_everos_for_agents_py() -> None:
+    try:
+        persisted = read_persistence_all()
+        configs = persisted.get("configs") if isinstance(persisted, dict) else {}
+        configs_patch: Dict[str, Any] = {}
+        for aid in _EVEROS_AGENT_IDS:
+            existing_cfg = configs.get(aid) if isinstance(configs, dict) and isinstance(configs.get(aid), dict) else {}
+            existing_storage = existing_cfg.get("storage") if isinstance(existing_cfg.get("storage"), dict) else None
+            normalized = _normalize_storage_for_read_py(aid, existing_storage)
+            if existing_storage is None or existing_storage.get("vectorDbUrl") != normalized.get("vectorDbUrl"):
+                configs_patch[aid] = {**existing_cfg, "agentId": existing_cfg.get("agentId") or aid, "storage": normalized}
+            _sync_agent_everos_env_vars_py(aid, normalized, only_if_missing=True)
+        if configs_patch:
+            next_data, is_gw_write, _ = merge_persistence_safely(persisted, {"configs": configs_patch}, "startup:auto-configure-everos")
+            write_persistence_all(next_data, "startup:auto-configure-everos", force_gateway_audit=is_gw_write)
+    except Exception as exc:
+        logger.debug("EverOS startup auto-configure skipped: %s", exc)
+
+
+@app.on_event("startup")
+def _on_startup_auto_configure_everos() -> None:
+    _bootstrap_everos_for_agents_py()
+
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
@@ -723,7 +1022,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "dbPath": f"/data/everos/memories/{agent_id}",
             "autoSummarizeInterval": 25,
             "maxHistoryTurns": 100,
-            "vectorDbUrl": "http://everos:8080"
+            "vectorDbUrl": _resolve_default_everos_url_py()
         },
         "moa": {
             "enabled": agent_id == "hermes-agent",
@@ -932,6 +1231,12 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 ensure_template_keys=bool(discord_input.get("enabled") or agent_id in ("picoclaw", "zeroclaw")),
             )
             runtime_secret_overrides.update(sync_res.get("runtimeOverrides") or {})
+        storage_input = cfg.get("storage")
+        if isinstance(storage_input, dict):
+            normalized_storage_input = _normalize_storage_for_read_py(agent_id, storage_input)
+            cfg = {**cfg, "storage": normalized_storage_input}
+            if normalized_storage_input.get("memoryBackend") == "everos" or normalized_storage_input.get("syncWithEverOS"):
+                _sync_agent_everos_env_vars_py(agent_id, normalized_storage_input, only_if_missing=False)
 
     presave_sanitized_fields: List[str] = []
     if isinstance(cfg, dict):
@@ -2488,7 +2793,7 @@ async def get_system_resources():
             "cpuUsagePct": round(random.uniform(5, 25), 1),
             "memoryUsageMb": round(random.uniform(100, 300), 1)
         }
-    return {"success": True, "resources": resources, "timestamp": datetime.now().isoformat()}
+    return {"success": True, "resources": resources, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 @app.api_route("/api/proxy/llm", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
 async def proxy_llm_request(request: Request):
@@ -3055,7 +3360,7 @@ def get_everos_status():
         "diskUsageMb": 42.8,
         "activeBots": 4,
         "storageEngine": "Markdown-Native + SQLite BM25 + LanceDB Vectors",
-        "serverUrl": "http://everos:8080"
+        "serverUrl": _resolve_default_everos_url_py()
     }
 
 @app.post("/api/everos/search")
@@ -3817,22 +4122,17 @@ async def test_agent_discord_bot(agent_id: str, payload: Dict[str, Any] = Body(d
         return JSONResponse(status_code=502, content={"success": False, "error": "Could not reach Discord API from backend."}, headers={"Cache-Control": "no-store"})
 
 
-MEMORY_BACKEND_DEFINITIONS_PY: Dict[str, Dict[str, Any]] = {
-    "everos": {"label": "EverOS Hybrid mRAG", "defaultUrl": "http://everos:8080", "defaultPathPrefix": "/data/everos/memories", "requiresUrl": True},
-    "sqlite": {"label": "SQLite + FTS5 / BM25", "defaultUrl": "", "defaultPathPrefix": "/data/sqlite", "requiresUrl": False},
-    "chroma": {"label": "ChromaDB Vector Store", "defaultUrl": "http://chromadb:8000", "defaultPathPrefix": "/data/chroma", "requiresUrl": True},
-    "redis": {"label": "Redis Memory Store", "defaultUrl": "redis://redis:6379/0", "defaultPathPrefix": "/data/redis", "requiresUrl": True},
-    "markdown": {"label": "Local Markdown Files", "defaultUrl": "", "defaultPathPrefix": "/workspace/memory", "requiresUrl": False},
-}
+MEMORY_BACKEND_DEFINITIONS_PY: Dict[str, Dict[str, Any]] = _get_memory_backend_definitions_py()
 
 
 def _validate_memory_backend_payload_py(agent_id: str, raw_storage: Any) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     if not isinstance(raw_storage, dict):
         return False, None, "Storage configuration payload is required."
+    defs = _get_memory_backend_definitions_py()
     backend = str(raw_storage.get("memoryBackend") or "everos").strip()
-    if backend not in MEMORY_BACKEND_DEFINITIONS_PY:
+    if backend not in defs:
         return False, None, f"Unsupported memoryBackend: {backend}"
-    defn = MEMORY_BACKEND_DEFINITIONS_PY[backend]
+    defn = defs[backend]
     db_path = str(raw_storage.get("dbPath") or f"{defn['defaultPathPrefix']}/{agent_id}").strip()
     if not db_path or any(c in db_path for c in ("\0", "\r", "\n")):
         return False, None, "Invalid database / memory directory path."
@@ -3848,7 +4148,7 @@ def _validate_memory_backend_payload_py(agent_id: str, raw_storage: Any) -> Tupl
     if vec_url:
         parsed = urlsplit(vec_url)
         if parsed.scheme.lower() not in ("http", "https", "redis", "rediss") or not parsed.netloc:
-            return False, None, "vectorDbUrl must be a valid URL (e.g. http://everos:8080 or redis://redis:6379/0)."
+            return False, None, f"vectorDbUrl must be a valid URL (e.g. {defn['defaultUrl'] or _resolve_default_everos_url_py()} or redis://redis:6379/0)."
 
     storage_out: Dict[str, Any] = {
         "memoryBackend": backend,
@@ -3886,21 +4186,99 @@ def _validate_memory_backend_payload_py(agent_id: str, raw_storage: Any) -> Tupl
 @app.get("/api/memory-backend")
 def get_memory_backends():
     persisted = read_persistence_all()
+    defs = _get_memory_backend_definitions_py()
+    everos_url = defs["everos"]["defaultUrl"]
     agents_storage: Dict[str, Any] = {}
-    for aid in ("hermes-agent", "zeroclaw", "openclaw", "picoclaw"):
+    for aid in _EVEROS_AGENT_IDS:
         cfg_st = ((persisted.get("configs") or {}).get(aid) or {}).get("storage")
-        if isinstance(cfg_st, dict) and cfg_st.get("memoryBackend"):
-            agents_storage[aid] = cfg_st
-        else:
-            agents_storage[aid] = {
-                "memoryBackend": "everos",
-                "dbPath": f"/data/everos/memories/{aid}",
-                "autoSummarizeInterval": 25,
-                "maxHistoryTurns": 100,
-                "vectorDbUrl": "http://everos:8080",
-            }
+        agents_storage[aid] = _normalize_storage_for_read_py(aid, cfg_st)
     return JSONResponse(
-        content={"success": True, "agents": agents_storage, "backends": MEMORY_BACKEND_DEFINITIONS_PY},
+        content={
+            "success": True,
+            "agents": agents_storage,
+            "backends": defs,
+            "everos": {
+                "serverUrl": everos_url,
+                "storagePath": _DEFAULT_EVEROS_STORAGE_ROOT,
+                "storageEngine": "markdown_sqlite_lancedb",
+                "autoConfigured": True,
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/memory-backend/auto-configure-everos")
+async def auto_configure_everos_memory(payload: Dict[str, Any] = Body(default={})):
+    requested_agent = str(payload.get("agentId") or "").strip() if isinstance(payload, dict) else ""
+    if requested_agent and requested_agent not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agent identifier."}, headers={"Cache-Control": "no-store"})
+
+    raw_url = str(payload.get("serverUrl") or "").strip() if isinstance(payload, dict) else ""
+    if raw_url:
+        parsed = urlsplit(raw_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return JSONResponse(status_code=400, content={"success": False, "error": "serverUrl must be a valid http or https URL."}, headers={"Cache-Control": "no-store"})
+        hostname = (parsed.hostname or "").lower()
+        if hostname in ("169.254.169.254", "metadata.google.internal"):
+            return JSONResponse(status_code=400, content={"success": False, "error": "Metadata host addresses are not allowed."}, headers={"Cache-Control": "no-store"})
+        everos_url = raw_url.rstrip("/")
+    else:
+        everos_url = _resolve_default_everos_url_py()
+
+    targets = [requested_agent] if requested_agent else list(_EVEROS_AGENT_IDS)
+    persisted = read_persistence_all()
+    configs_patch: Dict[str, Any] = {}
+    updated_agents: Dict[str, Any] = {}
+    for tid in targets:
+        existing_cfg = ((persisted.get("configs") or {}).get(tid)) or {}
+        existing_st = existing_cfg.get("storage") if isinstance(existing_cfg, dict) and isinstance(existing_cfg.get("storage"), dict) else {}
+        prev_path = str(existing_st.get("dbPath") or "").strip()
+        db_path = prev_path if prev_path.startswith(_DEFAULT_EVEROS_STORAGE_ROOT) else f"{_DEFAULT_EVEROS_STORAGE_ROOT}/memories/{tid}"
+        next_storage: Dict[str, Any] = {
+            **existing_st,
+            "memoryBackend": "everos",
+            "dbPath": db_path,
+            "autoSummarizeInterval": existing_st.get("autoSummarizeInterval") or 25,
+            "maxHistoryTurns": existing_st.get("maxHistoryTurns") or 100,
+            "vectorDbUrl": everos_url,
+            "hybridAlpha": existing_st.get("hybridAlpha") if existing_st.get("hybridAlpha") is not None else 0.6,
+            "syncWithEverOS": True,
+            "autoPrune": existing_st.get("autoPrune") if "autoPrune" in existing_st else True,
+        }
+        updated_agents[tid] = next_storage
+        configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "agentId": tid, "storage": next_storage}
+        _sync_agent_everos_env_vars_py(tid, next_storage, only_if_missing=False)
+
+    next_data, is_gw_write, _ = merge_persistence_safely(persisted, {"configs": configs_patch}, "POST /api/memory-backend/auto-configure-everos")
+    write_persistence_all(next_data, "POST /api/memory-backend/auto-configure-everos", force_gateway_audit=is_gw_write)
+
+    started = time.time()
+    probe = await _probe_memory_http_endpoint_py(everos_url, "everos")
+    probe["latencyMs"] = max(1, int((time.time() - started) * 1000))
+    probe["checkedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    scope_label = requested_agent if requested_agent else "all 4 agents"
+    status_suffix = (
+        f"Verified HTTP {probe['httpStatus']} at {probe['probedUrl']}."
+        if probe["reachable"]
+        else f"Endpoint not reachable yet ({probe['errorDetail']})."
+    )
+    return JSONResponse(
+        content={
+            "success": True,
+            "serverUrl": everos_url,
+            "envSynced": True,
+            "agents": updated_agents,
+            "everos": {
+                "serverUrl": everos_url,
+                "storagePath": _DEFAULT_EVEROS_STORAGE_ROOT,
+                "storageEngine": "markdown_sqlite_lancedb",
+                "autoConfigured": True,
+            },
+            "probe": probe,
+            "message": f"Configured bundled EverOS ({everos_url}) and synced .env variables for {scope_label}. {status_suffix}",
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -3915,11 +4293,11 @@ def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default=
     if not valid or not validated_storage:
         return JSONResponse(status_code=400, content={"success": False, "error": err_msg}, headers={"Cache-Control": "no-store"})
 
-    targets = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"] if apply_to_all else [agent_id]
+    targets = list(_EVEROS_AGENT_IDS) if apply_to_all else [agent_id]
     persisted = read_persistence_all()
     configs_patch: Dict[str, Any] = {}
     updated_agents: Dict[str, Any] = {}
-    defn = MEMORY_BACKEND_DEFINITIONS_PY[validated_storage["memoryBackend"]]
+    defn = _get_memory_backend_definitions_py()[validated_storage["memoryBackend"]]
     for tid in targets:
         existing_cfg = ((persisted.get("configs") or {}).get(tid)) or (get_config(tid).get("configSchema") if tid != agent_id else {})
         per_storage = (
@@ -3929,20 +4307,23 @@ def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default=
         )
         updated_agents[tid] = per_storage
         configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "storage": per_storage}
+        _sync_agent_everos_env_vars_py(tid, per_storage, only_if_missing=False)
 
     next_data, is_gw_write, _ = merge_persistence_safely(persisted, {"configs": configs_patch}, f"PUT /api/memory-backend/{agent_id}")
     write_persistence_all(next_data, f"PUT /api/memory-backend/{agent_id}", force_gateway_audit=is_gw_write)
+    env_note = " and synced .env variables" if (validated_storage["memoryBackend"] == "everos" or validated_storage.get("syncWithEverOS")) else ""
     return JSONResponse(
         content={
             "success": True,
             "agentId": agent_id,
             "applyToAll": apply_to_all,
+            "envSynced": True,
             "storage": updated_agents[agent_id],
             "agents": updated_agents,
             "message": (
-                f"Applied {defn['label']} across all 4 agents."
+                f"Applied {defn['label']} across all 4 agents{env_note}."
                 if apply_to_all
-                else f"Saved {defn['label']} configuration for {agent_id}."
+                else f"Saved {defn['label']} configuration for {agent_id}{env_note}."
             ),
         },
         headers={"Cache-Control": "no-store"},
@@ -3960,11 +4341,11 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
 
     started = time.time()
     backend = st["memoryBackend"]
-    defn = MEMORY_BACKEND_DEFINITIONS_PY[backend]
+    defn = _get_memory_backend_definitions_py()[backend]
     check_dir = os.path.dirname(st["dbPath"]) if backend == "sqlite" else st["dbPath"]
     path_writable = False
     path_msg = f"Container volume path {check_dir} will be initialized inside the {agent_id} container."
-    if check_dir.startswith(("/data/everos", "/data/clawdock", os.getcwd())):
+    if check_dir.startswith((_DEFAULT_EVEROS_STORAGE_ROOT, "/data/clawdock", os.getcwd())):
         try:
             os.makedirs(check_dir, exist_ok=True)
             path_writable = os.access(check_dir, os.W_OK)
@@ -3973,6 +4354,12 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
         except Exception as exc:
             path_msg = f"Path check note: {exc}"
 
+    cache_extra = (
+        {"embeddingCacheSizeMb": st["embeddingCacheSizeMb"]}
+        if st.get("embeddingCacheSizeMb") is not None
+        else {}
+    )
+
     if backend in ("sqlite", "markdown"):
         return JSONResponse(
             content={
@@ -3980,7 +4367,8 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
                 "reachable": True,
                 "pathWritable": path_writable,
                 "latencyMs": max(1, int((time.time() - started) * 1000)),
-                "checkedAt": datetime.now(timezone.utc).isoformat(),
+                "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                **cache_extra,
                 "backend": backend,
                 "message": f"{defn['label']} validated. {path_msg}",
             },
@@ -3996,40 +4384,48 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
     if parsed.scheme.lower() in ("redis", "rediss"):
         port = parsed.port or 6379
         reachable = False
+        redis_err: Optional[str] = None
         try:
             with socket.create_connection((hostname, port), timeout=2.0):
                 reachable = True
-        except Exception:
+        except Exception as exc:
             reachable = False
+            redis_err = str(exc).strip()[:160] or f"could not connect to {hostname}:{port}"
         return JSONResponse(
             content={
                 "success": reachable,
                 "reachable": reachable,
                 "pathWritable": path_writable,
                 "latencyMs": max(1, int((time.time() - started) * 1000)),
-                "checkedAt": datetime.now(timezone.utc).isoformat(),
+                "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                **cache_extra,
                 "backend": backend,
                 "target": f"{hostname}:{port}",
+                **({"errorDetail": redis_err} if redis_err else {}),
                 "message": (
                     f"Connected to Redis memory store at {hostname}:{port}."
                     if reachable
-                    else f"Redis server at {hostname}:{port} did not respond (configuration is still valid if Redis runs on another host/container)."
+                    else f"Redis server at {hostname}:{port} did not respond ({redis_err})."
                 ),
             },
             headers={"Cache-Control": "no-store"},
         )
 
-    probe_path = "/api/v1/heartbeat" if backend == "chroma" else "/health"
-    probe_url = f"{parsed.scheme}://{parsed.netloc}{probe_path}"
-    reachable = False
-    http_status = None
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            probe_res = await client.get(probe_url)
-            http_status = probe_res.status_code
-            reachable = probe_res.is_success or probe_res.status_code == 404
-    except Exception:
-        reachable = False
+    probe = await _probe_memory_http_endpoint_py(target_str, backend)
+    elapsed_ms = max(1, int((time.time() - started) * 1000))
+    reachable = bool(probe["reachable"])
+    http_status = probe["httpStatus"]
+    display_target = probe["target"]
+    probed_url = probe["probedUrl"]
+    error_detail = probe["errorDetail"]
+
+    if reachable and http_status is not None and 200 <= http_status < 300:
+        msg = f"{defn['label']} responded (HTTP {http_status}) at {probed_url} ({elapsed_ms}ms). {path_msg}"
+    elif reachable:
+        msg = f"{defn['label']} is listening at {probed_url} (HTTP {http_status}; verify endpoint path or auth if unexpected) ({elapsed_ms}ms). {path_msg}"
+    else:
+        reason = f" ({error_detail})" if error_detail else ""
+        msg = f"Could not reach {defn['label']} at {display_target}{reason}. {path_msg}"
 
     return JSONResponse(
         content={
@@ -4037,15 +4433,14 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
             "reachable": reachable,
             "httpStatus": http_status,
             "pathWritable": path_writable,
-            "latencyMs": max(1, int((time.time() - started) * 1000)),
-            "checkedAt": datetime.now(timezone.utc).isoformat(),
+            "latencyMs": elapsed_ms,
+            "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            **cache_extra,
             "backend": backend,
-            "target": f"{parsed.scheme}://{parsed.netloc}",
-            "message": (
-                f"{defn['label']} responded at {parsed.scheme}://{parsed.netloc}. {path_msg}"
-                if reachable
-                else f"Saved endpoint {parsed.scheme}://{parsed.netloc} ({defn['label']} service not reachable from this container yet). {path_msg}"
-            ),
+            "target": display_target,
+            "probedUrl": probed_url,
+            **({"errorDetail": error_detail} if error_detail else {}),
+            "message": msg,
         },
         headers={"Cache-Control": "no-store"},
     )

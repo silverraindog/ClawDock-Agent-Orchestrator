@@ -194,7 +194,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       dbPath: '/data/everos/memories',
       autoSummarizeInterval: 25,
       maxHistoryTurns: 100,
-      vectorDbUrl: 'http://everos:8080',
+      vectorDbUrl: 'http://everos:8888',
       embeddingCacheSizeMb: 256,
     },
     customEnv: {
@@ -317,7 +317,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       dbPath: '/data/everos/memories/zeroclaw',
       autoSummarizeInterval: 50,
       maxHistoryTurns: 40,
-      vectorDbUrl: 'http://everos:8080',
+      vectorDbUrl: 'http://everos:8888',
       embeddingCacheSizeMb: 64,
     },
     customEnv: {
@@ -420,14 +420,14 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       dbPath: '/data/everos/memories/openclaw',
       autoSummarizeInterval: 30,
       maxHistoryTurns: 80,
-      vectorDbUrl: 'http://everos:8080',
+      vectorDbUrl: 'http://everos:8888',
       embeddingCacheSizeMb: 256,
     },
     customEnv: {
       NODE_ENV: 'production',
       OPENCLAW_ENABLE_PLUGINS: 'true',
       OPENCLAW_PLUGIN_EVEROS: 'true',
-      EVEROS_ENDPOINT: 'http://everos:8080',
+      EVEROS_ENDPOINT: 'http://everos:8888',
       OPENCLAW_REMOTE_SKILLS_URL: 'https://openclawvps.io/skills',
       OPENCLAW_REMOTE_MCP_URL: 'https://openclawvps.io/skills/mcp',
     },
@@ -534,7 +534,7 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       dbPath: '/data/everos/memories/picoclaw',
       autoSummarizeInterval: 20,
       maxHistoryTurns: 30,
-      vectorDbUrl: 'http://everos:8080',
+      vectorDbUrl: 'http://everos:8888',
       embeddingCacheSizeMb: 128,
     },
     customEnv: {
@@ -866,14 +866,14 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
     description: 'EverMind AI persistent memory operating system: Markdown-native storage, SQLite + LanceDB hybrid mRAG, and self-evolving case-to-skill consolidation for all agents.',
     transport: 'sse',
     command: 'everos',
-    args: ['mcp', '--port', '8080', '--storage', '/data/everos'],
+    args: ['mcp', '--port', '8888', '--storage', '/data/everos'],
     env: {
-      EVEROS_URL: 'http://everos:8080',
+      EVEROS_URL: 'http://everos:8888',
       EVEROS_STORAGE_PATH: '/data/everos',
       EVEROS_STORAGE_ENGINE: 'markdown_sqlite_lancedb',
       EVEROS_HYBRID_MRAG_ALPHA: '0.6'
     },
-    url: 'http://everos:8080/sse',
+    url: 'http://everos:8888/sse',
     enabled: true,
     category: 'Memory',
     status: 'connected',
@@ -1172,7 +1172,7 @@ storage:
   db_path: "/data/everos/memories"
   auto_summarize_interval: 25
   max_history_turns: 100
-  vector_db_url: "http://everos:8080"
+  vector_db_url: "http://everos:8888"
 
 env:
   HERMES_LOG_LEVEL: "INFO"
@@ -1232,13 +1232,13 @@ env:
         dbPath: "/data/everos/memories/openclaw",
         autoSummarizeInterval: 30,
         maxHistoryTurns: 80,
-        vectorDbUrl: "http://everos:8080"
+        vectorDbUrl: "http://everos:8888"
       },
       customEnv: {
         NODE_ENV: "production",
         OPENCLAW_ENABLE_PLUGINS: "true",
         OPENCLAW_PLUGIN_EVEROS: "true",
-        EVEROS_ENDPOINT: "http://everos:8080"
+        EVEROS_ENDPOINT: "http://everos:8888"
       }
     }, null, 2)
   },
@@ -1297,7 +1297,7 @@ memory_backend = "everos"
 db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
-vector_db_url = "http://everos:8080"`
+vector_db_url = "http://everos:8888"`
   },
   'picoclaw': {
     fileName: 'picoclaw.json',

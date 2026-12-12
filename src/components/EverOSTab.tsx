@@ -103,6 +103,13 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       .then(data => {
         if (data && data.status) {
           setStats(prev => ({ ...prev, ...data }));
+          if (typeof data.serverUrl === 'string' && data.serverUrl.trim()) {
+            setConfig(prev => (
+              !prev.serverUrl || prev.serverUrl === 'http://everos:8080'
+                ? { ...prev, serverUrl: data.serverUrl.trim() }
+                : prev
+            ));
+          }
           setSyncStatus('Synced');
         } else {
           setSyncStatus('Offline');
@@ -1196,7 +1203,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
                   onChange={(e) => setConfig(prev => ({ ...prev, serverUrl: e.target.value }))}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-xs font-mono"
                 />
-                <span className="text-[10px] text-slate-500">Internal Docker DNS hostname: http://everos:8080</span>
+                <span className="text-[10px] text-slate-500">Internal Docker DNS hostname: http://everos:8888</span>
               </div>
 
               <div className="space-y-1.5">
@@ -1240,15 +1247,15 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
                 <button
                   onClick={() => copyToClipboard(`everos:
   image: evermind/everos-server:latest
-  container_name: everos-memory-hub
+  container_name: everos
   restart: unless-stopped
   ports:
-    - "8088:8080"
+    - "8888:8888"
   volumes:
     - ./data/everos:/data/everos
     - ./workspace:/workspace:ro
   environment:
-    - EVEROS_PORT=8080
+    - EVEROS_PORT=8888
     - EVEROS_STORAGE_DIR=/data/everos
     - EVEROS_DEFAULT_STORAGE=markdown_sqlite_lancedb
     - EVEROS_HYBRID_MRAG_ALPHA=0.60
@@ -1263,15 +1270,15 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
               <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-indigo-300 font-mono overflow-x-auto">
 {`everos:
   image: evermind/everos-server:latest
-  container_name: everos-memory-hub
+  container_name: everos
   restart: unless-stopped
   ports:
-    - "8088:8080"
+    - "8888:8888"
   volumes:
     - ./data/everos:/data/everos
     - ./workspace:/workspace:ro
   environment:
-    - EVEROS_PORT=8080
+    - EVEROS_PORT=8888
     - EVEROS_STORAGE_DIR=/data/everos
     - EVEROS_DEFAULT_STORAGE=markdown_sqlite_lancedb
     - EVEROS_HYBRID_MRAG_ALPHA=0.60

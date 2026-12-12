@@ -122,6 +122,24 @@ describe('MemoryBackendTab & DiscordGatewayCard', () => {
     expect(buildDefaultStorageForBackend('redis', 'zeroclaw').redisPrefix).toBe('clawdock:zeroclaw:');
     expect(buildDefaultStorageForBackend('chroma', 'hermes-agent').collectionName).toBe('hermes-agent_memory');
     expect(buildDefaultStorageForBackend('everos', 'zeroclaw').embeddingCacheSizeMb).toBe(64);
+    expect(buildDefaultStorageForBackend('everos', 'picoclaw').vectorDbUrl).toBe('http://everos:8888');
+    expect(DEFAULT_CONFIGS['hermes-agent'].storage.vectorDbUrl).toBe('http://everos:8888');
+    expect(DEFAULT_CONFIGS.zeroclaw.storage.vectorDbUrl).toBe('http://everos:8888');
+    expect(DEFAULT_CONFIGS.openclaw.storage.vectorDbUrl).toBe('http://everos:8888');
+    expect(DEFAULT_CONFIGS.picoclaw.storage.vectorDbUrl).toBe('http://everos:8888');
+
+    const standaloneHtml = renderToStaticMarkup(
+      <MemoryBackendTab
+        agents={INITIAL_AGENTS}
+        selectedAgentId="picoclaw"
+        onSelectAgent={vi.fn()}
+        configs={DEFAULT_CONFIGS}
+        onUpdateAgentStorage={vi.fn()}
+      />
+    );
+    expect(standaloneHtml).toContain('data-testid="auto-configure-everos-btn"');
+    expect(standaloneHtml).toContain('data-testid="use-bundled-everos-btn"');
+    expect(standaloneHtml).toContain('http://everos:8888');
   });
 
   it('automatically builds safe PicoClaw Discord env variables and renders synced env strip in DiscordGatewayCard', () => {
