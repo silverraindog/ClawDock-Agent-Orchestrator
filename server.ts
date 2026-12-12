@@ -2854,7 +2854,10 @@ const startupMigrationReport = configMigrator.runMigrations([
   '/data/clawdock',
   '/home/picoclaw/.picoclaw',
   '/home/picoclaw',
+  '/opt/bots/home/picoclaw/.picoclaw',
+  '/opt/bots/home/picoclaw',
   '/home/sipeed/.picoclaw',
+  '/root/.picoclaw',
 ]);
 if (startupMigrationReport.migratedFilesCount > 0 || startupMigrationReport.sanitizedFieldsCount > 0) {
   jsonConsoleLog('INFO', 'SqliteSchemaMigrator', 'Applied automated startup schema migrations', {
@@ -5497,6 +5500,7 @@ app.put('/api/agents/:id/config', (req, res) => {
 
     // Sync config into mounted /home/<agentId> volume paths if present
     let runtimeZeroClawContent = nativeContent;
+    let runtimePicoContent = nativeContent;
     try {
       const homeTargets: Record<string, string[]> = {
         'hermes-agent': [
@@ -5542,6 +5546,8 @@ app.put('/api/agents/:id/config', (req, res) => {
           : nativeContent;
       if (agentId === 'zeroclaw') {
         runtimeZeroClawContent = containerNativeContent;
+      } else if (agentId === 'picoclaw') {
+        runtimePicoContent = containerNativeContent;
       }
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
@@ -5759,7 +5765,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'picoclaw') {
               try {
-                const resolvedPicoNative = resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides);
+                const resolvedPicoNative = runtimePicoContent || resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides);
                 execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.picoclaw /home/picoclaw/.picoclaw /home/sipeed/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/picoclaw/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/sipeed/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json"`, {
                   input: resolvedPicoNative,
                   encoding: 'utf8',
@@ -5810,6 +5816,30 @@ app.put('/api/agents/:id/config', (req, res) => {
                 execLogs.push(`Copied openclaw.json into stopped container ${matchedContainerName}`);
               } catch {} finally {
                 try { if (fs.existsSync(tmpOcFile)) fs.unlinkSync(tmpOcFile); } catch {}
+              }
+            } else if (agentId === 'picoclaw') {
+              const tmpPicoFile = `/tmp/picoclaw_cfg_${process.pid}.json`;
+              try {
+                const resolvedPicoNative = runtimePicoContent || resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides);
+                fs.writeFileSync(tmpPicoFile, resolvedPicoNative, 'utf8');
+                for (const dest of [
+                  '/home/picoclaw/.picoclaw/config.json',
+                  '/home/picoclaw/config.json',
+                  '/home/sipeed/.picoclaw/config.json',
+                  '/root/.picoclaw/config.json',
+                  '/etc/picoclaw/config.json'
+                ]) {
+                  try {
+                    execSync(`docker cp ${tmpPicoFile} ${matchedContainerName}:${dest}`, {
+                      timeout: 2500,
+                      stdio: ['ignore', 'pipe', 'ignore'],
+                      env: getDockerExecEnv()
+                    });
+                  } catch {}
+                }
+                execLogs.push(`Copied picoclaw config.json into stopped container ${matchedContainerName}`);
+              } catch {} finally {
+                try { if (fs.existsSync(tmpPicoFile)) fs.unlinkSync(tmpPicoFile); } catch {}
               }
             }
             if (shouldRestart) {
@@ -7049,6 +7079,66 @@ app.post('/api/agents/:id/install', (req, res) => {
   });
 });
 
+function sanitizePicoClawRuntimeFilesBeforeStartServer(): void {
+  try {
+    configMigrator.runMigrations([
+      path.join(process.cwd(), 'data', 'clawdock'),
+      '/data/clawdock',
+      '/home/picoclaw/.picoclaw',
+      '/home/picoclaw',
+      '/opt/bots/home/picoclaw/.picoclaw',
+      '/opt/bots/home/picoclaw',
+      '/home/sipeed/.picoclaw',
+      '/root/.picoclaw',
+    ]);
+  } catch {}
+
+  if (!hasDockerControlChannel()) return;
+  const candidateContainers = Array.from(new Set([
+    agentStates['picoclaw']?.containerName,
+    agentStates['picoclaw']?.containerId && !String(agentStates['picoclaw']?.containerId).startsWith('c_')
+      ? agentStates['picoclaw']?.containerId
+      : '',
+    ...(AGENT_CONTAINER_MAPPING['picoclaw'] || ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw']),
+  ].filter((v): v is string => Boolean(v && v.trim()))));
+
+  const containerCfgPaths = [
+    '/home/picoclaw/.picoclaw/config.json',
+    '/home/sipeed/.picoclaw/config.json',
+    '/root/.picoclaw/config.json',
+  ];
+  const tmpProbe = `/tmp/picoclaw_prestart_${process.pid}.json`;
+  for (const cName of candidateContainers) {
+    let inspectedAny = false;
+    for (const cPath of containerCfgPaths) {
+      try {
+        execSync(`docker cp ${cName}:${cPath} ${tmpProbe}`, {
+          timeout: 2500,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv(),
+        });
+        inspectedAny = true;
+        const raw = fs.readFileSync(tmpProbe, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const { sanitized, removedUnknownFields } = sanitizePicoClawNativeObjectServer(parsed);
+          if (removedUnknownFields.length > 0 || typeof parsed.version !== 'number') {
+            fs.writeFileSync(tmpProbe, JSON.stringify(sanitized, null, 2), 'utf8');
+            execSync(`docker cp ${tmpProbe} ${cName}:${cPath}`, {
+              timeout: 2500,
+              stdio: ['ignore', 'pipe', 'ignore'],
+              env: getDockerExecEnv(),
+            });
+          }
+        }
+      } catch {} finally {
+        try { if (fs.existsSync(tmpProbe)) fs.unlinkSync(tmpProbe); } catch {}
+      }
+    }
+    if (inspectedAny) break;
+  }
+}
+
 // Start agent
 app.post('/api/agents/:id/start', (req, res) => {
   const agentId = req.params.id;
@@ -7064,6 +7154,8 @@ app.post('/api/agents/:id/start', (req, res) => {
       auth: persistGw?.auth,
       restartIfNeeded: false
     });
+  } else if (agentId === 'picoclaw') {
+    sanitizePicoClawRuntimeFilesBeforeStartServer();
   }
   if (hasDockerControlChannel()) {
     const candidates = [agentStates[agentId].containerName, agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
@@ -7107,6 +7199,8 @@ app.post('/api/agents/:id/restart', (req, res) => {
       auth: persistGw?.auth,
       restartIfNeeded: false
     });
+  } else if (agentId === 'picoclaw') {
+    sanitizePicoClawRuntimeFilesBeforeStartServer();
   }
   let wasStopped = agentStates[agentId].status === 'stopped';
   agentStates[agentId].status = 'restarting';

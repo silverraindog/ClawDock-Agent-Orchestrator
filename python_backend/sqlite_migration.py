@@ -30,7 +30,6 @@ PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = {
     "version",
     "agents",
     "session",
-    "evolution",
     "model_list",
     "channel_list",
     "tools",
@@ -38,7 +37,6 @@ PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = {
     "devices",
     "voice",
     "hooks",
-    "events",
     "gateway",
     "isolation",
 }
@@ -845,13 +843,28 @@ class SqliteConfigMigrator:
                     schema_cleaned = True
                     modified = True
 
-            sanitized, secrets_modified, sanitized_fields = sanitize_pre_save_payload(working, agent_id)
-            if secrets_modified:
-                modified = True
+            resolved_norm = str(Path(file_path).resolve()).replace("\\", "/")
+            is_runtime_home = (
+                resolved_norm.startswith("/home/")
+                or resolved_norm.startswith("/opt/bots/home/")
+                or resolved_norm.startswith("/root/")
+            )
+
+            final_obj = working
+            sanitized_fields: List[str] = []
+            if not is_runtime_home:
+                final_obj, secrets_modified, sanitized_fields = sanitize_pre_save_payload(working, agent_id)
+                if secrets_modified:
+                    modified = True
 
             if modified:
                 with open(file_path, "w", encoding="utf-8") as f:
-                    json.dump(sanitized, f, indent=2)
+                    json.dump(final_obj, f, indent=2)
+                if is_runtime_home:
+                    try:
+                        os.chmod(file_path, 0o600)
+                    except OSError:
+                        pass
                 action_type = (
                     "version_converted"
                     if converted_fields

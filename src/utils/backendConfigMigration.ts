@@ -87,7 +87,6 @@ export const PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = new Set([
   'version',
   'agents',
   'session',
-  'evolution',
   'model_list',
   'channel_list',
   'tools',
@@ -95,7 +94,6 @@ export const PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = new Set([
   'devices',
   'voice',
   'hooks',
-  'events',
   'gateway',
   'isolation',
 ]);
@@ -947,14 +945,28 @@ export class SqliteSchemaMigrator {
         }
       }
 
-      const { sanitized, modified: secretsModified, sanitizedFields } = sanitizeConfigPreSave(
-        workingObj,
-        agentId
-      );
-      if (secretsModified) modified = true;
+      const normalizedPath = path.resolve(filePath).replace(/\\/g, '/');
+      const isRuntimeHomeConfig =
+        normalizedPath.startsWith('/home/') ||
+        normalizedPath.startsWith('/opt/bots/home/') ||
+        normalizedPath.startsWith('/root/');
+
+      let finalObj = workingObj;
+      let secretsModified = false;
+      let sanitizedFields: string[] = [];
+      if (!isRuntimeHomeConfig) {
+        const res = sanitizeConfigPreSave(workingObj, agentId);
+        finalObj = res.sanitized;
+        secretsModified = res.modified;
+        sanitizedFields = res.sanitizedFields;
+        if (secretsModified) modified = true;
+      }
 
       if (modified) {
-        fs.writeFileSync(filePath, JSON.stringify(sanitized, null, 2), 'utf8');
+        fs.writeFileSync(filePath, JSON.stringify(finalObj, null, 2), 'utf8');
+        if (isRuntimeHomeConfig) {
+          try { fs.chmodSync(filePath, 0o600); } catch {}
+        }
         const actionType =
           convertedFields.length > 0
             ? 'version_converted'

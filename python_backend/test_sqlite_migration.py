@@ -118,12 +118,19 @@ class TestSqliteMigrationAndFilter(unittest.TestCase):
         self.assertEqual(sanitized["customEnv"]["DISCORD_BOT_TOKEN"], "${DISCORD_BOT_TOKEN}")
 
     def test_sanitize_raw_json_version_and_secrets(self):
-        raw = json.dumps({"agentId": "picoclaw", "version": "1.0.0"})
+        raw = json.dumps({
+            "agentId": "picoclaw",
+            "version": "1.0.0",
+            "events": {"logging": {"enabled": True}},
+            "evolution": {"enabled": False},
+        })
         out, modified, _fields = sanitize_raw_config_pre_save(raw, "json", "picoclaw")
         self.assertTrue(modified)
         parsed = json.loads(out)
         self.assertEqual(parsed["version"], 2)
         self.assertNotIn("agentId", parsed)
+        self.assertNotIn("events", parsed)
+        self.assertNotIn("evolution", parsed)
 
 
 if __name__ == "__main__":

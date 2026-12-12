@@ -73,6 +73,8 @@ describe('PicoClaw unified configuration interface', () => {
 
     const upstreamExisting = JSON.stringify({
       version: 3,
+      events: { logging: { enabled: true } },
+      evolution: { enabled: false, mode: 'observe' },
       agents: { defaults: { model_name: 'old-model', temperature: 0.7 } },
       model_list: [{ model_name: 'qwen2.5-coder:7b', provider: 'ollama', model: 'qwen2.5-coder:7b' }],
       channel_list: { telegram: { enabled: false } },
@@ -81,6 +83,8 @@ describe('PicoClaw unified configuration interface', () => {
     expect(merged.version).toBe(3);
     expect(merged.agents.defaults.model_name).toBe('qwen2.5-coder:7b');
     expect(merged.channel_list).toEqual({ telegram: { enabled: false } });
+    expect(merged).not.toHaveProperty('events');
+    expect(merged).not.toHaveProperty('evolution');
   });
 
   it('syncs channel_list.discord independently when telegram already exists and custom Discord config is present', () => {

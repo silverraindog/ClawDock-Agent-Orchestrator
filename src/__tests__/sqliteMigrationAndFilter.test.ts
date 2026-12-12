@@ -183,6 +183,8 @@ describe('SQLite Schema Migration Utility & Pre-Save Secret Sanitization Filter'
     const raw = JSON.stringify({
       agentId: 'picoclaw',
       version: '1.0.0',
+      events: { logging: { enabled: true } },
+      evolution: { enabled: false },
       customEnv: { TEST: '1' },
       fallback: { enabled: false },
       moa: { enabled: false },
@@ -201,5 +203,7 @@ describe('SQLite Schema Migration Utility & Pre-Save Secret Sanitization Filter'
     expect(parsed).not.toHaveProperty('agentId');
     expect(parsed).not.toHaveProperty('customEnv');
     expect(parsed).not.toHaveProperty('model');
+    expect(parsed).not.toHaveProperty('events');
+    expect(parsed).not.toHaveProperty('evolution');
   });
 });

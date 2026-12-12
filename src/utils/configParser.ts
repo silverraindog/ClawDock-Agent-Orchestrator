@@ -1819,7 +1819,6 @@ export const PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = new Set([
   'version',
   'agents',
   'session',
-  'evolution',
   'model_list',
   'channel_list',
   'tools',
@@ -1827,7 +1826,6 @@ export const PICOCLAW_ALLOWED_TOP_LEVEL_KEYS = new Set([
   'devices',
   'voice',
   'hooks',
-  'events',
   'gateway',
   'isolation',
 ]);

@@ -483,7 +483,10 @@ try:
         CONFIG_STORE_DIR,
         "/home/picoclaw/.picoclaw",
         "/home/picoclaw",
+        "/opt/bots/home/picoclaw/.picoclaw",
+        "/opt/bots/home/picoclaw",
         "/home/sipeed/.picoclaw",
+        "/root/.picoclaw",
     ])
     if _STARTUP_MIGRATION_REPORT.get("migratedFilesCount") or _STARTUP_MIGRATION_REPORT.get("sanitizedFieldsCount"):
         logger.info(
@@ -748,11 +751,74 @@ def _get_persisted_gateway_settings() -> Dict[str, Any]:
     return {"mode": mode, "port": port, "bind": bind, "auth": auth}
 
 
+def _sanitize_picoclaw_runtime_configs_before_start() -> None:
+    try:
+        CONFIG_MIGRATOR.run_migrations([
+            "/data/clawdock",
+            os.path.join("data", "clawdock"),
+            CONFIG_STORE_DIR,
+            "/home/picoclaw/.picoclaw",
+            "/home/picoclaw",
+            "/opt/bots/home/picoclaw/.picoclaw",
+            "/opt/bots/home/picoclaw",
+            "/home/sipeed/.picoclaw",
+            "/root/.picoclaw",
+        ])
+    except Exception:
+        pass
+
+    if not docker_mgr._has_control_channel():
+        return
+    candidates = docker_mgr._resolve_container_candidates("picoclaw")
+    container_paths = (
+        "/home/picoclaw/.picoclaw/config.json",
+        "/home/sipeed/.picoclaw/config.json",
+        "/root/.picoclaw/config.json",
+    )
+    tmp_probe = f"/tmp/picoclaw_prestart_{os.getpid()}.json"
+    for c_name in candidates:
+        inspected_any = False
+        for c_path in container_paths:
+            try:
+                cp_res = subprocess.run(
+                    ["docker", "cp", f"{c_name}:{c_path}", tmp_probe],
+                    capture_output=True,
+                    timeout=3,
+                    env=get_docker_env(),
+                )
+                if cp_res.returncode != 0 or not os.path.isfile(tmp_probe):
+                    continue
+                inspected_any = True
+                parsed = json.loads(Path(tmp_probe).read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    cleaned, removed = sanitize_picoclaw_native_object(parsed)
+                    if removed or not isinstance(parsed.get("version"), int):
+                        Path(tmp_probe).write_text(json.dumps(cleaned, indent=2), encoding="utf-8")
+                        subprocess.run(
+                            ["docker", "cp", tmp_probe, f"{c_name}:{c_path}"],
+                            capture_output=True,
+                            timeout=3,
+                            env=get_docker_env(),
+                        )
+            except Exception:
+                pass
+            finally:
+                if os.path.exists(tmp_probe):
+                    try:
+                        os.remove(tmp_probe)
+                    except OSError:
+                        pass
+        if inspected_any:
+            break
+
+
 @app.post("/api/agents/{agent_id}/start")
 def start_agent(agent_id: str):
     if agent_id == "openclaw":
         gw = _get_persisted_gateway_settings()
         sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
+    elif agent_id == "picoclaw":
+        _sanitize_picoclaw_runtime_configs_before_start()
     return docker_mgr.start_container(agent_id)
 
 @app.post("/api/agents/{agent_id}/restart")
@@ -760,6 +826,8 @@ def restart_agent(agent_id: str):
     if agent_id == "openclaw":
         gw = _get_persisted_gateway_settings()
         sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
+    elif agent_id == "picoclaw":
+        _sanitize_picoclaw_runtime_configs_before_start()
     return docker_mgr.restart_container(agent_id)
 
 @app.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
@@ -2173,7 +2241,10 @@ def run_migrations_endpoint():
         CONFIG_STORE_DIR,
         "/home/picoclaw/.picoclaw",
         "/home/picoclaw",
+        "/opt/bots/home/picoclaw/.picoclaw",
+        "/opt/bots/home/picoclaw",
         "/home/sipeed/.picoclaw",
+        "/root/.picoclaw",
     ])
     return {**report, "status": CONFIG_MIGRATOR.get_status()}
 
