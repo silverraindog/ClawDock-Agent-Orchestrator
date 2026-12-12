@@ -41,7 +41,7 @@ services:
       - claw-socket
 
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.1.144
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.1.145
     container_name: clawdock-web
     user: "1000:1000"
     restart: unless-stopped
@@ -91,7 +91,7 @@ services:
       retries: 3
 
   everos:
-    image: ghcr.io/silverraindog/everos:0.1.144
+    image: ghcr.io/silverraindog/everos:0.1.145
     container_name: everos
     restart: unless-stopped
     ports:
