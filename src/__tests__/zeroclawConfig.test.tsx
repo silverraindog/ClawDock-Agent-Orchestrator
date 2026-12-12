@@ -5,7 +5,7 @@ import { ConfigTab } from '../components/ConfigTab';
 import { DiscordGatewayCard, buildSyncedDiscordCustomEnv } from '../components/DiscordGatewayCard';
 import { ZeroClawSettings } from '../components/ZeroClawSettings';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from '../data/defaults';
-import { generateZeroClawToml } from '../utils/configParser';
+import { generateZeroClawToml, parseNativeConfigToSchema } from '../utils/configParser';
 
 describe('ZeroClaw unified configuration interface', () => {
   it('renders the same unified configuration interface and action toolbar as other agents', () => {
@@ -81,7 +81,7 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(standaloneHtml).toContain('Environment Files');
   });
 
-  it('auto-builds safe ZeroClaw Discord env vars, displays synced strip, and serializes [channels.discord] TOML safely', () => {
+  it('auto-builds safe ZeroClaw Discord env vars, displays synced strip, and serializes [channels.discord.main] TOML safely', () => {
     const discordState = {
       ...DEFAULT_CONFIGS.zeroclaw.channels.discord,
       enabled: true,
@@ -96,6 +96,7 @@ describe('ZeroClaw unified configuration interface', () => {
     });
 
     expect(syncedCustomEnv.DISCORD_BOT_TOKEN).toBe('${DISCORD_BOT_TOKEN}');
+    expect(syncedCustomEnv.ZEROCLAW_CHANNELS_DISCORD_TOKEN).toBe('${ZEROCLAW_CHANNELS_DISCORD_TOKEN}');
     expect(syncedCustomEnv.ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN).toBe('${ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN}');
     expect(syncedCustomEnv.ZEROCLAW_DISCORD_TOKEN).toBe('${ZEROCLAW_DISCORD_TOKEN}');
     expect(syncedCustomEnv.DISCORD_WEBHOOK_URL).toBe('${DISCORD_WEBHOOK_URL}');
@@ -118,16 +119,23 @@ describe('ZeroClaw unified configuration interface', () => {
     );
     expect(cardHtml).toContain('ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN');
     expect(cardHtml).toContain('ZEROCLAW_DISCORD_TOKEN');
-    expect(cardHtml).toContain('[channels.discord]');
+    expect(cardHtml).toContain('[channels.discord.main]');
 
     const toml = generateZeroClawToml({
       ...DEFAULT_CONFIGS.zeroclaw,
       channels: { ...DEFAULT_CONFIGS.zeroclaw.channels, discord: discordState },
     });
-    expect(toml).toContain('[channels.discord]');
+    expect(toml).toContain('[channels.discord.main]');
     expect(toml).toContain('enabled = true');
     expect(toml).toContain('bot_token = "env:ZEROCLAW_DISCORD_TOKEN"');
     expect(toml).toContain('200000000000000002');
+    expect(toml).toContain('mention_only = true');
+    expect(toml).not.toContain('require_mention');
+
+    const parsed = parseNativeConfigToSchema('zeroclaw', toml, 'toml');
+    expect(parsed.channels.discord.enabled).toBe(true);
+    expect(parsed.channels.discord.guildIds).toBe('200000000000000002');
+    expect(parsed.channels.discord.requireMention).toBe(true);
   });
 });
 

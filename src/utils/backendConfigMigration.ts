@@ -447,10 +447,7 @@ export function sanitizePicoClawNativeObjectServer(
         discordTokenRaw && discordTokenRaw !== '********'
           ? discordTokenRaw
           : String(prevSettings.token || 'env:DISCORD_BOT_TOKEN');
-      const allowSource =
-        discordUsersRaw
-          ? dc.allowedUsers
-          : (discordGuildsRaw && discordGuildsRaw !== 'env:DISCORD_GUILD_ID' ? dc.guildIds : undefined);
+      const allowSource = discordUsersRaw ? dc.allowedUsers : undefined;
       existingChannelList.discord = {
         ...prevDc,
         enabled: Boolean(dc.enabled),

@@ -1238,6 +1238,7 @@ export interface DiscordGatewayStatusResponse {
   botTokenPresent: boolean;
   tokenSource: 'supplied' | 'env' | 'persistence' | 'none';
   configHasDiscordChannel: boolean;
+  runtimeTokenResolved?: boolean;
   tokenReferenceInConfig?: string;
   ready: boolean;
   issues: string[];

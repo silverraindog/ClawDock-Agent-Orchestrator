@@ -323,6 +323,43 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       },
     };
   }
+  if (raw.channels?.discord && typeof raw.channels.discord === 'object' && !Array.isArray(raw.channels.discord)) {
+    const rawDc = raw.channels.discord;
+    const isDirectConfig =
+      'enabled' in rawDc || 'bot_token' in rawDc || 'botToken' in rawDc || 'token' in rawDc || 'guild_ids' in rawDc;
+    const aliasEntry = isDirectConfig
+      ? rawDc
+      : Object.values(rawDc).find((v: any) => v && typeof v === 'object' && !Array.isArray(v));
+    if (aliasEntry && typeof aliasEntry === 'object') {
+      const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+      const d = aliasEntry as Record<string, any>;
+      normalized.channels = {
+        ...(normalized.channels || {}),
+        discord: {
+          ...(normalized.channels?.discord || {}),
+          enabled: Boolean(d.enabled),
+          botToken:
+            typeof d.bot_token === 'string'
+              ? d.bot_token
+              : typeof d.botToken === 'string'
+              ? d.botToken
+              : typeof d.token === 'string'
+              ? d.token
+              : '',
+          clientId: typeof d.client_id === 'string' ? d.client_id : String(normalized.channels?.discord?.clientId || ''),
+          guildIds: toCsv(d.guild_ids ?? d.guildIds),
+          allowedChannels: toCsv(d.channel_ids ?? d.allowed_channels),
+          allowedUsers: toCsv(d.allowed_users ?? d.allowedUsers),
+          requireMention:
+            d.mention_only !== undefined
+              ? Boolean(d.mention_only)
+              : d.require_mention !== undefined
+              ? Boolean(d.require_mention)
+              : true,
+        },
+      };
+    }
+  }
   if (raw.channel_list && typeof raw.channel_list === 'object' && !Array.isArray(raw.channel_list)) {
     const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
     const dc = raw.channel_list.discord;
@@ -651,25 +688,25 @@ ${(() => {
   }
   const rawTok = String(dc.botToken || '').trim();
   const safeTok = rawTok.startsWith('env:') ? rawTok : 'env:ZEROCLAW_DISCORD_TOKEN';
-  const allowList = Array.isArray(dc.allowedUsers)
-    ? dc.allowedUsers
-    : String(dc.allowedUsers || '')
-        .split(',')
-        .map((s: string) => s.trim())
-        .filter(Boolean);
-  const guildIds = Array.isArray(dc.guildIds)
+  const guildIds = (Array.isArray(dc.guildIds)
     ? dc.guildIds
     : String(dc.guildIds || '')
         .split(',')
         .map((s: string) => s.trim())
-        .filter(Boolean);
+  ).filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
+  const channelIds = (Array.isArray(dc.allowedChannels)
+    ? dc.allowedChannels
+    : String(dc.allowedChannels || '')
+        .split(',')
+        .map((s: string) => s.trim())
+  ).filter(Boolean);
+  const channelIdsLine = channelIds.length > 0 ? `\nchannel_ids = ${JSON.stringify(channelIds)}` : '';
   return `
-[channels.discord]
+[channels.discord.main]
 enabled = ${Boolean(dc.enabled)}
 bot_token = "${safeTok}"
-guild_ids = ${JSON.stringify(guildIds)}
-allowed_users = ${JSON.stringify(allowList)}
-require_mention = ${Boolean(dc.requireMention ?? true)}
+guild_ids = ${JSON.stringify(guildIds)}${channelIdsLine}
+mention_only = ${Boolean(dc.requireMention ?? false)}
 `;
 })()}
 [channels.webhook]
@@ -1274,10 +1311,7 @@ export function sanitizePicoClawNativeObject(
         discordTokenRaw && discordTokenRaw !== '********'
           ? discordTokenRaw
           : String(prevSettings.token || 'env:DISCORD_BOT_TOKEN');
-      const allowSource =
-        discordUsersRaw
-          ? dc.allowedUsers
-          : (discordGuildsRaw && discordGuildsRaw !== 'env:DISCORD_GUILD_ID' ? dc.guildIds : undefined);
+      const allowSource = discordUsersRaw ? dc.allowedUsers : undefined;
       existingChannelList.discord = {
         ...prevDc,
         enabled: Boolean(dc.enabled),

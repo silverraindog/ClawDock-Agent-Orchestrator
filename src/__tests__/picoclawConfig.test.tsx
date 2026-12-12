@@ -117,6 +117,24 @@ describe('PicoClaw unified configuration interface', () => {
     expect(parsed.channels.discord.enabled).toBe(true);
     expect(parsed.channels.discord.allowedUsers).toBe('@discord_admin');
     expect(parsed.channels.discord.requireMention).toBe(true);
+
+    const guildOnly = JSON.parse(
+      generatePicoClawJson(
+        {
+          ...customConfig,
+          channels: {
+            ...customConfig.channels,
+            discord: {
+              ...customConfig.channels.discord,
+              allowedUsers: '',
+              guildIds: '987654321098765432',
+            },
+          },
+        },
+        upstreamTelegramOnly
+      )
+    );
+    expect(guildOnly.channel_list.discord.allow_from).toEqual([]);
   });
 
   it('supports embedded PicoClawSettings rendering with Memory Backend quick access and without duplicate outer header', () => {

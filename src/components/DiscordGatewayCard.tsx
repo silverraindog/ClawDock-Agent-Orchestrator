@@ -50,9 +50,12 @@ export function buildSyncedDiscordCustomEnv(
   // Always store safe variable placeholders in config JSON so real secrets live exclusively in .env
   nextEnv.DISCORD_BOT_TOKEN = '${DISCORD_BOT_TOKEN}';
   if (agentId === 'picoclaw') {
+    nextEnv.PICOCLAW_CHANNELS_DISCORD_TOKEN = '${PICOCLAW_CHANNELS_DISCORD_TOKEN}';
+    nextEnv.PICOCLAW_CHANNELS_DISCORD_ENABLED = discord.enabled ? 'true' : 'false';
     nextEnv.PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN = '${PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN}';
     nextEnv.PICOCLAW_DISCORD_TOKEN = '${PICOCLAW_DISCORD_TOKEN}';
   } else if (agentId === 'zeroclaw') {
+    nextEnv.ZEROCLAW_CHANNELS_DISCORD_TOKEN = '${ZEROCLAW_CHANNELS_DISCORD_TOKEN}';
     nextEnv.ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN = '${ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN}';
     nextEnv.ZEROCLAW_DISCORD_TOKEN = '${ZEROCLAW_DISCORD_TOKEN}';
   }
@@ -204,7 +207,11 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
   const hasBotToken = Boolean(hasRealInlineToken || status?.botTokenPresent);
   const webhookOnlyWarning = Boolean(
     (status?.webhookConfigured || (dc.webhookUrl || '').trim()) &&
-      (!hasBotToken || !dc.enabled || (agentId === 'picoclaw' && status && !status.configHasDiscordChannel))
+      (!hasBotToken ||
+        !dc.enabled ||
+        ((agentId === 'picoclaw' || agentId === 'zeroclaw') &&
+          status &&
+          (!status.configHasDiscordChannel || status.runtimeTokenResolved === false)))
   );
   const trackedDiscordEnvKeys = Object.keys(config.customEnv || {}).filter(
     (k) =>
@@ -218,7 +225,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
     agentId === 'picoclaw'
       ? 'channel_list.discord'
       : agentId === 'zeroclaw'
-      ? '[channels.discord]'
+      ? '[channels.discord.main]'
       : 'channels.discord';
 
   return (

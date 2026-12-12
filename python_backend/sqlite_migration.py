@@ -396,11 +396,7 @@ def sanitize_picoclaw_native_object(
                     if (dc_token_raw and dc_token_raw != "********")
                     else str(prev_settings.get("token") or "env:DISCORD_BOT_TOKEN")
                 )
-                allow_source = (
-                    dc.get("allowedUsers")
-                    if dc_users_raw
-                    else (dc.get("guildIds") if (dc_guilds_raw and dc_guilds_raw != "env:DISCORD_GUILD_ID") else None)
-                )
+                allow_source = dc.get("allowedUsers") if dc_users_raw else None
                 dc_settings = {**prev_settings, "token": resolved_token}
                 if dc.get("requireMention") is not None:
                     dc_settings["mention_only"] = bool(dc.get("requireMention"))
