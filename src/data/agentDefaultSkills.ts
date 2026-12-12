@@ -1,4 +1,9 @@
 import { AgentId, AgentInstalledSkill } from '../types';
+import {
+  SEMVER_WITH_V_REGEX,
+  compareSemver,
+  normalizeSemver,
+} from '../utils/semver';
 
 export const ALLOWED_SKILL_AGENT_IDS: readonly AgentId[] = [
   'hermes-agent',
@@ -8,28 +13,13 @@ export const ALLOWED_SKILL_AGENT_IDS: readonly AgentId[] = [
 ];
 
 export const SAFE_SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-export const SAFE_SKILL_VERSION_RE = /^v?\d+\.\d+\.\d+(-[a-z0-9.]+)?$/i;
+export const SAFE_SKILL_VERSION_RE = SEMVER_WITH_V_REGEX;
 
 export function isValidSkillAgentId(value: string): value is AgentId {
   return (ALLOWED_SKILL_AGENT_IDS as readonly string[]).includes(value);
 }
 
-export function normalizeSemver(version?: string): string {
-  const cleaned = String(version || '1.0.0').trim().replace(/^v/i, '');
-  return /^\d+\.\d+\.\d+/.test(cleaned) ? cleaned : '1.0.0';
-}
-
-export function compareSemver(a?: string, b?: string): number {
-  const pa = normalizeSemver(a).split('-')[0].split('.').map(n => Number(n) || 0);
-  const pb = normalizeSemver(b).split('-')[0].split('.').map(n => Number(n) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    const da = pa[i] || 0;
-    const db = pb[i] || 0;
-    if (da > db) return 1;
-    if (da < db) return -1;
-  }
-  return 0;
-}
+export { normalizeSemver, compareSemver };
 
 export function getAgentSkillBaseDir(agentId: AgentId): string {
   switch (agentId) {

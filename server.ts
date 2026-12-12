@@ -32,6 +32,7 @@ import {
   normalizeAgentSkill,
   normalizeSemver,
 } from './src/data/agentDefaultSkills';
+import { parseSemver, toSemverMetadata } from './src/utils/semver';
 import type { AgentId, AgentInstalledSkill } from './src/types';
 import {
   SqliteSchemaMigrator,
@@ -9071,14 +9072,22 @@ app.get('/api/app/version', (req, res) => {
     }
   } catch (err) {}
 
-  // Ensure fallback tag matches standard layout
-  const finalTag = gitTag && !gitTag.includes('fatal') && gitTag.length < 25 ? gitTag : `v${packageVersion}`;
+  const parsedGitSemver = parseSemver(gitTag, { allowLeadingV: true });
+  const parsedPkgSemver = parseSemver(packageVersion, { allowLeadingV: true });
+  // Prefer valid SemVer git tag, otherwise canonical vMAJOR.MINOR.PATCH from package.json
+  const finalTag = parsedGitSemver
+    ? `v${parsedGitSemver.version}`
+    : gitTag && !gitTag.includes('fatal') && gitTag.length < 25
+      ? gitTag
+      : `v${parsedPkgSemver ? parsedPkgSemver.version : packageVersion}`;
+  const semver = toSemverMetadata(parsedGitSemver ? parsedGitSemver.version : packageVersion, packageVersion);
 
   res.json({
     success: true,
     version: finalTag,
     rawGitTag: gitTag,
-    packageVersion,
+    packageVersion: parsedPkgSemver ? parsedPkgSemver.version : packageVersion,
+    semver,
     buildHash,
     buildTimestamp: buildTimestamp ? new Date(parseInt(buildTimestamp) * 1000).toISOString() : 'Unknown'
   });

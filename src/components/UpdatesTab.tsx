@@ -30,6 +30,7 @@ import {
   BookOpen
 } from 'lucide-react';
 import { SystemUpdateItem, UpdateCategory, BuildHistoryItem } from '../types';
+import { compareSemver, diffSemver, parseSemver } from '../utils/semver';
 
 interface UpdatesTabProps {
   updates: SystemUpdateItem[];
@@ -777,6 +778,44 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
             const isExpanded = expandedChangelog[item.id];
             const hasUpdate = item.status === 'update_available';
             const selectedVer = selectedVersions[item.id] || item.latestVersion;
+            const currentParsed = parseSemver(item.currentVersion, { allowLeadingV: true });
+            const targetParsed = parseSemver(selectedVer, { allowLeadingV: true });
+            const semverCmp = currentParsed && targetParsed
+              ? compareSemver(targetParsed.version, currentParsed.version)
+              : 0;
+            const semverDiff = currentParsed && targetParsed
+              ? diffSemver(currentParsed.version, targetParsed.version)
+              : null;
+            const semverBadge = (() => {
+              if (!semverDiff || semverDiff === 'build') return null;
+              if (semverCmp < 0) {
+                return { label: 'Downgrade', className: 'bg-slate-800 text-slate-300 border-slate-700' };
+              }
+              if (semverDiff === 'major') {
+                return { label: 'Major', className: 'bg-rose-500/10 text-rose-300 border-rose-500/30' };
+              }
+              if (semverDiff === 'minor') {
+                return { label: 'Minor', className: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30' };
+              }
+              if (semverDiff === 'patch') {
+                return { label: 'Patch', className: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' };
+              }
+              return { label: 'Pre-release', className: 'bg-amber-500/10 text-amber-300 border-amber-500/30' };
+            })();
+            const sortedAvailableVersions = item.availableVersions
+              ? [...item.availableVersions]
+                  .map((entry, index) => ({ entry, index, parsed: parseSemver(entry.version, { allowLeadingV: true }) }))
+                  .sort((a, b) => {
+                    if (a.parsed && b.parsed) {
+                      const cmp = compareSemver(b.parsed.version, a.parsed.version);
+                      return cmp !== 0 ? cmp : a.index - b.index;
+                    }
+                    if (a.parsed) return -1;
+                    if (b.parsed) return 1;
+                    return a.index - b.index;
+                  })
+                  .map(entry => entry.entry)
+              : undefined;
 
             return (
               <div
@@ -845,21 +884,31 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-slate-600 font-mono text-xs">→</div>
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-slate-600 font-mono text-xs">→</span>
+                      {semverBadge && (
+                        <span
+                          title="Semantic Versioning 2.0.0 change level"
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-semibold uppercase tracking-wide ${semverBadge.className}`}
+                        >
+                          {semverBadge.label}
+                        </span>
+                      )}
+                    </div>
 
                     {/* Target / Latest Version Selector */}
                     <div className="flex flex-col items-center">
                       <span className="text-[10px] font-semibold text-indigo-400 uppercase tracking-wider">
                         Target / Latest
                       </span>
-                      {item.availableVersions && item.availableVersions.length > 1 ? (
+                      {sortedAvailableVersions && sortedAvailableVersions.length > 1 ? (
                         <div className="relative">
                           <select
                             value={selectedVer}
                             onChange={e => handleVersionChange(item.id, e.target.value)}
                             className="appearance-none pl-2.5 pr-7 py-1 rounded-lg bg-slate-950 border border-indigo-500/40 font-mono text-xs font-bold text-indigo-300 focus:outline-none focus:border-indigo-400 cursor-pointer"
                           >
-                            {item.availableVersions.map(v => (
+                            {sortedAvailableVersions.map(v => (
                               <option key={v.version} value={v.version}>
                                 {v.version} {v.isLatest ? '(latest)' : ''} {v.version === item.currentVersion ? '(current)' : ''}
                               </option>

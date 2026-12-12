@@ -42,6 +42,7 @@ import openclaw_doctor
 import picoclaw_launcher
 import hermes_config
 import env_files
+import semver_utils
 from sqlite_migration import (
     SqliteConfigMigrator,
     convert_legacy_version_to_int,
@@ -3381,6 +3382,69 @@ def export_compose():
         with open(target, "r") as f:
             return PlainTextResponse(f.read(), media_type="text/yaml", headers={"Content-Disposition": 'attachment; filename="docker-compose.yml"'})
     raise HTTPException(status_code=404, detail="docker-compose.yml not found")
+
+@app.get("/api/app/version")
+def get_app_version():
+    root_dir = Path(__file__).resolve().parent.parent
+    git_tag = ""
+    build_hash = ""
+    build_timestamp = "Unknown"
+
+    for args in (["git", "describe", "--tags", "--abbrev=0"], ["git", "describe", "--tags", "--always"]):
+        try:
+            proc = subprocess.run(args, cwd=str(root_dir), capture_output=True, text=True, timeout=1)
+            if proc.returncode == 0 and proc.stdout.strip():
+                git_tag = proc.stdout.strip()
+                break
+        except Exception:
+            pass
+
+    try:
+        sha_proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root_dir), capture_output=True, text=True, timeout=1)
+        if sha_proc.returncode == 0:
+            build_hash = sha_proc.stdout.strip()
+        ts_proc = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=str(root_dir), capture_output=True, text=True, timeout=1)
+        if ts_proc.returncode == 0 and ts_proc.stdout.strip().isdigit():
+            build_timestamp = datetime.datetime.fromtimestamp(
+                int(ts_proc.stdout.strip()), tz=datetime.timezone.utc
+            ).isoformat().replace("+00:00", "Z")
+    except Exception:
+        pass
+
+    package_version = "0.1.0"
+    for candidate in (root_dir / "package.json", Path.cwd() / "package.json"):
+        try:
+            if candidate.exists():
+                pkg = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(pkg, dict) and isinstance(pkg.get("version"), str) and pkg["version"].strip():
+                    package_version = pkg["version"].strip()
+                    break
+        except Exception:
+            pass
+
+    parsed_git = semver_utils.parse_semver(git_tag, allow_leading_v=True)
+    parsed_pkg = semver_utils.parse_semver(package_version, allow_leading_v=True)
+    if parsed_git:
+        final_tag = f"v{parsed_git.version}"
+    elif git_tag and "fatal" not in git_tag and len(git_tag) < 25:
+        final_tag = git_tag
+    else:
+        final_tag = f"v{parsed_pkg.version if parsed_pkg else package_version}"
+
+    semver_meta = semver_utils.to_semver_metadata(
+        parsed_git.version if parsed_git else package_version,
+        fallback=package_version,
+    )
+    return {
+        "success": True,
+        "version": final_tag,
+        "rawGitTag": git_tag,
+        "packageVersion": parsed_pkg.version if parsed_pkg else package_version,
+        "semver": semver_meta,
+        "buildHash": build_hash,
+        "buildTimestamp": build_timestamp,
+    }
+
 
 @app.get("/api/updates")
 def get_system_updates():

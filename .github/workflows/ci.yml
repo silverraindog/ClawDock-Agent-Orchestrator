@@ -9,9 +9,27 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag to publish (optional, e.g. 1.0.5)'
+        description: 'Explicit SemVer 2.0.0 release version (optional, e.g. 1.2.0 or 1.2.0-rc.1)'
         required: false
         default: ''
+      release_type:
+        description: 'SemVer 2.0.0 increment strategy when version is omitted'
+        type: choice
+        required: false
+        default: 'auto'
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - premajor
+          - preminor
+          - prepatch
+          - prerelease
+      preid:
+        description: 'Pre-release identifier for pre* release types (e.g. alpha, beta, rc)'
+        required: false
+        default: 'rc'
 
 permissions:
   contents: write
@@ -26,6 +44,11 @@ concurrency:
 env:
   REPO_LOWER: ""
   NEW_VERSION: ""
+  IS_PRERELEASE: "false"
+  SEMVER_MAJOR: "0"
+  SEMVER_MINOR: "0"
+  SEMVER_PATCH: "0"
+  RELEASE_BUMP: "patch"
 
 jobs:
   auto-pr:
@@ -242,47 +265,41 @@ jobs:
         id: versioning
         env:
           INPUT_VER: ${{ inputs.version }}
+          INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
+          INPUT_PREID: ${{ inputs.preid }}
         run: |
           git fetch --tags --force
-          HIGHEST_VERSION=$(node -e '
-            const { execFileSync } = require("node:child_process");
-            const current = require("./package.json").version;
-            const tags = execFileSync("git", ["tag", "--list"], { encoding: "utf8" }).split("\n");
-            const versions = [current, ...tags.map(tag => tag.replace(/^v/, ""))]
-              .filter(version => /^\d+\.\d+\.\d+$/.test(version))
-              .map(version => version.split(".").map(Number))
-              .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
-            if (!versions.length) throw new Error("No stable version found");
-            console.log(versions[0].join("."));
-          ')
+          RELEASE_JSON=$(node scripts/semver.mjs resolve-release \
+            --docker-safe \
+            --version "${INPUT_VER}" \
+            --release-type "${INPUT_RELEASE_TYPE:-auto}" \
+            --preid "${INPUT_PREID}")
 
-          if [ -n "$INPUT_VER" ]; then
-            NEW_VERSION="${INPUT_VER#v}"
-            node -e '
-              const [requested, highest] = process.argv.slice(1);
-              if (!/^\d+\.\d+\.\d+$/.test(requested)) throw new Error("Version must be a stable major.minor.patch");
-              const a = requested.split(".").map(Number);
-              const b = highest.split(".").map(Number);
-              const comparison = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-              if (comparison <= 0) throw new Error(`Version must be newer than ${highest}`);
-            ' "$NEW_VERSION" "$HIGHEST_VERSION"
-            if git rev-parse "refs/tags/v$NEW_VERSION" >/dev/null 2>&1; then
-              echo "Release tag v$NEW_VERSION already exists" >&2
-              exit 1
-            fi
-          else
-            NEW_VERSION=$(node -e '
-              const [major, minor, patch] = process.argv[1].split(".").map(Number);
-              console.log(`${major}.${minor}.${patch + 1}`);
-            ' "$HIGHEST_VERSION")
+          NEW_VERSION=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$RELEASE_JSON")
+          IS_PRERELEASE=$(node -e 'console.log(String(JSON.parse(process.argv[1]).isPrerelease))' "$RELEASE_JSON")
+          SEMVER_MAJOR=$(node -e 'console.log(String(JSON.parse(process.argv[1]).major))' "$RELEASE_JSON")
+          SEMVER_MINOR=$(node -e 'console.log(String(JSON.parse(process.argv[1]).minor))' "$RELEASE_JSON")
+          SEMVER_PATCH=$(node -e 'console.log(String(JSON.parse(process.argv[1]).patch))' "$RELEASE_JSON")
+          RELEASE_BUMP=$(node -e 'console.log(JSON.parse(process.argv[1]).bump)' "$RELEASE_JSON")
+
+          if git rev-parse "refs/tags/v$NEW_VERSION" >/dev/null 2>&1; then
+            echo "Release tag v$NEW_VERSION already exists" >&2
+            exit 1
           fi
           npm version "$NEW_VERSION" --no-git-tag-version
 
-          echo "Target Release Version: $NEW_VERSION"
-          echo "NEW_VERSION=$NEW_VERSION" >> $GITHUB_ENV
+          echo "Target Release Version: $NEW_VERSION (SemVer 2.0.0 bump: $RELEASE_BUMP, prerelease: $IS_PRERELEASE)"
+          {
+            echo "NEW_VERSION=$NEW_VERSION"
+            echo "IS_PRERELEASE=$IS_PRERELEASE"
+            echo "SEMVER_MAJOR=$SEMVER_MAJOR"
+            echo "SEMVER_MINOR=$SEMVER_MINOR"
+            echo "SEMVER_PATCH=$SEMVER_PATCH"
+            echo "RELEASE_BUMP=$RELEASE_BUMP"
+          } >> "$GITHUB_ENV"
 
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "REPO_LOWER=$REPO_LOWER" >> $GITHUB_ENV
+          echo "REPO_LOWER=$REPO_LOWER" >> "$GITHUB_ENV"
 
           if grep -q "LABEL version=" Dockerfile; then
             sed -i "s/LABEL version=\".*\"/LABEL version=\"$NEW_VERSION\"/" Dockerfile
@@ -325,6 +342,8 @@ jobs:
             type=raw,value=${{ env.NEW_VERSION }}
             type=raw,value=v${{ env.NEW_VERSION }}
             type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=${{ github.event.repository.name || 'clawdock' }}
@@ -353,7 +372,9 @@ jobs:
             type=raw,value=${{ env.NEW_VERSION }}
             type=raw,value=v${{ env.NEW_VERSION }}
             type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
-            type=raw,value=latest
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=EverOS Memory Hub
@@ -390,6 +411,7 @@ jobs:
         run: git push origin "refs/tags/v$NEW_VERSION"
 
       - name: Promote Published Images to Latest
+        if: env.IS_PRERELEASE != 'true'
         run: |
           docker buildx imagetools create \
             --tag "ghcr.io/$REPO_LOWER:latest" \
