@@ -211,12 +211,300 @@ export function parseSimpleYAML(content: string): any {
   return result;
 }
 
+export interface ExtractedZeroClawV4Fields {
+  isV4: boolean;
+  schemaVersion: number;
+  agentAlias: string;
+  agentName?: string;
+  systemPrompt?: string;
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  temperature?: number;
+  maxTokens?: number;
+  contextWindow?: number;
+  modelProviderRef?: string;
+  fallback?: Record<string, any>;
+  storage?: Record<string, any>;
+  security?: Record<string, any>;
+  boundDiscordAlias?: string;
+  boundTelegramAlias?: string;
+}
+
+function splitZeroClawProviderRef(ref: unknown): { family: string; alias: string } | null {
+  if (typeof ref !== 'string') return null;
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx <= 0) return { family: trimmed, alias: 'default' };
+  return {
+    family: trimmed.slice(0, dotIdx).trim(),
+    alias: trimmed.slice(dotIdx + 1).trim() || 'default',
+  };
+}
+
+function lookupZeroClawModelProvider(
+  modelsRoot: any,
+  refStr?: string
+): { family: string; alias: string; entry: Record<string, any> } | null {
+  if (!modelsRoot || typeof modelsRoot !== 'object' || Array.isArray(modelsRoot)) return null;
+  const split = splitZeroClawProviderRef(refStr);
+  if (split) {
+    const famObj = modelsRoot[split.family];
+    if (famObj && typeof famObj === 'object' && !Array.isArray(famObj)) {
+      const aliased = famObj[split.alias];
+      if (aliased && typeof aliased === 'object' && !Array.isArray(aliased)) {
+        return { family: split.family, alias: split.alias, entry: aliased };
+      }
+      if ('model' in famObj || 'uri' in famObj || 'api_key' in famObj || 'base_url' in famObj) {
+        return { family: split.family, alias: 'default', entry: famObj };
+      }
+      for (const [k, v] of Object.entries(famObj)) {
+        if (v && typeof v === 'object' && !Array.isArray(v) && ('model' in v || 'uri' in v || 'api_key' in v || 'base_url' in v)) {
+          return { family: split.family, alias: k, entry: v as Record<string, any> };
+        }
+      }
+    }
+  }
+  for (const [fam, famObj] of Object.entries(modelsRoot)) {
+    if (!famObj || typeof famObj !== 'object' || Array.isArray(famObj)) continue;
+    const fRec = famObj as Record<string, any>;
+    if ('model' in fRec || 'uri' in fRec || 'api_key' in fRec || 'base_url' in fRec) {
+      return { family: fam, alias: 'default', entry: fRec };
+    }
+    for (const [al, entry] of Object.entries(fRec)) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry) && ('model' in entry || 'uri' in entry || 'api_key' in entry || 'base_url' in entry)) {
+        return { family: fam, alias: al, entry: entry as Record<string, any> };
+      }
+    }
+  }
+  return null;
+}
+
+export function extractZeroClawV4Fields(raw: any): ExtractedZeroClawV4Fields {
+  const result: ExtractedZeroClawV4Fields = {
+    isV4: false,
+    schemaVersion: Number(raw?.schema_version) || 1,
+    agentAlias: 'main',
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+
+  const isOpenClawOrPico = Boolean(
+    raw.agents?.defaults?.model !== undefined ||
+    raw.agents?.defaults?.model_name !== undefined ||
+    Array.isArray(raw.model_list) ||
+    raw.agents?.entries
+  );
+
+  const agentEntries: Array<[string, Record<string, any>]> = !isOpenClawOrPico && raw.agents && typeof raw.agents === 'object' && !Array.isArray(raw.agents)
+    ? (Object.entries(raw.agents).filter(
+        ([k, v]) => k !== 'defaults' && k !== 'entries' && Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+      ) as Array<[string, Record<string, any>]>)
+    : [];
+
+  const hasV4Layout = Boolean(
+    (typeof raw.schema_version === 'number' && raw.schema_version >= 2) ||
+    agentEntries.length > 0 ||
+    (raw.providers && typeof raw.providers === 'object' && raw.providers.models) ||
+    (raw.memory && typeof raw.memory === 'object') ||
+    (raw.risk_profiles && typeof raw.risk_profiles === 'object') ||
+    (raw.runtime_profiles && typeof raw.runtime_profiles === 'object')
+  );
+  if (!hasV4Layout) return result;
+
+  result.isV4 = true;
+  if (typeof raw.schema_version === 'number' && raw.schema_version > 0) {
+    result.schemaVersion = raw.schema_version;
+  }
+
+  const chosenAgentPair =
+    agentEntries.find(([k]) => k === 'main' || k === 'zeroclaw' || k === 'amy') ||
+    agentEntries[0] ||
+    null;
+
+  const agentAlias = chosenAgentPair ? chosenAgentPair[0] : 'main';
+  const agentEntry = chosenAgentPair ? chosenAgentPair[1] : null;
+  result.agentAlias = agentAlias;
+  if (agentEntry) {
+    result.agentName = typeof agentEntry.name === 'string' && agentEntry.name.trim()
+      ? agentEntry.name.trim()
+      : agentAlias;
+    if (typeof agentEntry.system_prompt === 'string' && agentEntry.system_prompt.trim()) {
+      result.systemPrompt = agentEntry.system_prompt;
+    }
+    if (Array.isArray(agentEntry.channels)) {
+      for (const binding of agentEntry.channels) {
+        if (typeof binding !== 'string') continue;
+        if (binding.startsWith('discord.') && !result.boundDiscordAlias) {
+          result.boundDiscordAlias = binding.slice('discord.'.length).trim();
+        } else if (binding.startsWith('telegram.') && !result.boundTelegramAlias) {
+          result.boundTelegramAlias = binding.slice('telegram.'.length).trim();
+        }
+      }
+    }
+  }
+
+  const runtimeProfileName = typeof agentEntry?.runtime_profile === 'string' ? agentEntry.runtime_profile : '';
+  const runtimeProfile =
+    (runtimeProfileName && raw.runtime_profiles?.[runtimeProfileName]) ||
+    (raw.runtime_profiles && typeof raw.runtime_profiles === 'object'
+      ? Object.values(raw.runtime_profiles).find((v: any) => v && typeof v === 'object')
+      : null) as Record<string, any> | null;
+
+  const riskProfileName = typeof agentEntry?.risk_profile === 'string' ? agentEntry.risk_profile : '';
+  const riskProfile =
+    (riskProfileName && raw.risk_profiles?.[riskProfileName]) ||
+    (raw.risk_profiles && typeof raw.risk_profiles === 'object'
+      ? Object.values(raw.risk_profiles).find((v: any) => v && typeof v === 'object')
+      : null) as Record<string, any> | null;
+
+  if (riskProfile && typeof riskProfile === 'object') {
+    result.security = {
+      sandboxMode:
+        riskProfile.sandbox_enabled === false
+          ? 'unrestricted'
+          : riskProfile.workspace_only
+          ? 'host_restricted'
+          : 'docker_isolated',
+      ...(Array.isArray(riskProfile.allowed_directories)
+        ? { allowedDirectories: riskProfile.allowed_directories }
+        : {}),
+    };
+  }
+
+  const modelProviderRef = typeof agentEntry?.model_provider === 'string' ? agentEntry.model_provider : undefined;
+  result.modelProviderRef = modelProviderRef;
+  const resolvedProvider = lookupZeroClawModelProvider(raw.providers?.models, modelProviderRef);
+  if (resolvedProvider) {
+    const { family, entry } = resolvedProvider;
+    result.provider = family;
+    if (typeof entry.model === 'string') result.model = entry.model;
+    const baseUrl = entry.uri || entry.base_url || entry.baseUrl;
+    if (typeof baseUrl === 'string' && baseUrl.trim()) result.baseUrl = baseUrl.trim();
+    if (typeof (entry.api_key ?? entry.apiKey) === 'string') {
+      result.apiKey = String(entry.api_key ?? entry.apiKey);
+    }
+    if (entry.temperature !== undefined) result.temperature = Number(entry.temperature);
+    if (entry.max_tokens ?? entry.maxTokens) result.maxTokens = Number(entry.max_tokens ?? entry.maxTokens);
+    const ctxVal = entry.context_window ?? entry.num_ctx ?? entry.contextWindow ?? runtimeProfile?.max_context_tokens;
+    if (ctxVal !== undefined && Number.isFinite(Number(ctxVal))) {
+      result.contextWindow = Number(ctxVal);
+    }
+
+    if (Array.isArray(entry.fallback) && entry.fallback.length > 0) {
+      const fbRef = String(entry.fallback[0] || '').trim();
+      if (fbRef) {
+        const fbResolved = lookupZeroClawModelProvider(raw.providers?.models, fbRef);
+        const fbFamily = fbResolved?.family || splitZeroClawProviderRef(fbRef)?.family || 'openrouter';
+        const fbModel = fbResolved?.entry?.model || fbRef;
+        const fbUrl = fbResolved?.entry?.uri || fbResolved?.entry?.base_url || '';
+        result.fallback = {
+          enabled: true,
+          provider: fbFamily,
+          fallbackProvider: fbFamily,
+          model: fbModel,
+          fallbackModel: fbModel,
+          ...(fbUrl ? { baseUrl: fbUrl } : {}),
+        };
+      }
+    }
+  } else if (runtimeProfile?.max_context_tokens !== undefined) {
+    result.contextWindow = Number(runtimeProfile.max_context_tokens);
+  }
+
+  // Memory & typed [storage.<backend>.<alias>] parsing
+  const rawMem = raw.memory && typeof raw.memory === 'object' && !Array.isArray(raw.memory) ? raw.memory : null;
+  const rawStor = raw.storage && typeof raw.storage === 'object' && !Array.isArray(raw.storage) ? raw.storage : null;
+  if (rawMem || rawStor) {
+    const rawBackendRef = String(
+      rawMem?.backend ||
+      rawStor?.memory_backend ||
+      rawStor?.memoryBackend ||
+      ''
+    ).trim();
+    const dotSplit = rawBackendRef.includes('.') ? rawBackendRef.split('.') : [rawBackendRef, 'default'];
+    const baseBackend = (dotSplit[0] || '').trim();
+    const backendAlias = (dotSplit[1] || 'default').trim();
+
+    const pluginsMap = rawMem?.plugins && typeof rawMem.plugins === 'object' ? rawMem.plugins : null;
+    const pluginCfg =
+      (baseBackend && pluginsMap?.[baseBackend] && typeof pluginsMap[baseBackend] === 'object'
+        ? pluginsMap[baseBackend]
+        : pluginsMap
+        ? Object.values(pluginsMap).find((v: any) => v && typeof v === 'object')
+        : null) as Record<string, any> | null;
+
+    const typedStorMap = baseBackend && rawStor?.[baseBackend] && typeof rawStor[baseBackend] === 'object'
+      ? rawStor[baseBackend]
+      : null;
+    const typedStorCfg =
+      (typedStorMap?.[backendAlias] && typeof typedStorMap[backendAlias] === 'object'
+        ? typedStorMap[backendAlias]
+        : typedStorMap
+        ? Object.values(typedStorMap).find((v: any) => v && typeof v === 'object')
+        : null) as Record<string, any> | null;
+
+    const rawCacheMb = rawMem?.embedding_cache_size_mb ?? rawStor?.embedding_cache_size_mb ?? rawStor?.embeddingCacheSizeMb;
+    const parsedCacheMb = rawCacheMb !== undefined ? Number(rawCacheMb) : undefined;
+    const vectorUrl =
+      pluginCfg?.api_uri ??
+      pluginCfg?.url ??
+      pluginCfg?.endpoint ??
+      typedStorCfg?.url ??
+      typedStorCfg?.api_uri ??
+      rawStor?.vector_db_url ??
+      rawStor?.vectorDbUrl;
+    const dbPath =
+      pluginCfg?.db_path ??
+      pluginCfg?.path ??
+      typedStorCfg?.db_path ??
+      typedStorCfg?.path ??
+      rawStor?.db_path ??
+      rawStor?.dbPath;
+    const autoSummarize =
+      pluginCfg?.auto_summarize_interval ??
+      typedStorCfg?.auto_summarize_interval ??
+      rawStor?.auto_summarize_interval ??
+      rawStor?.autoSummarizeInterval;
+    const maxTurns =
+      pluginCfg?.max_history_turns ??
+      typedStorCfg?.max_history_turns ??
+      rawStor?.max_history_turns ??
+      rawStor?.maxHistoryTurns ??
+      runtimeProfile?.max_history_messages;
+    const embModel =
+      rawMem?.embedding_model ??
+      rawStor?.embedding_model ??
+      rawStor?.embeddingModel;
+
+    result.storage = {
+      ...(baseBackend ? { memoryBackend: baseBackend } : {}),
+      ...(typeof dbPath === 'string' && dbPath.trim() ? { dbPath: dbPath.trim() } : {}),
+      ...(typeof vectorUrl === 'string' && vectorUrl.trim() ? { vectorDbUrl: vectorUrl.trim() } : {}),
+      ...(typeof embModel === 'string' && embModel.trim() ? { embeddingModel: embModel.trim() } : {}),
+      ...(autoSummarize !== undefined && Number.isFinite(Number(autoSummarize))
+        ? { autoSummarizeInterval: Number(autoSummarize) }
+        : {}),
+      ...(maxTurns !== undefined && Number.isFinite(Number(maxTurns))
+        ? { maxHistoryTurns: Number(maxTurns) }
+        : {}),
+      ...(parsedCacheMb !== undefined && Number.isFinite(parsedCacheMb)
+        ? { embeddingCacheSizeMb: Math.max(16, Math.min(4096, Math.round(parsedCacheMb))) }
+        : {}),
+    };
+  }
+
+  return result;
+}
+
 function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConfig> & Record<string, any> {
   if (!raw || typeof raw !== 'object') {
     return { agentId: agentId as AgentId };
   }
 
   const normalized: Record<string, any> = { ...raw };
+  const v4 = extractZeroClawV4Fields(raw);
 
   // System normalization
   if (raw.system && typeof raw.system === 'object') {
@@ -229,6 +517,11 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
     normalized.system = {
       agentName: raw.agent_name || raw.agentName || raw.agent?.name,
       systemPrompt: raw.system_prompt || '',
+    };
+  } else if (v4.isV4 && v4.agentName) {
+    normalized.system = {
+      agentName: v4.agentName,
+      systemPrompt: v4.systemPrompt || '',
     };
   }
 
@@ -256,6 +549,26 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       maxTokens: raw.maxTokens ?? raw.max_tokens,
       contextWindow: raw.contextWindow ?? raw.context_window ?? raw.context_length,
     };
+  }
+
+  // ZeroClaw v4 [agents.<alias>] + [providers.models.<family>.<alias>] support
+  if (v4.isV4 && !normalized.model?.model && (v4.model || v4.provider)) {
+    normalized.model = {
+      ...(normalized.model || {}),
+      provider: v4.provider || '',
+      model: v4.model || '',
+      ...(v4.baseUrl ? { baseUrl: v4.baseUrl } : {}),
+      ...(v4.apiKey !== undefined ? { apiKey: v4.apiKey } : {}),
+      ...(v4.temperature !== undefined ? { temperature: v4.temperature } : {}),
+      ...(v4.maxTokens !== undefined ? { maxTokens: v4.maxTokens } : {}),
+      ...(v4.contextWindow !== undefined ? { contextWindow: v4.contextWindow } : {}),
+    };
+  }
+  if (v4.isV4 && v4.fallback && !normalized.fallback) {
+    normalized.fallback = v4.fallback;
+  }
+  if (v4.isV4 && v4.security && !normalized.security) {
+    normalized.security = v4.security;
   }
 
   // OpenClaw v2 schema support (agents.defaults.model, agents.entries.openclaw, gateway)
@@ -329,7 +642,13 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       'enabled' in rawDc || 'bot_token' in rawDc || 'botToken' in rawDc || 'token' in rawDc || 'guild_ids' in rawDc;
     const aliasEntry = isDirectConfig
       ? rawDc
-      : Object.values(rawDc).find((v: any) => v && typeof v === 'object' && !Array.isArray(v));
+      : (v4.boundDiscordAlias && rawDc[v4.boundDiscordAlias] && typeof rawDc[v4.boundDiscordAlias] === 'object'
+          ? rawDc[v4.boundDiscordAlias]
+          : rawDc.main && typeof rawDc.main === 'object'
+          ? rawDc.main
+          : rawDc.discord && typeof rawDc.discord === 'object'
+          ? rawDc.discord
+          : Object.values(rawDc).find((v: any) => v && typeof v === 'object' && !Array.isArray(v)));
     if (aliasEntry && typeof aliasEntry === 'object') {
       const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
       const d = aliasEntry as Record<string, any>;
@@ -356,6 +675,31 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
               : d.require_mention !== undefined
               ? Boolean(d.require_mention)
               : true,
+        },
+      };
+    }
+  }
+  if (raw.channels?.telegram && typeof raw.channels.telegram === 'object' && !Array.isArray(raw.channels.telegram)) {
+    const rawTg = raw.channels.telegram;
+    const isDirectTg = 'enabled' in rawTg || 'bot_token' in rawTg || 'botToken' in rawTg || 'token' in rawTg;
+    const tgEntry = isDirectTg
+      ? rawTg
+      : (v4.boundTelegramAlias && rawTg[v4.boundTelegramAlias] && typeof rawTg[v4.boundTelegramAlias] === 'object'
+          ? rawTg[v4.boundTelegramAlias]
+          : rawTg.main && typeof rawTg.main === 'object'
+          ? rawTg.main
+          : Object.values(rawTg).find((v: any) => v && typeof v === 'object' && !Array.isArray(v)));
+    if (tgEntry && typeof tgEntry === 'object') {
+      const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+      const t = tgEntry as Record<string, any>;
+      normalized.channels = {
+        ...(normalized.channels || {}),
+        telegram: {
+          ...(normalized.channels?.telegram || {}),
+          enabled: t.enabled !== undefined ? Boolean(t.enabled) : true,
+          botToken: typeof t.bot_token === 'string' ? t.bot_token : (typeof t.token === 'string' ? t.token : ''),
+          allowedUsers: toCsv(t.allowed_users ?? t.allowedUsers),
+          mode: typeof t.mode === 'string' ? t.mode : 'polling',
         },
       };
     }
@@ -395,7 +739,13 @@ function normalizeParsedSchema(raw: any, agentId: string): Partial<AgentFullConf
       systemPrompt: raw.agents.entries.openclaw.description || '',
     };
   }
-  if (raw.storage && typeof raw.storage === 'object') {
+  if (v4.isV4 && v4.storage) {
+    normalized.storage = {
+      ...(raw.storage && typeof raw.storage === 'object' ? raw.storage : {}),
+      memoryBackend: v4.storage.memoryBackend || 'everos',
+      ...v4.storage,
+    };
+  } else if (raw.storage && typeof raw.storage === 'object') {
     const rawCacheMb = raw.storage.embeddingCacheSizeMb ?? raw.storage.embedding_cache_size_mb;
     const parsedCacheMb = rawCacheMb !== undefined ? Number(rawCacheMb) : undefined;
     normalized.storage = {
@@ -613,22 +963,327 @@ export function resolveZeroClawIntVersion(cfgVersion: unknown): number {
       const parsed = parseInt(trimmed, 10);
       if (parsed > 0) return parsed;
     }
-    const semver = trimmed.match(/^v?(\d+)\.\d+/i);
-    if (semver) {
-      const major = parseInt(semver[1], 10);
-      if (major > 0) return major;
-    }
   }
-  return 1;
+  return 4;
 }
 
-export function generateZeroClawToml(cfg: Partial<AgentFullConfig> | any): string {
+function formatTomlLiteral(val: unknown): string {
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '0';
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => JSON.stringify(String(item))).join(', ')}]`;
+  }
+  return JSON.stringify(String(val ?? ''));
+}
+
+function upsertTomlSectionKeys(
+  rawLines: string[],
+  sectionName: string,
+  entries: Array<[string, unknown]>
+): string[] {
+  if (entries.length === 0) return rawLines;
+  const lines = [...rawLines];
+  const headerRe = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/;
+  const keyRe = /^\s*([A-Za-z0-9_-]+)\s*=/;
+
+  let secStart = -1;
+  let secEnd = lines.length;
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = headerRe.exec(lines[i]);
+    if (m) {
+      const name = m[1].trim();
+      if (secStart === -1 && name === sectionName) {
+        secStart = i;
+      } else if (secStart !== -1) {
+        secEnd = i;
+        break;
+      }
+    }
+  }
+
+  if (secStart === -1) {
+    if (lines.length > 0 && lines[lines.length - 1].trim() !== '') {
+      lines.push('');
+    }
+    lines.push(`[${sectionName}]`);
+    for (const [k, v] of entries) {
+      lines.push(`${k} = ${formatTomlLiteral(v)}`);
+    }
+    return lines;
+  }
+
+  const updateMap = new Map<string, string>(
+    entries.map(([k, v]) => [k, `${k} = ${formatTomlLiteral(v)}`])
+  );
+  const replaced = new Set<string>();
+
+  for (let i = secStart + 1; i < secEnd; i += 1) {
+    const km = keyRe.exec(lines[i]);
+    if (km && updateMap.has(km[1])) {
+      lines[i] = updateMap.get(km[1])!;
+      replaced.add(km[1]);
+    }
+  }
+
+  const missingLines: string[] = [];
+  for (const [k] of entries) {
+    if (!replaced.has(k)) {
+      missingLines.push(updateMap.get(k)!);
+    }
+  }
+  if (missingLines.length > 0) {
+    let insertAt = secEnd;
+    while (insertAt > secStart + 1 && lines[insertAt - 1].trim() === '') {
+      insertAt -= 1;
+    }
+    lines.splice(insertAt, 0, ...missingLines);
+  }
+  return lines;
+}
+
+export function mergeZeroClawTomlConfig(
+  existingToml: string,
+  cfg: Partial<AgentFullConfig> | any,
+  options: { preserveSecrets?: boolean } = {}
+): string {
+  let parsed: any;
+  try {
+    parsed = TOML.parse(existingToml);
+  } catch {
+    return generateZeroClawToml(cfg);
+  }
+  const v4 = extractZeroClawV4Fields(parsed);
+  if (!v4.isV4) {
+    return generateZeroClawToml(cfg);
+  }
+
+  const preserveSecrets = options.preserveSecrets ?? true;
+  let lines = existingToml.split(/\r?\n/);
+
+  const agentAlias = v4.agentAlias || 'main';
+  const curRefSplit = splitZeroClawProviderRef(v4.modelProviderRef);
+  const curFamily = curRefSplit?.family || v4.provider || 'ollama';
+  const curAlias = curRefSplit?.alias || 'default';
+
+  const m = cfg?.model;
+  if (m && typeof m === 'object') {
+    const targetFamily = String(m.provider || curFamily || 'ollama').trim();
+    let targetAlias = curAlias;
+    if (targetFamily !== curFamily) {
+      const existingFam = parsed?.providers?.models?.[targetFamily];
+      if (existingFam && typeof existingFam === 'object' && !Array.isArray(existingFam)) {
+        const firstSub = Object.entries(existingFam).find(
+          ([, v]) => v && typeof v === 'object' && !Array.isArray(v)
+        );
+        targetAlias = firstSub ? firstSub[0] : 'default';
+      } else {
+        targetAlias = 'default';
+      }
+      lines = upsertTomlSectionKeys(lines, `agents.${agentAlias}`, [
+        ['model_provider', `${targetFamily}.${targetAlias}`],
+      ]);
+    }
+
+    const modelEntries: Array<[string, unknown]> = [];
+    if (typeof m.model === 'string' && m.model.trim()) {
+      modelEntries.push(['model', m.model.trim()]);
+    }
+    if (typeof m.baseUrl === 'string' && m.baseUrl.trim()) {
+      modelEntries.push(['uri', m.baseUrl.trim()]);
+    }
+    const rawKey = typeof m.apiKey === 'string' ? m.apiKey.trim() : '';
+    const existingModelKey = String(parsed?.providers?.models?.[targetFamily]?.[targetAlias]?.api_key || '').trim();
+    if (rawKey) {
+      if (!preserveSecrets && !rawKey.startsWith('env:')) {
+        modelEntries.push(['api_key', rawKey]);
+      } else if (rawKey.startsWith('env:') && (!existingModelKey || existingModelKey.startsWith('env:'))) {
+        modelEntries.push(['api_key', rawKey]);
+      }
+    }
+    if (m.temperature !== undefined && Number.isFinite(Number(m.temperature))) {
+      modelEntries.push(['temperature', Number(m.temperature)]);
+    }
+    if (m.maxTokens !== undefined && Number.isFinite(Number(m.maxTokens))) {
+      modelEntries.push(['max_tokens', Math.round(Number(m.maxTokens))]);
+    }
+    if (m.contextWindow !== undefined && Number.isFinite(Number(m.contextWindow))) {
+      modelEntries.push(['context_window', Math.round(Number(m.contextWindow))]);
+    }
+
+    const fb = cfg?.fallback;
+    if (fb && typeof fb === 'object') {
+      if (fb.enabled && (fb.provider || fb.fallbackProvider) && (fb.model || fb.fallbackModel)) {
+        const fbFamily = String(fb.provider || fb.fallbackProvider).trim();
+        const fbResolved = lookupZeroClawModelProvider(parsed?.providers?.models, `${fbFamily}.default`);
+        const fbAlias = fbResolved && fbResolved.family === fbFamily ? fbResolved.alias : 'default';
+        const fbRef = `${fbFamily}.${fbAlias}`;
+        modelEntries.push(['fallback', [fbRef]]);
+        const fbEntries: Array<[string, unknown]> = [
+          ['model', String(fb.model || fb.fallbackModel).trim()],
+        ];
+        if (typeof fb.baseUrl === 'string' && fb.baseUrl.trim()) {
+          fbEntries.push(['uri', fb.baseUrl.trim()]);
+        }
+        lines = upsertTomlSectionKeys(lines, `providers.models.${fbFamily}.${fbAlias}`, fbEntries);
+      } else if (fb.enabled === false && parsed?.providers?.models?.[targetFamily]?.[targetAlias]?.fallback) {
+        modelEntries.push(['fallback', []]);
+      }
+    }
+
+    lines = upsertTomlSectionKeys(lines, `providers.models.${targetFamily}.${targetAlias}`, modelEntries);
+  }
+
+  const sto = cfg?.storage;
+  if (sto && typeof sto === 'object') {
+    const rawBackend = String(sto.memoryBackend || '').trim();
+    const existingMemBackend = String(parsed?.memory?.backend || '').trim();
+    const existingDotAlias = existingMemBackend.includes('.') ? existingMemBackend.split('.')[1] : '';
+    const existingBase = existingMemBackend.includes('.') ? existingMemBackend.split('.')[0] : existingMemBackend;
+
+    const memEntries: Array<[string, unknown]> = [];
+    if (rawBackend) {
+      const nextBackendVal =
+        rawBackend === existingBase && existingMemBackend
+          ? existingMemBackend
+          : rawBackend === 'sqlite' || rawBackend === 'markdown'
+          ? `${rawBackend}.default`
+          : rawBackend;
+      memEntries.push(['backend', nextBackendVal]);
+    }
+    if (typeof sto.embeddingModel === 'string' && sto.embeddingModel.trim()) {
+      memEntries.push(['embedding_model', sto.embeddingModel.trim()]);
+    }
+    if (sto.embeddingCacheSizeMb !== undefined && Number.isFinite(Number(sto.embeddingCacheSizeMb))) {
+      memEntries.push(['embedding_cache_size_mb', Math.max(16, Math.min(4096, Math.round(Number(sto.embeddingCacheSizeMb))))]);
+    }
+    if (memEntries.length > 0) {
+      lines = upsertTomlSectionKeys(lines, 'memory', memEntries);
+    }
+
+    const activeBackend = rawBackend || existingBase;
+    if (activeBackend) {
+      const hasPluginTable = Boolean(parsed?.memory?.plugins?.[activeBackend]);
+      const usesPluginTable = hasPluginTable || ['mem0', 'everos', 'chroma', 'redis'].includes(activeBackend);
+      if (usesPluginTable) {
+        const pluginEntries: Array<[string, unknown]> = [['enabled', true]];
+        if (typeof sto.vectorDbUrl === 'string' && sto.vectorDbUrl.trim()) {
+          pluginEntries.push(['api_uri', sto.vectorDbUrl.trim()]);
+        }
+        if (typeof sto.dbPath === 'string' && sto.dbPath.trim()) {
+          pluginEntries.push(['db_path', sto.dbPath.trim()]);
+        }
+        if (sto.autoSummarizeInterval !== undefined && Number.isFinite(Number(sto.autoSummarizeInterval))) {
+          pluginEntries.push(['auto_summarize_interval', Math.round(Number(sto.autoSummarizeInterval))]);
+        }
+        if (sto.maxHistoryTurns !== undefined && Number.isFinite(Number(sto.maxHistoryTurns))) {
+          pluginEntries.push(['max_history_turns', Math.round(Number(sto.maxHistoryTurns))]);
+        }
+        lines = upsertTomlSectionKeys(lines, `memory.plugins.${activeBackend}`, pluginEntries);
+      } else {
+        const storAlias = existingDotAlias || 'default';
+        const storEntries: Array<[string, unknown]> = [];
+        if (typeof sto.dbPath === 'string' && sto.dbPath.trim()) {
+          storEntries.push(['db_path', sto.dbPath.trim()]);
+        }
+        if (typeof sto.vectorDbUrl === 'string' && sto.vectorDbUrl.trim()) {
+          storEntries.push(['url', sto.vectorDbUrl.trim()]);
+        }
+        if (storEntries.length > 0) {
+          lines = upsertTomlSectionKeys(lines, `storage.${activeBackend}.${storAlias}`, storEntries);
+        }
+      }
+    }
+  }
+
+  const ch = cfg?.channels;
+  if (ch?.discord && typeof ch.discord === 'object') {
+    const dc = ch.discord;
+    const hasExistingDc = Boolean(parsed?.channels?.discord);
+    if (dc.enabled || hasExistingDc || dc.botToken || dc.guildIds || dc.allowedChannels) {
+      const dcAlias =
+        v4.boundDiscordAlias ||
+        (parsed?.channels?.discord && typeof parsed.channels.discord === 'object'
+          ? Object.keys(parsed.channels.discord).find(
+              (k) => parsed.channels.discord[k] && typeof parsed.channels.discord[k] === 'object'
+            )
+          : undefined) ||
+        'main';
+      const existingDcObj = parsed?.channels?.discord?.[dcAlias] || {};
+      const dcEntries: Array<[string, unknown]> = [['enabled', Boolean(dc.enabled)]];
+      const rawTok = String(dc.botToken || '').trim();
+      const existingDcTok = String(existingDcObj.bot_token || '').trim();
+      if (rawTok) {
+        if (!preserveSecrets && !rawTok.startsWith('env:')) {
+          dcEntries.push(['bot_token', rawTok]);
+        } else if (rawTok.startsWith('env:') && (!existingDcTok || existingDcTok.startsWith('env:'))) {
+          dcEntries.push(['bot_token', rawTok]);
+        }
+      } else if (!existingDcTok) {
+        dcEntries.push(['bot_token', 'env:ZEROCLAW_DISCORD_TOKEN']);
+      }
+      const guildIds = (Array.isArray(dc.guildIds)
+        ? dc.guildIds
+        : String(dc.guildIds || '').split(',')
+      )
+        .map((s: any) => String(s || '').trim())
+        .filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
+      if (guildIds.length > 0 || Array.isArray(existingDcObj.guild_ids)) {
+        dcEntries.push(['guild_ids', guildIds]);
+      }
+      const channelIds = (Array.isArray(dc.allowedChannels)
+        ? dc.allowedChannels
+        : String(dc.allowedChannels || '').split(',')
+      )
+        .map((s: any) => String(s || '').trim())
+        .filter(Boolean);
+      if (channelIds.length > 0) {
+        dcEntries.push(['channel_ids', channelIds]);
+      }
+      const mentionKey = 'require_mention' in existingDcObj && !('mention_only' in existingDcObj)
+        ? 'require_mention'
+        : 'mention_only';
+      if (dc.requireMention !== undefined) {
+        dcEntries.push([mentionKey, Boolean(dc.requireMention)]);
+      }
+      lines = upsertTomlSectionKeys(lines, `channels.discord.${dcAlias}`, dcEntries);
+
+      // Ensure active agent lists discord.<dcAlias> if enabled and channels array exists
+      const existingAgentChannels: string[] = Array.isArray(parsed?.agents?.[agentAlias]?.channels)
+        ? parsed.agents[agentAlias].channels.map(String)
+        : [];
+      const ref = `discord.${dcAlias}`;
+      if (dc.enabled && existingAgentChannels.length > 0 && !existingAgentChannels.includes(ref)) {
+        lines = upsertTomlSectionKeys(lines, `agents.${agentAlias}`, [
+          ['channels', [...existingAgentChannels, ref]],
+        ]);
+      }
+    }
+  }
+
+  return `${lines.join('\n').replace(/\n+$/, '')}\n`;
+}
+
+export function generateZeroClawToml(
+  cfg: Partial<AgentFullConfig> | any,
+  existingNativeContent?: string
+): string {
+  if (typeof existingNativeContent === 'string' && existingNativeContent.trim()) {
+    try {
+      const parsedExisting = TOML.parse(existingNativeContent);
+      if (extractZeroClawV4Fields(parsedExisting).isV4) {
+        return mergeZeroClawTomlConfig(existingNativeContent, cfg, { preserveSecrets: true });
+      }
+    } catch {
+      // Fall through to fresh v4 generation
+    }
+  }
+
   const m = cfg?.model || {};
   const sys = cfg?.system || {};
   const sec = cfg?.security || {};
   const sto = cfg?.storage || {};
-  const env = cfg?.customEnv || {};
   const ch = cfg?.channels || {};
+  const fb = cfg?.fallback || {};
 
   const model = m.model || 'deepseek-r1';
   const provider = m.provider || 'deepseek';
@@ -639,95 +1294,143 @@ export function generateZeroClawToml(cfg: Partial<AgentFullConfig> | any): strin
   const contextWindow = m.contextWindow ?? 64000;
   const intVersion = resolveZeroClawIntVersion(cfg?.schema_version ?? cfg?.version);
 
+  const dc = ch.discord;
+  const hasDiscord = Boolean(
+    dc && (dc.enabled || dc.botToken || dc.guildIds || dc.allowedUsers || dc.allowedChannels || dc.webhookUrl)
+  );
+  const tgEnabled = ch.telegram?.enabled ?? true;
+  const agentChannels: string[] = [];
+  if (tgEnabled) agentChannels.push('telegram.main');
+  if (hasDiscord) agentChannels.push('discord.main');
+  if (agentChannels.length === 0) agentChannels.push('telegram.main');
+
+  const fbProvider = String(fb.provider || fb.fallbackProvider || '').trim();
+  const fbModel = String(fb.model || fb.fallbackModel || '').trim();
+  const hasFallback = Boolean(fb.enabled && fbProvider && fbModel);
+
+  const rawBackend = String(sto.memoryBackend || 'everos').trim();
+  const memoryBackendRef =
+    rawBackend === 'sqlite' || rawBackend === 'markdown' ? `${rawBackend}.default` : rawBackend;
+  const cacheSizeMb = sto.embeddingCacheSizeMb ?? 64;
+  const embeddingCacheEntries = Math.max(1000, Math.round(Number(cacheSizeMb) * 150));
+
   let tomlStr = `schema_version = ${intVersion}
 
-[agent]
-id = "${cfg?.agentId || 'zeroclaw'}"
-version = ${intVersion}
-name = "${sys.agentName || 'ZeroClaw Edge'}"
-persona = "${sys.personaName || 'Zero'}"
+[tools]
+optional = ["*"]
 
-[daemon]
-port = ${cfg?.port || 8081}
-rust_log = "${env.RUST_LOG || 'info'}"
-max_ram_mb = ${env.ZEROCLAW_MAX_RAM_MB || 16}
-unix_socket = "/var/run/zeroclaw.sock"
+[agents.main]
+channels = ${JSON.stringify(agentChannels)}
+model_provider = "${provider}.default"
+risk_profile = "default"
+runtime_profile = "default"
 
-[model]
-provider = "${provider}"
-model = "${model}"
+[risk_profiles.default]
+level = "${sec.sandboxMode === 'unrestricted' ? 'full' : 'standard'}"
+sandbox_enabled = ${sec.sandboxMode !== 'unrestricted'}
+workspace_only = ${sec.sandboxMode === 'host_restricted'}
+allowed_directories = ${JSON.stringify(sec.allowedDirectories || ['/var/zeroclaw/workspace'])}
+
+[risk_profiles.default.delegation_policy]
+mode = "allow"
+
+[runtime_profiles.default]
+agentic = true
+max_context_tokens = ${contextWindow}
+max_history_messages = ${sto.maxHistoryTurns ?? 40}
+max_tool_iterations = 50
+parallel_tools = true
+
+[providers.models.${provider}.default]
+model = ${JSON.stringify(model)}
 temperature = ${temperature}
 max_tokens = ${maxTokens}
 context_window = ${contextWindow}
 `;
 
   if (apiKey) {
-    tomlStr += `api_key = "${apiKey}"\n`;
+    tomlStr += `api_key = ${JSON.stringify(apiKey)}\n`;
   }
   if (baseUrl) {
-    tomlStr += `base_url = "${baseUrl}"\n`;
+    tomlStr += `uri = ${JSON.stringify(baseUrl)}\n`;
+  }
+  if (hasFallback) {
+    tomlStr += `fallback = ["${fbProvider}.default"]\n`;
+    tomlStr += `\n[providers.models.${fbProvider}.default]\nmodel = ${JSON.stringify(fbModel)}\n`;
+    if (fb.baseUrl) {
+      tomlStr += `uri = ${JSON.stringify(fb.baseUrl)}\n`;
+    }
   }
 
   tomlStr += `
-[system]
-preset = "${sys.preset || 'edge_assistant'}"
-system_prompt = ${JSON.stringify(sys.systemPrompt || 'You are ZeroClaw, an ultra-fast, minimal AI assistant running natively in Rust.')}
+[memory]
+backend = ${JSON.stringify(memoryBackendRef)}
+embedding_provider = ${JSON.stringify(sto.embeddingProvider || 'openai')}
+embedding_model = ${JSON.stringify(sto.embeddingModel || 'text-embedding-3-small')}
+embedding_cache_size = ${embeddingCacheEntries}
+embedding_cache_size_mb = ${cacheSizeMb}
+`;
 
-[channels.telegram]
-enabled = ${ch.telegram?.enabled ?? true}
-bot_token = "${ch.telegram?.botToken || 'env:ZEROCLAW_TELEGRAM_TOKEN'}"
-allowed_users = ${JSON.stringify(ch.telegram?.allowedUsers || ['@edge_admin'])}
-mode = "${ch.telegram?.mode || 'polling'}"
-${(() => {
-  const dc = ch.discord;
-  if (
-    !dc ||
-    (!dc.enabled && !dc.botToken && !dc.guildIds && !dc.allowedUsers && !dc.webhookUrl)
-  ) {
-    return '';
+  if (['mem0', 'everos', 'chroma', 'redis'].includes(rawBackend)) {
+    tomlStr += `
+[memory.plugins.${rawBackend}]
+enabled = true
+api_uri = ${JSON.stringify(sto.vectorDbUrl || 'http://everos:8888')}
+db_path = ${JSON.stringify(sto.dbPath || `/data/${rawBackend}/memories/zeroclaw`)}
+auto_summarize_interval = ${sto.autoSummarizeInterval ?? 50}
+max_history_turns = ${sto.maxHistoryTurns ?? 40}
+`;
+  } else {
+    tomlStr += `
+[storage.${rawBackend}.default]
+db_path = ${JSON.stringify(sto.dbPath || `/data/${rawBackend}/zeroclaw`)}
+`;
   }
-  const rawTok = String(dc.botToken || '').trim();
-  const safeTok = rawTok.startsWith('env:') ? rawTok : 'env:ZEROCLAW_DISCORD_TOKEN';
-  const guildIds = (Array.isArray(dc.guildIds)
-    ? dc.guildIds
-    : String(dc.guildIds || '')
-        .split(',')
-        .map((s: string) => s.trim())
-  ).filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
-  const channelIds = (Array.isArray(dc.allowedChannels)
-    ? dc.allowedChannels
-    : String(dc.allowedChannels || '')
-        .split(',')
-        .map((s: string) => s.trim())
-  ).filter(Boolean);
-  const channelIdsLine = channelIds.length > 0 ? `\nchannel_ids = ${JSON.stringify(channelIds)}` : '';
-  return `
+
+  tomlStr += `
+[channels.telegram.main]
+enabled = ${tgEnabled}
+bot_token = ${JSON.stringify(ch.telegram?.botToken || 'env:ZEROCLAW_TELEGRAM_TOKEN')}
+allowed_users = ${JSON.stringify(ch.telegram?.allowedUsers || ['@edge_admin'])}
+`;
+
+  if (hasDiscord && dc) {
+    const rawTok = String(dc.botToken || '').trim();
+    const safeTok = rawTok.startsWith('env:') ? rawTok : 'env:ZEROCLAW_DISCORD_TOKEN';
+    const guildIds = (Array.isArray(dc.guildIds)
+      ? dc.guildIds
+      : String(dc.guildIds || '')
+          .split(',')
+          .map((s: string) => s.trim())
+    ).filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
+    const channelIds = (Array.isArray(dc.allowedChannels)
+      ? dc.allowedChannels
+      : String(dc.allowedChannels || '')
+          .split(',')
+          .map((s: string) => s.trim())
+    ).filter(Boolean);
+    const channelIdsLine = channelIds.length > 0 ? `\nchannel_ids = ${JSON.stringify(channelIds)}` : '';
+    tomlStr += `
 [channels.discord.main]
 enabled = ${Boolean(dc.enabled)}
 bot_token = "${safeTok}"
 guild_ids = ${JSON.stringify(guildIds)}${channelIdsLine}
 mention_only = ${Boolean(dc.requireMention ?? false)}
 `;
-})()}
-[channels.webhook]
-enabled = ${ch.webhook?.enabled ?? true}
-port = ${ch.webhook?.port ?? 8081}
-auth_token = "${ch.webhook?.authToken || ''}"
+  }
 
-[security]
-sandbox_mode = "${sec.sandboxMode || 'docker_isolated'}"
-allowed_directories = ${JSON.stringify(sec.allowedDirectories || ['/var/zeroclaw/workspace'])}
-max_execution_time_sec = ${sec.maxExecutionTimeSec ?? 60}
-require_approval_for_commands = ${sec.requireApprovalForCommands ?? true}
-
-[storage]
-memory_backend = "${sto.memoryBackend || 'everos'}"
-db_path = "${sto.dbPath || '/data/everos/memories/zeroclaw'}"
-auto_summarize_interval = ${sto.autoSummarizeInterval ?? 50}
-max_history_turns = ${sto.maxHistoryTurns ?? 40}
-vector_db_url = "${sto.vectorDbUrl || 'http://everos:8888'}"
-embedding_cache_size_mb = ${sto.embeddingCacheSizeMb ?? 64}
+  tomlStr += `
+[onboard_state]
+quickstart_completed = true
 `;
+
+  // Preserve system agent name note for UI/metadata if non-default
+  if (sys?.agentName && sys.agentName !== 'ZeroClaw Edge') {
+    tomlStr = tomlStr.replace(
+      '[agents.main]\n',
+      `[agents.main]\n# agent_name: ${String(sys.agentName).replace(/[\r\n]/g, ' ')}\n`
+    );
+  }
 
   return tomlStr;
 }

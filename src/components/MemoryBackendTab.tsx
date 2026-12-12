@@ -111,7 +111,7 @@ export function buildDefaultStorageForBackend(
   agentId: AgentId,
   prev?: Partial<StorageConfig>
 ): StorageConfig {
-  const meta = MEMORY_BACKEND_META[backend];
+  const meta = MEMORY_BACKEND_META[backend] || MEMORY_BACKEND_META.everos;
   const fileSuffix = backend === 'sqlite' ? `${agentId}/memory.db` : agentId;
   return {
     memoryBackend: backend,
@@ -171,7 +171,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
       dbPath: base.dbPath || `/data/everos/memories/${selectedAgentId}`,
       autoSummarizeInterval: base.autoSummarizeInterval ?? 25,
       maxHistoryTurns: base.maxHistoryTurns ?? 100,
-      vectorDbUrl: base.vectorDbUrl ?? MEMORY_BACKEND_META[base.memoryBackend || 'everos'].defaultUrl,
+      vectorDbUrl: base.vectorDbUrl ?? (MEMORY_BACKEND_META[base.memoryBackend || 'everos'] || MEMORY_BACKEND_META.everos).defaultUrl,
       embeddingCacheSizeMb:
         base.embeddingCacheSizeMb ??
         getRecommendedEmbeddingCacheMb(selectedAgentId, base.memoryBackend || 'everos'),
@@ -363,7 +363,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   const handleSelectEngine = (backend: MemoryBackend) => {
     setTestResult(null);
     setSaveNotice(null);
-    const meta = MEMORY_BACKEND_META[backend];
+    const meta = MEMORY_BACKEND_META[backend] || MEMORY_BACKEND_META.everos;
     const isAutoPrefix = Object.values(MEMORY_BACKEND_META).some((m) =>
       (rawStorage.dbPath || '').startsWith(m.defaultPathPrefix)
     );
@@ -396,10 +396,13 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   };
 
   const handleResetEnginePreset = () => {
-    const preset = buildDefaultStorageForBackend(rawStorage.memoryBackend, selectedAgentId, rawStorage);
+    const presetBackend: MemoryBackend = MEMORY_BACKEND_META[rawStorage.memoryBackend]
+      ? rawStorage.memoryBackend
+      : 'everos';
+    const preset = buildDefaultStorageForBackend(presetBackend, selectedAgentId, rawStorage);
     onUpdateAgentStorage(selectedAgentId, preset);
     setTestResult(null);
-    setSaveNotice({ ok: true, text: `Applied recommended ${MEMORY_BACKEND_META[rawStorage.memoryBackend].label} defaults.` });
+    setSaveNotice({ ok: true, text: `Applied recommended ${MEMORY_BACKEND_META[presetBackend].label} defaults.` });
   };
 
   const handleTest = async () => {

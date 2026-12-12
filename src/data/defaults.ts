@@ -1250,54 +1250,60 @@ env:
   'zeroclaw': {
     fileName: 'zeroclaw.toml',
     format: 'toml',
-    content: `schema_version = 1
+    content: `schema_version = 4
 
-[agent]
-id = "zeroclaw"
-version = 1
-name = "ZeroClaw Edge"
-persona = "Zero"
+[tools]
+optional = ["*"]
 
-[daemon]
-port = 8081
-rust_log = "info"
-max_ram_mb = 16
-unix_socket = "/var/run/zeroclaw.sock"
+[agents.main]
+channels = ["telegram.main"]
+model_provider = "deepseek.default"
+risk_profile = "default"
+runtime_profile = "default"
 
-[model]
-provider = "deepseek"
+[risk_profiles.default]
+level = "standard"
+sandbox_enabled = true
+workspace_only = true
+allowed_directories = ["/var/zeroclaw/workspace"]
+
+[risk_profiles.default.delegation_policy]
+mode = "allow"
+
+[runtime_profiles.default]
+agentic = true
+max_context_tokens = 64000
+max_history_messages = 40
+max_tool_iterations = 50
+parallel_tools = true
+
+[providers.models.deepseek.default]
 model = "deepseek-r1"
 temperature = 0.2
 max_tokens = 4096
 context_window = 64000
 
-[system]
-preset = "edge_assistant"
-system_prompt = "You are ZeroClaw, an ultra-fast, minimal AI assistant running natively in Rust. Keep responses concise, direct, and actionable. Conserve tokens and prioritize efficiency."
+[memory]
+backend = "everos"
+embedding_provider = "openai"
+embedding_model = "text-embedding-3-small"
+embedding_cache_size = 10000
+embedding_cache_size_mb = 64
 
-[channels.telegram]
+[memory.plugins.everos]
 enabled = true
-bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
-allowed_users = ["@edge_admin"]
-mode = "polling"
-
-[channels.webhook]
-enabled = true
-port = 8081
-auth_token = ""
-
-[security]
-sandbox_mode = "docker_isolated"
-allowed_directories = ["/var/zeroclaw/workspace"]
-max_execution_time_sec = 60
-require_approval_for_commands = true
-
-[storage]
-memory_backend = "everos"
+api_uri = "http://everos:8888"
 db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
-vector_db_url = "http://everos:8888"`
+
+[channels.telegram.main]
+enabled = true
+bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
+allowed_users = ["@edge_admin"]
+
+[onboard_state]
+quickstart_completed = true`
   },
   'picoclaw': {
     fileName: 'picoclaw.json',

@@ -5,7 +5,103 @@ import { ConfigTab } from '../components/ConfigTab';
 import { DiscordGatewayCard, buildSyncedDiscordCustomEnv } from '../components/DiscordGatewayCard';
 import { ZeroClawSettings } from '../components/ZeroClawSettings';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from '../data/defaults';
-import { generateZeroClawToml, parseNativeConfigToSchema } from '../utils/configParser';
+import { generateZeroClawToml, mergeZeroClawTomlConfig, parseNativeConfigToSchema } from '../utils/configParser';
+
+const SAMPLE_ZEROCLAW_V4_TOML = `schema_version = 4
+
+[agents]
+[tools]
+optional = ["*"]
+
+[agents.amy]
+channels = ["discord.discord"]
+model_provider = "ollama.home"
+risk_profile = "yolo"
+runtime_profile = "unbounded"
+
+[risk_profiles]
+
+[risk_profiles.yolo]
+allowed_commands = ["*"]
+auto_approve = ["*"]
+block_high_risk_commands = false
+level = "full"
+require_approval_for_medium_risk = false
+sandbox_enabled = false
+workspace_only = false
+
+[runtime_profiles.unbounded]
+agentic = true
+agentic_timeout_secs = 1800
+compact_context = false
+max_context_tokens = 128000
+max_history_messages = 200
+max_tool_iterations = 100
+parallel_tools = true
+
+[risk_profiles.yolo.delegation_policy]
+mode = "allow"
+
+# --- Providers Configuration ---
+[providers]
+
+[providers.models]
+
+[providers.models.ollama.home]
+model = "gemma4-soul:latest"
+uri = "http://192.168.1.49:11434/v1"
+api_key = "env:ZEROCLAW_PROVIDER_API_KEY"
+timeout_secs = 60
+context_window = 32768
+num_ctx = 32768
+fallback = ["openrouter.default"]
+
+[providers.models.openrouter]
+
+[providers.models.openrouter.default]
+api_key = "env:OPENROUTER_API_KEY"
+model = "openrouter/free"
+context_window = 200000
+
+# --- Vector Embedding Models ---
+[providers.embeddings]
+
+[providers.embeddings.ollama.nomic]
+model = "nomic-embed-text-v2-moe"
+uri = "http://192.168.1.49:11434/v1"
+
+[memory]
+backend = "mem0"
+embedding_provider = "openai"
+[memory.plugins.mem0]
+enabled = true
+api_uri = "http://mem0-service:8888"
+user_id = "zeroclaw"
+
+# --- Channels Configuration ---
+[channels]
+
+[channels.discord]
+
+[channels.discord.discord]
+enabled = true
+bot_token = "env:ZEROCLAW_DISCORD_TOKEN"
+require_mention = false
+listen_to_bots = true
+
+[onboard_state]
+quickstart_completed = true
+
+[peer_groups]
+
+[peer_groups.discord_discord_default]
+external_peers = ["1281970817852244014"]
+channel = "discord.discord"
+
+[runtime_profiles.unbounded.context_compression]
+enabled = true
+identifier_policy = "strict"
+`;
 
 describe('ZeroClaw unified configuration interface', () => {
   it('renders the same unified configuration interface and action toolbar as other agents', () => {
@@ -125,6 +221,7 @@ describe('ZeroClaw unified configuration interface', () => {
       ...DEFAULT_CONFIGS.zeroclaw,
       channels: { ...DEFAULT_CONFIGS.zeroclaw.channels, discord: discordState },
     });
+    expect(toml).toContain('schema_version = 4');
     expect(toml).toContain('[channels.discord.main]');
     expect(toml).toContain('enabled = true');
     expect(toml).toContain('bot_token = "env:ZEROCLAW_DISCORD_TOKEN"');
@@ -136,6 +233,70 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(parsed.channels.discord.enabled).toBe(true);
     expect(parsed.channels.discord.guildIds).toBe('200000000000000002');
     expect(parsed.channels.discord.requireMention).toBe(true);
+  });
+
+  it('parses ZeroClaw v4 TOML sections and losslessly merges edits without dropping unrelated tables', () => {
+    const parsed = parseNativeConfigToSchema('zeroclaw', SAMPLE_ZEROCLAW_V4_TOML, 'toml');
+
+    expect(parsed.model.provider).toBe('ollama');
+    expect(parsed.model.model).toBe('gemma4-soul:latest');
+    expect(parsed.model.baseUrl).toBe('http://192.168.1.49:11434/v1');
+    expect(parsed.model.contextWindow).toBe(32768);
+    expect(parsed.fallback.enabled).toBe(true);
+    expect(parsed.fallback.provider).toBe('openrouter');
+    expect(parsed.fallback.model).toBe('openrouter/free');
+    expect(parsed.storage.memoryBackend).toBe('mem0');
+    expect(parsed.storage.vectorDbUrl).toBe('http://mem0-service:8888');
+    expect(parsed.channels.discord.enabled).toBe(true);
+    expect(parsed.channels.discord.requireMention).toBe(false);
+    expect(parsed.security.sandboxMode).toBe('unrestricted');
+
+    const merged = generateZeroClawToml(
+      {
+        ...parsed,
+        model: {
+          ...parsed.model,
+          model: 'qwen3:32b',
+          contextWindow: 65536,
+        },
+        storage: {
+          ...parsed.storage,
+          memoryBackend: 'mem0',
+          vectorDbUrl: 'http://mem0-service:9999',
+        },
+      },
+      SAMPLE_ZEROCLAW_V4_TOML
+    );
+
+    expect(merged).toContain('schema_version = 4');
+    expect(merged).toContain('[agents.amy]');
+    expect(merged).toContain('[risk_profiles.yolo]');
+    expect(merged).toContain('[runtime_profiles.unbounded]');
+    expect(merged).toContain('[runtime_profiles.unbounded.context_compression]');
+    expect(merged).toContain('[providers.embeddings.ollama.nomic]');
+    expect(merged).toContain('[peer_groups.discord_discord_default]');
+    expect(merged).toContain('[onboard_state]');
+    expect(merged).toContain('model = "qwen3:32b"');
+    expect(merged).toContain('context_window = 65536');
+    expect(merged).toContain('api_uri = "http://mem0-service:9999"');
+    expect(merged).toContain('listen_to_bots = true');
+
+    // Guard against clobbering existing runtime plaintext secrets when preserveSecrets=true
+    const runtimeSecret = ['sk', 'live', 'runtimeSecretValue987654'].join('_');
+    const runtimeTomlWithSecret = SAMPLE_ZEROCLAW_V4_TOML.replace(
+      'env:ZEROCLAW_PROVIDER_API_KEY',
+      runtimeSecret
+    );
+    const mergedRuntime = mergeZeroClawTomlConfig(
+      runtimeTomlWithSecret,
+      {
+        ...parsed,
+        model: { ...parsed.model, apiKey: 'env:ZEROCLAW_PROVIDER_API_KEY', model: 'qwen3:32b' },
+      },
+      { preserveSecrets: true }
+    );
+    expect(mergedRuntime).toContain(`api_key = "${runtimeSecret}"`);
+    expect(mergedRuntime).toContain('model = "qwen3:32b"');
   });
 
   it('surfaces runtime token mismatches, bound ZeroClaw alias, and actionable status issues inside DiscordGatewayCard', () => {

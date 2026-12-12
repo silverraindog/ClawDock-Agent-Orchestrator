@@ -41,6 +41,11 @@ import {
   sanitizePicoClawNativeObjectServer,
   sanitizeRawConfigContentPreSave,
 } from './src/utils/backendConfigMigration';
+import {
+  extractZeroClawV4Fields,
+  generateZeroClawToml as generateZeroClawV4Toml,
+  mergeZeroClawTomlConfig,
+} from './src/utils/configParser';
 
 const app = express();
 const PORT = 3000;
@@ -2688,54 +2693,60 @@ env:
   'zeroclaw': {
     fileName: 'zeroclaw.toml',
     format: 'toml',
-    content: `schema_version = 1
+    content: `schema_version = 4
 
-[agent]
-id = "zeroclaw"
-version = 1
-name = "ZeroClaw Edge"
-persona = "Zero"
+[tools]
+optional = ["*"]
 
-[daemon]
-port = 8081
-rust_log = "info"
-max_ram_mb = 16
-unix_socket = "/var/run/zeroclaw.sock"
+[agents.main]
+channels = ["telegram.main"]
+model_provider = "deepseek.default"
+risk_profile = "default"
+runtime_profile = "default"
 
-[model]
-provider = "deepseek"
+[risk_profiles.default]
+level = "standard"
+sandbox_enabled = true
+workspace_only = true
+allowed_directories = ["/var/zeroclaw/workspace"]
+
+[risk_profiles.default.delegation_policy]
+mode = "allow"
+
+[runtime_profiles.default]
+agentic = true
+max_context_tokens = 64000
+max_history_messages = 40
+max_tool_iterations = 50
+parallel_tools = true
+
+[providers.models.deepseek.default]
 model = "deepseek-r1"
 temperature = 0.2
 max_tokens = 4096
 context_window = 64000
 
-[system]
-preset = "edge_assistant"
-system_prompt = "You are ZeroClaw, an ultra-fast, minimal AI assistant running natively in Rust. Keep responses concise, direct, and actionable. Conserve tokens and prioritize efficiency."
+[memory]
+backend = "everos"
+embedding_provider = "openai"
+embedding_model = "text-embedding-3-small"
+embedding_cache_size = 10000
+embedding_cache_size_mb = 64
 
-[channels.telegram]
+[memory.plugins.everos]
 enabled = true
-bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
-allowed_users = ["@edge_admin"]
-mode = "polling"
-
-[channels.webhook]
-enabled = true
-port = 8081
-auth_token = ""
-
-[security]
-sandbox_mode = "docker_isolated"
-allowed_directories = ["/var/zeroclaw/workspace"]
-max_execution_time_sec = 60
-require_approval_for_commands = true
-
-[storage]
-memory_backend = "everos"
+api_uri = "http://everos:8888"
 db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
-vector_db_url = "http://everos:8888"`
+
+[channels.telegram.main]
+enabled = true
+bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
+allowed_users = ["@edge_admin"]
+
+[onboard_state]
+quickstart_completed = true`
   },
   'picoclaw': {
     fileName: 'picoclaw.json',
@@ -3875,21 +3886,37 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
 
   const hasDockerSocket = hasDockerControlChannel();
 
-  // 1. Read from local file first (Source of Truth for ClawDock)
-  if (fs.existsSync(absPath) && fs.statSync(absPath).size > 10) {
+  // 1. Read from runtime home or local file first
+  let foundLocalOrRuntime = false;
+  const zeroClawRuntimeCandidates = agentId === 'zeroclaw'
+    ? ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']
+    : [];
+  for (const rtPath of zeroClawRuntimeCandidates) {
+    try {
+      if (fs.existsSync(rtPath) && fs.statSync(rtPath).size > 10) {
+        nativeContent = fs.readFileSync(rtPath, 'utf8');
+        filePath = rtPath;
+        source = `runtime_home_file:${rtPath}`;
+        foundLocalOrRuntime = true;
+        break;
+      }
+    } catch {}
+  }
+
+  if (!foundLocalOrRuntime && fs.existsSync(absPath) && fs.statSync(absPath).size > 10) {
     nativeContent = fs.readFileSync(absPath, 'utf8');
     filePath = absPath;
     source = 'clawdock_mount_file';
-  } else if (fs.existsSync(relPath) && fs.statSync(relPath).size > 10) {
+    foundLocalOrRuntime = true;
+  } else if (!foundLocalOrRuntime && fs.existsSync(relPath) && fs.statSync(relPath).size > 10) {
     nativeContent = fs.readFileSync(relPath, 'utf8');
     filePath = relPath;
     source = 'clawdock_mount_file';
+    foundLocalOrRuntime = true;
   }
 
   // 2. Fallback or Sync: Check if container is running and supports config show (only if socket exists)
-  // We only do this if the file was missing OR to verify live status, 
-  // but we won't overwrite the local file unless it was missing.
-  if (hasDockerSocket) {
+  if (!foundLocalOrRuntime && hasDockerSocket) {
     let containerNames = [agentId];
     if (agentId === 'openclaw') containerNames = ['openclaw-hub', 'openclaw'];
     else if (agentId === 'zeroclaw') containerNames = ['zeroclaw-daemon', 'zeroclaw'];
@@ -3900,18 +3927,17 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       try {
         const binName = agentId.replace('-agent', '');
         const cmd = `docker exec ${cName} ${binName} config show`;
-        // Shorter timeout to keep refresh snappy
         const output = execSync(cmd, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         if (output && output.trim().length > 10) {
-          const liveContent = output.trim();
-          // If we didn't have a file, or if it's radically different and we want live data
-          if (source !== 'clawdock_mount_file') {
-            nativeContent = liveContent;
-            source = `docker_exec_${cName}_config_show`;
-            // Cache locally
-            try { fs.writeFileSync(relPath, nativeContent, 'utf8'); } catch {}
-            try { fs.writeFileSync(absPath, nativeContent, 'utf8'); } catch {}
-          }
+          nativeContent = output.trim();
+          source = `docker_exec_${cName}_config_show`;
+          try {
+            const toCache = agentId === 'zeroclaw'
+              ? sanitizeRawConfigContentPreSave(nativeContent, 'toml', 'zeroclaw').content
+              : nativeContent;
+            fs.writeFileSync(relPath, toCache, 'utf8');
+            fs.writeFileSync(absPath, toCache, 'utf8');
+          } catch {}
           break;
         }
       } catch {}
@@ -3930,8 +3956,13 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
   let parsedModelName = agentId === 'zeroclaw' ? 'deepseek-r1' : agentId === 'openclaw' ? 'gpt-4o' : agentId === 'picoclaw' ? 'qwen2.5-coder:7b' : 'claude-3-7-sonnet';
   let parsedModelBaseUrl = '';
   let parsedTemperature = 0.2;
+  let parsedMaxTokens = agentId === 'hermes-agent' ? 8192 : 4096;
+  let parsedContextWindow = agentId === 'hermes-agent' ? 200000 : (agentId === 'zeroclaw' ? 64000 : 128000);
   let parsedSandboxMode = 'docker_isolated';
   let parsedMemoryBackend = 'everos';
+  let parsedNativeStorage: Record<string, any> | null = null;
+  let parsedNativeTomlDiscord: Record<string, any> | null = null;
+  let parsedNativeTomlTelegram: Record<string, any> | null = null;
   let parsedAgentName = agentId;
   let parsedSystemPrompt = `You are ${agentId}, an autonomous AI assistant.`;
   let moaEnabled = agentId === 'hermes-agent';
@@ -4040,16 +4071,99 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       }
     } else if (nativeFormat === 'toml') {
       const parsedToml: any = TOML.parse(nativeContent);
+      const v4 = extractZeroClawV4Fields(parsedToml);
+      if (v4.isV4) {
+        if (v4.agentName) parsedAgentName = v4.agentName;
+        if (v4.systemPrompt) parsedSystemPrompt = v4.systemPrompt;
+        if (v4.provider) parsedModelProvider = v4.provider;
+        if (v4.model) parsedModelName = v4.model;
+        if (v4.baseUrl) parsedModelBaseUrl = v4.baseUrl;
+        if (v4.temperature !== undefined) parsedTemperature = v4.temperature;
+        if (v4.maxTokens !== undefined) parsedMaxTokens = v4.maxTokens;
+        if (v4.contextWindow !== undefined) parsedContextWindow = v4.contextWindow;
+        if (v4.security?.sandboxMode) parsedSandboxMode = v4.security.sandboxMode;
+        if (v4.storage) {
+          parsedNativeStorage = v4.storage;
+          if (v4.storage.memoryBackend) parsedMemoryBackend = v4.storage.memoryBackend;
+        }
+        if (v4.fallback) {
+          parsedFallback = {
+            ...parsedFallback,
+            ...v4.fallback,
+            apiKey: '',
+          };
+        }
+      }
       if (parsedToml.agent?.name) parsedAgentName = parsedToml.agent.name;
-      if (parsedToml.agent?.id) { /* agentId already set */ }
       if (parsedToml.model?.provider) parsedModelProvider = parsedToml.model.provider;
       if (parsedToml.model?.model) parsedModelName = parsedToml.model.model;
+      if (parsedToml.model?.base_url || parsedToml.model?.uri) parsedModelBaseUrl = parsedToml.model.base_url || parsedToml.model.uri;
       if (parsedToml.model?.temperature !== undefined) parsedTemperature = Number(parsedToml.model.temperature);
-      if (parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt) {
-        parsedSystemPrompt = parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt;
+      if (parsedToml.model?.max_tokens !== undefined) parsedMaxTokens = Number(parsedToml.model.max_tokens);
+      if (parsedToml.model?.context_window !== undefined) parsedContextWindow = Number(parsedToml.model.context_window);
+      if (parsedToml.system?.system_prompt || parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt) {
+        parsedSystemPrompt = parsedToml.system?.system_prompt || parsedToml.system?.systemPrompt || parsedToml.agent?.systemPrompt;
       }
       if (parsedToml.storage?.memory_backend || parsedToml.storage?.memoryBackend) {
         parsedMemoryBackend = parsedToml.storage.memory_backend || parsedToml.storage.memoryBackend;
+        if (!parsedNativeStorage) {
+          parsedNativeStorage = {
+            memoryBackend: parsedMemoryBackend,
+            ...(parsedToml.storage.db_path ? { dbPath: parsedToml.storage.db_path } : {}),
+            ...(parsedToml.storage.vector_db_url ? { vectorDbUrl: parsedToml.storage.vector_db_url } : {}),
+          };
+        }
+      }
+      const rawDcTbl = parsedToml.channels?.discord;
+      if (rawDcTbl && typeof rawDcTbl === 'object' && !Array.isArray(rawDcTbl)) {
+        const isDirect = 'enabled' in rawDcTbl || 'bot_token' in rawDcTbl;
+        const dcEntry = isDirect
+          ? rawDcTbl
+          : (v4.boundDiscordAlias && rawDcTbl[v4.boundDiscordAlias]) || rawDcTbl.main || rawDcTbl.discord || Object.values(rawDcTbl).find((v: any) => v && typeof v === 'object');
+        if (dcEntry && typeof dcEntry === 'object') {
+          const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+          const rawTok = typeof (dcEntry as any).bot_token === 'string' ? (dcEntry as any).bot_token.trim() : '';
+          const safeTok = !rawTok
+            ? ''
+            : (rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok))
+            ? rawTok
+            : 'env:ZEROCLAW_DISCORD_TOKEN';
+          parsedNativeTomlDiscord = {
+            enabled: Boolean((dcEntry as any).enabled),
+            botToken: safeTok,
+            guildIds: toCsv((dcEntry as any).guild_ids),
+            allowedChannels: toCsv((dcEntry as any).channel_ids ?? (dcEntry as any).allowed_channels),
+            allowedUsers: toCsv((dcEntry as any).allowed_users),
+            requireMention:
+              (dcEntry as any).mention_only !== undefined
+                ? Boolean((dcEntry as any).mention_only)
+                : (dcEntry as any).require_mention !== undefined
+                ? Boolean((dcEntry as any).require_mention)
+                : false,
+          };
+        }
+      }
+      const rawTgTbl = parsedToml.channels?.telegram;
+      if (rawTgTbl && typeof rawTgTbl === 'object' && !Array.isArray(rawTgTbl)) {
+        const isDirect = 'enabled' in rawTgTbl || 'bot_token' in rawTgTbl;
+        const tgEntry = isDirect
+          ? rawTgTbl
+          : (v4.boundTelegramAlias && rawTgTbl[v4.boundTelegramAlias]) || rawTgTbl.main || Object.values(rawTgTbl).find((v: any) => v && typeof v === 'object');
+        if (tgEntry && typeof tgEntry === 'object') {
+          const toCsv = (val: any) => Array.isArray(val) ? val.map(String).join(', ') : (typeof val === 'string' ? val : '');
+          const rawTok = typeof (tgEntry as any).bot_token === 'string' ? (tgEntry as any).bot_token.trim() : '';
+          const safeTok = !rawTok
+            ? 'env:ZEROCLAW_TELEGRAM_TOKEN'
+            : (rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok))
+            ? rawTok
+            : 'env:ZEROCLAW_TELEGRAM_TOKEN';
+          parsedNativeTomlTelegram = {
+            enabled: (tgEntry as any).enabled !== undefined ? Boolean((tgEntry as any).enabled) : true,
+            botToken: safeTok,
+            allowedUsers: toCsv((tgEntry as any).allowed_users),
+            mode: typeof (tgEntry as any).mode === 'string' ? (tgEntry as any).mode : 'polling',
+          };
+        }
       }
       if (parsedToml.fallback && typeof parsedToml.fallback === 'object') {
         const fb = parsedToml.fallback;
@@ -4057,7 +4171,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
           ...parsedFallback,
           ...fb,
           enabled: fb.enabled !== undefined ? Boolean(fb.enabled) : parsedFallback.enabled,
-          apiKey: fb.apiKey || fb.api_key || parsedFallback.apiKey || '',
+          apiKey: '',
           baseUrl: fb.baseUrl || fb.base_url || parsedFallback.baseUrl || '',
           provider: fb.provider || fb.fallbackProvider || fb.fallback_provider || parsedFallback.provider,
           model: fb.model || fb.fallbackModel || fb.fallback_model || parsedFallback.model
@@ -4227,19 +4341,27 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
       }
     } catch {}
   }
+  const effectiveDiscord = parsedNativeDiscord || parsedNativeTomlDiscord;
+  const effectiveTelegram = parsedNativeTelegram || parsedNativeTomlTelegram;
   const persistedChannels = persistedAgentCfg?.channels && typeof persistedAgentCfg.channels === 'object'
     ? persistedAgentCfg.channels
     : {};
   const persistedStorage = persistedAgentCfg?.storage && typeof persistedAgentCfg.storage === 'object'
     ? persistedAgentCfg.storage
     : {};
+  const resolvedMemoryBackend = persistedStorage.memoryBackend || parsedNativeStorage?.memoryBackend || parsedMemoryBackend || 'everos';
+  const resolvedVectorDbUrl = persistedStorage.vectorDbUrl || parsedNativeStorage?.vectorDbUrl || '';
+  const responseNativeContent =
+    agentId === 'zeroclaw' && typeof nativeContent === 'string' && nativeContent.trim()
+      ? sanitizeRawConfigContentPreSave(nativeContent, 'toml', 'zeroclaw').content
+      : nativeContent;
 
   return {
     success: true,
     agentId,
     nativeFileName,
     nativeFormat,
-    nativeContent,
+    nativeContent: responseNativeContent,
     detectedOpenClawVersion: agentId === 'openclaw' ? detectedOpenClawVersion : undefined,
     filePath: `data/clawdock/${nativeFileName}`,
     source,
@@ -4256,8 +4378,8 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         baseUrl: parsedModelBaseUrl || (agentId === 'hermes-agent' ? 'http://192.168.1.49:11434' : undefined),
         temperature: parsedTemperature,
         reasoningEffort: 'high',
-        maxTokens: agentId === 'hermes-agent' ? 8192 : 4096,
-        contextWindow: agentId === 'hermes-agent' ? 200000 : 128000,
+        maxTokens: parsedMaxTokens,
+        contextWindow: parsedContextWindow,
         topP: 0.95
       },
       channels: {
@@ -4267,7 +4389,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
           allowedUsers: '@developer',
           mode: 'polling',
           ...(persistedChannels.telegram || {}),
-          ...(parsedNativeTelegram || {}),
+          ...(effectiveTelegram || {}),
         },
         discord: {
           enabled: false,
@@ -4275,7 +4397,7 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
           clientId: '',
           guildIds: '',
           ...(persistedChannels.discord || {}),
-          ...(parsedNativeDiscord || {}),
+          ...(effectiveDiscord || {}),
         },
         slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true, ...(persistedChannels.slack || {}) },
         whatsapp: { enabled: false, sessionId: '', webhookUrl: '', ...(persistedChannels.whatsapp || {}) },
@@ -4299,20 +4421,24 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
         securityProfileFile: '.security.yml'
       },
       storage: {
-        memoryBackend: (persistedStorage.memoryBackend || parsedMemoryBackend || 'everos') as any,
-        dbPath: persistedStorage.dbPath || `/data/everos/memories/${agentId}`,
-        autoSummarizeInterval: persistedStorage.autoSummarizeInterval ?? 25,
-        maxHistoryTurns: persistedStorage.maxHistoryTurns ?? 100,
-        vectorDbUrl: normalizeEverosUrlServer(persistedStorage.vectorDbUrl, persistedStorage.memoryBackend || parsedMemoryBackend || 'everos'),
+        memoryBackend: resolvedMemoryBackend as any,
+        dbPath: persistedStorage.dbPath || parsedNativeStorage?.dbPath || `/data/everos/memories/${agentId}`,
+        autoSummarizeInterval: persistedStorage.autoSummarizeInterval ?? parsedNativeStorage?.autoSummarizeInterval ?? 25,
+        maxHistoryTurns: persistedStorage.maxHistoryTurns ?? parsedNativeStorage?.maxHistoryTurns ?? 100,
+        vectorDbUrl: normalizeEverosUrlServer(resolvedVectorDbUrl, resolvedMemoryBackend),
         embeddingCacheSizeMb:
           persistedStorage.embeddingCacheSizeMb !== undefined
             ? persistedStorage.embeddingCacheSizeMb
+            : parsedNativeStorage?.embeddingCacheSizeMb !== undefined
+            ? parsedNativeStorage.embeddingCacheSizeMb
             : agentId === 'zeroclaw'
             ? 64
             : agentId === 'picoclaw'
             ? 128
             : 256,
-        ...(persistedStorage.embeddingModel ? { embeddingModel: persistedStorage.embeddingModel } : {}),
+        ...(persistedStorage.embeddingModel || parsedNativeStorage?.embeddingModel
+          ? { embeddingModel: persistedStorage.embeddingModel || parsedNativeStorage?.embeddingModel }
+          : {}),
         ...(persistedStorage.hybridAlpha !== undefined ? { hybridAlpha: persistedStorage.hybridAlpha } : {}),
         ...(persistedStorage.collectionName ? { collectionName: persistedStorage.collectionName } : {}),
         ...(persistedStorage.redisPrefix ? { redisPrefix: persistedStorage.redisPrefix } : {}),
@@ -5070,106 +5196,27 @@ ${Object.entries(env).map(([k, v]) => `  ${k}: "${v}"`).join('\n')}
 `;
 }
 
-function generateZeroClawToml(cfg: any): string {
-  const m = cfg?.model || {};
-  const sys = cfg?.system || {};
-  const sec = cfg?.security || {};
-  const sto = cfg?.storage || {};
-  const env = cfg?.customEnv || {};
-  const ch = cfg?.channels || {};
-
-  const model = m.model || 'deepseek-r1';
-  const provider = m.provider || 'deepseek';
-  const apiKey = m.apiKey || '';
-  const baseUrl = m.baseUrl || '';
-  const temperature = m.temperature ?? 0.2;
-  const maxTokens = m.maxTokens ?? 4096;
-  const contextWindow = m.contextWindow ?? 64000;
-
-  const intVersion = convertLegacyVersionToInt(cfg?.schema_version ?? cfg?.version, 'zeroclaw');
-
-  let tomlStr = `schema_version = ${intVersion}
-
-[agent]
-id = "${cfg?.agentId || 'zeroclaw'}"
-version = ${intVersion}
-name = "${sys?.agentName || 'ZeroClaw Edge'}"
-persona = "${sys?.personaName || 'Zero'}"
-
-[daemon]
-port = ${cfg?.port || 8081}
-rust_log = "${env?.RUST_LOG || 'info'}"
-max_ram_mb = ${env?.ZEROCLAW_MAX_RAM_MB || 16}
-unix_socket = "/var/run/zeroclaw.sock"
-
-[model]
-provider = "${provider}"
-model = "${model}"
-temperature = ${temperature}
-max_tokens = ${maxTokens}
-context_window = ${contextWindow}
-`;
-
-  if (apiKey) {
-    tomlStr += `api_key = "${apiKey}"\n`;
+function readExistingZeroClawTomlServer(extraPaths: string[] = []): string {
+  const candidates = [
+    '/home/zeroclaw/config.toml',
+    '/opt/bots/home/zeroclaw/config.toml',
+    '/data/clawdock/zeroclaw.toml',
+    path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'),
+    ...extraPaths,
+  ];
+  for (const cand of candidates) {
+    try {
+      if (cand && fs.existsSync(cand)) {
+        const content = fs.readFileSync(cand, 'utf8');
+        if (content.trim().length > 0) return content;
+      }
+    } catch {}
   }
-  if (baseUrl) {
-    tomlStr += `base_url = "${baseUrl}"\n`;
-  }
+  return '';
+}
 
-  tomlStr += `
-[system]
-preset = "${sys?.preset || 'edge_assistant'}"
-system_prompt = ${JSON.stringify(sys?.systemPrompt || 'You are ZeroClaw, an ultra-fast, minimal AI assistant running natively in Rust.')}
-
-[channels.telegram]
-enabled = ${ch?.telegram?.enabled ?? true}
-bot_token = "${ch?.telegram?.botToken || 'env:ZEROCLAW_TELEGRAM_TOKEN'}"
-allowed_users = ${JSON.stringify(ch?.telegram?.allowedUsers || ['@edge_admin'])}
-mode = "${ch?.telegram?.mode || 'polling'}"
-${(() => {
-  const dc = ch?.discord;
-  if (!dc || (!dc.enabled && !dc.botToken && !dc.guildIds && !dc.allowedChannels)) {
-    return '';
-  }
-  const rawTok = String(dc.botToken || '').trim();
-  const safeTok = rawTok.startsWith('env:') ? rawTok : 'env:ZEROCLAW_DISCORD_TOKEN';
-  const guildIds = (Array.isArray(dc.guildIds) ? dc.guildIds : String(dc.guildIds || '').split(','))
-    .map((s: any) => String(s || '').trim())
-    .filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
-  const channelIds = (Array.isArray(dc.allowedChannels) ? dc.allowedChannels : String(dc.allowedChannels || '').split(','))
-    .map((s: any) => String(s || '').trim())
-    .filter(Boolean);
-  const channelLine = channelIds.length > 0 ? `\nchannel_ids = ${JSON.stringify(channelIds)}` : '';
-  return `
-[channels.discord.main]
-enabled = ${Boolean(dc.enabled)}
-bot_token = "${safeTok}"
-guild_ids = ${JSON.stringify(guildIds)}${channelLine}
-mention_only = ${Boolean(dc.requireMention ?? false)}
-`;
-})()}
-[channels.webhook]
-enabled = ${ch?.webhook?.enabled ?? true}
-port = ${ch?.webhook?.port ?? 8081}
-auth_token = "${ch?.webhook?.authToken || process.env.ZEROCLAW_WEBHOOK_AUTH_TOKEN || ''}"
-
-[security]
-sandbox_mode = "${sec?.sandboxMode || 'docker_isolated'}"
-allowed_directories = ${JSON.stringify(sec?.allowedDirectories || ['/var/zeroclaw/workspace'])}
-max_execution_time_sec = ${sec?.maxExecutionTimeSec ?? 60}
-require_approval_for_commands = ${sec?.requireApprovalForCommands ?? true}
-
-[storage]
-memory_backend = "${sto?.memoryBackend || 'everos'}"
-db_path = "${sto?.dbPath || '/data/everos/memories/zeroclaw'}"
-auto_summarize_interval = ${sto?.autoSummarizeInterval ?? 50}
-max_history_turns = ${sto?.maxHistoryTurns ?? 40}
-vector_db_url = "${sto?.vectorDbUrl || resolveDefaultEverosUrl()}"
-embedding_cache_size_mb = ${sto?.embeddingCacheSizeMb ?? 64}
-`;
-
-  return tomlStr;
+function generateZeroClawToml(cfg: any, existingNativeContent?: string): string {
+  return generateZeroClawV4Toml(cfg, existingNativeContent ?? readExistingZeroClawTomlServer());
 }
 
 function resolvePicoClawIntVersionServer(existingVersion: unknown, cfgVersion: unknown): number {
@@ -5449,6 +5496,7 @@ app.put('/api/agents/:id/config', (req, res) => {
     try { fs.writeFileSync(relPath, nativeContent, 'utf8'); } catch {}
 
     // Sync config into mounted /home/<agentId> volume paths if present
+    let runtimeZeroClawContent = nativeContent;
     try {
       const homeTargets: Record<string, string[]> = {
         'hermes-agent': [
@@ -5458,8 +5506,9 @@ app.put('/api/agents/:id/config', (req, res) => {
           '/home/sargus/.hermes-data/config.yaml'
         ],
         'zeroclaw': [
-          '/home/zeroclaw/.zeroclaw/config.toml',
-          '/home/zeroclaw/config.toml'
+          '/home/zeroclaw/config.toml',
+          '/opt/bots/home/zeroclaw/config.toml',
+          '/home/zeroclaw/.zeroclaw/config.toml'
         ],
         'openclaw': [
           '/home/openclaw/.openclaw/openclaw.json',
@@ -5491,8 +5540,14 @@ app.put('/api/agents/:id/config', (req, res) => {
               preserveExistingIfEmpty: true,
             })
           : nativeContent;
+      if (agentId === 'zeroclaw') {
+        runtimeZeroClawContent = containerNativeContent;
+      }
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
+        if (agentId === 'zeroclaw' && targetFile.endsWith('/.zeroclaw/config.toml') && !fs.existsSync(targetFile)) {
+          continue;
+        }
         const parentUserDir = targetFile.startsWith('/opt/bots/home/')
           ? targetFile.split('/').slice(0, 5).join('/')
           : targetFile.startsWith('/data/')
@@ -5501,15 +5556,22 @@ app.put('/api/agents/:id/config', (req, res) => {
         if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
           try {
             fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-            const contentToWrite =
-              agentId === 'zeroclaw' && discordInput && typeof discordInput === 'object' && fs.existsSync(targetFile)
+            let contentToWrite = containerNativeContent;
+            if (agentId === 'zeroclaw') {
+              const existingTargetRaw = fs.existsSync(targetFile) ? fs.readFileSync(targetFile, 'utf8') : '';
+              const mergedTarget = existingTargetRaw && config
+                ? mergeZeroClawTomlConfig(existingTargetRaw, config, { preserveSecrets: true })
+                : (existingTargetRaw || containerNativeContent);
+              contentToWrite = discordInput && typeof discordInput === 'object'
                 ? resolveZeroClawRuntimeTomlSecretsServer(
-                    fs.readFileSync(targetFile, 'utf8'),
+                    mergedTarget,
                     discordInput,
                     runtimeSecretOverrides,
                     { preserveExistingIfEmpty: true }
                   )
-                : containerNativeContent;
+                : mergedTarget;
+              runtimeZeroClawContent = contentToWrite;
+            }
             fs.writeFileSync(targetFile, contentToWrite, 'utf8');
             if (agentId === 'picoclaw' || agentId === 'zeroclaw') {
               fs.chmodSync(targetFile, 0o600);
@@ -5671,8 +5733,8 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'zeroclaw') {
               try {
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.zeroclaw /home/zeroclaw/.zeroclaw /etc/zeroclaw /workspace && cat > /root/.zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /home/zeroclaw/.zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /root/.zeroclaw/config.toml /workspace/zeroclaw.toml"`, {
-                  input: nativeContent,
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.zeroclaw /home/zeroclaw /home/zeroclaw/.zeroclaw /etc/zeroclaw /workspace && cat > /home/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /root/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /home/zeroclaw/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /workspace/zeroclaw.toml"`, {
+                  input: runtimeZeroClawContent,
                   encoding: 'utf8',
                   timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
@@ -11293,6 +11355,12 @@ function getMemoryBackendDefinitionsServer(): Record<string, { label: string; de
       defaultPathPrefix: '/workspace/memory',
       requiresUrl: false,
     },
+    mem0: {
+      label: 'Mem0 Memory Plugin',
+      defaultUrl: 'http://mem0-service:8888',
+      defaultPathPrefix: '/data/mem0/memories',
+      requiresUrl: true,
+    },
   };
 }
 
@@ -11506,9 +11574,21 @@ function writeAgentNativeStorageFileServer(targetId: string, fullCfg: any): void
     } catch {}
   } else if (targetId === 'zeroclaw') {
     try {
-      const nextZero = generateZeroClawToml(fullCfg);
-      try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', nextZero, 'utf8'); } catch {}
-      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), nextZero, 'utf8'); } catch {}
+      const storageOnlyCfg = { storage: fullCfg?.storage };
+      const rawMergedStore = generateZeroClawToml(storageOnlyCfg, readExistingZeroClawTomlServer());
+      const sanitizedStore = sanitizeRawConfigContentPreSave(rawMergedStore, 'toml', 'zeroclaw').content;
+      try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', sanitizedStore, 'utf8'); } catch {}
+      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), sanitizedStore, 'utf8'); } catch {}
+      for (const rtTarget of ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']) {
+        try {
+          if (fs.existsSync(rtTarget)) {
+            const currentRt = fs.readFileSync(rtTarget, 'utf8');
+            const nextRt = mergeZeroClawTomlConfig(currentRt, storageOnlyCfg, { preserveSecrets: true });
+            fs.writeFileSync(rtTarget, nextRt, 'utf8');
+            fs.chmodSync(rtTarget, 0o600);
+          }
+        } catch {}
+      }
     } catch {}
   } else if (targetId === 'hermes-agent') {
     try {

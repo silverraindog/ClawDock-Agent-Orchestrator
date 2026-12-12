@@ -494,11 +494,12 @@ def _update_toml_version_and_secrets(
     reparsed = tomllib.loads(updated)
     sanitized_obj, secrets_modified, sanitized_fields = sanitize_pre_save_payload(reparsed, agent_id)
     if secrets_modified:
-        # Replace targeted hardcoded secret string literals line-by-line in TOML safely
+        lines = updated.splitlines()
+        section_header_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
         for field_path in sanitized_fields:
             parts = field_path.split(".")
             leaf_key = parts[-1]
-            # Resolve sanitized placeholder
+            target_section = ".".join(parts[:-1]) if len(parts) > 1 else ""
             cursor: Any = sanitized_obj
             for p in parts:
                 if isinstance(cursor, dict) and p in cursor:
@@ -508,12 +509,18 @@ def _update_toml_version_and_secrets(
                     break
             if isinstance(cursor, str):
                 escaped_val = cursor.replace('"', '\\"')
-                updated = re.sub(
-                    rf'^(\s*{re.escape(leaf_key)}\s*=\s*)(["\'])[^"\']*\2',
-                    rf'\g<1>"{escaped_val}"',
-                    updated,
-                    flags=re.MULTILINE,
-                )
+                key_line_re = re.compile(rf'^(\s*{re.escape(leaf_key)}\s*=\s*)(["\'])[^"\']*\2')
+                current_section = ""
+                for idx, line in enumerate(lines):
+                    sec_match = section_header_re.match(line)
+                    if sec_match:
+                        current_section = sec_match.group(1).strip()
+                        continue
+                    if current_section == target_section:
+                        next_line, sub_count = key_line_re.subn(rf'\g<1>"{escaped_val}"', line, count=1)
+                        if sub_count:
+                            lines[idx] = next_line
+        updated = "\n".join(lines) + ("\n" if updated.endswith("\n") else "")
         modified = True
 
     # Validate final TOML

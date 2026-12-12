@@ -2107,7 +2107,8 @@ export default function App() {
             nativeContent = YAML.dump(normalizedConfig);
           }
         } else if (nativeInfo.format === 'toml') {
-          nativeContent = generateZeroClawToml(normalizedConfig);
+          const existingLocalNative = getLocalPersistence()?.nativeFiles?.[selectedAgentId];
+          nativeContent = generateZeroClawToml(normalizedConfig, existingLocalNative);
         } else if (selectedAgentId === 'openclaw') {
           const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
           nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);

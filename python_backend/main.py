@@ -43,6 +43,7 @@ import picoclaw_launcher
 import hermes_config
 import env_files
 import semver_utils
+import zeroclaw_v4
 from sqlite_migration import (
     SqliteConfigMigrator,
     convert_legacy_version_to_int,
@@ -180,6 +181,7 @@ def _get_memory_backend_definitions_py() -> Dict[str, Dict[str, Any]]:
         "chroma": {"label": "ChromaDB Vector Store", "defaultUrl": "http://chromadb:8000", "defaultPathPrefix": "/data/chroma", "requiresUrl": True},
         "redis": {"label": "Redis Memory Store", "defaultUrl": "redis://redis:6379/0", "defaultPathPrefix": "/data/redis", "requiresUrl": True},
         "markdown": {"label": "Local Markdown Files", "defaultUrl": "", "defaultPathPrefix": "/workspace/memory", "requiresUrl": False},
+        "mem0": {"label": "Mem0 Memory Plugin", "defaultUrl": "http://mem0-service:8888", "defaultPathPrefix": "/data/mem0/memories", "requiresUrl": True},
     }
 
 
@@ -978,24 +980,92 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
                     webhook_enabled = bool(ch["webhook"].get("enabled", True))
         except Exception:
             pass
-    elif ffmt == "toml":
+    base_url = ""
+    sandbox_mode = "docker_isolated"
+    toml_discord: Optional[Dict[str, Any]] = None
+    toml_telegram: Optional[Dict[str, Any]] = None
+    toml_storage: Optional[Dict[str, Any]] = None
+    toml_fallback: Optional[Dict[str, Any]] = None
+
+    if ffmt == "toml":
+        v4: Dict[str, Any] = {}
         try:
-            m_prov = re.search(r'provider\s*=\s*["\']([^"\']+)["\']', native_content)
-            if m_prov: provider = m_prov.group(1)
-            m_mod = re.search(r'model\s*=\s*["\']([^"\']+)["\']', native_content)
-            if m_mod: model_name = m_mod.group(1)
-            m_temp = re.search(r'temperature\s*=\s*([0-9.]+)', native_content)
-            if m_temp: temp = float(m_temp.group(1))
-            m_prompt = re.search(r'system_prompt\s*=\s*["\']([^"\']+)["\']', native_content)
-            if m_prompt: system_prompt = m_prompt.group(1)
-            m_name = re.search(r'name\s*=\s*["\']([^"\']+)["\']', native_content)
-            if m_name: agent_name = m_name.group(1)
-            m_tokens = re.search(r'max_tokens\s*=\s*([0-9]+)', native_content)
-            if m_tokens: max_tokens = int(m_tokens.group(1))
-            m_ctx = re.search(r'context_window\s*=\s*([0-9]+)', native_content)
-            if m_ctx: ctx = int(m_ctx.group(1))
+            parsed_toml = zeroclaw_v4.tomllib.loads(native_content) if native_content.strip() else {}
         except Exception:
-            pass
+            parsed_toml = {}
+        if isinstance(parsed_toml, dict) and parsed_toml:
+            v4 = zeroclaw_v4.extract_zeroclaw_v4_fields(parsed_toml)
+            if v4.get("is_v4"):
+                provider = str(v4.get("provider") or provider)
+                model_name = str(v4.get("model") or model_name)
+                if isinstance(v4.get("base_url"), str) and v4["base_url"]:
+                    base_url = v4["base_url"]
+                if v4.get("temperature") is not None:
+                    temp = float(v4["temperature"])
+                if v4.get("max_tokens") is not None:
+                    max_tokens = int(v4["max_tokens"])
+                if v4.get("context_window") is not None:
+                    ctx = int(v4["context_window"])
+                if isinstance(v4.get("agent_name"), str) and v4["agent_name"]:
+                    agent_name = v4["agent_name"]
+                if isinstance(v4.get("system_prompt"), str) and v4["system_prompt"]:
+                    system_prompt = v4["system_prompt"]
+                if isinstance(v4.get("security"), dict) and v4["security"].get("sandboxMode"):
+                    sandbox_mode = str(v4["security"]["sandboxMode"])
+                if isinstance(v4.get("storage"), dict):
+                    toml_storage = v4["storage"]
+                if isinstance(v4.get("discord"), dict):
+                    toml_discord = v4["discord"]
+                    discord_enabled = bool(toml_discord.get("enabled"))
+                if isinstance(v4.get("telegram"), dict):
+                    toml_telegram = v4["telegram"]
+                    telegram_enabled = bool(toml_telegram.get("enabled", True))
+                if isinstance(v4.get("fallback"), dict):
+                    toml_fallback = v4["fallback"]
+
+            # Legacy v1 TOML fields fallback
+            leg_agent = parsed_toml.get("agent") if isinstance(parsed_toml.get("agent"), dict) else {}
+            if isinstance(leg_agent.get("name"), str) and leg_agent["name"]:
+                agent_name = leg_agent["name"]
+            leg_mod = parsed_toml.get("model") if isinstance(parsed_toml.get("model"), dict) else {}
+            if isinstance(leg_mod.get("provider"), str) and leg_mod["provider"]:
+                provider = leg_mod["provider"]
+            if isinstance(leg_mod.get("model"), str) and leg_mod["model"]:
+                model_name = leg_mod["model"]
+            if leg_mod.get("temperature") is not None:
+                temp = float(leg_mod["temperature"])
+            if leg_mod.get("max_tokens") is not None:
+                max_tokens = int(leg_mod["max_tokens"])
+            if leg_mod.get("context_window") is not None:
+                ctx = int(leg_mod["context_window"])
+            leg_sys = parsed_toml.get("system") if isinstance(parsed_toml.get("system"), dict) else {}
+            if isinstance(leg_sys.get("system_prompt") or leg_sys.get("systemPrompt"), str):
+                system_prompt = str(leg_sys.get("system_prompt") or leg_sys.get("systemPrompt"))
+            leg_stor = parsed_toml.get("storage") if isinstance(parsed_toml.get("storage"), dict) else {}
+            if leg_stor and not toml_storage and (leg_stor.get("memory_backend") or leg_stor.get("memoryBackend")):
+                toml_storage = {
+                    "memoryBackend": str(leg_stor.get("memory_backend") or leg_stor.get("memoryBackend")),
+                    **({"dbPath": leg_stor["db_path"]} if isinstance(leg_stor.get("db_path"), str) else {}),
+                    **({"vectorDbUrl": leg_stor["vector_db_url"]} if isinstance(leg_stor.get("vector_db_url"), str) else {}),
+                }
+        else:
+            try:
+                m_prov = re.search(r'provider\s*=\s*["\']([^"\']+)["\']', native_content)
+                if m_prov: provider = m_prov.group(1)
+                m_mod = re.search(r'model\s*=\s*["\']([^"\']+)["\']', native_content)
+                if m_mod: model_name = m_mod.group(1)
+                m_temp = re.search(r'temperature\s*=\s*([0-9.]+)', native_content)
+                if m_temp: temp = float(m_temp.group(1))
+                m_prompt = re.search(r'system_prompt\s*=\s*["\']([^"\']+)["\']', native_content)
+                if m_prompt: system_prompt = m_prompt.group(1)
+                m_name = re.search(r'name\s*=\s*["\']([^"\']+)["\']', native_content)
+                if m_name: agent_name = m_name.group(1)
+                m_tokens = re.search(r'max_tokens\s*=\s*([0-9]+)', native_content)
+                if m_tokens: max_tokens = int(m_tokens.group(1))
+                m_ctx = re.search(r'context_window\s*=\s*([0-9]+)', native_content)
+                if m_ctx: ctx = int(m_ctx.group(1))
+            except Exception:
+                pass
     else:
         # YAML
         try:
@@ -1025,6 +1095,25 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
         except Exception:
             pass
 
+    storage_block: Dict[str, Any] = {
+        "memoryBackend": "everos",
+        "dbPath": f"/data/everos/memories/{agent_id}",
+        "autoSummarizeInterval": 25,
+        "maxHistoryTurns": 100,
+        "vectorDbUrl": _resolve_default_everos_url_py(),
+    }
+    if isinstance(toml_storage, dict):
+        storage_block = {**storage_block, **toml_storage}
+        storage_block = _normalize_storage_for_read_py(agent_id, storage_block)
+
+    tg_block = {"enabled": telegram_enabled, "botToken": "env:TELEGRAM_BOT_TOKEN", "allowedUsers": "@developer", "mode": "polling"}
+    if isinstance(toml_telegram, dict):
+        tg_block = {**tg_block, **toml_telegram}
+
+    dc_block = {"enabled": discord_enabled, "botToken": "", "clientId": "", "guildIds": ""}
+    if isinstance(toml_discord, dict):
+        dc_block = {**dc_block, **toml_discord}
+
     return {
         "agentId": agent_id,
         "version": "1.0.0",
@@ -1032,6 +1121,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "provider": provider,
             "model": model_name,
             "apiKey": "",
+            **({"baseUrl": base_url} if base_url else {}),
             "temperature": temp,
             "reasoningEffort": "high",
             "maxTokens": max_tokens,
@@ -1039,8 +1129,8 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "topP": top_p
         },
         "channels": {
-            "telegram": {"enabled": telegram_enabled, "botToken": "env:TELEGRAM_BOT_TOKEN", "allowedUsers": "@developer", "mode": "polling"},
-            "discord": {"enabled": discord_enabled, "botToken": "", "clientId": "", "guildIds": ""},
+            "telegram": tg_block,
+            "discord": dc_block,
             "slack": {"enabled": slack_enabled, "botToken": "", "appToken": "", "signingSecret": "", "socketMode": True},
             "whatsapp": {"enabled": False, "sessionId": "", "webhookUrl": ""},
             "matrix": {"enabled": False, "homeserver": "", "accessToken": "", "roomIds": ""},
@@ -1055,20 +1145,14 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "autoFormatCode": True
         },
         "security": {
-            "sandboxMode": "docker_isolated",
+            "sandboxMode": sandbox_mode,
             "allowedDirectories": ["/workspace", "/data"],
             "blockNetworkAccess": False,
             "maxExecutionTimeSec": 120,
             "requireApprovalForCommands": False,
             "securityProfileFile": ".security.yml"
         },
-        "storage": {
-            "memoryBackend": "everos",
-            "dbPath": f"/data/everos/memories/{agent_id}",
-            "autoSummarizeInterval": 25,
-            "maxHistoryTurns": 100,
-            "vectorDbUrl": _resolve_default_everos_url_py()
-        },
+        "storage": storage_block,
         "moa": {
             "enabled": agent_id == "hermes-agent",
             "proposerModels": ["claude-3-7-sonnet", "deepseek-r1", "gpt-4o"],
@@ -1077,6 +1161,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
             "temperatureSpread": 0.3,
             "consensusThreshold": 0.85
         },
+        **({"fallback": toml_fallback} if toml_fallback else {}),
         "customEnv": {
             "CONTAINER_MOUNT_DIR": f"/workspace/{agent_id}",
             "LOG_LEVEL": "info"
@@ -1153,24 +1238,47 @@ def docker_exec_config(agent_id: str):
         "picoclaw": ("picoclaw.json", "json"),
     }
     fname, ffmt = file_map.get(agent_id, (f"{agent_id}.json", "json"))
-    candidate_paths = [
-        f"/data/clawdock/{fname}",
-        os.path.join("data", "clawdock", fname),
-        os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json")
-    ]
-    
+    candidate_paths = (
+        [
+            "/home/zeroclaw/config.toml",
+            "/opt/bots/home/zeroclaw/config.toml",
+            f"/data/clawdock/{fname}",
+            os.path.join("data", "clawdock", fname),
+            os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+        ]
+        if agent_id == "zeroclaw"
+        else [
+            f"/data/clawdock/{fname}",
+            os.path.join("data", "clawdock", fname),
+            os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+        ]
+    )
+
     native_content = ""
     source = "clawdock_mount_file"
     file_path = f"data/clawdock/{fname}"
 
-    if os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://"):
+    for p in candidate_paths:
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    content = f.read()
+                    if len(content.strip()) > 10:
+                        native_content = content
+                        file_path = p
+                        source = f"runtime_home_file:{p}" if p.startswith(("/home/zeroclaw", "/opt/bots/home/zeroclaw")) else f"file_mount:{p}"
+                        break
+            except Exception:
+                pass
+
+    if not native_content and (os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")):
         container_candidates = {
             "hermes-agent": ["hermes-agent-core", "hermes-agent"],
             "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
             "openclaw": ["openclaw-hub", "openclaw"],
             "picoclaw": ["picoclaw-edge", "picoclaw"]
         }.get(agent_id, [agent_id])
-        
+
         for c_name in container_candidates:
             try:
                 bin_name = agent_id.replace("-agent", "")
@@ -1188,20 +1296,6 @@ def docker_exec_config(agent_id: str):
                     break
             except Exception:
                 pass
-
-    if not native_content:
-        for p in candidate_paths:
-            if os.path.exists(p):
-                try:
-                    with open(p, "r", encoding="utf-8") as f:
-                        content = f.read()
-                        if len(content.strip()) > 10:
-                            native_content = content
-                            file_path = p
-                            source = f"file_mount:{p}"
-                            break
-                except Exception:
-                    pass
 
     config_file = os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json")
     schema = None
@@ -1223,6 +1317,12 @@ def docker_exec_config(agent_id: str):
             schema["model"] = {**schema.get("model", {}), **parsed_from_file.get("model", {})}
             schema["system"] = {**schema.get("system", {}), **parsed_from_file.get("system", {})}
             schema["channels"] = {**schema.get("channels", {}), **parsed_from_file.get("channels", {})}
+            if parsed_from_file.get("storage"):
+                schema["storage"] = {**schema.get("storage", {}), **parsed_from_file["storage"]}
+            if parsed_from_file.get("security"):
+                schema["security"] = {**schema.get("security", {}), **parsed_from_file["security"]}
+            if parsed_from_file.get("fallback"):
+                schema["fallback"] = {**schema.get("fallback", {}), **parsed_from_file["fallback"]}
 
     if not schema:
         schema = parse_native_content_to_schema(agent_id, "", ffmt)
@@ -1232,7 +1332,7 @@ def docker_exec_config(agent_id: str):
         if ffmt == "yaml":
             native_content = f'version: "1.0.0"\nagent_id: "{agent_id}"\nagent_name: "{schema.get("system", {}).get("agentName", agent_id)}"\nmodel:\n  provider: "{schema.get("model", {}).get("provider", "anthropic")}"\n  model: "{schema.get("model", {}).get("model", "claude-3-7-sonnet")}"\n  temperature: {schema.get("model", {}).get("temperature", 0.3)}\nsystem_prompt: "{schema.get("system", {}).get("systemPrompt", "You are an autonomous AI.")}"\n'
         elif ffmt == "toml":
-            native_content = f'[agent]\nname = "{schema.get("system", {}).get("agentName", agent_id)}"\n\n[model]\nprovider = "{schema.get("model", {}).get("provider", "deepseek")}"\nmodel = "{schema.get("model", {}).get("model", "deepseek-r1")}"\ntemperature = {schema.get("model", {}).get("temperature", 0.1)}\n\n[system]\nsystem_prompt = "{schema.get("system", {}).get("systemPrompt", "You are an autonomous agent.")}"\n'
+            native_content = zeroclaw_v4.build_default_zeroclaw_v4_toml(schema)
         else:
             if agent_id == "openclaw":
                 native_content = json.dumps(sanitize_openclaw_native_obj(schema), indent=2)
@@ -1243,12 +1343,16 @@ def docker_exec_config(agent_id: str):
             else:
                 native_content = json.dumps(schema, indent=2)
 
+    response_native_content = native_content
+    if agent_id == "zeroclaw" and isinstance(native_content, str) and native_content.strip():
+        response_native_content, _, _ = sanitize_raw_config_pre_save(native_content, "toml", "zeroclaw")
+
     return {
         "success": True,
         "agentId": agent_id,
         "nativeFileName": fname,
         "nativeFormat": ffmt,
-        "nativeContent": native_content,
+        "nativeContent": response_native_content,
         "filePath": file_path,
         "source": source,
         "configSchema": schema,
@@ -1367,8 +1471,24 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         has_native_content = True
 
     zeroclaw_discord_logs: List[str] = []
-    if agent_id == "zeroclaw" and not has_native_content and isinstance(raw_discord_input, dict):
-        zeroclaw_discord_logs = _sync_zeroclaw_discord_toml_files_py(raw_discord_input, runtime_secret_overrides)
+    if agent_id == "zeroclaw" and not has_native_content and isinstance(cfg, dict):
+        base_zeroclaw = ""
+        for cand in (
+            "/home/zeroclaw/config.toml",
+            "/opt/bots/home/zeroclaw/config.toml",
+            "/data/clawdock/zeroclaw.toml",
+            os.path.join("data", "clawdock", "zeroclaw.toml"),
+        ):
+            if os.path.isfile(cand):
+                try:
+                    raw_cand = Path(cand).read_text(encoding="utf-8")
+                    if raw_cand.strip():
+                        base_zeroclaw = raw_cand
+                        break
+                except OSError:
+                    continue
+        native_content = zeroclaw_v4.merge_zeroclaw_toml_config(base_zeroclaw, cfg, preserve_secrets=True)
+        has_native_content = True
 
     if has_native_content:
         if agent_id == "openclaw":
@@ -1439,7 +1559,11 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         # Also sync native config to mounted agent home directories if present
         home_targets = {
             "hermes-agent": ["/home/hermes-agent/.hermes/config.yaml", "/home/hermes-agent/config.yaml"],
-            "zeroclaw": ["/home/zeroclaw/config.toml", "/home/zeroclaw/zeroclaw.toml"],
+            "zeroclaw": [
+                "/home/zeroclaw/config.toml",
+                "/opt/bots/home/zeroclaw/config.toml",
+                "/home/zeroclaw/.zeroclaw/config.toml",
+            ],
             "openclaw": [
                 "/home/openclaw/.openclaw/openclaw.json",
                 "/home/openclaw/openclaw.json",
@@ -1465,6 +1589,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             else native_content
         )
         for target_path in home_targets:
+            if agent_id == "zeroclaw" and target_path.endswith("/.zeroclaw/config.toml") and not os.path.isfile(target_path):
+                continue
             parent_dir = os.path.dirname(target_path)
             if target_path.startswith("/opt/bots/home/"):
                 root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
@@ -1477,14 +1603,24 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             if root_exists:
                 try:
                     os.makedirs(parent_dir, exist_ok=True)
+                    content_to_write = container_native_content
+                    if agent_id == "zeroclaw":
+                        existing_rt = Path(target_path).read_text(encoding="utf-8") if os.path.isfile(target_path) else ""
+                        content_to_write = (
+                            zeroclaw_v4.merge_zeroclaw_toml_config(existing_rt, cfg, preserve_secrets=True)
+                            if (existing_rt and isinstance(cfg, dict))
+                            else (existing_rt or container_native_content)
+                        )
                     with open(target_path, "w", encoding="utf-8") as f:
-                        f.write(container_native_content)
+                        f.write(content_to_write)
                     if agent_id in ("picoclaw", "zeroclaw"):
                         os.chmod(target_path, 0o600)
                 except OSError as exc:
                     logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
 
-        if agent_id == "openclaw":
+        if agent_id == "zeroclaw" and isinstance(raw_discord_input, dict):
+            zeroclaw_discord_logs = _sync_zeroclaw_discord_toml_files_py(raw_discord_input, runtime_secret_overrides)
+        elif agent_id == "openclaw":
             gw = _get_persisted_gateway_settings()
             sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
 
@@ -5480,6 +5616,40 @@ def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default=
         updated_agents[tid] = per_storage
         configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "storage": per_storage}
         _sync_agent_everos_env_vars_py(tid, per_storage, only_if_missing=False)
+        if tid == "zeroclaw":
+            storage_cfg = {"storage": per_storage}
+            base_store_toml = ""
+            for store_cand in (
+                "/home/zeroclaw/config.toml",
+                "/opt/bots/home/zeroclaw/config.toml",
+                "/data/clawdock/zeroclaw.toml",
+                os.path.join("data", "clawdock", "zeroclaw.toml"),
+            ):
+                if os.path.isfile(store_cand):
+                    try:
+                        base_store_toml = Path(store_cand).read_text(encoding="utf-8")
+                        if base_store_toml.strip():
+                            break
+                    except OSError:
+                        continue
+            merged_store_toml = zeroclaw_v4.merge_zeroclaw_toml_config(base_store_toml, storage_cfg, preserve_secrets=True)
+            sanitized_store_toml, _, _ = sanitize_raw_config_pre_save(merged_store_toml, "toml", "zeroclaw")
+            for out_dir in ("/data/clawdock", os.path.join("data", "clawdock")):
+                try:
+                    os.makedirs(out_dir, exist_ok=True)
+                    Path(os.path.join(out_dir, "zeroclaw.toml")).write_text(sanitized_store_toml, encoding="utf-8")
+                    break
+                except OSError:
+                    continue
+            for rt_cand in ("/home/zeroclaw/config.toml", "/opt/bots/home/zeroclaw/config.toml"):
+                if os.path.isfile(rt_cand):
+                    try:
+                        cur_rt = Path(rt_cand).read_text(encoding="utf-8")
+                        next_rt = zeroclaw_v4.merge_zeroclaw_toml_config(cur_rt, storage_cfg, preserve_secrets=True)
+                        Path(rt_cand).write_text(next_rt, encoding="utf-8")
+                        os.chmod(rt_cand, 0o600)
+                    except OSError:
+                        pass
 
     next_data, is_gw_write, _ = merge_persistence_safely(persisted, {"configs": configs_patch}, f"PUT /api/memory-backend/{agent_id}")
     write_persistence_all(next_data, f"PUT /api/memory-backend/{agent_id}", force_gateway_audit=is_gw_write)

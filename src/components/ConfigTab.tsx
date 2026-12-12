@@ -211,7 +211,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
   const buildNativeText = (cfg: AgentFullConfig, existingNative?: string): string => {
     if (agentId === 'hermes-agent') return generateHermesYaml(cfg);
-    if (agentId === 'zeroclaw') return generateZeroClawToml(cfg);
+    if (agentId === 'zeroclaw') return generateZeroClawToml(cfg, existingNative);
     if (agentId === 'openclaw') return generateOpenClawJson(cfg, existingNative);
     if (agentId === 'picoclaw') return generatePicoClawJson(cfg, existingNative);
     return JSON.stringify(cfg, null, 2);
