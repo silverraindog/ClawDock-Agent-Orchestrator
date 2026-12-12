@@ -11,6 +11,9 @@ __pycache__/
 *.pyd
 .Python
 .env.*
+.env.openclaw
+.env.picoclaw
+.env.zeroclaw
 !.env.example
 env/
 venv/
