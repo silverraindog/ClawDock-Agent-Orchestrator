@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   Check,
   Code2,
@@ -9,6 +10,35 @@ import {
   Send,
 } from 'lucide-react';
 import { AgentId } from '../types';
+import {
+  checkDiscordWebhookHandshake,
+  type DiscordWebhookLivenessState,
+} from '../utils/apiBridge';
+import { DiscordWebhookStatusBadge } from './DiscordWebhookStatusBadge';
+
+const CLIENT_DISCORD_WEBHOOK_RE =
+  /^https:\/\/(discord\.com|ptb\.discord\.com|canary\.discord\.com|discordapp\.com)\/api\/(?:v\d{1,2}\/)?webhooks\/\d{15,22}\/[A-Za-z0-9._-]{20,120}\/?$/i;
+const HANDSHAKE_REFRESH_INTERVAL_MS = 30_000;
+
+function isWebhookPlaceholder(raw: string): boolean {
+  const trimmed = raw.trim();
+  return (
+    !trimmed ||
+    trimmed === '••••••••' ||
+    trimmed.startsWith('env:') ||
+    (trimmed.startsWith('${') && trimmed.endsWith('}'))
+  );
+}
+
+interface HandshakeSnapshot {
+  state: DiscordWebhookLivenessState;
+  latencyMs: number | null;
+  webhookName: string | null;
+  maskedTarget: string | null;
+  message: string | null;
+  checkedAtLabel: string | null;
+  configured: boolean;
+}
 
 export interface DiscordWebhookTestCardProps {
   agentId: AgentId;
@@ -190,6 +220,108 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string; sentAt: string } | null>(null);
+  const [handshake, setHandshake] = useState<HandshakeSnapshot>({
+    state: 'unconfigured',
+    latencyMs: null,
+    webhookName: null,
+    maskedTarget: null,
+    message: null,
+    checkedAtLabel: null,
+    configured: Boolean(savedInEnvMasked || (webhookUrl || '').trim()),
+  });
+
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const hasMountedForTargetRef = useRef<string | null>(null);
+
+  const runHandshakeCheck = useCallback(
+    async (targetUrlOverride?: string, options?: { silent?: boolean }) => {
+      const candidateUrl = (targetUrlOverride ?? webhookUrl ?? '').trim();
+      const seq = ++requestSeqRef.current;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (!options?.silent) {
+        setHandshake((prev) => ({
+          ...prev,
+          state: 'checking',
+        }));
+      }
+
+      try {
+        const result = await checkDiscordWebhookHandshake(agentId, candidateUrl, controller.signal);
+        if (seq !== requestSeqRef.current) return;
+        setHandshake({
+          state: result.state,
+          latencyMs: result.latencyMs,
+          webhookName: result.webhookName,
+          maskedTarget: result.maskedTarget,
+          message: result.message || result.error || null,
+          checkedAtLabel: new Date(result.checkedAt).toLocaleTimeString(),
+          configured: result.configured,
+        });
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || seq !== requestSeqRef.current) return;
+        setHandshake((prev) => ({
+          ...prev,
+          state: 'unreachable',
+          latencyMs: null,
+          message: 'Could not reach the backend webhook handshake endpoint.',
+          checkedAtLabel: new Date().toLocaleTimeString(),
+        }));
+      }
+    },
+    [agentId, webhookUrl]
+  );
+
+  useEffect(() => {
+    const trimmed = (webhookUrl || '').trim();
+    const isPlaceholder = isWebhookPlaceholder(trimmed);
+    const agentKey = `${agentId}:${savedInEnvMasked ? '1' : '0'}`;
+    const isInitialForAgent = hasMountedForTargetRef.current !== agentKey;
+    hasMountedForTargetRef.current = agentKey;
+
+    if (!isPlaceholder && !CLIENT_DISCORD_WEBHOOK_RE.test(trimmed)) {
+      const timerId = window.setTimeout(() => {
+        abortControllerRef.current?.abort();
+        requestSeqRef.current += 1;
+        setHandshake({
+          state: 'invalid',
+          latencyMs: null,
+          webhookName: null,
+          maskedTarget: null,
+          message: 'Expected https://discord.com/api/webhooks/<id>/<token>.',
+          checkedAtLabel: new Date().toLocaleTimeString(),
+          configured: true,
+        });
+      }, 450);
+      return () => window.clearTimeout(timerId);
+    }
+
+    const delayMs = isInitialForAgent ? 0 : 600;
+    const timerId = window.setTimeout(() => {
+      void runHandshakeCheck(trimmed, { silent: isInitialForAgent && !savedInEnvMasked && isPlaceholder });
+    }, delayMs);
+
+    return () => window.clearTimeout(timerId);
+  }, [agentId, savedInEnvMasked, webhookUrl, runHandshakeCheck]);
+
+  useEffect(() => {
+    if (!handshake.configured || handshake.state === 'invalid' || handshake.state === 'unconfigured') {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      void runHandshakeCheck(webhookUrl, { silent: true });
+    }, HANDSHAKE_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [handshake.configured, handshake.state, webhookUrl, runHandshakeCheck]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleSelectTemplate = (tpl: { id: string; label: string; content: string }) => {
     setActiveTemplateId(tpl.id);
@@ -203,6 +335,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
   const handleSendTest = async () => {
     setSending(true);
     setFeedback(null);
+    const startedAt = Date.now();
     try {
       const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-webhook`, {
         method: 'POST',
@@ -215,18 +348,40 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
           message: testMessage.trim(),
         }),
       });
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
       const ct = res.headers.get('content-type') || '';
       const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : {};
       if (!res.ok || !data?.success) {
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          setHandshake((prev) => ({
+            ...prev,
+            state: 'unauthorized',
+            latencyMs: elapsedMs,
+            message: data?.error || 'Discord rejected the webhook token.',
+            checkedAtLabel: new Date().toLocaleTimeString(),
+            configured: true,
+          }));
+        }
         throw new Error(
           data?.error || data?.detail || `Discord webhook test failed (HTTP ${res.status}).`
         );
       }
 
+      const nowLabel = new Date().toLocaleTimeString();
+      setHandshake((prev) => ({
+        ...prev,
+        state: 'live',
+        latencyMs: elapsedMs,
+        maskedTarget: typeof data.maskedTarget === 'string' ? data.maskedTarget : prev.maskedTarget,
+        message: 'Discord webhook handshake verified via test delivery.',
+        checkedAtLabel: nowLabel,
+        configured: true,
+      }));
+
       const okMsg = `${data.message || 'Test message sent to Discord channel webhook.'}${
         data.maskedTarget ? ` (${data.maskedTarget})` : ''
       }${data.messageId ? ` · Message ID: ${data.messageId}` : ''}`;
-      setFeedback({ ok: true, text: okMsg, sentAt: new Date().toLocaleTimeString() });
+      setFeedback({ ok: true, text: okMsg, sentAt: nowLabel });
       onResult?.('success', okMsg);
     } catch (err) {
       const errMsg =
@@ -238,6 +393,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
     }
   };
 
+  const isCheckingHandshake = handshake.state === 'checking';
   const isBusy = disabled || sending;
 
   return (
@@ -245,7 +401,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
       data-testid={`${prefix}-webhook-card`}
       className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 space-y-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h5 className="text-xs font-bold text-slate-200 flex items-center gap-2">
             <span>Channel Webhook &amp; Markdown Test Notification</span>
@@ -255,10 +411,46 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
             Compose or pick a formatted Markdown notification and send a test ping to {agentLabel}&apos;s connected Discord channel.
           </p>
         </div>
-        {savedInEnvMasked && !webhookUrl && (
-          <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {savedInEnvMasked && !webhookUrl && (
+            <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
+          )}
+          <DiscordWebhookStatusBadge
+            state={handshake.state}
+            latencyMs={handshake.latencyMs}
+            webhookName={handshake.webhookName}
+            lastCheckedLabel={handshake.checkedAtLabel}
+            disabled={disabled}
+            testId={`${prefix}-webhook-status-badge`}
+            onRefresh={() => void runHandshakeCheck()}
+          />
+        </div>
       </div>
+
+      {handshake.message && handshake.state !== 'unconfigured' && (
+        <div
+          data-testid={`${prefix}-webhook-handshake-detail`}
+          className={`flex flex-wrap items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg border ${
+            handshake.state === 'live'
+              ? 'bg-emerald-950/25 border-emerald-800/40 text-emerald-200/90'
+              : handshake.state === 'checking'
+              ? 'bg-indigo-950/25 border-indigo-800/40 text-indigo-200/90'
+              : handshake.state === 'invalid' || handshake.state === 'degraded'
+              ? 'bg-amber-950/25 border-amber-800/40 text-amber-200/90'
+              : 'bg-rose-950/25 border-rose-800/40 text-rose-200/90'
+          }`}
+        >
+          <span className="truncate">
+            {handshake.message}
+            {handshake.maskedTarget ? ` (${handshake.maskedTarget})` : ''}
+          </span>
+          {handshake.checkedAtLabel && (
+            <span className="text-[10px] font-mono tabular-nums opacity-70 shrink-0">
+              {handshake.checkedAtLabel}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
         <div className="relative flex items-center">
@@ -418,16 +610,29 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
-            data-testid={`${prefix}-test-webhook-btn`}
-            onClick={() => void handleSendTest()}
-            disabled={isBusy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-          >
-            <Send className={`w-3.5 h-3.5 ${sending ? 'animate-pulse' : ''}`} />
-            <span>{sending ? 'Sending...' : 'Send Test Message'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid={`${prefix}-check-handshake-btn`}
+              onClick={() => void runHandshakeCheck()}
+              disabled={disabled || isCheckingHandshake}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
+            >
+              <Activity className={`w-3.5 h-3.5 text-indigo-400 ${isCheckingHandshake ? 'animate-pulse' : ''}`} />
+              <span>{isCheckingHandshake ? 'Checking...' : 'Check Handshake'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid={`${prefix}-test-webhook-btn`}
+              onClick={() => void handleSendTest()}
+              disabled={isBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            >
+              <Send className={`w-3.5 h-3.5 ${sending ? 'animate-pulse' : ''}`} />
+              <span>{sending ? 'Sending...' : 'Send Test Message'}</span>
+            </button>
+          </div>
         </div>
       </div>
 

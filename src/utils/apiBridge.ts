@@ -85,55 +85,106 @@ export function getLastKnownApiHealth(): ApiHealthStatus {
   return lastKnownHealth;
 }
 
-export async function probeApiHealth(): Promise<ApiHealthStatus> {
-  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  try {
+let inFlightHealthProbe: Promise<ApiHealthStatus> | null = null;
+let consecutiveHealthFailures = 0;
+
+function formatHealthProbeError(err: any, timedOut: boolean, timeoutMs: number): string {
+  if (timedOut || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+    const secs = Math.max(1, Math.round(timeoutMs / 1000));
+    return `Health check timed out (${secs}s)`;
+  }
+  const msg = typeof err?.message === 'string' ? err.message.trim() : '';
+  if (!msg || /aborted without reason/i.test(msg)) {
+    return 'Health check timed out';
+  }
+  return msg;
+}
+
+export async function probeApiHealth(options?: {
+  manual?: boolean;
+  timeoutMs?: number;
+}): Promise<ApiHealthStatus> {
+  if (inFlightHealthProbe && !options?.manual) {
+    return inFlightHealthProbe;
+  }
+
+  const manual = Boolean(options?.manual);
+  const timeoutMs = Math.max(1000, options?.timeoutMs ?? 8000);
+
+  const run = (async (): Promise<ApiHealthStatus> => {
+    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch('/api/health', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal
-    });
-    clearTimeout(timer);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
-    const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const latencyMs = Math.max(1, Math.round(end - start));
+    try {
+      const res = await fetch('/api/health?ping=1', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal
+      });
 
-    if (!res.ok) {
-      lastKnownHealth = {
-        status: 'unhealthy',
-        latencyMs,
-        statusCode: res.status,
-        uptime: null,
-        timestamp: new Date().toISOString(),
-        errorMessage: `HTTP ${res.status} ${res.statusText}`
-      };
-    } else {
-      const data = await res.json().catch(() => ({}));
-      lastKnownHealth = {
-        status: data?.status === 'ok' || res.ok ? 'healthy' : 'unhealthy',
-        latencyMs,
-        statusCode: res.status,
-        uptime: typeof data?.uptime === 'number' ? data.uptime : null,
-        timestamp: data?.timestamp || new Date().toISOString()
-      };
+      const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const latencyMs = Math.max(1, Math.round(end - start));
+
+      if (!res.ok) {
+        consecutiveHealthFailures += 1;
+        if (manual || lastKnownHealth.status !== 'healthy' || consecutiveHealthFailures >= 2) {
+          lastKnownHealth = {
+            status: 'unhealthy',
+            latencyMs,
+            statusCode: res.status,
+            uptime: null,
+            timestamp: new Date().toISOString(),
+            errorMessage: `HTTP ${res.status} ${res.statusText}`
+          };
+        }
+      } else {
+        const data = await res.json().catch(() => ({}));
+        const ok = data?.status === 'ok' || res.ok;
+        consecutiveHealthFailures = ok ? 0 : consecutiveHealthFailures + 1;
+        lastKnownHealth = {
+          status: ok ? 'healthy' : 'unhealthy',
+          latencyMs,
+          statusCode: res.status,
+          uptime: typeof data?.uptime === 'number' ? data.uptime : null,
+          timestamp: data?.timestamp || new Date().toISOString()
+        };
+      }
+    } catch (err: any) {
+      consecutiveHealthFailures += 1;
+      if (manual || lastKnownHealth.status !== 'healthy' || consecutiveHealthFailures >= 2) {
+        lastKnownHealth = {
+          status: 'unhealthy',
+          latencyMs: null,
+          statusCode: 0,
+          uptime: null,
+          timestamp: new Date().toISOString(),
+          errorMessage: formatHealthProbeError(err, timedOut, timeoutMs)
+        };
+      }
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (err: any) {
-    lastKnownHealth = {
-      status: 'unhealthy',
-      latencyMs: null,
-      statusCode: 0,
-      uptime: null,
-      timestamp: new Date().toISOString(),
-      errorMessage: err?.message || 'Backend unreachable'
-    };
-  }
 
-  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('clawdock:api-health', { detail: lastKnownHealth }));
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('clawdock:api-health', { detail: lastKnownHealth }));
+    }
+    return lastKnownHealth;
+  })();
+
+  inFlightHealthProbe = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightHealthProbe === run) {
+      inFlightHealthProbe = null;
+    }
   }
-  return lastKnownHealth;
 }
 
 export function logApiFailure(details: {
@@ -1041,6 +1092,7 @@ export interface MemoryBackendTestResponse {
   success: boolean;
   reachable: boolean;
   pathWritable: boolean;
+  pathStatus?: 'writable' | 'permission_denied' | 'container_managed';
   latencyMs?: number;
   checkedAt?: string;
   embeddingCacheSizeMb?: number;
@@ -1156,6 +1208,7 @@ export async function testMemoryBackendConnection(
       success: Boolean(res.ok && data?.success),
       reachable: Boolean(data?.reachable),
       pathWritable: Boolean(data?.pathWritable),
+      pathStatus: data?.pathStatus,
       latencyMs: typeof data?.latencyMs === 'number' ? data.latencyMs : undefined,
       checkedAt: typeof data?.checkedAt === 'string' ? data.checkedAt : undefined,
       embeddingCacheSizeMb: typeof data?.embeddingCacheSizeMb === 'number' ? data.embeddingCacheSizeMb : undefined,
@@ -1242,6 +1295,124 @@ export async function testDiscordBotToken(
       success: false,
       agentId,
       error: err?.message || 'Failed to verify Discord Bot Token.',
+    };
+  }
+}
+
+export type DiscordWebhookLivenessState =
+  | 'live'
+  | 'checking'
+  | 'unauthorized'
+  | 'degraded'
+  | 'invalid'
+  | 'unreachable'
+  | 'unconfigured';
+
+export interface DiscordWebhookHandshakeResponse {
+  success: boolean;
+  agentId: string;
+  configured: boolean;
+  live: boolean;
+  state: DiscordWebhookLivenessState;
+  source: 'supplied' | 'env' | 'persistence' | 'none';
+  maskedTarget: string | null;
+  webhookId: string | null;
+  webhookName: string | null;
+  channelId: string | null;
+  guildId: string | null;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  checkedAt: string;
+  message?: string;
+  error?: string;
+}
+
+export async function checkDiscordWebhookHandshake(
+  agentId: AgentId,
+  webhookUrl?: string,
+  signal?: AbortSignal
+): Promise<DiscordWebhookHandshakeResponse> {
+  const checkedAt = new Date().toISOString();
+  try {
+    const trimmed = (webhookUrl || '').trim();
+    const res = await fetch(
+      `/api/agents/${encodeURIComponent(agentId)}/discord/webhook-health`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ webhookUrl: trimmed }),
+        signal,
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    const validStates: DiscordWebhookLivenessState[] = [
+      'live',
+      'checking',
+      'unauthorized',
+      'degraded',
+      'invalid',
+      'unreachable',
+      'unconfigured',
+    ];
+    const resolvedState: DiscordWebhookLivenessState = validStates.includes(data?.state)
+      ? data.state
+      : res.status === 400
+      ? 'invalid'
+      : res.ok && data?.live
+      ? 'live'
+      : 'unreachable';
+
+    return {
+      success: Boolean(res.ok && data?.success),
+      agentId,
+      configured: Boolean(data?.configured),
+      live: Boolean(res.ok && data?.live),
+      state: resolvedState,
+      source:
+        data?.source === 'supplied' ||
+        data?.source === 'env' ||
+        data?.source === 'persistence'
+          ? data.source
+          : 'none',
+      maskedTarget: typeof data?.maskedTarget === 'string' ? data.maskedTarget : null,
+      webhookId: typeof data?.webhookId === 'string' ? data.webhookId : null,
+      webhookName: typeof data?.webhookName === 'string' ? data.webhookName : null,
+      channelId: typeof data?.channelId === 'string' ? data.channelId : null,
+      guildId: typeof data?.guildId === 'string' ? data.guildId : null,
+      httpStatus: typeof data?.httpStatus === 'number' ? data.httpStatus : null,
+      latencyMs: typeof data?.latencyMs === 'number' ? data.latencyMs : null,
+      checkedAt: typeof data?.checkedAt === 'string' ? data.checkedAt : checkedAt,
+      message: typeof data?.message === 'string' ? data.message : undefined,
+      error:
+        typeof data?.error === 'string'
+          ? data.error
+          : typeof data?.detail === 'string'
+          ? data.detail
+          : !res.ok
+          ? `Webhook handshake failed (HTTP ${res.status}).`
+          : undefined,
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      success: false,
+      agentId,
+      configured: Boolean((webhookUrl || '').trim()),
+      live: false,
+      state: 'unreachable',
+      source: 'none',
+      maskedTarget: null,
+      webhookId: null,
+      webhookName: null,
+      channelId: null,
+      guildId: null,
+      httpStatus: null,
+      latencyMs: null,
+      checkedAt,
+      message: 'Could not reach the backend webhook handshake endpoint.',
+      error: 'Could not reach the backend webhook handshake endpoint.',
     };
   }
 }

@@ -475,6 +475,9 @@ export default function App() {
                 const ver = (st as any).version || a.version;
                 const img = (st as any).dockerImage || (ver ? a.dockerImage.replace(/:[^:]+$/, `:${ver}`) : a.dockerImage);
                 const nextStatus = st.status as any;
+                if (nextStatus === 'running') {
+                  consecutivePingFailuresRef.current.set(a.id, 0);
+                }
                 const nextContainerId = st.containerId !== undefined ? st.containerId : a.containerId;
                 const nextUptimeHistory = st.uptimeHistory || a.uptimeHistory;
                 const nextLatencyHistory = st.latencyHistory || a.latencyHistory;
@@ -668,10 +671,15 @@ export default function App() {
       }
     }).catch(() => {});
 
-    // 5. Background polling interval (syncs live with docker ps on host)
+    // 5. Background polling interval (syncs live with docker ps on host without overlapping slow cycles)
+    let pollInFlight = false;
     const pollInterval = setInterval(() => {
-      loadAgentStates();
-      checkDocker();
+      if (pollInFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      pollInFlight = true;
+      Promise.allSettled([loadAgentStates(), checkDocker()]).finally(() => {
+        pollInFlight = false;
+      });
     }, 5000);
 
     // 6. 30-second polling mechanism to keep agent versions in sync with docker image changes
@@ -695,54 +703,95 @@ export default function App() {
     agentsRef.current = agents;
   }, [agents]);
 
-  // 10-second Ping Mechanism verifying each agent container's status
+  const consecutivePingFailuresRef = useRef<Map<string, number>>(new Map());
+
+  // 20-second lightweight Ping Mechanism verifying each agent container's responsiveness
   useEffect(() => {
+    let disposed = false;
+    let pingInFlight = false;
+    const activeControllers = new Set<AbortController>();
+    const FAILURE_THRESHOLD = 3;
+
     const pingAgentContainers = async () => {
+      if (disposed || pingInFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const currentAgents = agentsRef.current || [];
       const targetAgents = currentAgents.filter(a => a.status === 'running' || a.status === 'warning');
       if (targetAgents.length === 0) return;
 
-      const pingResults = await Promise.all(
-        targetAgents.map(async (ag) => {
-          try {
+      pingInFlight = true;
+      try {
+        const pingResults = await Promise.all(
+          targetAgents.map(async (ag) => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3000);
-            const res = await fetch(`/api/agents/${ag.id}/logs`, {
-              method: 'GET',
-              signal: controller.signal
-            });
-            clearTimeout(timer);
-            return { id: ag.id, ok: res.ok || res.status === 200 || res.status === 304 };
-          } catch {
-            return { id: ag.id, ok: false };
-          }
-        })
-      );
-
-      const unresponsiveIds = new Set(pingResults.filter(r => !r.ok).map(r => r.id));
-
-      if (unresponsiveIds.size > 0 || currentAgents.some(a => a.status === 'warning')) {
-        setAgents(prev => {
-          let changed = false;
-          const next = prev.map(a => {
-            if (unresponsiveIds.has(a.id) && a.status === 'running') {
-              changed = true;
-              return { ...a, status: 'warning' as const };
-            } else if (!unresponsiveIds.has(a.id) && a.status === 'warning') {
-              changed = true;
-              return { ...a, status: 'running' as const };
+            activeControllers.add(controller);
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+              const res = await fetch(`/api/agents/${encodeURIComponent(ag.id)}/logs?tail=1`, {
+                method: 'GET',
+                cache: 'no-store',
+                signal: controller.signal
+              });
+              return { id: ag.id, ok: res.ok || res.status === 200 || res.status === 304 };
+            } catch {
+              return { id: ag.id, ok: false };
+            } finally {
+              clearTimeout(timer);
+              activeControllers.delete(controller);
             }
-            return a;
+          })
+        );
+
+        if (disposed) return;
+
+        const failures = consecutivePingFailuresRef.current;
+        const warnIds = new Set<string>();
+        const healthyIds = new Set<string>();
+
+        for (const result of pingResults) {
+          if (result.ok) {
+            failures.set(result.id, 0);
+            healthyIds.add(result.id);
+          } else {
+            const nextCount = (failures.get(result.id) || 0) + 1;
+            failures.set(result.id, nextCount);
+            if (nextCount >= FAILURE_THRESHOLD) {
+              warnIds.add(result.id);
+            }
+          }
+        }
+
+        if (warnIds.size > 0 || (healthyIds.size > 0 && currentAgents.some(a => a.status === 'warning'))) {
+          setAgents(prev => {
+            let changed = false;
+            const next = prev.map(a => {
+              if (warnIds.has(a.id) && a.status === 'running') {
+                changed = true;
+                return { ...a, status: 'warning' as const };
+              }
+              if (healthyIds.has(a.id) && a.status === 'warning') {
+                changed = true;
+                return { ...a, status: 'running' as const };
+              }
+              return a;
+            });
+            return changed ? next : prev;
           });
-          return changed ? next : prev;
-        });
+        }
+      } finally {
+        pingInFlight = false;
       }
     };
 
-    // Run ping check initial burst & every 10 seconds
-    pingAgentContainers();
-    const pingInterval = setInterval(pingAgentContainers, 10000);
-    return () => clearInterval(pingInterval);
+    const pingInterval = setInterval(() => {
+      void pingAgentContainers();
+    }, 20000);
+    return () => {
+      disposed = true;
+      clearInterval(pingInterval);
+      activeControllers.forEach((c) => c.abort());
+      activeControllers.clear();
+    };
   }, []);
 
   useEffect(() => {

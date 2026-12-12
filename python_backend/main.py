@@ -531,9 +531,16 @@ AGENT_STATES: Dict[str, Dict[str, Any]] = {
     }
 }
 
+_PROCESS_STARTED_MONOTONIC = time.monotonic()
+
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok", "service": "ClawDock Python Agent Orchestrator"}
+async def health_check():
+    return {
+        "status": "ok",
+        "service": "ClawDock Python Agent Orchestrator",
+        "uptime": round(max(0.0, time.monotonic() - _PROCESS_STARTED_MONOTONIC), 3),
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
 
 @app.get("/api/llm-health")
 def llm_health():
@@ -3634,6 +3641,7 @@ def _validate_discord_webhook_url(raw_url: str) -> Dict[str, Any]:
         }
 
     hostname = (parsed.hostname or "").lower()
+    raw_path = parsed.path or ""
     try:
         port = parsed.port
     except ValueError:
@@ -3645,13 +3653,15 @@ def _validate_discord_webhook_url(raw_url: str) -> Dict[str, Any]:
         or parsed.password
         or (port is not None and port != 443)
         or hostname not in DISCORD_WEBHOOK_ALLOWED_HOSTS
+        or ".." in raw_path
+        or "\\" in raw_path
     ):
         return {
             "valid": False,
             "error": "Webhook URL must use HTTPS on an official Discord host (discord.com, ptb.discord.com, canary.discord.com, or discordapp.com).",
         }
 
-    path_match = DISCORD_WEBHOOK_PATH_RE.match(parsed.path or "")
+    path_match = DISCORD_WEBHOOK_PATH_RE.match(raw_path)
     if not path_match:
         return {
             "valid": False,
@@ -3659,12 +3669,374 @@ def _validate_discord_webhook_url(raw_url: str) -> Dict[str, Any]:
         }
 
     webhook_id = path_match.group(1)
-    target_url = f"https://{hostname}{parsed.path}?wait=true"
+    normalized_path = raw_path.rstrip("/")
+    handshake_url = f"https://{hostname}{normalized_path}"
+    target_url = f"{handshake_url}?wait=true"
     masked_target = f"https://{hostname}/api/webhooks/{webhook_id}/****"
-    return {"valid": True, "target_url": target_url, "masked_target": masked_target}
+    return {
+        "valid": True,
+        "target_url": target_url,
+        "handshake_url": handshake_url,
+        "webhook_id": webhook_id,
+        "masked_target": masked_target,
+    }
 
 
 _DISCORD_TEST_AGENT_IDS = {"hermes-agent", "openclaw", "zeroclaw", "picoclaw"}
+_DISCORD_SNOWFLAKE_RE = re.compile(r"^\d{15,22}$")
+
+
+def _is_discord_webhook_placeholder_py(value: Any) -> bool:
+    trimmed = str(value or "").strip()
+    return (
+        not trimmed
+        or trimmed == env_files.MASK
+        or trimmed.startswith("env:")
+        or (trimmed.startswith("${") and trimmed.endswith("}"))
+    )
+
+
+def _resolve_agent_discord_webhook_url_py(agent_id: str, supplied_url: str) -> Dict[str, str]:
+    trimmed_supplied = (supplied_url or "").strip()
+    if trimmed_supplied and not _is_discord_webhook_placeholder_py(trimmed_supplied):
+        return {"effective_url": trimmed_supplied, "source": "supplied"}
+
+    if agent_id == "hermes-agent":
+        catalog = env_files.catalog()
+        for candidate_id in ("hermes-home", "hermes-dot-env", "hermes-compose"):
+            entry = catalog.get(candidate_id)
+            if not entry:
+                continue
+            try:
+                raw_bytes = env_files._read(entry["path"])
+                if not raw_bytes:
+                    continue
+                for raw_line in env_files._split(env_files._decode(raw_bytes)):
+                    parsed = env_files._parse(raw_line)
+                    if parsed and parsed.get("enabled") and parsed.get("key") == "DISCORD_WEBHOOK_URL":
+                        val = str(parsed.get("value") or "").strip()
+                        if val and not _is_discord_webhook_placeholder_py(val):
+                            return {"effective_url": val, "source": "env"}
+            except Exception:
+                continue
+        try:
+            persisted = read_persistence_all()
+            cfg_url = (
+                ((persisted.get("configs") or {}).get("hermes-agent") or {})
+                .get("channels", {})
+                .get("discord", {})
+                .get("webhookUrl", "")
+            )
+            if isinstance(cfg_url, str) and not _is_discord_webhook_placeholder_py(cfg_url):
+                return {"effective_url": cfg_url.strip(), "source": "persistence"}
+        except Exception:
+            pass
+        proc_env = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+        if proc_env and not _is_discord_webhook_placeholder_py(proc_env):
+            return {"effective_url": proc_env, "source": "env"}
+        return {"effective_url": "", "source": "none"}
+
+    env_map = _read_agent_env_map_py(agent_id)
+    env_val = str(env_map.get("DISCORD_WEBHOOK_URL") or "").strip()
+    if env_val and not _is_discord_webhook_placeholder_py(env_val):
+        return {"effective_url": env_val, "source": "env"}
+
+    try:
+        persisted = read_persistence_all()
+        cfg_url = (
+            (persisted.get("configs") or {})
+            .get(agent_id, {})
+            .get("channels", {})
+            .get("discord", {})
+            .get("webhookUrl", "")
+        )
+        if isinstance(cfg_url, str) and not _is_discord_webhook_placeholder_py(cfg_url):
+            return {"effective_url": cfg_url.strip(), "source": "persistence"}
+    except Exception:
+        pass
+
+    return {"effective_url": "", "source": "none"}
+
+
+def _safe_discord_snowflake(value: Any, fallback: Optional[str] = None) -> Optional[str]:
+    if isinstance(value, str) and _DISCORD_SNOWFLAKE_RE.match(value):
+        return value
+    return fallback
+
+
+async def _check_agent_discord_webhook_health_py(agent_id: str, supplied_url: str = "") -> JSONResponse:
+    checked_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if agent_id not in _DISCORD_TEST_AGENT_IDS:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "configured": False,
+                "live": False,
+                "state": "invalid",
+                "source": "none",
+                "latencyMs": 0,
+                "checkedAt": checked_at,
+                "error": "Unsupported agent identifier.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    resolved = _resolve_agent_discord_webhook_url_py(agent_id, supplied_url)
+    effective_url = resolved["effective_url"]
+    source = resolved["source"]
+
+    if not effective_url:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "agentId": agent_id,
+                "configured": False,
+                "live": False,
+                "state": "unconfigured",
+                "source": "none",
+                "maskedTarget": None,
+                "webhookId": None,
+                "webhookName": None,
+                "channelId": None,
+                "guildId": None,
+                "httpStatus": None,
+                "latencyMs": 0,
+                "checkedAt": checked_at,
+                "message": "No Discord webhook URL configured yet.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    validation = _validate_discord_webhook_url(effective_url)
+    if not validation.get("valid") or not validation.get("handshake_url"):
+        reason = validation.get("error", "Invalid Discord webhook URL.")
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "agentId": agent_id,
+                "configured": True,
+                "live": False,
+                "state": "invalid",
+                "source": source,
+                "maskedTarget": None,
+                "webhookId": None,
+                "webhookName": None,
+                "channelId": None,
+                "guildId": None,
+                "httpStatus": None,
+                "latencyMs": 0,
+                "checkedAt": checked_at,
+                "error": reason,
+                "message": reason,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    handshake_url = validation["handshake_url"]
+    masked_target = validation["masked_target"]
+    default_webhook_id = validation.get("webhook_id")
+    started = time.monotonic()
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            upstream = await client.get(
+                handshake_url,
+                headers={"Accept": "application/json"},
+            )
+        latency_ms = max(0, int(round((time.monotonic() - started) * 1000)))
+
+        if 300 <= upstream.status_code < 400:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": True,
+                    "agentId": agent_id,
+                    "configured": True,
+                    "live": False,
+                    "state": "unreachable",
+                    "source": source,
+                    "maskedTarget": masked_target,
+                    "webhookId": default_webhook_id,
+                    "webhookName": None,
+                    "channelId": None,
+                    "guildId": None,
+                    "httpStatus": upstream.status_code,
+                    "latencyMs": latency_ms,
+                    "checkedAt": checked_at,
+                    "message": "Discord webhook endpoint returned an unexpected redirect.",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        if upstream.status_code == 200:
+            try:
+                data = upstream.json()
+            except Exception:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            raw_name = data.get("name")
+            webhook_name = raw_name.strip()[:120] if isinstance(raw_name, str) and raw_name.strip() else None
+            webhook_id = _safe_discord_snowflake(data.get("id"), default_webhook_id)
+            channel_id = _safe_discord_snowflake(data.get("channel_id"))
+            guild_id = _safe_discord_snowflake(data.get("guild_id"))
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": True,
+                    "agentId": agent_id,
+                    "configured": True,
+                    "live": True,
+                    "state": "live",
+                    "source": source,
+                    "maskedTarget": masked_target,
+                    "webhookId": webhook_id,
+                    "webhookName": webhook_name,
+                    "channelId": channel_id,
+                    "guildId": guild_id,
+                    "httpStatus": 200,
+                    "latencyMs": latency_ms,
+                    "checkedAt": checked_at,
+                    "message": (
+                        f'Handshake verified with webhook "{webhook_name}".'
+                        if webhook_name
+                        else "Discord webhook handshake verified."
+                    ),
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        if upstream.status_code in (401, 403, 404):
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": True,
+                    "agentId": agent_id,
+                    "configured": True,
+                    "live": False,
+                    "state": "unauthorized",
+                    "source": source,
+                    "maskedTarget": masked_target,
+                    "webhookId": default_webhook_id,
+                    "webhookName": None,
+                    "channelId": None,
+                    "guildId": None,
+                    "httpStatus": upstream.status_code,
+                    "latencyMs": latency_ms,
+                    "checkedAt": checked_at,
+                    "message": (
+                        "Discord webhook was not found or has been deleted."
+                        if upstream.status_code == 404
+                        else "Discord rejected the webhook token (invalid or revoked)."
+                    ),
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        if upstream.status_code == 429:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "success": True,
+                    "agentId": agent_id,
+                    "configured": True,
+                    "live": False,
+                    "state": "degraded",
+                    "source": source,
+                    "maskedTarget": masked_target,
+                    "webhookId": default_webhook_id,
+                    "webhookName": None,
+                    "channelId": None,
+                    "guildId": None,
+                    "httpStatus": 429,
+                    "latencyMs": latency_ms,
+                    "checkedAt": checked_at,
+                    "message": "Discord rate-limited the handshake check. Retry shortly.",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "agentId": agent_id,
+                "configured": True,
+                "live": False,
+                "state": "unreachable",
+                "source": source,
+                "maskedTarget": masked_target,
+                "webhookId": default_webhook_id,
+                "webhookName": None,
+                "channelId": None,
+                "guildId": None,
+                "httpStatus": upstream.status_code,
+                "latencyMs": latency_ms,
+                "checkedAt": checked_at,
+                "message": f"Discord webhook endpoint responded with HTTP {upstream.status_code}.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    except httpx.TimeoutException:
+        latency_ms = max(0, int(round((time.monotonic() - started) * 1000)))
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "agentId": agent_id,
+                "configured": True,
+                "live": False,
+                "state": "unreachable",
+                "source": source,
+                "maskedTarget": masked_target,
+                "webhookId": default_webhook_id,
+                "webhookName": None,
+                "channelId": None,
+                "guildId": None,
+                "httpStatus": None,
+                "latencyMs": latency_ms,
+                "checkedAt": checked_at,
+                "message": "Timed out waiting for the Discord webhook handshake.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception:
+        latency_ms = max(0, int(round((time.monotonic() - started) * 1000)))
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "agentId": agent_id,
+                "configured": True,
+                "live": False,
+                "state": "unreachable",
+                "source": source,
+                "maskedTarget": masked_target,
+                "webhookId": default_webhook_id,
+                "webhookName": None,
+                "channelId": None,
+                "guildId": None,
+                "httpStatus": None,
+                "latencyMs": latency_ms,
+                "checkedAt": checked_at,
+                "message": "Could not reach the Discord webhook endpoint from the backend.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+@app.get("/api/agents/{agent_id}/discord/webhook-health")
+async def get_agent_discord_webhook_health(agent_id: str):
+    return await _check_agent_discord_webhook_health_py(agent_id, "")
+
+
+@app.post("/api/agents/{agent_id}/discord/webhook-health")
+async def post_agent_discord_webhook_health(agent_id: str, payload: Dict[str, Any] = Body(default={})):
+    supplied_url = str(payload.get("webhookUrl") or "").strip() if isinstance(payload, dict) else ""
+    return await _check_agent_discord_webhook_health_py(agent_id, supplied_url)
 
 
 @app.post("/api/agents/{agent_id}/discord/test-webhook")
@@ -4367,6 +4739,103 @@ def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default=
     )
 
 
+def _is_under_root_py(target_path: str, root_path: str) -> bool:
+    norm_target = os.path.normpath(target_path)
+    norm_root = os.path.normpath(root_path)
+    if norm_root == os.sep:
+        return norm_target.startswith(os.sep)
+    return norm_target == norm_root or norm_target.startswith(norm_root + os.sep)
+
+
+def _check_memory_storage_path_py(check_dir: str, agent_id: str) -> Tuple[bool, str, str]:
+    norm_dir = os.path.normpath(check_dir or ".")
+    euid = os.geteuid() if hasattr(os, "geteuid") else None
+
+    nearest = norm_dir
+    try:
+        while not os.path.exists(nearest):
+            parent = os.path.dirname(nearest)
+            if parent == nearest:
+                break
+            nearest = parent
+        stat_info = os.stat(nearest)
+    except PermissionError:
+        uid_note = f" (uid={euid})" if euid is not None else ""
+        return (
+            False,
+            "permission_denied",
+            f"Permission denied inspecting storage path {check_dir}{uid_note}; adjust directory ownership or manage it inside the {agent_id} container.",
+        )
+    except OSError as exc:
+        return (
+            False,
+            "container_managed",
+            f"Container volume path {check_dir} is not accessible on this host ({exc.strerror or 'unmounted'}); it will be initialized inside the {agent_id} container.",
+        )
+
+    owner_uid = getattr(stat_info, "st_uid", None)
+    owner_note = f" (uid={euid}, owner uid={owner_uid})" if (euid is not None and owner_uid is not None and owner_uid != euid) else ""
+
+    if nearest == norm_dir:
+        if not os.path.isdir(norm_dir):
+            return False, "permission_denied", f"Storage path {check_dir} exists and is not a directory."
+        if os.access(norm_dir, os.W_OK | os.X_OK):
+            return True, "writable", f"Storage directory {check_dir} is writable."
+        return (
+            False,
+            "permission_denied",
+            f"Storage directory {check_dir} is not writable by current user{owner_note}; adjust ownership or manage it inside the {agent_id} container.",
+        )
+
+    managed_roots = (_DEFAULT_EVEROS_STORAGE_ROOT, "/data/clawdock", os.getcwd())
+    is_managed_local = any(_is_under_root_py(norm_dir, root) for root in managed_roots)
+    can_write_parent = os.access(nearest, os.W_OK | os.X_OK)
+
+    if not can_write_parent:
+        if _is_under_root_py(nearest, "/data"):
+            return (
+                False,
+                "permission_denied",
+                f"Parent directory {nearest} is not writable by current user{owner_note}; adjust ownership for {nearest} or manage {check_dir} inside the {agent_id} container.",
+            )
+        return (
+            False,
+            "container_managed",
+            f"Container volume path {check_dir} is not mounted on this host (nearest parent {nearest} is not writable{owner_note}); it will be initialized inside the {agent_id} container.",
+        )
+
+    if is_managed_local:
+        try:
+            os.makedirs(norm_dir, exist_ok=True)
+            if os.access(norm_dir, os.W_OK | os.X_OK):
+                return True, "writable", f"Storage directory {check_dir} is writable."
+            return (
+                False,
+                "permission_denied",
+                f"Storage directory {check_dir} is not writable by current user{owner_note}; adjust ownership or manage it inside the {agent_id} container.",
+            )
+        except PermissionError:
+            return (
+                False,
+                "permission_denied",
+                f"Permission denied creating storage directory {check_dir}{owner_note}; adjust directory ownership or let the {agent_id} container initialize it.",
+            )
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                return (
+                    False,
+                    "permission_denied",
+                    f"Storage directory {check_dir} is read-only or not writable{owner_note}; it will be managed inside the {agent_id} container.",
+                )
+            return (
+                False,
+                "container_managed",
+                f"Container volume path {check_dir} could not be initialized on this host ({exc.strerror or 'unavailable'}); it will be initialized inside the {agent_id} container.",
+            )
+
+    return True, "writable", f"Parent path {nearest} is writable for {check_dir}."
+
+
 @app.post("/api/memory-backend/{agent_id}/test")
 async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default={})):
     if agent_id not in _DISCORD_TEST_AGENT_IDS:
@@ -4380,16 +4849,7 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
     backend = st["memoryBackend"]
     defn = _get_memory_backend_definitions_py()[backend]
     check_dir = os.path.dirname(st["dbPath"]) if backend == "sqlite" else st["dbPath"]
-    path_writable = False
-    path_msg = f"Container volume path {check_dir} will be initialized inside the {agent_id} container."
-    if check_dir.startswith((_DEFAULT_EVEROS_STORAGE_ROOT, "/data/clawdock", os.getcwd())):
-        try:
-            os.makedirs(check_dir, exist_ok=True)
-            path_writable = os.access(check_dir, os.W_OK)
-            if path_writable:
-                path_msg = f"Storage directory {check_dir} is writable."
-        except Exception as exc:
-            path_msg = f"Path check note: {exc}"
+    path_writable, path_status, path_msg = _check_memory_storage_path_py(check_dir, agent_id)
 
     cache_extra = (
         {"embeddingCacheSizeMb": st["embeddingCacheSizeMb"]}
@@ -4403,6 +4863,7 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
                 "success": True,
                 "reachable": True,
                 "pathWritable": path_writable,
+                "pathStatus": path_status,
                 "latencyMs": max(1, int((time.time() - started) * 1000)),
                 "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 **cache_extra,
@@ -4433,6 +4894,7 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
                 "success": reachable,
                 "reachable": reachable,
                 "pathWritable": path_writable,
+                "pathStatus": path_status,
                 "latencyMs": max(1, int((time.time() - started) * 1000)),
                 "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 **cache_extra,
@@ -4470,6 +4932,7 @@ async def test_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(defa
             "reachable": reachable,
             "httpStatus": http_status,
             "pathWritable": path_writable,
+            "pathStatus": path_status,
             "latencyMs": elapsed_ms,
             "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             **cache_extra,

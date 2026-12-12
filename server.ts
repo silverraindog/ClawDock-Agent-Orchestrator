@@ -207,13 +207,28 @@ app.use((req, res, next) => {
 
 // System Health Endpoint
 app.get('/api/health', async (req, res) => {
+  const uptime = process.uptime();
+  const timestamp = new Date().toISOString();
+  const isLightPing = req.query.ping === '1' || req.query.ping === 'true' || req.query.light === '1';
+  if (isLightPing) {
+    return res.json({ status: 'ok', uptime, timestamp });
+  }
   try {
     const force = req.query.refresh === 'true' || req.query.force === 'true';
-    const llmHealth = await checkLLMProvidersHealth(force);
+    const healthPromise = checkLLMProvidersHealth(force);
+    const llmHealth = force
+      ? await healthPromise
+      : await Promise.race([
+          healthPromise,
+          new Promise<any | null>((resolve) => setTimeout(() => resolve(cachedLLMHealth?.data ?? null), 2500)),
+        ]);
+    if (!llmHealth) {
+      return res.json({ status: 'ok', uptime, timestamp, llmPending: true });
+    }
     return res.json({
       status: 'ok',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
+      uptime,
+      timestamp,
       llm: llmHealth,
       providers: llmHealth.providers,
       fallbackAgents: llmHealth.fallbackAgents || []
@@ -221,8 +236,8 @@ app.get('/api/health', async (req, res) => {
   } catch (err: any) {
     res.json({
       status: 'ok',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
+      uptime,
+      timestamp,
       error: err.message
     });
   }
@@ -4374,12 +4389,28 @@ app.get('/api/agents/:id/config', (req, res) => {
 
 // Comprehensive LLM Provider Health Checker
 let cachedLLMHealth: { timestamp: number; data: any } | null = null;
+let inFlightLLMHealth: Promise<any> | null = null;
 
 async function checkLLMProvidersHealth(force = false): Promise<any> {
   const now = Date.now();
-  if (!force && cachedLLMHealth && (now - cachedLLMHealth.timestamp < 3000)) {
+  if (!force && cachedLLMHealth && (now - cachedLLMHealth.timestamp < 30000)) {
     return cachedLLMHealth.data;
   }
+  if (!force && inFlightLLMHealth) {
+    return inFlightLLMHealth;
+  }
+  const run = computeLLMProvidersHealth(now);
+  inFlightLLMHealth = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightLLMHealth === run) {
+      inFlightLLMHealth = null;
+    }
+  }
+}
+
+async function computeLLMProvidersHealth(now: number): Promise<any> {
 
   const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
   const providerToAgents: Record<string, { primary: string[]; fallback: string[]; keys: Set<string>; baseUrls: Set<string> }> = {
@@ -7418,8 +7449,36 @@ function mergeDockerLogStreams(stdoutText: string, stderrText: string, tail: num
   return combined.slice(-tail);
 }
 
+const cachedContainerTargets = new Map<string, { expiresAt: number; value: ReturnType<typeof resolveAgentContainerTarget> }>();
+
+function execDockerLogsAsync(
+  target: string,
+  tail: number,
+  timeoutMs: number
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      'docker',
+      ['logs', '-t', '--tail', String(tail), target],
+      {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: getDockerExecEnv(),
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err || Boolean(stdout) || Boolean(stderr),
+          stdout: typeof stdout === 'string' ? stdout : '',
+          stderr: typeof stderr === 'string' ? stderr : '',
+        });
+      }
+    );
+  });
+}
+
 // Agent container logs (docker logs -t --tail <N> <container-id> with buffered fallback)
-app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], (req, res) => {
+app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const requestedId = typeof req.params.id === 'string'
     ? req.params.id
@@ -7433,23 +7492,21 @@ app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/
 
   const tail = clampLogTail(req.query.tail, 200, 1000);
   const current = agentStates[agentId];
-  const resolved = resolveAgentContainerTarget(agentId);
+  const cachedTarget = cachedContainerTargets.get(agentId);
+  const nowMs = Date.now();
+  const resolved = cachedTarget && cachedTarget.expiresAt > nowMs
+    ? cachedTarget.value
+    : (() => {
+        const fresh = resolveAgentContainerTarget(agentId);
+        cachedContainerTargets.set(agentId, { expiresAt: nowMs + 10000, value: fresh });
+        return fresh;
+      })();
   const commandDisplay = `docker logs -f -t ${resolved.target || resolved.containerId || resolved.containerName || agentId}`;
 
   if (resolved.isRealDocker && resolved.target && SAFE_CONTAINER_REF_RE.test(resolved.target)) {
-    const dockerRun = spawnSync(
-      'docker',
-      ['logs', '-t', '--tail', String(tail), resolved.target],
-      {
-        encoding: 'utf8',
-        timeout: 3000,
-        maxBuffer: 4 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: getDockerExecEnv(),
-      }
-    );
-    if (dockerRun.status === 0 || dockerRun.stdout || dockerRun.stderr) {
-      const dockerLines = mergeDockerLogStreams(dockerRun.stdout || '', dockerRun.stderr || '', tail);
+    const dockerRun = await execDockerLogsAsync(resolved.target, tail, 4000);
+    if (dockerRun.ok) {
+      const dockerLines = mergeDockerLogStreams(dockerRun.stdout, dockerRun.stderr, tail);
       return res.json({
         success: true,
         agentId,
@@ -7460,6 +7517,7 @@ app.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/
         logs: dockerLines,
       });
     }
+    cachedContainerTargets.delete(agentId);
   }
 
   let logs: string[] = current && Array.isArray(current.logs) ? [...current.logs] : [];
@@ -9481,6 +9539,8 @@ function resolveSavedHermesWebhookUrl(): string {
 function validateDiscordWebhookTarget(rawUrl: string): {
   valid: boolean;
   targetUrl?: string;
+  handshakeUrl?: string;
+  webhookId?: string;
   maskedTarget?: string;
   error?: string;
 } {
@@ -9506,7 +9566,9 @@ function validateDiscordWebhookTarget(rawUrl: string): {
     parsed.username !== '' ||
     parsed.password !== '' ||
     (parsed.port !== '' && parsed.port !== '443') ||
-    !DISCORD_WEBHOOK_ALLOWED_HOSTS.has(hostname)
+    !DISCORD_WEBHOOK_ALLOWED_HOSTS.has(hostname) ||
+    parsed.pathname.includes('..') ||
+    parsed.pathname.includes('\\')
   ) {
     return {
       valid: false,
@@ -9523,17 +9585,329 @@ function validateDiscordWebhookTarget(rawUrl: string): {
   }
 
   const webhookId = pathMatch[1];
-  const canonical = new URL(`https://${hostname}${parsed.pathname}`);
+  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+  const handshakeCanonical = new URL(`https://${hostname}${normalizedPath}`);
+  const canonical = new URL(`https://${hostname}${normalizedPath}`);
   canonical.searchParams.set('wait', 'true');
 
   return {
     valid: true,
     targetUrl: canonical.toString(),
+    handshakeUrl: handshakeCanonical.toString(),
+    webhookId,
     maskedTarget: `https://${hostname}/api/webhooks/${webhookId}/****`,
   };
 }
 
 const DISCORD_TEST_AGENT_IDS = new Set(['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw']);
+
+function isDiscordWebhookPlaceholder(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    !trimmed ||
+    trimmed === ENV_FILES_MASK ||
+    trimmed.startsWith('env:') ||
+    (trimmed.startsWith('${') && trimmed.endsWith('}'))
+  );
+}
+
+function resolveAgentDiscordWebhookUrlServer(
+  agentId: string,
+  suppliedUrl: string
+): {
+  effectiveUrl: string;
+  source: 'supplied' | 'env' | 'persistence' | 'none';
+} {
+  const trimmedSupplied = (suppliedUrl || '').trim();
+  if (trimmedSupplied && !isDiscordWebhookPlaceholder(trimmedSupplied)) {
+    return { effectiveUrl: trimmedSupplied, source: 'supplied' };
+  }
+
+  if (agentId === 'hermes-agent') {
+    const catalog = getEnvCatalog();
+    for (const candidateId of ['hermes-home', 'hermes-dot-env', 'hermes-compose']) {
+      const entry = catalog[candidateId];
+      if (!entry) continue;
+      const read = readEnvBufferSafe(entry.filePath);
+      if (!read.exists || !read.data) continue;
+      const lines = splitEnvLines(read.data.toString('utf8'));
+      for (const raw of lines) {
+        const parsed = parseEnvLine(raw);
+        if (
+          parsed &&
+          parsed.enabled &&
+          parsed.key === 'DISCORD_WEBHOOK_URL' &&
+          !isDiscordWebhookPlaceholder(parsed.value)
+        ) {
+          return { effectiveUrl: parsed.value.trim(), source: 'env' };
+        }
+      }
+    }
+    try {
+      const persisted = loadClawdockPersistence();
+      const cfgUrl = persisted?.configs?.['hermes-agent']?.channels?.discord?.webhookUrl;
+      if (typeof cfgUrl === 'string' && !isDiscordWebhookPlaceholder(cfgUrl)) {
+        return { effectiveUrl: cfgUrl.trim(), source: 'persistence' };
+      }
+    } catch {}
+    const processFallback = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+    if (processFallback && !isDiscordWebhookPlaceholder(processFallback)) {
+      return { effectiveUrl: processFallback, source: 'env' };
+    }
+    return { effectiveUrl: '', source: 'none' };
+  }
+
+  const envMap = readAgentEnvMapServer(agentId);
+  if (envMap['DISCORD_WEBHOOK_URL'] && !isDiscordWebhookPlaceholder(envMap['DISCORD_WEBHOOK_URL'])) {
+    return { effectiveUrl: envMap['DISCORD_WEBHOOK_URL'].trim(), source: 'env' };
+  }
+  try {
+    const persisted = loadClawdockPersistence();
+    const cfgUrl = persisted?.configs?.[agentId]?.channels?.discord?.webhookUrl;
+    if (typeof cfgUrl === 'string' && !isDiscordWebhookPlaceholder(cfgUrl)) {
+      return { effectiveUrl: cfgUrl.trim(), source: 'persistence' };
+    }
+  } catch {}
+  return { effectiveUrl: '', source: 'none' };
+}
+
+async function handleDiscordWebhookHealth(
+  req: express.Request,
+  res: express.Response,
+  allowBodyOverride: boolean
+) {
+  res.setHeader('Cache-Control', 'no-store');
+  const agentId = String(req.params.agentId || '').trim();
+  const checkedAt = new Date().toISOString();
+
+  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({
+      success: false,
+      configured: false,
+      live: false,
+      state: 'invalid',
+      source: 'none',
+      latencyMs: 0,
+      checkedAt,
+      error: 'Unsupported agent identifier.',
+    });
+  }
+
+  const body = allowBodyOverride && req.body && typeof req.body === 'object' ? req.body : {};
+  const suppliedUrl = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
+  const { effectiveUrl, source } = resolveAgentDiscordWebhookUrlServer(agentId, suppliedUrl);
+
+  if (!effectiveUrl) {
+    return res.json({
+      success: true,
+      agentId,
+      configured: false,
+      live: false,
+      state: 'unconfigured',
+      source: 'none',
+      maskedTarget: null,
+      webhookId: null,
+      webhookName: null,
+      channelId: null,
+      guildId: null,
+      httpStatus: null,
+      latencyMs: 0,
+      checkedAt,
+      message: 'No Discord webhook URL configured yet.',
+    });
+  }
+
+  const validation = validateDiscordWebhookTarget(effectiveUrl);
+  if (!validation.valid || !validation.handshakeUrl) {
+    const reason = validation.error || 'Invalid Discord webhook URL.';
+    return res.status(400).json({
+      success: false,
+      agentId,
+      configured: true,
+      live: false,
+      state: 'invalid',
+      source,
+      maskedTarget: null,
+      webhookId: null,
+      webhookName: null,
+      channelId: null,
+      guildId: null,
+      httpStatus: null,
+      latencyMs: 0,
+      checkedAt,
+      error: reason,
+      message: reason,
+    });
+  }
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const upstream = await fetch(validation.handshakeUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return res.json({
+        success: true,
+        agentId,
+        configured: true,
+        live: false,
+        state: 'unreachable',
+        source,
+        maskedTarget: validation.maskedTarget,
+        webhookId: validation.webhookId || null,
+        webhookName: null,
+        channelId: null,
+        guildId: null,
+        httpStatus: upstream.status,
+        latencyMs,
+        checkedAt,
+        message: 'Discord webhook endpoint returned an unexpected redirect.',
+      });
+    }
+
+    if (upstream.status === 200) {
+      const data = await upstream.json().catch(() => null);
+      const webhookId =
+        typeof data?.id === 'string' && /^\d{15,22}$/.test(data.id)
+          ? data.id
+          : validation.webhookId || null;
+      const webhookName =
+        typeof data?.name === 'string' && data.name.trim()
+          ? data.name.trim().slice(0, 120)
+          : null;
+      const channelId =
+        typeof data?.channel_id === 'string' && /^\d{15,22}$/.test(data.channel_id)
+          ? data.channel_id
+          : null;
+      const guildId =
+        typeof data?.guild_id === 'string' && /^\d{15,22}$/.test(data.guild_id)
+          ? data.guild_id
+          : null;
+      return res.json({
+        success: true,
+        agentId,
+        configured: true,
+        live: true,
+        state: 'live',
+        source,
+        maskedTarget: validation.maskedTarget,
+        webhookId,
+        webhookName,
+        channelId,
+        guildId,
+        httpStatus: 200,
+        latencyMs,
+        checkedAt,
+        message: webhookName
+          ? `Handshake verified with webhook "${webhookName}".`
+          : 'Discord webhook handshake verified.',
+      });
+    }
+
+    if (upstream.status === 401 || upstream.status === 403 || upstream.status === 404) {
+      return res.json({
+        success: true,
+        agentId,
+        configured: true,
+        live: false,
+        state: 'unauthorized',
+        source,
+        maskedTarget: validation.maskedTarget,
+        webhookId: validation.webhookId || null,
+        webhookName: null,
+        channelId: null,
+        guildId: null,
+        httpStatus: upstream.status,
+        latencyMs,
+        checkedAt,
+        message:
+          upstream.status === 404
+            ? 'Discord webhook was not found or has been deleted.'
+            : 'Discord rejected the webhook token (invalid or revoked).',
+      });
+    }
+
+    if (upstream.status === 429) {
+      return res.json({
+        success: true,
+        agentId,
+        configured: true,
+        live: false,
+        state: 'degraded',
+        source,
+        maskedTarget: validation.maskedTarget,
+        webhookId: validation.webhookId || null,
+        webhookName: null,
+        channelId: null,
+        guildId: null,
+        httpStatus: 429,
+        latencyMs,
+        checkedAt,
+        message: 'Discord rate-limited the handshake check. Retry shortly.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      agentId,
+      configured: true,
+      live: false,
+      state: 'unreachable',
+      source,
+      maskedTarget: validation.maskedTarget,
+      webhookId: validation.webhookId || null,
+      webhookName: null,
+      channelId: null,
+      guildId: null,
+      httpStatus: upstream.status,
+      latencyMs,
+      checkedAt,
+      message: `Discord webhook endpoint responded with HTTP ${upstream.status}.`,
+    });
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const timedOut = err?.name === 'AbortError';
+    return res.json({
+      success: true,
+      agentId,
+      configured: true,
+      live: false,
+      state: 'unreachable',
+      source,
+      maskedTarget: validation.maskedTarget,
+      webhookId: validation.webhookId || null,
+      webhookName: null,
+      channelId: null,
+      guildId: null,
+      httpStatus: null,
+      latencyMs,
+      checkedAt,
+      message: timedOut
+        ? 'Timed out waiting for the Discord webhook handshake.'
+        : 'Could not reach the Discord webhook endpoint from the backend.',
+    });
+  }
+}
+
+app.get('/api/agents/:agentId/discord/webhook-health', async (req, res) => {
+  return handleDiscordWebhookHealth(req, res, false);
+});
+
+app.post('/api/agents/:agentId/discord/webhook-health', async (req, res) => {
+  return handleDiscordWebhookHealth(req, res, true);
+});
 
 app.post('/api/agents/:agentId/discord/test-webhook', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -10708,6 +11082,123 @@ app.put('/api/memory-backend/:agentId', (req, res) => {
   });
 });
 
+function isUnderRootServer(targetPath: string, rootPath: string): boolean {
+  const normTarget = path.normalize(targetPath);
+  const normRoot = path.normalize(rootPath);
+  if (normRoot === path.sep) return normTarget.startsWith(path.sep);
+  return normTarget === normRoot || normTarget.startsWith(normRoot + path.sep);
+}
+
+function checkMemoryStoragePathServer(
+  checkDir: string,
+  agentId: string
+): { pathWritable: boolean; pathStatus: 'writable' | 'permission_denied' | 'container_managed'; pathMessage: string } {
+  const normDir = path.normalize(checkDir || '.');
+  const euid = typeof process.geteuid === 'function' ? process.geteuid() : null;
+
+  let nearest = normDir;
+  let statInfo: fs.Stats;
+  try {
+    while (!fs.existsSync(nearest)) {
+      const parent = path.dirname(nearest);
+      if (parent === nearest) break;
+      nearest = parent;
+    }
+    statInfo = fs.statSync(nearest);
+  } catch (err: any) {
+    const code = String(err?.code || '').toUpperCase();
+    const uidNote = euid !== null ? ` (uid=${euid})` : '';
+    if (code === 'EACCES' || code === 'EPERM') {
+      return {
+        pathWritable: false,
+        pathStatus: 'permission_denied',
+        pathMessage: `Permission denied inspecting storage path ${checkDir}${uidNote}; adjust directory ownership or manage it inside the ${agentId} container.`,
+      };
+    }
+    return {
+      pathWritable: false,
+      pathStatus: 'container_managed',
+      pathMessage: `Container volume path ${checkDir} is not accessible on this host; it will be initialized inside the ${agentId} container.`,
+    };
+  }
+
+  const ownerUid = typeof statInfo.uid === 'number' ? statInfo.uid : null;
+  const ownerNote = euid !== null && ownerUid !== null && ownerUid !== euid ? ` (uid=${euid}, owner uid=${ownerUid})` : '';
+  const hasWriteAccess = (dirPath: string): boolean => {
+    try {
+      fs.accessSync(dirPath, fs.constants.W_OK | fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (nearest === normDir) {
+    if (!statInfo.isDirectory()) {
+      return {
+        pathWritable: false,
+        pathStatus: 'permission_denied',
+        pathMessage: `Storage path ${checkDir} exists and is not a directory.`,
+      };
+    }
+    if (hasWriteAccess(normDir)) {
+      return { pathWritable: true, pathStatus: 'writable', pathMessage: `Storage directory ${checkDir} is writable.` };
+    }
+    return {
+      pathWritable: false,
+      pathStatus: 'permission_denied',
+      pathMessage: `Storage directory ${checkDir} is not writable by current user${ownerNote}; adjust ownership or manage it inside the ${agentId} container.`,
+    };
+  }
+
+  const managedRoots = [DEFAULT_EVEROS_STORAGE_ROOT, '/data/clawdock', process.cwd()];
+  const isManagedLocal = managedRoots.some((root) => isUnderRootServer(normDir, root));
+  if (!hasWriteAccess(nearest)) {
+    if (isUnderRootServer(nearest, '/data')) {
+      return {
+        pathWritable: false,
+        pathStatus: 'permission_denied',
+        pathMessage: `Parent directory ${nearest} is not writable by current user${ownerNote}; adjust ownership for ${nearest} or manage ${checkDir} inside the ${agentId} container.`,
+      };
+    }
+    return {
+      pathWritable: false,
+      pathStatus: 'container_managed',
+      pathMessage: `Container volume path ${checkDir} is not mounted on this host (nearest parent ${nearest} is not writable${ownerNote}); it will be initialized inside the ${agentId} container.`,
+    };
+  }
+
+  if (isManagedLocal) {
+    try {
+      fs.mkdirSync(normDir, { recursive: true });
+      if (hasWriteAccess(normDir)) {
+        return { pathWritable: true, pathStatus: 'writable', pathMessage: `Storage directory ${checkDir} is writable.` };
+      }
+      return {
+        pathWritable: false,
+        pathStatus: 'permission_denied',
+        pathMessage: `Storage directory ${checkDir} is not writable by current user${ownerNote}; adjust ownership or manage it inside the ${agentId} container.`,
+      };
+    } catch (err: any) {
+      const code = String(err?.code || '').toUpperCase();
+      if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+        return {
+          pathWritable: false,
+          pathStatus: 'permission_denied',
+          pathMessage: `Permission denied creating storage directory ${checkDir}${ownerNote}; adjust directory ownership or let the ${agentId} container initialize it.`,
+        };
+      }
+      return {
+        pathWritable: false,
+        pathStatus: 'container_managed',
+        pathMessage: `Container volume path ${checkDir} could not be initialized on this host; it will be initialized inside the ${agentId} container.`,
+      };
+    }
+  }
+
+  return { pathWritable: true, pathStatus: 'writable', pathMessage: `Parent path ${nearest} is writable for ${checkDir}.` };
+}
+
 app.post('/api/memory-backend/:agentId/test', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const agentId = String(req.params.agentId || '').trim();
@@ -10724,31 +11215,15 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
   const st = validation.storage;
   const defn = defs[st.memoryBackend];
   const startedAt = Date.now();
-  let pathWritable = false;
-  let pathMessage = '';
-  try {
-    const checkDir = st.memoryBackend === 'sqlite' ? path.dirname(st.dbPath) : st.dbPath;
-    if (checkDir.startsWith(DEFAULT_EVEROS_STORAGE_ROOT) || checkDir.startsWith('/data/clawdock') || checkDir.startsWith(process.cwd())) {
-      fs.mkdirSync(checkDir, { recursive: true });
-      fs.accessSync(checkDir, fs.constants.W_OK);
-      pathWritable = true;
-      pathMessage = `Storage directory ${checkDir} is writable.`;
-    } else {
-      const parent = path.dirname(checkDir);
-      pathWritable = fs.existsSync(checkDir) || fs.existsSync(parent);
-      pathMessage = pathWritable
-        ? `Path ${checkDir} resolved on host.`
-        : `Container volume path ${checkDir} will be initialized inside the ${agentId} container.`;
-    }
-  } catch (err: any) {
-    pathMessage = `Path check note: ${err?.message || 'mounted inside container'}`;
-  }
+  const checkDir = st.memoryBackend === 'sqlite' ? path.dirname(st.dbPath) : st.dbPath;
+  const { pathWritable, pathStatus, pathMessage } = checkMemoryStoragePathServer(checkDir, agentId);
 
   if (st.memoryBackend === 'sqlite' || st.memoryBackend === 'markdown') {
     return res.json({
       success: true,
       reachable: true,
       pathWritable,
+      pathStatus,
       latencyMs: Math.max(1, Date.now() - startedAt),
       checkedAt: new Date().toISOString(),
       ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
@@ -10786,6 +11261,7 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
         success: redisProbe.reachable,
         reachable: redisProbe.reachable,
         pathWritable,
+        pathStatus,
         latencyMs: Math.max(1, Date.now() - startedAt),
         checkedAt: new Date().toISOString(),
         ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),
@@ -10811,6 +11287,7 @@ app.post('/api/memory-backend/:agentId/test', async (req, res) => {
       reachable: probe.reachable,
       httpStatus: probe.httpStatus,
       pathWritable,
+      pathStatus,
       latencyMs: elapsedMs,
       checkedAt: new Date().toISOString(),
       ...(st.embeddingCacheSizeMb !== undefined ? { embeddingCacheSizeMb: st.embeddingCacheSizeMb } : {}),

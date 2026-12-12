@@ -205,3 +205,39 @@ describe('Docker logs -f -t formatting & AgentLogsTab', () => {
     expect(html).toContain('animate-health-ring');
   });
 });
+
+describe('probeApiHealth resilience', () => {
+  it('pings /api/health?ping=1, tolerates a single background abort, and replaces raw abort reason text', async () => {
+    const { probeApiHealth } = await import('../utils/apiBridge');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ status: 'ok', uptime: 42.5, timestamp: '2026-12-12T00:00:00.000Z' }),
+      });
+      const healthy = await probeApiHealth({ manual: false });
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/health?ping=1',
+        expect.objectContaining({ method: 'GET', cache: 'no-store' })
+      );
+      expect(healthy.status).toBe('healthy');
+      expect(healthy.uptime).toBe(42.5);
+
+      const rawAbortErr = Object.assign(new Error('signal is aborted without reason'), { name: 'AbortError' });
+      fetchMock.mockRejectedValueOnce(rawAbortErr);
+      const transient = await probeApiHealth({ manual: false });
+      expect(transient.status).toBe('healthy');
+
+      fetchMock.mockRejectedValueOnce(rawAbortErr);
+      const persistent = await probeApiHealth({ manual: false });
+      expect(persistent.status).toBe('unhealthy');
+      expect(persistent.errorMessage).toContain('timed out');
+      expect(persistent.errorMessage?.toLowerCase()).not.toContain('without reason');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

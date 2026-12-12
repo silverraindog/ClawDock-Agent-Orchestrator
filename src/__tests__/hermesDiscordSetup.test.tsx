@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { HermesDiscordSetup } from '../components/HermesDiscordSetup';
 import { DiscordWebhookTestCard, renderDiscordMarkdownPreview } from '../components/DiscordWebhookTestCard';
+import { DiscordWebhookStatusBadge } from '../components/DiscordWebhookStatusBadge';
 import { DEFAULT_CONFIGS } from '../data/defaults';
 import { generateHermesYaml, parseNativeConfigToSchema } from '../utils/configParser';
 
@@ -67,6 +68,10 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
       />
     );
     expect(cardHtml).toContain('data-testid="openclaw-discord-webhook-card"');
+    expect(cardHtml).toContain('data-testid="openclaw-discord-webhook-status-badge"');
+    expect(cardHtml).toContain('data-handshake-state="unconfigured"');
+    expect(cardHtml).toContain('data-testid="openclaw-discord-check-handshake-btn"');
+    expect(cardHtml).toContain('Check Handshake');
     expect(cardHtml).toContain('data-testid="openclaw-discord-test-webhook-btn"');
     expect(cardHtml).toContain('*Italic*');
 
@@ -80,6 +85,53 @@ describe('Hermes Discord setup & all-agent env files UI', () => {
     expect(previewHtml).toContain('<em');
     expect(previewHtml).not.toContain('<script>');
     expect(previewHtml).toContain('&lt;script&gt;');
+  });
+
+  it('renders DiscordWebhookStatusBadge across handshake liveness states with latency and safe escaping', () => {
+    const liveHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge
+        state="live"
+        latencyMs={42}
+        webhookName="<script>alert(1)</script>Alerts"
+        testId="pico-webhook-badge"
+        onRefresh={vi.fn()}
+      />
+    );
+    expect(liveHtml).toContain('Handshake Live');
+    expect(liveHtml).toContain('42ms');
+    expect(liveHtml).toContain('data-handshake-state="live"');
+    expect(liveHtml).toContain('animate-memory-status-pulse');
+    expect(liveHtml).toContain('animate-memory-status-ring');
+    expect(liveHtml).not.toContain('<script>');
+
+    const checkingHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge state="checking" testId="pico-webhook-badge" />
+    );
+    expect(checkingHtml).toContain('Checking');
+    expect(checkingHtml).toContain('animate-health-badge-pulse');
+
+    const unauthorizedHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge state="unauthorized" latencyMs={88} testId="pico-webhook-badge" />
+    );
+    expect(unauthorizedHtml).toContain('Auth Rejected');
+    expect(unauthorizedHtml).toContain('88ms');
+
+    const rateLimitedHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge state="degraded" latencyMs={120} testId="pico-webhook-badge" />
+    );
+    expect(rateLimitedHtml).toContain('Rate Limited');
+    expect(rateLimitedHtml).toContain('120ms');
+
+    const unreachableHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge state="unreachable" testId="pico-webhook-badge" />
+    );
+    expect(unreachableHtml).toContain('Unreachable');
+    expect(unreachableHtml).not.toContain('pico-webhook-badge-latency');
+
+    const invalidHtml = renderToStaticMarkup(
+      <DiscordWebhookStatusBadge state="invalid" testId="pico-webhook-badge" />
+    );
+    expect(invalidHtml).toContain('Invalid URL');
   });
 
   it('generates and parses Hermes Discord YAML configuration including webhook_url', () => {

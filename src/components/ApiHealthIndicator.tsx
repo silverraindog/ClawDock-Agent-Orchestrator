@@ -33,16 +33,22 @@ export const ApiHealthIndicator: React.FC = () => {
     return `${secs}s`;
   };
 
+  const mountedRef = useRef(true);
+
   // Trigger active probe
-  const handlePing = async (e?: React.MouseEvent) => {
+  const handlePing = async (e?: React.MouseEvent, manual = true) => {
     if (e) e.stopPropagation();
     setIsPinging(true);
     try {
-      const res = await probeApiHealth();
-      setHealth(res);
-      setRelativeTime('Just now');
+      const res = await probeApiHealth({ manual });
+      if (mountedRef.current) {
+        setHealth(res);
+        setRelativeTime('Just now');
+      }
     } finally {
-      setIsPinging(false);
+      if (mountedRef.current) {
+        setIsPinging(false);
+      }
     }
   };
 
@@ -51,11 +57,15 @@ export const ApiHealthIndicator: React.FC = () => {
 
   // Initial ping and setup background periodic check (every 30s)
   useEffect(() => {
-    handlePing();
+    mountedRef.current = true;
+    void handlePing(undefined, false);
 
     const intervalId = setInterval(() => {
-      probeApiHealth().then((res) => {
-        setHealth(res);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      probeApiHealth({ manual: false }).then((res) => {
+        if (mountedRef.current) {
+          setHealth(res);
+        }
       });
     }, 30000); // 30s background polling interval
 
@@ -92,6 +102,7 @@ export const ApiHealthIndicator: React.FC = () => {
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      mountedRef.current = false;
       clearInterval(intervalId);
       clearInterval(timerId);
       window.removeEventListener('clawdock:api-health', handleGlobalHealthEvent);
@@ -228,14 +239,15 @@ export const ApiHealthIndicator: React.FC = () => {
                 Backend Status
               </span>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${
+                title={isHealthy ? '200 OK (Reachable)' : health.errorMessage || 'Unreachable'}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold max-w-[175px] ${
                   isHealthy
                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                     : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
                 }`}
               >
-                {isHealthy ? <CheckCircle2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
-                {isHealthy ? '200 OK (Reachable)' : health.errorMessage || 'Unreachable'}
+                {isHealthy ? <CheckCircle2 className="w-3 h-3 shrink-0" /> : <AlertCircle className="w-3 h-3 shrink-0" />}
+                <span className="truncate">{isHealthy ? '200 OK (Reachable)' : health.errorMessage || 'Unreachable'}</span>
               </span>
             </div>
 
@@ -270,7 +282,7 @@ export const ApiHealthIndicator: React.FC = () => {
 
           {/* Footer Note */}
           <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
-            <span>Auto-polls every 10s</span>
+            <span>Auto-polls every 30s</span>
             <span className="text-indigo-400 hover:text-indigo-300 cursor-pointer" onClick={handlePing}>
               Force Refresh
             </span>

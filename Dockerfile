@@ -89,11 +89,13 @@ ENV PORT=3000 \
     DOCKER_SOCKET_PATH=/tmp/clawdock.sock \
     DOCKER_HOST=unix:///tmp/clawdock.sock
 
-# Create standard persistent mount points
-RUN mkdir -p /var/run/clawdock /data/configs /data/sqlite /data/clawdock /workspace
+# Create standard persistent mount points owned by runtime UID/GID 1000:1000
+RUN mkdir -p /var/run/clawdock /data/configs /data/sqlite /data/clawdock /data/everos/memories /workspace && \
+    chown -R 1000:1000 /var/run/clawdock /data /workspace && \
+    chmod 0775 /var/run/clawdock /data /data/configs /data/sqlite /data/clawdock /data/everos /data/everos/memories /workspace
 
 # Declare volumes for scoped control socket communication and persistent storage
-VOLUME ["/var/run/clawdock", "/data/configs", "/data/sqlite", "/data/clawdock", "/workspace"]
+VOLUME ["/var/run/clawdock", "/data/configs", "/data/sqlite", "/data/clawdock", "/data/everos", "/workspace"]
 
 # Healthcheck to verify the web service is responsive
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
