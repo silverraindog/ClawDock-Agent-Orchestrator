@@ -10,7 +10,7 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
-.env.*
+.env*
 .env.openclaw
 .env.picoclaw
 .env.zeroclaw
