@@ -2120,7 +2120,25 @@ export default function App() {
             nativeContent = JSON.stringify(normalizedConfig, null, 2);
           }
         } catch {
-          nativeContent = JSON.stringify(normalizedConfig, null, 2);
+          if (selectedAgentId === 'openclaw') {
+            try {
+              nativeContent = generateOpenClawJson(normalizedConfig);
+            } catch {
+              const safeOpenClawCfg = {
+                ...normalizedConfig,
+                channels: {
+                  ...(normalizedConfig.channels || {}),
+                  discord: {
+                    ...(normalizedConfig.channels?.discord || {}),
+                    guildIds: ''
+                  }
+                }
+              };
+              nativeContent = generateOpenClawJson(safeOpenClawCfg);
+            }
+          } else {
+            nativeContent = JSON.stringify(normalizedConfig, null, 2);
+          }
         }
       } else if (selectedAgentId === 'openclaw' && nativeContent.trim().startsWith('{')) {
         try {

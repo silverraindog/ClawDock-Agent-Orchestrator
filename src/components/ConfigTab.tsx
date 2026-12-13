@@ -217,6 +217,24 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       if (agentId === 'picoclaw') return generatePicoClawJson(cfg, existingNative);
       return JSON.stringify(cfg, null, 2);
     } catch {
+      if (agentId === 'openclaw') {
+        try {
+          return generateOpenClawJson(cfg);
+        } catch {
+          try {
+            return generateOpenClawJson({
+              ...cfg,
+              channels: {
+                ...(cfg.channels || {}),
+                discord: {
+                  ...(cfg.channels?.discord || {}),
+                  guildIds: ''
+                }
+              }
+            });
+          } catch {}
+        }
+      }
       return existingNative || JSON.stringify(cfg, null, 2);
     }
   };

@@ -29,6 +29,38 @@ describe('Config Parser Utilities', () => {
     expect(() => generateOpenClawJson({ channels: { discord: { guildIds: 'env:DISCORD_GUILD_ID' } } }))
       .toThrow(/numeric IDs/);
   });
+  it('strips/converts UI-only channel properties across telegram, discord, slack, whatsapp, and matrix for OpenClaw v2', () => {
+    const uiCfg = {
+      model: { provider: 'ollama', model: 'bonsai-2:9b-65k', baseUrl: 'http://192.168.1.49:11434' },
+      channels: {
+        telegram: { enabled: true, botToken: 'env:OPENCLAW_TELEGRAM_TOKEN', allowedUsers: '@admin, @dev', mode: 'polling' },
+        discord: { enabled: true, botToken: 'env:OPENCLAW_DISCORD_TOKEN', clientId: '1474386411699306537', guildIds: '9876543210', allowedUsers: '111, 222' },
+        slack: { enabled: false, botToken: '', appToken: '', signingSecret: '', socketMode: true },
+        whatsapp: { enabled: false, sessionId: 'wa_sess', webhookUrl: 'http://example.com' },
+        matrix: { enabled: false, homeserver: '', accessToken: '', roomIds: '!room:matrix.org' },
+        webhook: { enabled: true, port: 18789, authToken: 'secret' }
+      }
+    };
+    const parsed = JSON.parse(generateOpenClawJson(uiCfg));
+    expect(parsed.agents.defaults.sandbox.mode).toBe('off');
+    expect(parsed.models.providers.ollama.baseUrl).toBe('http://192.168.1.49:11434/v1');
+    expect(parsed.channels.telegram).not.toHaveProperty('allowedUsers');
+    expect(parsed.channels.telegram).not.toHaveProperty('mode');
+    expect(parsed.channels.telegram.allowFrom).toEqual(['@admin', '@dev']);
+    expect(parsed.channels.discord).not.toHaveProperty('botToken');
+    expect(parsed.channels.discord).not.toHaveProperty('clientId');
+    expect(parsed.channels.discord).not.toHaveProperty('guildIds');
+    expect(parsed.channels.discord).not.toHaveProperty('allowedUsers');
+    expect(parsed.channels.discord.token).toBe('env:OPENCLAW_DISCORD_TOKEN');
+    expect(parsed.channels.discord.applicationId).toBe('1474386411699306537');
+    expect(parsed.channels.discord.allowFrom).toEqual(['111', '222']);
+    expect(parsed.channels.discord.guilds).toEqual({ '9876543210': {} });
+    expect(parsed.channels.slack).not.toHaveProperty('socketMode');
+    expect(parsed.channels.slack.mode).toBe('socket');
+    expect(parsed.channels.whatsapp).toBeUndefined();
+    expect(parsed.channels.matrix).toBeUndefined();
+    expect(parsed.channels.webhook).toBeUndefined();
+  });
   it('correctly identifies local deployments based on provider', () => {
     expect(isLocalDeployment('ollama', '', '')).toBe(true);
     expect(isLocalDeployment('custom', '', '')).toBe(true);

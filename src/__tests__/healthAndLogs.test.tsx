@@ -9,7 +9,7 @@ import {
   getHealthBadgeClasses
 } from '../components/ContainerHealthDot';
 import { Navbar } from '../components/Navbar';
-import { AgentLogsTab } from '../components/AgentLogsTab';
+import { AgentLogsTab, formatNormalizedLogEntries } from '../components/AgentLogsTab';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
 import { INITIAL_AGENTS } from '../data/defaults';
 import { AgentInfo, DockerSystemInfo } from '../types';
@@ -202,7 +202,25 @@ describe('Docker logs -f -t formatting & AgentLogsTab', () => {
     expect(html).toContain('data-testid="agent-logs-docker-cmd"');
     expect(html).toContain('docker logs -f -t a1b2c3d4e5f6');
     expect(html).toContain('data-testid="agent-logs-source-badge"');
+    expect(html).toContain('data-testid="copy-all-logs-btn"');
+    expect(html).toContain('Plain Text');
+    expect(html).toContain('Export');
     expect(html).toContain('animate-health-ring');
+  });
+
+  it('formats normalized log entries cleanly as one line per event for plain-text copying', () => {
+    const formatted = formatNormalizedLogEntries([
+      {
+        id: 'docker-0',
+        source: 'DOCKER',
+        timestamp: '2026-12-13 10:53:56.006Z',
+        type: 'STDOUT/STDERR',
+        level: 'ERROR',
+        message: 'OpenClaw config is invalid',
+        rawLine: '2026-12-13T10:53:56.006Z OpenClaw config is invalid'
+      }
+    ]);
+    expect(formatted).toBe('2026-12-13 10:53:56.006Z [DOCKER] [ERROR] OpenClaw config is invalid');
   });
 });
 

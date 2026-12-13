@@ -21,6 +21,7 @@ import {
   Check
 } from 'lucide-react';
 import { AgentInfo, ChatMessage } from '../types';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
 
 interface ConsoleTabProps {
@@ -108,17 +109,21 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
     return () => clearInterval(interval);
   }, [liveStream, agent.id]);
 
-  const handleCopyMessage = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopyMessage = async (text: string, id: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    }
   };
 
-  const handleCopyAllLogs = () => {
+  const handleCopyAllLogs = async () => {
     const allLogs = messages.map(m => `[${m.timestamp}] ${m.sender.toUpperCase()}: ${m.content}`).join('\n\n');
-    navigator.clipboard.writeText(allLogs);
-    setCopiedId('all');
-    setTimeout(() => setCopiedId(null), 2000);
+    const ok = await copyTextToClipboard(allLogs);
+    if (ok) {
+      setCopiedId('all');
+      setTimeout(() => setCopiedId(null), 2000);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {

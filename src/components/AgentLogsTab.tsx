@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { List } from 'react-window';
 import {
   Terminal,
   RefreshCw,
@@ -10,17 +9,40 @@ import {
   Layers,
   Cpu,
   Activity,
-  Search
+  Search,
+  Download,
+  FileText,
+  X
 } from 'lucide-react';
 import { AgentInfo } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';
 import { ContainerHealthDot } from './ContainerHealthDot';
 import { parseDockerTimestampedLine, formatDockerLogsCommand } from '../utils/dockerLogLine';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface AgentLogsTabProps {
   agents: AgentInfo[];
   selectedAgentId: string;
   onSelectAgent: (id: string) => void;
+}
+
+export interface NormalizedLogEntry {
+  id: string;
+  source: 'DOCKER' | 'RUNTIME';
+  timestamp: string;
+  type: string;
+  level: 'INFO' | 'WARN' | 'ERROR';
+  message: string;
+  rawLine: string;
+}
+
+export function formatNormalizedLogEntries(entries: NormalizedLogEntry[]): string {
+  return (entries || [])
+    .map(entry => {
+      const ts = entry.timestamp && entry.timestamp !== 'CONTAINER' ? `${entry.timestamp} ` : '';
+      return `${ts}[${entry.source}] [${entry.level}] ${entry.message}`;
+    })
+    .join('\n');
 }
 
 export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
@@ -36,6 +58,9 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
   const [uiLogs, setUiLogs] = useState<Array<{ timestamp: string; type: string; level: 'INFO' | 'WARN' | 'ERROR'; message: string }>>([]);
   const [isLiveContainer, setIsLiveContainer] = useState(true);
   const [copiedContainer, setCopiedContainer] = useState(false);
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'cards' | 'plain'>('cards');
+  const [manualCopyText, setManualCopyText] = useState<string | null>(null);
   const [containerMeta, setContainerMeta] = useState<{
     containerId: string;
     containerName: string;
@@ -60,6 +85,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
 
   const activeAgentObj = displayAgents.find((a) => a.id === activeAgentId);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync active agent if prop changes
   useEffect(() => {
@@ -67,6 +93,13 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
       setActiveAgentId(selectedAgentId);
     }
   }, [selectedAgentId]);
+
+  useEffect(() => {
+    if (manualCopyText !== null && manualTextareaRef.current) {
+      manualTextareaRef.current.focus();
+      manualTextareaRef.current.select();
+    }
+  }, [manualCopyText]);
 
   // Fetch container logs snapshot for activeAgentId
   const fetchContainerLogs = async () => {
@@ -208,19 +241,10 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     };
   }, [activeAgentId, isLiveContainer]);
 
-  const copyAllLogs = () => {
-    const dockerText = (containerLogs || []).join('\n');
-    const runtimeText = (uiLogs || []).map(l => `[${l.timestamp}] [${l.level}] [${l.type}] ${l.message}`).join('\n');
-    const combined = `=== DOCKER CONTAINER LOGS (${containerMeta.command}) ===\n${dockerText}\n\n=== RUNTIME ORCHESTRATION LOGS ===\n${runtimeText}`;
-    navigator.clipboard.writeText(combined);
-    setCopiedContainer(true);
-    setTimeout(() => setCopiedContainer(false), 2000);
-  };
-
   // Helper to determine log level of a raw container log line
   const getContainerLogLevel = (line: string): 'INFO' | 'WARN' | 'ERROR' => {
     const lower = (line || '').toLowerCase();
-    if (lower.includes('error') || lower.includes('err') || lower.includes('fail') || lower.includes('fatal') || lower.includes('exception')) {
+    if (lower.includes('error') || lower.includes('err') || lower.includes('fail') || lower.includes('fatal') || lower.includes('exception') || lower.includes('invalid config')) {
       return 'ERROR';
     }
     if (lower.includes('warn') || lower.includes('warning') || lower.includes('deprecated') || lower.includes('alert')) {
@@ -234,7 +258,8 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     if (!text) return '';
     if (!query.trim()) return text;
     try {
-      const parts = text.split(new RegExp(`(${query})`, 'gi'));
+      const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
       return (parts || []).map((part, i) =>
         part.toLowerCase() === query.toLowerCase() ? (
           <mark key={i} className="bg-amber-400 text-slate-950 px-0.5 rounded font-bold">{part}</mark>
@@ -248,7 +273,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
   };
 
   // Normalized log entries grouped by source with parsed Docker `-t` timestamps
-  const dockerEntries = (containerLogs || []).map((line, idx) => {
+  const dockerEntries: NormalizedLogEntry[] = (containerLogs || []).map((line, idx) => {
     const parsed = parseDockerTimestampedLine(line || '');
     return {
       id: `docker-${idx}`,
@@ -257,16 +282,18 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
       type: 'STDOUT/STDERR',
       level: getContainerLogLevel(parsed.message),
       message: parsed.message,
+      rawLine: line || '',
     };
   });
 
-  const runtimeEntries = (uiLogs || []).map((log, idx) => ({
+  const runtimeEntries: NormalizedLogEntry[] = (uiLogs || []).map((log, idx) => ({
     id: `runtime-${idx}`,
     source: 'RUNTIME' as const,
     timestamp: log.timestamp || '',
     type: log.type || '',
     level: log.level || 'INFO',
-    message: log.message || ''
+    message: log.message || '',
+    rawLine: `[${log.timestamp}] [${log.level}] [${log.type}] ${log.message}`,
   }));
 
   const allEntries = [...dockerEntries, ...runtimeEntries];
@@ -282,52 +309,65 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
     return matchesSource && matchesLevel && matchesSearch;
   });
 
-  const LogRow = ({ index, style, ariaAttributes }: { index: number; style: React.CSSProperties; ariaAttributes: any }) => {
-    const entry = filteredEntries[index];
-    const isDocker = entry.source === 'DOCKER';
-    return (
-      <div style={style} className="px-2" {...ariaAttributes}>
-        <div
-          className={`p-3 rounded-xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-            entry.level === 'ERROR'
-              ? 'bg-rose-950/25 border-rose-500/30 text-rose-200'
-              : entry.level === 'WARN'
-              ? 'bg-amber-950/25 border-amber-500/30 text-amber-200'
-              : isDocker
-              ? 'bg-slate-900/70 border-slate-800 text-emerald-300/90'
-              : 'bg-slate-900/90 border-slate-800/80 text-slate-200'
-          }`}
-        >
-          <div className="flex items-start md:items-center gap-3 min-w-0">
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 flex items-center gap-1 ${
-              isDocker
-                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                : 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
-            }`}>
-              {isDocker ? <Cpu className="w-3 h-3" /> : <Activity className="w-3 h-3" />}
-              {entry.source}
-            </span>
-            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-              entry.level === 'ERROR'
-                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                : entry.level === 'WARN'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-            }`}>
-              {entry.level}
-            </span>
-            <span className="text-[10px] text-slate-500 shrink-0 font-mono">[{entry.type}]</span>
-            <span className="break-all text-xs flex-1 font-mono">
-              {renderHighlightedText(entry.message, searchQuery)}
-            </span>
-          </div>
-          <div className="text-[10px] text-slate-400 shrink-0 font-mono text-right">
-            {entry.timestamp}
-          </div>
-        </div>
-      </div>
-    );
+  const buildCombinedLogDump = (entries: NormalizedLogEntry[]) => {
+    const dockerLines = entries
+      .filter(e => e.source === 'DOCKER')
+      .map(e => (e.timestamp && e.timestamp !== 'CONTAINER' ? `${e.timestamp} ${e.message}` : e.message))
+      .join('\n');
+    const runtimeLines = entries
+      .filter(e => e.source === 'RUNTIME')
+      .map(e => `[${e.timestamp}] [${e.level}] [${e.type}] ${e.message}`)
+      .join('\n');
+    const sections: string[] = [];
+    if (dockerLines) {
+      sections.push(`=== DOCKER CONTAINER LOGS (${containerMeta.command}) ===\n${dockerLines}`);
+    }
+    if (runtimeLines) {
+      sections.push(`=== RUNTIME ORCHESTRATION LOGS ===\n${runtimeLines}`);
+    }
+    return sections.join('\n\n') || formatNormalizedLogEntries(entries) || '// No logs captured yet.';
   };
+
+  const copyAllLogs = async () => {
+    const hasActiveFilter = sourceGroup !== 'ALL' || levelFilter !== 'ALL' || searchQuery.trim() !== '';
+    const targetEntries = hasActiveFilter ? filteredEntries : allEntries;
+    const combined = buildCombinedLogDump(targetEntries);
+    const copied = await copyTextToClipboard(combined);
+    if (copied) {
+      setCopiedContainer(true);
+      setTimeout(() => setCopiedContainer(false), 2000);
+    } else {
+      setManualCopyText(combined);
+    }
+  };
+
+  const handleCopySingleEntry = async (entry: NormalizedLogEntry) => {
+    const text = entry.timestamp && entry.timestamp !== 'CONTAINER'
+      ? `${entry.timestamp} ${entry.message}`
+      : entry.message;
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      setCopiedRowId(entry.id);
+      setTimeout(() => setCopiedRowId(prev => (prev === entry.id ? null : prev)), 1500);
+    } else {
+      setManualCopyText(text);
+    }
+  };
+
+  const handleDownloadLogs = () => {
+    const combined = buildCombinedLogDump(filteredEntries.length > 0 ? filteredEntries : allEntries);
+    const blob = new Blob([combined], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeAgentId}-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.log`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const plainTextLogs = formatNormalizedLogEntries(filteredEntries);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -455,7 +495,30 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  viewMode === 'cards' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Structured
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('plain')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  viewMode === 'plain' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+                title="Switch to plain-text view for easy mouse selection and Ctrl+C copying"
+              >
+                <FileText className="w-3 h-3" />
+                <span>Plain Text</span>
+              </button>
+            </div>
+
             <button
               onClick={() => setIsLiveContainer(!isLiveContainer)}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-medium transition-all duration-300 ${
@@ -479,7 +542,19 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
             </button>
 
             <button
-              onClick={copyAllLogs}
+              type="button"
+              onClick={handleDownloadLogs}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+              title="Download logs as .log file"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="copy-all-logs-btn"
+              onClick={() => void copyAllLogs()}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
             >
               {copiedContainer ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -489,6 +564,33 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
         </div>
       </div>
 
+      {/* Fallback Manual Copy Panel when browser blocks Clipboard API & execCommand */}
+      {manualCopyText !== null && (
+        <div className="p-4 rounded-2xl border border-indigo-500/40 bg-slate-900/95 space-y-2 shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-indigo-300">
+              Browser clipboard access was blocked on this connection — press Ctrl+C / Cmd+C to copy:
+            </span>
+            <button
+              type="button"
+              onClick={() => setManualCopyText(null)}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              aria-label="Close manual copy box"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <textarea
+            ref={manualTextareaRef}
+            readOnly
+            value={manualCopyText}
+            rows={8}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      )}
+
       {/* Grouped Logs Console Feed */}
       <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4 shadow-2xl overflow-hidden">
         {filteredEntries.length === 0 ? (
@@ -496,15 +598,72 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
             <Terminal className="w-8 h-8 text-slate-600 mx-auto animate-pulse" />
             <p>// No matching log events found for the selected source or search query.</p>
           </div>
+        ) : viewMode === 'plain' ? (
+          <pre
+            data-testid="agent-logs-plain-text"
+            className="max-h-[600px] overflow-auto p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-xs font-mono text-emerald-200/95 whitespace-pre-wrap break-all select-text leading-relaxed"
+          >
+            {plainTextLogs}
+          </pre>
         ) : (
-          <List<object>
-            height={600}
-            rowCount={filteredEntries.length}
-            rowHeight={85}
-            width="100%"
-            rowComponent={LogRow}
-            rowProps={{}}
-          />
+          <div className="max-h-[600px] overflow-y-auto space-y-2 pr-1">
+            {filteredEntries.map((entry) => {
+              const isDocker = entry.source === 'DOCKER';
+              const isRowCopied = copiedRowId === entry.id;
+              return (
+                <div
+                  key={entry.id}
+                  className={`group p-3 rounded-xl border transition-all flex flex-col md:flex-row md:items-start justify-between gap-3 ${
+                    entry.level === 'ERROR'
+                      ? 'bg-rose-950/25 border-rose-500/30 text-rose-200'
+                      : entry.level === 'WARN'
+                      ? 'bg-amber-950/25 border-amber-500/30 text-amber-200'
+                      : isDocker
+                      ? 'bg-slate-900/70 border-slate-800 text-emerald-300/90'
+                      : 'bg-slate-900/90 border-slate-800/80 text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <span className={`select-none px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 flex items-center gap-1 ${
+                      isDocker
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
+                    }`}>
+                      {isDocker ? <Cpu className="w-3 h-3" /> : <Activity className="w-3 h-3" />}
+                      {entry.source}
+                    </span>
+                    <span className={`select-none px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                      entry.level === 'ERROR'
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                        : entry.level === 'WARN'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                        : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                    }`}>
+                      {entry.level}
+                    </span>
+                    <span className="select-none text-[10px] text-slate-500 shrink-0 font-mono">[{entry.type}]</span>
+                    <span className="break-all text-xs flex-1 font-mono select-text">
+                      {renderHighlightedText(entry.message, searchQuery)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                    <span className="text-[10px] text-slate-400 font-mono text-right select-text">
+                      {entry.timestamp}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySingleEntry(entry)}
+                      className="select-none p-1 rounded-md text-slate-500 hover:text-white hover:bg-slate-800/80 opacity-70 group-hover:opacity-100 transition-opacity"
+                      title="Copy log line"
+                      aria-label="Copy log line"
+                    >
+                      {isRowCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

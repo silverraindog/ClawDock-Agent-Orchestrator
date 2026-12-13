@@ -2344,17 +2344,27 @@ env:
           }
         }
       },
+      "plugins": {
+        "entries": {
+          "discord": { "enabled": true },
+          "ollama": { "enabled": true },
+          "xai": { "enabled": false },
+          "anthropic": { "enabled": false },
+          "canvas": { "enabled": false },
+          "cua-computer": { "enabled": false }
+        }
+      },
       "agents": {
         "ownership": "explicit",
         "defaults": {
           "model": "openai/gpt-4o",
-          "workspace": "/workspace",
+          "workspace": "/home/openclaw/.openclaw/workspace",
           "contextInjection": "always",
           "sandbox": {
-            "mode": "non-main",
+            "mode": "off",
             "docker": {
               "image": "openclaw/openclaw:latest",
-              "workdir": "/workspace"
+              "workdir": "/home/openclaw/.openclaw/workspace"
             }
           }
         },
@@ -2362,7 +2372,7 @@ env:
           "openclaw": {
             "name": "OpenClaw Gateway",
             "description": "Multi-channel cooperative assistant gateway and coordinator",
-            "workspace": "/workspace",
+            "workspace": "/home/openclaw/.openclaw/workspace",
             "model": "openai/gpt-4o",
             "runtime": {
               "type": "embedded"
@@ -2386,7 +2396,13 @@ env:
           "token": "env:OPENCLAW_DISCORD_TOKEN",
           "applicationId": "1234567890",
           "dmPolicy": "allowlist",
-          "groupPolicy": "allowlist"
+          "groupPolicy": "allowlist",
+          "allowFrom": ["*"],
+          "intents": {
+            "messageContent": true,
+            "guildMembers": true
+          },
+          "guilds": {}
         },
         "slack": {
           "enabled": false,
@@ -2593,17 +2609,27 @@ env:
           }
         }
       },
+      "plugins": {
+        "entries": {
+          "discord": { "enabled": true },
+          "ollama": { "enabled": true },
+          "xai": { "enabled": false },
+          "anthropic": { "enabled": false },
+          "canvas": { "enabled": false },
+          "cua-computer": { "enabled": false }
+        }
+      },
       "agents": {
         "ownership": "explicit",
         "defaults": {
           "model": "openai/gpt-4o",
-          "workspace": "/workspace",
+          "workspace": "/home/openclaw/.openclaw/workspace",
           "contextInjection": "always",
           "sandbox": {
-            "mode": "non-main",
+            "mode": "off",
             "docker": {
               "image": "openclaw/openclaw:latest",
-              "workdir": "/workspace"
+              "workdir": "/home/openclaw/.openclaw/workspace"
             }
           }
         },
@@ -2611,7 +2637,7 @@ env:
           "openclaw": {
             "name": "OpenClaw Gateway",
             "description": "Multi-channel cooperative assistant gateway and coordinator",
-            "workspace": "/workspace",
+            "workspace": "/home/openclaw/.openclaw/workspace",
             "model": "openai/gpt-4o",
             "runtime": {
               "type": "embedded"
@@ -2635,7 +2661,13 @@ env:
           "token": "env:OPENCLAW_DISCORD_TOKEN",
           "applicationId": "1234567890",
           "dmPolicy": "allowlist",
-          "groupPolicy": "allowlist"
+          "groupPolicy": "allowlist",
+          "allowFrom": ["*"],
+          "intents": {
+            "messageContent": true,
+            "guildMembers": true
+          },
+          "guilds": {}
         },
         "slack": {
           "enabled": false,
@@ -3178,6 +3210,28 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
   if (!cleaned.$schema && baselineTemplate.$schema) cleaned.$schema = baselineTemplate.$schema;
   if (!cleaned.meta && baselineTemplate.meta) cleaned.meta = baselineTemplate.meta;
 
+  if (!cleaned.plugins || typeof cleaned.plugins !== 'object') {
+    cleaned.plugins = baselineTemplate.plugins ? JSON.parse(JSON.stringify(baselineTemplate.plugins)) : { entries: { discord: { enabled: true }, ollama: { enabled: true } } };
+  } else {
+    cleaned.plugins.entries = {
+      ...(baselineTemplate.plugins?.entries || { discord: { enabled: true }, ollama: { enabled: true } }),
+      ...(cleaned.plugins.entries && typeof cleaned.plugins.entries === 'object' ? cleaned.plugins.entries : {})
+    };
+  }
+
+  if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+    cleaned.agents = baselineTemplate.agents ? JSON.parse(JSON.stringify(baselineTemplate.agents)) : {};
+  }
+  if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
+    cleaned.agents.defaults = {};
+  }
+  delete cleaned.agents.defaults.tools;
+  cleaned.agents.defaults.workspace = cleaned.agents.defaults.workspace || '/home/openclaw/.openclaw/workspace';
+  cleaned.agents.defaults.sandbox = {
+    ...(cleaned.agents.defaults.sandbox || {}),
+    mode: 'off'
+  };
+
   // Map ClawDock UI model -> agents.defaults.model & models.providers
   if (src.model && typeof src.model === 'object') {
     const prov = String(src.model.provider || 'openai').trim() || 'openai';
@@ -3185,12 +3239,6 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
     const modelRef = rawMod.includes('/') ? rawMod : `${prov}/${rawMod}`;
     const shortModId = rawMod.includes('/') ? rawMod.split('/').slice(1).join('/') : rawMod;
 
-    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
-      cleaned.agents = baselineTemplate.agents ? JSON.parse(JSON.stringify(baselineTemplate.agents)) : {};
-    }
-    if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
-      cleaned.agents.defaults = {};
-    }
     cleaned.agents.defaults.model = modelRef;
     if (cleaned.agents.entries?.openclaw && typeof cleaned.agents.entries.openclaw === 'object') {
       cleaned.agents.entries.openclaw.model = modelRef;
@@ -3205,12 +3253,16 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
     const existingProv = cleaned.models.providers[prov] && typeof cleaned.models.providers[prov] === 'object'
       ? cleaned.models.providers[prov]
       : {};
-    const resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
+    let resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
       prov === 'openai' ? 'https://api.openai.com/v1'
         : prov === 'anthropic' ? 'https://api.anthropic.com/v1'
           : prov === 'ollama' || prov === 'custom' ? 'http://192.168.1.49:11434/v1'
             : undefined
     );
+    if (resolvedBaseUrl && (prov === 'ollama' || prov === 'custom' || String(resolvedBaseUrl).includes('11434') || String(resolvedBaseUrl).includes('192.168.'))) {
+      const trimmedUrl = String(resolvedBaseUrl).replace(/\/+$/, '');
+      resolvedBaseUrl = trimmedUrl.endsWith('/v1') ? trimmedUrl : `${trimmedUrl}/v1`;
+    }
     cleaned.models.providers[prov] = {
       ...existingProv,
       ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
@@ -3228,11 +3280,15 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
     };
   }
 
+  if (cleaned.models?.providers?.ollama && typeof cleaned.models.providers.ollama === 'object') {
+    const oUrl = String(cleaned.models.providers.ollama.baseUrl || cleaned.models.providers.ollama.base_url || 'http://192.168.1.49:11434/v1').replace(/\/+$/, '');
+    cleaned.models.providers.ollama.baseUrl = oUrl.endsWith('/v1') ? oUrl : `${oUrl}/v1`;
+    delete cleaned.models.providers.ollama.base_url;
+    cleaned.models.providers.ollama.api = cleaned.models.providers.ollama.api || 'openai-completions';
+  }
+
   // Map ClawDock system -> agents.entries.openclaw
   if (src.system && typeof src.system === 'object') {
-    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
-      cleaned.agents = baselineTemplate.agents ? JSON.parse(JSON.stringify(baselineTemplate.agents)) : {};
-    }
     if (!cleaned.agents.entries || typeof cleaned.agents.entries !== 'object') {
       cleaned.agents.entries = {};
     }
@@ -3240,7 +3296,7 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
       ...(cleaned.agents.entries.openclaw || {}),
       name: src.system.agentName || cleaned.agents.entries.openclaw?.name || 'OpenClaw Gateway',
       description: src.system.systemPrompt || cleaned.agents.entries.openclaw?.description || 'Multi-channel cooperative assistant gateway and coordinator',
-      workspace: cleaned.agents.entries.openclaw?.workspace || '/workspace'
+      workspace: cleaned.agents.entries.openclaw?.workspace || '/home/openclaw/.openclaw/workspace'
     };
   }
 
@@ -3257,11 +3313,103 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
     };
   }
 
-  // Strip disallowed channel keys
+  // Sanitize channels to strict OpenClaw v2 schema (strip/convert ClawDock UI channel keys)
   if (cleaned.channels && typeof cleaned.channels === 'object') {
     if ('webhook' in cleaned.channels) delete cleaned.channels.webhook;
-    if ('whatsapp' in cleaned.channels && cleaned.channels.whatsapp && 'webhookUrl' in cleaned.channels.whatsapp) {
+
+    if (cleaned.channels.telegram && typeof cleaned.channels.telegram === 'object') {
+      const tg = cleaned.channels.telegram;
+      if ('allowedUsers' in tg) {
+        if (!Array.isArray(tg.allowFrom) || tg.allowFrom.length === 0) {
+          if (Array.isArray(tg.allowedUsers)) {
+            const parsed = tg.allowedUsers.map((v: any) => String(v || '').trim()).filter(Boolean);
+            tg.allowFrom = parsed.length > 0 ? parsed : ['*'];
+          } else if (typeof tg.allowedUsers === 'string' && tg.allowedUsers.trim()) {
+            tg.allowFrom = tg.allowedUsers.split(',').map((s: string) => s.trim()).filter(Boolean);
+          } else {
+            tg.allowFrom = ['*'];
+          }
+        }
+        delete tg.allowedUsers;
+      }
+      if ('mode' in tg) {
+        delete tg.mode;
+      }
+      if (!tg.dmPolicy) tg.dmPolicy = 'open';
+      if (!Array.isArray(tg.allowFrom)) {
+        tg.allowFrom = typeof tg.allowFrom === 'string' && tg.allowFrom.trim()
+          ? tg.allowFrom.split(',').map((s: string) => s.trim()).filter(Boolean)
+          : ['*'];
+      }
+    }
+
+    if (cleaned.channels.discord && typeof cleaned.channels.discord === 'object') {
+      const dc = cleaned.channels.discord;
+      if ('botToken' in dc) {
+        if (dc.botToken && !dc.token) dc.token = dc.botToken;
+        delete dc.botToken;
+      }
+      if ('clientId' in dc) {
+        if (dc.clientId && !dc.applicationId) dc.applicationId = dc.clientId;
+        delete dc.clientId;
+      }
+      if ('allowedUsers' in dc) {
+        if (!Array.isArray(dc.allowFrom) || dc.allowFrom.length === 0) {
+          if (Array.isArray(dc.allowedUsers)) {
+            const parsed = dc.allowedUsers.map((v: any) => String(v || '').trim()).filter(Boolean);
+            dc.allowFrom = parsed.length > 0 ? parsed : ['*'];
+          } else if (typeof dc.allowedUsers === 'string' && dc.allowedUsers.trim()) {
+            dc.allowFrom = dc.allowedUsers.split(',').map((s: string) => s.trim()).filter(Boolean);
+          } else {
+            dc.allowFrom = ['*'];
+          }
+        }
+        delete dc.allowedUsers;
+      }
+      if ('guildIds' in dc) {
+        const rawGids = typeof dc.guildIds === 'string'
+          ? dc.guildIds.split(/[,\s]+/).map((s: string) => s.trim()).filter((id: string) => /^\d+$/.test(id))
+          : Array.isArray(dc.guildIds)
+            ? dc.guildIds.map((s: any) => String(s || '').trim()).filter((id: string) => /^\d+$/.test(id))
+            : [];
+        if (rawGids.length > 0 && (!dc.guilds || typeof dc.guilds !== 'object' || Object.keys(dc.guilds).length === 0)) {
+          dc.groupPolicy = 'allowlist';
+          dc.guilds = Object.fromEntries(rawGids.map((id: string) => [id, {}]));
+        }
+        delete dc.guildIds;
+      }
+      dc.intents = {
+        messageContent: true,
+        guildMembers: true,
+        ...(dc.intents && typeof dc.intents === 'object' ? dc.intents : {})
+      };
+      if (!Array.isArray(dc.allowFrom)) {
+        dc.allowFrom = typeof dc.allowFrom === 'string' && dc.allowFrom.trim()
+          ? dc.allowFrom.split(',').map((s: string) => s.trim()).filter(Boolean)
+          : ['*'];
+      }
+    }
+
+    if (cleaned.channels.slack && typeof cleaned.channels.slack === 'object') {
+      const sk = cleaned.channels.slack;
+      if ('socketMode' in sk) {
+        if (!sk.mode) {
+          sk.mode = sk.socketMode ? 'socket' : 'http';
+        }
+        delete sk.socketMode;
+      }
+    }
+
+    if (cleaned.channels.whatsapp && typeof cleaned.channels.whatsapp === 'object') {
+      delete cleaned.channels.whatsapp.sessionId;
       delete cleaned.channels.whatsapp.webhookUrl;
+    }
+
+    if (cleaned.channels.matrix && typeof cleaned.channels.matrix === 'object') {
+      delete cleaned.channels.matrix.roomIds;
+      if (!cleaned.channels.matrix.enabled && !cleaned.channels.matrix.homeserver && !cleaned.channels.matrix.accessToken) {
+        delete cleaned.channels.matrix;
+      }
     }
   }
 
@@ -3305,7 +3453,21 @@ function inspectOpenClawConfigFiles() {
       const hasDisallowedKeys = Boolean(
         parsed && typeof parsed === 'object' && (
           Object.keys(parsed).some(k => OPENCLAW_DISALLOWED_ROOT_KEYS_SERVER.has(k)) ||
-          (parsed.channels && typeof parsed.channels === 'object' && 'webhook' in parsed.channels) ||
+          (parsed.channels && typeof parsed.channels === 'object' && (
+            'webhook' in parsed.channels ||
+            'allowedUsers' in (parsed.channels.telegram || {}) ||
+            'mode' in (parsed.channels.telegram || {}) ||
+            'botToken' in (parsed.channels.discord || {}) ||
+            'clientId' in (parsed.channels.discord || {}) ||
+            'guildIds' in (parsed.channels.discord || {}) ||
+            'allowedUsers' in (parsed.channels.discord || {}) ||
+            'socketMode' in (parsed.channels.slack || {}) ||
+            'sessionId' in (parsed.channels.whatsapp || {}) ||
+            'webhookUrl' in (parsed.channels.whatsapp || {}) ||
+            'roomIds' in (parsed.channels.matrix || {})
+          )) ||
+          (parsed.agents?.defaults && 'tools' in parsed.agents.defaults) ||
+          (parsed.agents?.defaults?.sandbox?.mode && parsed.agents.defaults.sandbox.mode !== 'off') ||
           (parsed.gateway && typeof parsed.gateway === 'object' && 'onboardedAt' in parsed.gateway)
         )
       );

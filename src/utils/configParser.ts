@@ -1602,7 +1602,7 @@ export function sanitizeOpenClawNativeObject(
 
   const legacyChannels: Record<string, string[]> = {
     telegram: ['allowedUsers', 'mode'],
-    discord: ['botToken', 'clientId', 'guildIds'],
+    discord: ['botToken', 'clientId', 'guildIds', 'allowedUsers'],
     slack: ['socketMode'],
     whatsapp: ['sessionId'],
     matrix: ['roomIds']
@@ -1873,7 +1873,10 @@ export function generateOpenClawJson(
     if (uiChannels.slack && typeof uiChannels.slack === 'object') {
       nextChannels.slack = {
         ...(nextChannels.slack || {}),
-        enabled: uiChannels.slack.enabled ?? false
+        enabled: uiChannels.slack.enabled ?? false,
+        mode: uiChannels.slack.socketMode !== undefined
+          ? (uiChannels.slack.socketMode ? 'socket' : 'http')
+          : (nextChannels.slack?.mode || 'socket')
       };
     }
     delete nextChannels.webhook;
