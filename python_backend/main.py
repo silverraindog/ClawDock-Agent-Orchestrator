@@ -1097,10 +1097,12 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
                         gids_str = ", ".join(str(k) for k in dc_raw["guilds"].keys())
                     elif isinstance(dc_raw.get("guildIds"), str):
                         gids_str = dc_raw["guildIds"]
+                    raw_dc_cid = str(dc_raw.get("applicationId") or dc_raw.get("clientId") or "").strip()
+                    safe_dc_cid = raw_dc_cid if raw_dc_cid and raw_dc_cid != "1234567890" and not _is_env_placeholder_or_mask_py(raw_dc_cid) else ""
                     json_discord = {
                         "enabled": discord_enabled,
                         **({"botToken": str(dc_raw.get("token") or dc_raw.get("botToken") or "")} if ("token" in dc_raw or "botToken" in dc_raw) else {}),
-                        **({"clientId": str(dc_raw.get("applicationId") or dc_raw.get("clientId") or "")} if ("applicationId" in dc_raw or "clientId" in dc_raw) else {}),
+                        **({"clientId": safe_dc_cid} if safe_dc_cid else {}),
                         **({"guildIds": gids_str} if gids_str else {}),
                         **({"allowedUsers": ", ".join(str(x) for x in dc_raw["allowFrom"]) if isinstance(dc_raw.get("allowFrom"), list) else str(dc_raw.get("allowedUsers") or "")} if ("allowFrom" in dc_raw or "allowedUsers" in dc_raw) else {}),
                     }
@@ -1464,9 +1466,13 @@ def docker_exec_config(agent_id: str):
         except Exception:
             pass
 
+    sanitized_for_read = native_content
+    if agent_id in ("openclaw", "picoclaw", "zeroclaw") and isinstance(native_content, str) and native_content.strip():
+        sanitized_for_read, _, _ = sanitize_raw_config_pre_save(native_content, ffmt, agent_id)
+
     # If native content is found, parse it into schema
-    if native_content and len(native_content.strip()) > 10:
-        parsed_from_file = parse_native_content_to_schema(agent_id, native_content, ffmt)
+    if sanitized_for_read and len(sanitized_for_read.strip()) > 10:
+        parsed_from_file = parse_native_content_to_schema(agent_id, sanitized_for_read, ffmt)
         if not schema:
             schema = parsed_from_file
         else:
@@ -1500,8 +1506,8 @@ def docker_exec_config(agent_id: str):
                 native_content = json.dumps(schema, indent=2)
 
     response_native_content = native_content
-    if agent_id == "zeroclaw" and isinstance(native_content, str) and native_content.strip():
-        response_native_content, _, _ = sanitize_raw_config_pre_save(native_content, "toml", "zeroclaw")
+    if agent_id in ("openclaw", "picoclaw", "zeroclaw") and isinstance(native_content, str) and native_content.strip():
+        response_native_content, _, _ = sanitize_raw_config_pre_save(native_content, ffmt, agent_id)
 
     return {
         "success": True,
@@ -1536,7 +1542,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             sync_res = _sync_agent_discord_env_vars_py(
                 agent_id,
                 discord_input,
-                ensure_template_keys=bool(discord_input.get("enabled") or agent_id in ("picoclaw", "zeroclaw")),
+                ensure_template_keys=bool(discord_input.get("enabled") or agent_id in ("picoclaw", "zeroclaw", "openclaw")),
             )
             runtime_secret_overrides.update(sync_res.get("runtimeOverrides") or {})
             discord_env_synced = bool(sync_res.get("syncedKeys"))
@@ -1742,12 +1748,15 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         container_native_content = (
             _resolve_runtime_config_secrets_py(native_content, agent_id, runtime_secret_overrides)
             if agent_id == "picoclaw"
+            else _resolve_openclaw_runtime_content_py(native_content, runtime_secret_overrides, raw_discord_input)
+            if agent_id == "openclaw"
             else native_content
         )
         for target_path in home_targets:
             if agent_id == "zeroclaw" and target_path.endswith("/.zeroclaw/config.toml") and not os.path.isfile(target_path):
                 continue
             parent_dir = os.path.dirname(target_path)
+            is_persist_store_target = agent_id == "openclaw" and target_path.startswith(CONFIG_STORE_DIR)
             if target_path.startswith("/opt/bots/home/"):
                 root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
             elif target_path.startswith(CONFIG_STORE_DIR):
@@ -1759,7 +1768,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             if root_exists:
                 try:
                     os.makedirs(parent_dir, exist_ok=True)
-                    content_to_write = container_native_content
+                    content_to_write = native_content if is_persist_store_target else container_native_content
                     if agent_id == "zeroclaw":
                         existing_rt = Path(target_path).read_text(encoding="utf-8") if os.path.isfile(target_path) else ""
                         content_to_write = (
@@ -1769,7 +1778,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                         )
                     with open(target_path, "w", encoding="utf-8") as f:
                         f.write(content_to_write)
-                    if agent_id in ("picoclaw", "zeroclaw"):
+                    if agent_id in ("picoclaw", "zeroclaw") or (agent_id == "openclaw" and not is_persist_store_target):
                         os.chmod(target_path, 0o600)
                 except OSError as exc:
                     logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
@@ -1792,6 +1801,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 auth=gw["auth"],
                 restart_if_needed=False,
                 override_obj=parsed_saved_oc,
+                runtime_overrides=runtime_secret_overrides,
+                discord_input=raw_discord_input,
             )
 
     raw_restart = payload.get("restartContainer")
@@ -1806,7 +1817,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     if should_restart:
         recreated_via_compose = False
         if (
-            agent_id in ("picoclaw", "zeroclaw")
+            agent_id in ("picoclaw", "zeroclaw", "openclaw")
             and discord_env_synced
             and os.environ.get("CLAWDOCK_ENABLE_COMPOSE_UPDATES", "").lower() == "true"
         ):
@@ -2382,9 +2393,13 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
                     dc["token"] = dc["botToken"]
                 dc.pop("botToken", None)
             if "clientId" in dc:
-                if dc.get("clientId") and not dc.get("applicationId"):
-                    dc["applicationId"] = dc["clientId"]
+                cid = str(dc.get("clientId") or "").strip()
+                if cid and cid != "1234567890" and not _is_env_placeholder_or_mask_py(cid) and not dc.get("applicationId"):
+                    dc["applicationId"] = cid
                 dc.pop("clientId", None)
+            app_id = str(dc.get("applicationId") or "").strip()
+            if not app_id or app_id == "1234567890" or _is_env_placeholder_or_mask_py(app_id):
+                dc.pop("applicationId", None)
             if "allowedUsers" in dc:
                 if not isinstance(dc.get("allowFrom"), list) or len(dc["allowFrom"]) == 0:
                     dc["allowFrom"] = _parse_allow_list(dc.get("allowedUsers"))
@@ -2569,11 +2584,26 @@ def _discover_openclaw_containers() -> List[Dict[str, Any]]:
     return discovered
 
 
+def _is_unresolved_env_placeholder_py(raw_val: Any) -> bool:
+    if raw_val is None:
+        return True
+    s = str(raw_val).strip()
+    if not s:
+        return True
+    return _is_env_placeholder_or_mask_py(s)
+
+
+def _is_openclaw_runtime_path_py(file_path: str) -> bool:
+    norm = str(file_path or "").replace("\\", "/")
+    return norm.startswith("/home/openclaw") or norm.startswith("/opt/bots/home/openclaw")
+
+
 def inspect_openclaw_config_files() -> Dict[str, Any]:
     checked_files: List[str] = []
     valid_files: List[str] = []
     missing_gateway_files: List[str] = []
     invalid_schema_files: List[str] = []
+    unresolved_runtime_files: List[str] = []
     container_log_blocked = False
 
     for file_path in OPENCLAW_HOST_CONFIG_CANDIDATES:
@@ -2622,6 +2652,12 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
                     or (isinstance(gw, dict) and "onboardedAt" in gw)
                 )
             )
+            if _is_openclaw_runtime_path_py(file_path) and isinstance(channels, dict):
+                dc_unresolved = bool(dc.get("enabled")) and _is_unresolved_env_placeholder_py(dc.get("token"))
+                dc_dummy_app = str(dc.get("applicationId") or "").strip() == "1234567890"
+                tg_unresolved = bool(tg.get("enabled")) and _is_unresolved_env_placeholder_py(tg.get("botToken"))
+                if dc_unresolved or dc_dummy_app or tg_unresolved:
+                    unresolved_runtime_files.append(file_path)
             if has_disallowed:
                 invalid_schema_files.append(file_path)
             if isinstance(mode_val, str) and mode_val.strip() and not has_disallowed:
@@ -2668,6 +2704,7 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
         "validFiles": valid_files,
         "missingGatewayFiles": missing_gateway_files,
         "invalidSchemaFiles": invalid_schema_files,
+        "unresolvedRuntimeFiles": unresolved_runtime_files,
         "containerLogBlocked": container_log_blocked,
     }
 
@@ -2679,6 +2716,8 @@ def sync_openclaw_gateway_config(
     auth: Optional[Dict[str, Any]] = None,
     restart_if_needed: bool = False,
     override_obj: Optional[Dict[str, Any]] = None,
+    runtime_overrides: Optional[Dict[str, str]] = None,
+    discord_input: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     mode_val = str(mode or "local").strip() or "local"
     bind_val = str(bind or "lan").strip() or "lan"
@@ -2737,7 +2776,7 @@ def sync_openclaw_gateway_config(
             continue
         try:
             target_obj = merged_baseline
-            if os.path.isfile(target):
+            if (not isinstance(override_obj, dict) or not override_obj) and os.path.isfile(target):
                 try:
                     with open(target, "r", encoding="utf-8") as f:
                         loaded_target = json.load(f)
@@ -2746,8 +2785,15 @@ def sync_openclaw_gateway_config(
                 except Exception:
                     target_obj = merged_baseline
             os.makedirs(os.path.dirname(target), exist_ok=True)
+            is_runtime_target = _is_openclaw_runtime_path_py(target)
+            final_obj = _resolve_openclaw_runtime_obj_py(target_obj, runtime_overrides, discord_input) if is_runtime_target else target_obj
             with open(target, "w", encoding="utf-8") as f:
-                json.dump(target_obj, f, indent=2)
+                json.dump(final_obj, f, indent=2)
+            if is_runtime_target:
+                try:
+                    os.chmod(target, 0o600)
+                except OSError:
+                    pass
             exec_logs.append(f'Synced sanitized openclaw.json with gateway.mode="{mode_val}" to {target}')
         except OSError:
             pass
@@ -2822,7 +2868,8 @@ def sync_openclaw_gateway_config(
                 except OSError:
                     pass
 
-        serialized_c = json.dumps(container_obj, indent=2)
+        runtime_container_obj = _resolve_openclaw_runtime_obj_py(container_obj, runtime_overrides, discord_input)
+        serialized_c = json.dumps(runtime_container_obj, indent=2)
         tmp_stage = f"/tmp/openclaw_sync_{os.getpid()}.json"
         try:
             with open(tmp_stage, "w", encoding="utf-8") as f:
@@ -2907,6 +2954,7 @@ def _auto_heal_openclaw_configs_on_startup() -> None:
             and (
                 inspection.get("missingGatewayFiles")
                 or inspection.get("invalidSchemaFiles")
+                or inspection.get("unresolvedRuntimeFiles")
                 or inspection.get("containerLogBlocked")
             )
         )
@@ -2918,7 +2966,11 @@ def _auto_heal_openclaw_configs_on_startup() -> None:
             port=gw["port"],
             bind=gw["bind"],
             auth=gw["auth"],
-            restart_if_needed=bool(inspection.get("containerLogBlocked") or inspection.get("invalidSchemaFiles")),
+            restart_if_needed=bool(
+                inspection.get("containerLogBlocked")
+                or inspection.get("invalidSchemaFiles")
+                or inspection.get("unresolvedRuntimeFiles")
+            ),
         )
     except HTTPException as exc:
         logger.warning("Startup OpenClaw auto-heal skipped (%s): %s", exc.status_code, exc.detail)
@@ -4881,7 +4933,7 @@ def _upsert_agent_env_vars_py(agent_id: str, upserts: List[Dict[str, Any]]) -> N
 def _resolve_discord_env_value_py(var_name: str, env_map: Dict[str, str], agent_id: str) -> Optional[str]:
     direct = env_map.get(var_name)
     upper = var_name.upper()
-    if "DISCORD" in upper and "WEBHOOK" not in upper:
+    if "DISCORD" in upper and "WEBHOOK" not in upper and "CLIENT_ID" not in upper and "GUILD" not in upper:
         norm_direct = _normalize_discord_bot_token_py(direct)
         if norm_direct:
             return norm_direct
@@ -4892,6 +4944,16 @@ def _resolve_discord_env_value_py(var_name: str, env_map: Dict[str, str], agent_
         proc_norm = _normalize_discord_bot_token_py(os.environ.get(var_name))
         if proc_norm:
             return proc_norm
+        for key in _get_agent_discord_bot_token_keys_py(agent_id):
+            proc_k = _normalize_discord_bot_token_py(os.environ.get(key))
+            if proc_k:
+                return proc_k
+        return None
+    if "TELEGRAM" in upper and "TOKEN" in upper:
+        for tg_key in (var_name, "OPENCLAW_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN"):
+            tg_val = env_map.get(tg_key) or os.environ.get(tg_key)
+            if isinstance(tg_val, str) and tg_val.strip() and not _is_env_placeholder_or_mask_py(tg_val):
+                return tg_val.strip()
         return None
     if isinstance(direct, str) and direct.strip() and not _is_env_placeholder_or_mask_py(direct):
         return direct.strip()
@@ -4938,6 +5000,97 @@ def _resolve_runtime_config_secrets_py(
             return node
 
         return json.dumps(visit(parsed), indent=2)
+    except Exception:
+        return raw_json
+
+
+def _resolve_openclaw_runtime_obj_py(
+    native_obj: Any,
+    runtime_overrides: Optional[Dict[str, str]] = None,
+    discord_input: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    if not isinstance(native_obj, dict):
+        return {}
+    overrides = runtime_overrides or {}
+    env_map = _read_agent_env_map_py("openclaw")
+    env_map.update(overrides)
+    try:
+        resolved_json = _resolve_runtime_config_secrets_py(json.dumps(native_obj), "openclaw", overrides)
+        out = json.loads(resolved_json)
+        if not isinstance(out, dict):
+            out = json.loads(json.dumps(native_obj))
+    except Exception:
+        out = json.loads(json.dumps(native_obj))
+
+    channels = out.get("channels")
+    if isinstance(channels, dict):
+        dc = channels.get("discord")
+        if isinstance(dc, dict):
+            app_id = str(dc.get("applicationId") or "").strip()
+            if not app_id or app_id == "1234567890" or _is_env_placeholder_or_mask_py(app_id):
+                dc.pop("applicationId", None)
+
+            supplied_tok = str((discord_input or {}).get("botToken") or "").strip()
+            resolved_dc_tok = _normalize_discord_bot_token_py(dc.get("token"))
+            if not resolved_dc_tok:
+                resolved_dc_tok = next(
+                    (
+                        _normalize_discord_bot_token_py(overrides.get(k))
+                        for k in _get_agent_discord_bot_token_keys_py("openclaw")
+                        if _normalize_discord_bot_token_py(overrides.get(k))
+                    ),
+                    "",
+                )
+            if not resolved_dc_tok:
+                resolved_dc_tok, _ = _resolve_agent_discord_bot_token_py("openclaw", supplied_tok)
+
+            if resolved_dc_tok:
+                dc["token"] = resolved_dc_tok
+            else:
+                dc["enabled"] = False
+                dc.pop("token", None)
+
+        tg = channels.get("telegram")
+        if isinstance(tg, dict):
+            raw_tg = str(tg.get("botToken") or "").strip()
+            if _is_unresolved_env_placeholder_py(raw_tg):
+                resolved_tg = next(
+                    (
+                        str(env_map.get(k) or os.environ.get(k) or "").strip()
+                        for k in ("OPENCLAW_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN")
+                        if not _is_unresolved_env_placeholder_py(env_map.get(k) or os.environ.get(k))
+                    ),
+                    "",
+                )
+                if resolved_tg:
+                    tg["botToken"] = resolved_tg
+                else:
+                    tg["enabled"] = False
+                    tg.pop("botToken", None)
+
+        sk = channels.get("slack")
+        if isinstance(sk, dict):
+            for sk_field in ("botToken", "appToken", "signingSecret"):
+                if sk_field in sk and _is_unresolved_env_placeholder_py(sk.get(sk_field)):
+                    sk.pop(sk_field, None)
+            if sk.get("enabled") and not sk.get("botToken"):
+                sk["enabled"] = False
+
+    return out
+
+
+def _resolve_openclaw_runtime_content_py(
+    raw_json: str,
+    runtime_overrides: Optional[Dict[str, str]] = None,
+    discord_input: Optional[Dict[str, Any]] = None,
+) -> str:
+    if not raw_json or not raw_json.strip().startswith("{"):
+        return raw_json
+    try:
+        parsed = json.loads(raw_json)
+        if not isinstance(parsed, dict):
+            return raw_json
+        return json.dumps(_resolve_openclaw_runtime_obj_py(parsed, runtime_overrides, discord_input), indent=2)
     except Exception:
         return raw_json
 
@@ -5370,6 +5523,13 @@ def _get_agent_discord_bot_token_keys_py(agent_id: str) -> List[str]:
             "ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN",
             "ZEROCLAW_DISCORD_TOKEN",
         ]
+    if agent_id == "openclaw":
+        return [
+            "DISCORD_BOT_TOKEN",
+            "OPENCLAW_DISCORD_TOKEN",
+            "OPENCLAW_CHANNELS_DISCORD_TOKEN",
+            "OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN",
+        ]
     return ["DISCORD_BOT_TOKEN"]
 
 
@@ -5380,6 +5540,9 @@ def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "")
     env_map = _read_agent_env_map_py(agent_id)
     candidate_keys = list(dict.fromkeys([
         *_get_agent_discord_bot_token_keys_py(agent_id),
+        "OPENCLAW_DISCORD_TOKEN",
+        "OPENCLAW_CHANNELS_DISCORD_TOKEN",
+        "OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN",
         "PICOCLAW_CHANNELS_DISCORD_TOKEN",
         "PICOCLAW_DISCORD_TOKEN",
         "PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN",
@@ -5389,6 +5552,10 @@ def _resolve_agent_discord_bot_token_py(agent_id: str, supplied_token: str = "")
     ]))
     for key in candidate_keys:
         val = _normalize_discord_bot_token_py(env_map.get(key))
+        if val:
+            return val, "env"
+    for key in _get_agent_discord_bot_token_keys_py(agent_id):
+        val = _normalize_discord_bot_token_py(os.environ.get(key))
         if val:
             return val, "env"
     try:
@@ -5466,6 +5633,32 @@ def _check_live_runtime_discord_token_sync_py(agent_id: str, expected_token: str
                 return False, "PicoClaw runtime config.json holds a different token than the verified .env Bot Token."
             return True, ""
         return False, "PicoClaw runtime config.json was not found on disk."
+    if agent_id == "openclaw":
+        for cand in (
+            "/home/openclaw/.openclaw/openclaw.json",
+            "/home/openclaw/openclaw.json",
+            "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+            "/opt/bots/home/openclaw/openclaw.json",
+        ):
+            if not os.path.isfile(cand):
+                continue
+            try:
+                parsed_native = json.loads(Path(cand).read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            dc_native = (parsed_native.get("channels") or {}).get("discord")
+            if not isinstance(dc_native, dict):
+                return False, "OpenClaw runtime openclaw.json is missing channels.discord."
+            raw_tok = str(dc_native.get("token") or dc_native.get("botToken") or "").strip()
+            if not raw_tok or raw_tok.startswith("env:") or re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", raw_tok):
+                return False, "OpenClaw runtime openclaw.json contains an unresolved or empty channels.discord.token ('env:...' is not expanded by OpenClaw)."
+            norm_live = _normalize_discord_bot_token_py(raw_tok)
+            if not norm_live:
+                return False, "OpenClaw runtime openclaw.json has an invalid or empty channels.discord.token."
+            if expected_token and norm_live != expected_token:
+                return False, "OpenClaw runtime openclaw.json holds a different token than the verified .env Bot Token."
+            return True, ""
+        return False, "OpenClaw runtime openclaw.json was not found on disk."
     return True, ""
 
 
@@ -5557,6 +5750,38 @@ def get_agent_discord_status(agent_id: str):
                 except Exception:
                     pass
 
+    elif agent_id == "openclaw":
+        has_channel_list = False
+        for cand, is_runtime in (
+            ("/home/openclaw/.openclaw/openclaw.json", True),
+            ("/home/openclaw/openclaw.json", True),
+            ("/opt/bots/home/openclaw/.openclaw/openclaw.json", True),
+            ("/opt/bots/home/openclaw/openclaw.json", True),
+            ("/data/clawdock/openclaw.json", False),
+            (os.path.join("data", "clawdock", "openclaw.json"), False),
+        ):
+            if os.path.isfile(cand):
+                try:
+                    parsed_native = json.loads(Path(cand).read_text(encoding="utf-8"))
+                    dc_native = (parsed_native.get("channels") or {}).get("discord")
+                    if isinstance(dc_native, dict):
+                        has_channel_list = True
+                        native_enabled = bool(dc_native.get("enabled"))
+                        raw_tok_in_file = str(dc_native.get("token") or dc_native.get("botToken") or "").strip()
+                        token_ref = _mask_token_ref_for_status_py(raw_tok_in_file)
+                        if is_runtime:
+                            norm_live = _normalize_discord_bot_token_py(raw_tok_in_file)
+                            runtime_token_resolved = bool(norm_live)
+                            if norm_live and resolved_token and norm_live != resolved_token:
+                                runtime_token_matches_env = False
+                                runtime_token_resolved = False
+                    else:
+                        native_enabled = False
+                        runtime_token_resolved = False
+                    break
+                except Exception:
+                    pass
+
     webhook_configured = bool(env_map.get("DISCORD_WEBHOOK_URL") or str(dc_cfg.get("webhookUrl") or "").strip())
     bot_token_present = bool(resolved_token)
     issues: List[str] = []
@@ -5565,14 +5790,26 @@ def get_agent_discord_status(agent_id: str):
     if legacy_unaliased_zeroclaw:
         issues.append("ZeroClaw config.toml uses a legacy [channels.discord] section instead of an aliased [channels.discord.main] block. Click Save & Apply to upgrade it.")
     elif not has_channel_list:
-        section_hint = "channel_list.discord in config.json" if agent_id == "picoclaw" else f"[channels.discord.{active_discord_alias or 'main'}] in config.toml"
+        section_hint = (
+            "channel_list.discord in config.json"
+            if agent_id == "picoclaw"
+            else "channels.discord in openclaw.json"
+            if agent_id == "openclaw"
+            else f"[channels.discord.{active_discord_alias or 'main'}] in config.toml"
+        )
         issues.append(f"Discord channel section ({section_hint}) is missing. Enable Discord Gateway and click Save & Apply to write it.")
     elif missing_agent_binding:
         issues.append(f"ZeroClaw config.toml is missing 'discord.{active_discord_alias}' inside [agents.<name>].channels, so ZeroClaw will not activate Discord. Click Save & Apply to bind it.")
     elif not native_enabled:
         issues.append("Discord Gateway is disabled in the agent configuration.")
     elif bot_token_present and not runtime_token_matches_env:
-        target_label = f"[channels.discord.{active_discord_alias or 'main'}] in config.toml" if agent_id == "zeroclaw" else "channel_list.discord in config.json"
+        target_label = (
+            f"[channels.discord.{active_discord_alias or 'main'}] in config.toml"
+            if agent_id == "zeroclaw"
+            else "channels.discord in openclaw.json"
+            if agent_id == "openclaw"
+            else "channel_list.discord in config.json"
+        )
         issues.append(f"The bot token inside {target_label} does not match the Bot Token in .env (causing 401 Unauthorized on Discord gateway/bot). Click Save & Apply to sync and restart {agent_id}.")
     elif bot_token_present and not runtime_token_resolved:
         issues.append(f"The container runtime config for {agent_id} still contains an unresolved or empty token instead of the bot token. Click Save & Apply to sync and recreate the container.")
@@ -5619,7 +5856,7 @@ def _sync_agent_discord_env_vars_py(
         for k in bot_keys:
             upserts.append({"key": k, "value": raw_bot_tok, "enabled": True})
             runtime_overrides[k] = raw_bot_tok
-    elif ensure_template_keys or bool(discord_input.get("enabled")) or agent_id in ("picoclaw", "zeroclaw"):
+    elif ensure_template_keys or bool(discord_input.get("enabled")) or agent_id in ("picoclaw", "zeroclaw", "openclaw"):
         existing_tok = next(
             (_normalize_discord_bot_token_py(existing_env_map.get(k)) for k in bot_keys if _normalize_discord_bot_token_py(existing_env_map.get(k))),
             "",

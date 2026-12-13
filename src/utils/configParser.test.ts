@@ -225,4 +225,46 @@ temperature = 0.5
       expect(parsed.provider).toBe('ollama');
     });
   });
+
+  describe('OpenClaw Discord applicationId sanitization', () => {
+    it('strips placeholder applicationId 1234567890 and env: refs while preserving real Discord IDs', () => {
+      const withDummy = sanitizeOpenClawNativeObject({
+        channels: {
+          discord: {
+            enabled: true,
+            token: 'env:OPENCLAW_DISCORD_TOKEN',
+            applicationId: '1234567890',
+          },
+        },
+      });
+      expect(withDummy.channels.discord).not.toHaveProperty('applicationId');
+
+      const generatedDummy = JSON.parse(
+        generateOpenClawJson({
+          channels: {
+            discord: {
+              enabled: true,
+              botToken: 'env:OPENCLAW_DISCORD_TOKEN',
+              clientId: '1234567890',
+            },
+          },
+        })
+      );
+      expect(generatedDummy.channels.discord).not.toHaveProperty('applicationId');
+
+      const generatedReal = JSON.parse(
+        generateOpenClawJson({
+          channels: {
+            discord: {
+              enabled: true,
+              botToken: 'env:OPENCLAW_DISCORD_TOKEN',
+              clientId: '1474386411699306537',
+            },
+          },
+        })
+      );
+      expect(generatedReal.channels.discord.applicationId).toBe('1474386411699306537');
+    });
+  });
 });
+

@@ -1209,7 +1209,7 @@ env:
         discord: {
           enabled: true,
           botToken: "env:OPENCLAW_DISCORD_TOKEN",
-          clientId: "1234567890",
+          clientId: "",
           guildIds: "9876543210"
         },
         webhook: {

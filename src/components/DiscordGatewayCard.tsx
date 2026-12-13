@@ -59,6 +59,9 @@ export function buildSyncedDiscordCustomEnv(
     nextEnv.ZEROCLAW_CHANNELS_DISCORD_TOKEN = '${ZEROCLAW_CHANNELS_DISCORD_TOKEN}';
     nextEnv.ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN = '${ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN}';
     nextEnv.ZEROCLAW_DISCORD_TOKEN = '${ZEROCLAW_DISCORD_TOKEN}';
+  } else if (agentId === 'openclaw') {
+    nextEnv.OPENCLAW_DISCORD_TOKEN = '${OPENCLAW_DISCORD_TOKEN}';
+    nextEnv.OPENCLAW_CHANNELS_DISCORD_TOKEN = '${OPENCLAW_CHANNELS_DISCORD_TOKEN}';
   }
 
   if ((discord.webhookUrl || '').trim() || discord.enabled) {
@@ -183,6 +186,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
       nextDiscord.enabled ||
       agentId === 'picoclaw' ||
       agentId === 'zeroclaw' ||
+      agentId === 'openclaw' ||
       Boolean((nextDiscord.botToken || '').trim()) ||
       Boolean((nextDiscord.webhookUrl || '').trim())
     ) {
@@ -211,7 +215,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
     (status?.webhookConfigured || (dc.webhookUrl || '').trim()) &&
       (!hasBotToken ||
         !dc.enabled ||
-        ((agentId === 'picoclaw' || agentId === 'zeroclaw') &&
+        ((agentId === 'picoclaw' || agentId === 'zeroclaw' || agentId === 'openclaw') &&
           status &&
           (!status.configHasDiscordChannel ||
             status.runtimeTokenResolved === false ||
@@ -223,7 +227,9 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
       k.startsWith('PICOCLAW_DISCORD_') ||
       k.startsWith('PICOCLAW_CHANNELS_DISCORD_') ||
       k.startsWith('ZEROCLAW_DISCORD_') ||
-      k.startsWith('ZEROCLAW_CHANNELS_DISCORD_')
+      k.startsWith('ZEROCLAW_CHANNELS_DISCORD_') ||
+      k.startsWith('OPENCLAW_DISCORD_') ||
+      k.startsWith('OPENCLAW_CHANNELS_DISCORD_')
   );
   const nativeDiscordSectionLabel =
     agentId === 'picoclaw'

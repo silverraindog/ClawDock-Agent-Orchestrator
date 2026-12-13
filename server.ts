@@ -2394,7 +2394,6 @@ env:
         "discord": {
           "enabled": true,
           "token": "env:OPENCLAW_DISCORD_TOKEN",
-          "applicationId": "1234567890",
           "dmPolicy": "allowlist",
           "groupPolicy": "allowlist",
           "allowFrom": ["*"],
@@ -2491,7 +2490,7 @@ env:
         discord: {
           enabled: true,
           botToken: "env:OPENCLAW_DISCORD_TOKEN",
-          clientId: "1234567890",
+          clientId: "",
           guildIds: "9876543210"
         },
         webhook: {
@@ -2659,7 +2658,6 @@ env:
         "discord": {
           "enabled": true,
           "token": "env:OPENCLAW_DISCORD_TOKEN",
-          "applicationId": "1234567890",
           "dmPolicy": "allowlist",
           "groupPolicy": "allowlist",
           "allowFrom": ["*"],
@@ -3353,8 +3351,15 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
         delete dc.botToken;
       }
       if ('clientId' in dc) {
-        if (dc.clientId && !dc.applicationId) dc.applicationId = dc.clientId;
+        const cid = String(dc.clientId || '').trim();
+        if (cid && cid !== '1234567890' && !isEnvPlaceholderOrMaskServer(cid) && !dc.applicationId) {
+          dc.applicationId = cid;
+        }
         delete dc.clientId;
+      }
+      const appId = String(dc.applicationId || '').trim();
+      if (!appId || appId === '1234567890' || isEnvPlaceholderOrMaskServer(appId)) {
+        delete dc.applicationId;
       }
       if ('allowedUsers' in dc) {
         if (!Array.isArray(dc.allowFrom) || dc.allowFrom.length === 0) {
@@ -3453,11 +3458,24 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
   return cleaned;
 }
 
+function isUnresolvedEnvPlaceholderServer(rawVal: unknown): boolean {
+  if (rawVal === undefined || rawVal === null) return true;
+  const s = String(rawVal).trim();
+  if (!s) return true;
+  return isEnvPlaceholderOrMaskServer(s);
+}
+
+function isOpenClawRuntimePathServer(filePath: string): boolean {
+  const norm = String(filePath || '').replace(/\\/g, '/');
+  return norm.startsWith('/home/openclaw') || norm.startsWith('/opt/bots/home/openclaw');
+}
+
 function inspectOpenClawConfigFiles() {
   const checkedFiles: string[] = [];
   const validFiles: string[] = [];
   const missingGatewayFiles: string[] = [];
   const invalidSchemaFiles: string[] = [];
+  const unresolvedRuntimeFiles: string[] = [];
   let containerLogBlocked = false;
 
   for (const filePath of OPENCLAW_HOST_CONFIG_CANDIDATES) {
@@ -3492,6 +3510,16 @@ function inspectOpenClawConfigFiles() {
           (parsed.gateway && typeof parsed.gateway === 'object' && 'onboardedAt' in parsed.gateway)
         )
       );
+      if (isOpenClawRuntimePathServer(filePath) && parsed?.channels && typeof parsed.channels === 'object') {
+        const dcRt = parsed.channels.discord;
+        const tgRt = parsed.channels.telegram;
+        const dcUnresolved = Boolean(dcRt?.enabled) && isUnresolvedEnvPlaceholderServer(dcRt?.token);
+        const dcDummyApp = String(dcRt?.applicationId || '').trim() === '1234567890';
+        const tgUnresolved = Boolean(tgRt?.enabled) && isUnresolvedEnvPlaceholderServer(tgRt?.botToken);
+        if (dcUnresolved || dcDummyApp || tgUnresolved) {
+          unresolvedRuntimeFiles.push(filePath);
+        }
+      }
       if (hasDisallowedKeys) {
         invalidSchemaFiles.push(filePath);
       }
@@ -3527,7 +3555,7 @@ function inspectOpenClawConfigFiles() {
     } catch {}
   }
 
-  return { checkedFiles, validFiles, missingGatewayFiles, invalidSchemaFiles, containerLogBlocked };
+  return { checkedFiles, validFiles, missingGatewayFiles, invalidSchemaFiles, unresolvedRuntimeFiles, containerLogBlocked };
 }
 
 function syncOpenClawGatewayConfig(opts: {
@@ -3612,7 +3640,12 @@ function syncOpenClawGatewayConfig(opts: {
         }
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, JSON.stringify(targetObj, null, 2), 'utf8');
+      const isRuntimeTarget = isOpenClawRuntimePathServer(target);
+      const finalObj = isRuntimeTarget ? resolveOpenClawRuntimeObjServer(targetObj) : targetObj;
+      fs.writeFileSync(target, JSON.stringify(finalObj, null, 2), 'utf8');
+      if (isRuntimeTarget) {
+        try { fs.chmodSync(target, 0o600); } catch {}
+      }
       execLogs.push(`Synced gateway.mode="${mode}" to ${target}`);
     } catch {}
   }
@@ -3674,7 +3707,8 @@ function syncOpenClawGatewayConfig(opts: {
     }
     try { if (fs.existsSync(tmpInspectFile)) fs.unlinkSync(tmpInspectFile); } catch {}
 
-    const serializedForContainer = JSON.stringify(containerObj, null, 2);
+    const runtimeContainerObj = resolveOpenClawRuntimeObjServer(containerObj);
+    const serializedForContainer = JSON.stringify(runtimeContainerObj, null, 2);
     const tmpStageFile = `/tmp/openclaw_sync_${process.pid}.json`;
     try {
       fs.writeFileSync(tmpStageFile, serializedForContainer, 'utf8');
@@ -3770,7 +3804,12 @@ try {
   const startupGw = startupPersist?.gateway || startupPersist?.configs?.openclaw?.gateway;
   if (startupGw?.mode && String(startupGw.mode).trim()) {
     const check = inspectOpenClawConfigFiles();
-    if (check.missingGatewayFiles.length > 0) {
+    if (
+      check.missingGatewayFiles.length > 0 ||
+      check.invalidSchemaFiles.length > 0 ||
+      check.unresolvedRuntimeFiles.length > 0 ||
+      check.containerLogBlocked
+    ) {
       syncOpenClawGatewayConfig({
         mode: String(startupGw.mode).trim(),
         port: Number(startupGw.port) || 8082,
@@ -4526,6 +4565,43 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
             mode: 'polling',
           };
         }
+      } else if (agentId === 'openclaw' && parsedJson?.channels && typeof parsedJson.channels === 'object') {
+        const dc = parsedJson.channels.discord;
+        if (dc && typeof dc === 'object') {
+          const rawAppId = String(dc.applicationId || dc.clientId || '').trim();
+          const safeAppId = rawAppId && rawAppId !== '1234567890' && !isEnvPlaceholderOrMaskServer(rawAppId) ? rawAppId : '';
+          const gidsStr = (dc.guilds && typeof dc.guilds === 'object' && !Array.isArray(dc.guilds))
+            ? Object.keys(dc.guilds).join(', ')
+            : (typeof dc.guildIds === 'string' ? dc.guildIds : '');
+          const rawTok = typeof dc.token === 'string' ? dc.token.trim() : (typeof dc.botToken === 'string' ? dc.botToken.trim() : '');
+          const safeTok = !rawTok
+            ? ''
+            : isEnvPlaceholderOrMaskServer(rawTok)
+            ? rawTok
+            : 'env:OPENCLAW_DISCORD_TOKEN';
+          parsedNativeDiscord = {
+            enabled: Boolean(dc.enabled),
+            ...(safeTok ? { botToken: safeTok } : {}),
+            ...(safeAppId ? { clientId: safeAppId } : {}),
+            ...(gidsStr ? { guildIds: gidsStr } : {}),
+            ...(Array.isArray(dc.allowFrom) ? { allowedUsers: dc.allowFrom.map(String).join(', ') } : {}),
+          };
+        }
+        const tg = parsedJson.channels.telegram;
+        if (tg && typeof tg === 'object') {
+          const rawTgTok = typeof tg.botToken === 'string' ? tg.botToken.trim() : '';
+          const safeTgTok = !rawTgTok
+            ? 'env:OPENCLAW_TELEGRAM_TOKEN'
+            : isEnvPlaceholderOrMaskServer(rawTgTok)
+            ? rawTgTok
+            : 'env:OPENCLAW_TELEGRAM_TOKEN';
+          parsedNativeTelegram = {
+            enabled: tg.enabled !== undefined ? Boolean(tg.enabled) : true,
+            botToken: safeTgTok,
+            ...(Array.isArray(tg.allowFrom) ? { allowedUsers: tg.allowFrom.map(String).join(', ') } : {}),
+            mode: 'polling',
+          };
+        }
       }
     } catch {}
   }
@@ -4540,8 +4616,14 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
   const resolvedMemoryBackend = persistedStorage.memoryBackend || parsedNativeStorage?.memoryBackend || parsedMemoryBackend || 'everos';
   const resolvedVectorDbUrl = persistedStorage.vectorDbUrl || parsedNativeStorage?.vectorDbUrl || '';
   const responseNativeContent =
-    agentId === 'zeroclaw' && typeof nativeContent === 'string' && nativeContent.trim()
-      ? sanitizeRawConfigContentPreSave(nativeContent, 'toml', 'zeroclaw').content
+    (agentId === 'zeroclaw' || agentId === 'openclaw' || agentId === 'picoclaw') &&
+    typeof nativeContent === 'string' &&
+    nativeContent.trim()
+      ? sanitizeRawConfigContentPreSave(
+          nativeContent,
+          nativeFormat === 'toml' ? 'toml' : nativeFormat === 'yaml' ? 'yaml' : 'json',
+          agentId
+        ).content
       : nativeContent;
 
   return {
@@ -5490,7 +5572,7 @@ app.put('/api/agents/:id/config', (req, res) => {
   const discordInput = incomingConfig?.channels?.discord;
   if (discordInput && typeof discordInput === 'object') {
     const syncRes = syncAgentDiscordEnvVarsServer(agentId, discordInput, {
-      ensureTemplateKeys: Boolean(discordInput.enabled || agentId === 'picoclaw' || agentId === 'zeroclaw'),
+      ensureTemplateKeys: Boolean(discordInput.enabled || agentId === 'picoclaw' || agentId === 'zeroclaw' || agentId === 'openclaw'),
     });
     Object.assign(runtimeSecretOverrides, syncRes.runtimeOverrides);
   }
@@ -5686,6 +5768,7 @@ app.put('/api/agents/:id/config', (req, res) => {
     // Sync config into mounted /home/<agentId> volume paths if present
     let runtimeZeroClawContent = nativeContent;
     let runtimePicoContent = nativeContent;
+    let runtimeOpenClawContent = nativeContent;
     try {
       const homeTargets: Record<string, string[]> = {
         'hermes-agent': [
@@ -5724,6 +5807,8 @@ app.put('/api/agents/:id/config', (req, res) => {
               agentId,
               runtimeSecretOverrides
             )
+          : agentId === 'openclaw'
+          ? resolveOpenClawRuntimeContentServer(nativeContent, runtimeSecretOverrides, discordInput)
           : agentId === 'zeroclaw' && discordInput && typeof discordInput === 'object'
           ? resolveZeroClawRuntimeTomlSecretsServer(nativeContent, discordInput, runtimeSecretOverrides, {
               preserveExistingIfEmpty: true,
@@ -5733,12 +5818,15 @@ app.put('/api/agents/:id/config', (req, res) => {
         runtimeZeroClawContent = containerNativeContent;
       } else if (agentId === 'picoclaw') {
         runtimePicoContent = containerNativeContent;
+      } else if (agentId === 'openclaw') {
+        runtimeOpenClawContent = containerNativeContent;
       }
       const homeRoot = `/home/${agentId}`;
       for (const targetFile of (homeTargets[agentId] || [])) {
         if (agentId === 'zeroclaw' && targetFile.endsWith('/.zeroclaw/config.toml') && !fs.existsSync(targetFile)) {
           continue;
         }
+        const isPersistStoreTarget = agentId === 'openclaw' && targetFile.startsWith('/data/configs/');
         const parentUserDir = targetFile.startsWith('/opt/bots/home/')
           ? targetFile.split('/').slice(0, 5).join('/')
           : targetFile.startsWith('/data/')
@@ -5747,7 +5835,7 @@ app.put('/api/agents/:id/config', (req, res) => {
         if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
           try {
             fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-            let contentToWrite = containerNativeContent;
+            let contentToWrite = isPersistStoreTarget ? nativeContent : containerNativeContent;
             if (agentId === 'zeroclaw') {
               const existingTargetRaw = fs.existsSync(targetFile) ? fs.readFileSync(targetFile, 'utf8') : '';
               const mergedTarget = existingTargetRaw && config
@@ -5764,7 +5852,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               runtimeZeroClawContent = contentToWrite;
             }
             fs.writeFileSync(targetFile, contentToWrite, 'utf8');
-            if (agentId === 'picoclaw' || agentId === 'zeroclaw') {
+            if (agentId === 'picoclaw' || agentId === 'zeroclaw' || (agentId === 'openclaw' && !isPersistStoreTarget)) {
               fs.chmodSync(targetFile, 0o600);
             }
             execLogs.push(`Synced native config to ${targetFile}`);
@@ -5937,8 +6025,9 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'openclaw') {
               try {
+                const resolvedOpenClawNative = runtimeOpenClawContent || resolveOpenClawRuntimeContentServer(nativeContent, runtimeSecretOverrides, discordInput);
                 execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /etc/openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /etc/openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)"`, {
-                  input: nativeContent,
+                  input: resolvedOpenClawNative,
                   encoding: 'utf8',
                   timeout: 4000,
                   stdio: ['pipe', 'pipe', 'ignore'],
@@ -5982,7 +6071,8 @@ app.put('/api/agents/:id/config', (req, res) => {
             if (agentId === 'openclaw') {
               const tmpOcFile = `/tmp/openclaw_cfg_${process.pid}.json`;
               try {
-                fs.writeFileSync(tmpOcFile, nativeContent, 'utf8');
+                const resolvedOpenClawNative = runtimeOpenClawContent || resolveOpenClawRuntimeContentServer(nativeContent, runtimeSecretOverrides, discordInput);
+                fs.writeFileSync(tmpOcFile, resolvedOpenClawNative, 'utf8');
                 for (const dest of [
                   '/home/openclaw/.openclaw/openclaw.json',
                   '/home/openclaw/.openclaw/config.json',
@@ -10569,7 +10659,7 @@ function resolveDiscordEnvValueServer(
 ): string {
   const direct = envMap[varName];
   const upper = varName.toUpperCase();
-  if (upper.includes('DISCORD') && !upper.includes('WEBHOOK')) {
+  if (upper.includes('DISCORD') && !upper.includes('WEBHOOK') && !upper.includes('CLIENT_ID') && !upper.includes('GUILD')) {
     const normDirect = normalizeDiscordBotTokenServer(direct);
     if (normDirect) return normDirect;
     for (const key of getAgentDiscordBotTokenKeys(agentId)) {
@@ -10578,6 +10668,19 @@ function resolveDiscordEnvValueServer(
     }
     const procNorm = normalizeDiscordBotTokenServer(process.env[varName]);
     if (procNorm) return procNorm;
+    for (const key of getAgentDiscordBotTokenKeys(agentId)) {
+      const procK = normalizeDiscordBotTokenServer(process.env[key]);
+      if (procK) return procK;
+    }
+    return '';
+  }
+  if (upper.includes('TELEGRAM') && upper.includes('TOKEN')) {
+    for (const tgKey of [varName, 'OPENCLAW_TELEGRAM_TOKEN', 'TELEGRAM_BOT_TOKEN']) {
+      const tgVal = envMap[tgKey] || process.env[tgKey];
+      if (typeof tgVal === 'string' && tgVal.trim() && !isEnvPlaceholderOrMaskServer(tgVal)) {
+        return tgVal.trim();
+      }
+    }
     return '';
   }
   if (typeof direct === 'string' && direct.trim() && !isEnvPlaceholderOrMaskServer(direct)) {
@@ -10635,6 +10738,94 @@ function resolveRuntimeConfigSecrets(
       return node;
     };
     return JSON.stringify(visit(parsed), null, 2);
+  } catch {
+    return rawJson;
+  }
+}
+
+function resolveOpenClawRuntimeObjServer(
+  nativeObj: any,
+  runtimeOverrides: Record<string, string> = {},
+  discordInput?: Record<string, any> | null
+): Record<string, any> {
+  if (!nativeObj || typeof nativeObj !== 'object' || Array.isArray(nativeObj)) return {};
+  const envMap = {
+    ...readAgentEnvMapServer('openclaw'),
+    ...runtimeOverrides,
+  };
+  let out: Record<string, any>;
+  try {
+    out = JSON.parse(resolveRuntimeConfigSecrets(JSON.stringify(nativeObj), 'openclaw', runtimeOverrides));
+  } catch {
+    out = JSON.parse(JSON.stringify(nativeObj));
+  }
+
+  if (out.channels && typeof out.channels === 'object') {
+    const dc = out.channels.discord;
+    if (dc && typeof dc === 'object') {
+      const appId = String(dc.applicationId || '').trim();
+      if (!appId || appId === '1234567890' || isEnvPlaceholderOrMaskServer(appId)) {
+        delete dc.applicationId;
+      }
+      const suppliedTok = String(discordInput?.botToken || '').trim();
+      let resolvedDcTok = normalizeDiscordBotTokenServer(dc.token);
+      if (!resolvedDcTok) {
+        resolvedDcTok = getAgentDiscordBotTokenKeys('openclaw')
+          .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
+          .find(Boolean) || '';
+      }
+      if (!resolvedDcTok) {
+        resolvedDcTok = resolveAgentDiscordBotToken('openclaw', suppliedTok).token;
+      }
+      if (resolvedDcTok) {
+        dc.token = resolvedDcTok;
+      } else {
+        dc.enabled = false;
+        delete dc.token;
+      }
+    }
+
+    const tg = out.channels.telegram;
+    if (tg && typeof tg === 'object') {
+      const rawTg = String(tg.botToken || '').trim();
+      if (isUnresolvedEnvPlaceholderServer(rawTg)) {
+        const resolvedTg = ['OPENCLAW_TELEGRAM_TOKEN', 'TELEGRAM_BOT_TOKEN']
+          .map((k) => String(envMap[k] || process.env[k] || '').trim())
+          .find((v) => !isUnresolvedEnvPlaceholderServer(v));
+        if (resolvedTg) {
+          tg.botToken = resolvedTg;
+        } else {
+          tg.enabled = false;
+          delete tg.botToken;
+        }
+      }
+    }
+
+    const sk = out.channels.slack;
+    if (sk && typeof sk === 'object') {
+      for (const skField of ['botToken', 'appToken', 'signingSecret']) {
+        if (skField in sk && isUnresolvedEnvPlaceholderServer(sk[skField])) {
+          delete sk[skField];
+        }
+      }
+      if (sk.enabled && !sk.botToken) {
+        sk.enabled = false;
+      }
+    }
+  }
+  return out;
+}
+
+function resolveOpenClawRuntimeContentServer(
+  rawJson: string,
+  runtimeOverrides: Record<string, string> = {},
+  discordInput?: Record<string, any> | null
+): string {
+  if (!rawJson || !rawJson.trim().startsWith('{')) return rawJson;
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rawJson;
+    return JSON.stringify(resolveOpenClawRuntimeObjServer(parsed, runtimeOverrides, discordInput), null, 2);
   } catch {
     return rawJson;
   }
@@ -10981,6 +11172,14 @@ function getAgentDiscordBotTokenKeys(agentId: string): string[] {
       'ZEROCLAW_DISCORD_TOKEN',
     ];
   }
+  if (agentId === 'openclaw') {
+    return [
+      'DISCORD_BOT_TOKEN',
+      'OPENCLAW_DISCORD_TOKEN',
+      'OPENCLAW_CHANNELS_DISCORD_TOKEN',
+      'OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN',
+    ];
+  }
   return ['DISCORD_BOT_TOKEN'];
 }
 
@@ -10996,6 +11195,9 @@ function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
   const candidateKeys = Array.from(
     new Set([
       ...getAgentDiscordBotTokenKeys(agentId),
+      'OPENCLAW_DISCORD_TOKEN',
+      'OPENCLAW_CHANNELS_DISCORD_TOKEN',
+      'OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN',
       'PICOCLAW_CHANNELS_DISCORD_TOKEN',
       'PICOCLAW_DISCORD_TOKEN',
       'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN',
@@ -11008,6 +11210,12 @@ function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
     const cleanEnv = normalizeDiscordBotTokenServer(envMap[key]);
     if (cleanEnv) {
       return { token: cleanEnv, source: 'env' };
+    }
+  }
+  for (const key of getAgentDiscordBotTokenKeys(agentId)) {
+    const cleanProc = normalizeDiscordBotTokenServer(process.env[key]);
+    if (cleanProc) {
+      return { token: cleanProc, source: 'env' };
     }
   }
   try {
@@ -11123,6 +11331,42 @@ function checkLiveRuntimeDiscordTokenSyncServer(
       return { synced: true, issue: '' };
     }
     return { synced: false, issue: 'PicoClaw runtime config.json was not found on disk.' };
+  }
+  if (agentId === 'openclaw') {
+    for (const cand of [
+      '/home/openclaw/.openclaw/openclaw.json',
+      '/home/openclaw/openclaw.json',
+      '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+      '/opt/bots/home/openclaw/openclaw.json',
+    ]) {
+      if (!fs.existsSync(cand)) continue;
+      let parsedNative: any;
+      try {
+        parsedNative = JSON.parse(fs.readFileSync(cand, 'utf8'));
+      } catch {
+        continue;
+      }
+      const dcNative = parsedNative?.channels?.discord;
+      if (!dcNative || typeof dcNative !== 'object') {
+        return { synced: false, issue: 'OpenClaw runtime openclaw.json is missing channels.discord.' };
+      }
+      const rawTok = String(dcNative.token || dcNative.botToken || '').trim();
+      if (!rawTok || rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
+        return {
+          synced: false,
+          issue: "OpenClaw runtime openclaw.json contains an unresolved or empty channels.discord.token ('env:...' is not expanded by OpenClaw).",
+        };
+      }
+      const normLive = normalizeDiscordBotTokenServer(rawTok);
+      if (!normLive) {
+        return { synced: false, issue: 'OpenClaw runtime openclaw.json has an invalid or empty channels.discord.token.' };
+      }
+      if (expectedToken && normLive != expectedToken) {
+        return { synced: false, issue: 'OpenClaw runtime openclaw.json holds a different token than the verified .env Bot Token.' };
+      }
+      return { synced: true, issue: '' };
+    }
+    return { synced: false, issue: 'OpenClaw runtime openclaw.json was not found on disk.' };
   }
   return { synced: true, issue: '' };
 }
@@ -11242,6 +11486,42 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
         } catch {}
       }
     }
+  } else if (agentId === 'openclaw') {
+    configHasDiscordChannel = false;
+    const candidates: Array<[string, boolean]> = [
+      ['/home/openclaw/.openclaw/openclaw.json', true],
+      ['/home/openclaw/openclaw.json', true],
+      ['/opt/bots/home/openclaw/.openclaw/openclaw.json', true],
+      ['/opt/bots/home/openclaw/openclaw.json', true],
+      ['/data/clawdock/openclaw.json', false],
+      [path.join('data', 'clawdock', 'openclaw.json'), false],
+    ];
+    for (const [cand, isRuntime] of candidates) {
+      if (fs.existsSync(cand)) {
+        try {
+          const parsedNative = JSON.parse(fs.readFileSync(cand, 'utf8'));
+          const dcNative = parsedNative?.channels?.discord;
+          if (dcNative && typeof dcNative === 'object') {
+            configHasDiscordChannel = true;
+            nativeDiscordEnabled = Boolean(dcNative.enabled);
+            const rawTok = String(dcNative.token || dcNative.botToken || '').trim();
+            tokenReferenceInConfig = maskTokenRefForStatusServer(rawTok);
+            if (isRuntime) {
+              const normLive = normalizeDiscordBotTokenServer(rawTok);
+              runtimeTokenResolved = Boolean(normLive);
+              if (normLive && resolvedToken && normLive !== resolvedToken) {
+                runtimeTokenMatchesEnv = false;
+                runtimeTokenResolved = false;
+              }
+            }
+          } else {
+            nativeDiscordEnabled = false;
+            runtimeTokenResolved = false;
+          }
+          break;
+        } catch {}
+      }
+    }
   }
 
   const webhookConfigured = Boolean(
@@ -11259,14 +11539,24 @@ app.get('/api/agents/:agentId/discord/status', (req, res) => {
   if (legacyUnaliasedZeroClaw) {
     issues.push('ZeroClaw config.toml uses a legacy [channels.discord] section instead of an aliased [channels.discord.main] block. Click Save & Apply to upgrade it.');
   } else if (!configHasDiscordChannel) {
-    const sectionHint = agentId === 'picoclaw' ? 'channel_list.discord in config.json' : `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml`;
+    const sectionHint =
+      agentId === 'picoclaw'
+        ? 'channel_list.discord in config.json'
+        : agentId === 'openclaw'
+          ? 'channels.discord in openclaw.json'
+          : `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml`;
     issues.push(`Discord channel section (${sectionHint}) is missing. Enable Discord Gateway and click Save & Apply to write it.`);
   } else if (missingAgentBinding) {
     issues.push(`ZeroClaw config.toml is missing 'discord.${activeDiscordAlias}' inside [agents.<name>].channels, so ZeroClaw will not activate Discord. Click Save & Apply to bind it.`);
   } else if (!nativeDiscordEnabled) {
     issues.push('Discord Gateway is disabled in the agent configuration.');
   } else if (botTokenPresent && !runtimeTokenMatchesEnv) {
-    const targetLabel = agentId === 'zeroclaw' ? `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml` : 'channel_list.discord in config.json';
+    const targetLabel =
+      agentId === 'zeroclaw'
+        ? `[channels.discord.${activeDiscordAlias || 'main'}] in config.toml`
+        : agentId === 'openclaw'
+          ? 'channels.discord in openclaw.json'
+          : 'channel_list.discord in config.json';
     issues.push(`The bot token inside ${targetLabel} does not match the Bot Token in .env (causing 401 Unauthorized on Discord gateway/bot). Click Save & Apply to sync and restart ${agentId}.`);
   } else if (botTokenPresent && !runtimeTokenResolved) {
     issues.push(`The container runtime config for ${agentId} still contains an unresolved or empty token instead of the bot token. Click Save & Apply to sync and recreate the container.`);
@@ -11310,7 +11600,7 @@ function syncAgentDiscordEnvVarsServer(
 
   const rawBotTok = normalizeDiscordBotTokenServer(discordInput.botToken);
   const botKeys = getAgentDiscordBotTokenKeys(agentId);
-  const autoEnsureAgent = agentId === 'picoclaw' || agentId === 'zeroclaw';
+  const autoEnsureAgent = agentId === 'picoclaw' || agentId === 'zeroclaw' || agentId === 'openclaw';
 
   if (rawBotTok) {
     for (const k of botKeys) {

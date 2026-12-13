@@ -1569,7 +1569,6 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
     discord: {
       enabled: true,
       token: 'env:OPENCLAW_DISCORD_TOKEN',
-      applicationId: '1234567890',
       dmPolicy: 'allowlist',
       groupPolicy: 'allowlist',
       allowFrom: ['*'],
@@ -1763,6 +1762,10 @@ export function sanitizeOpenClawNativeObject(
           ? dc.allowFrom.split(',').map((s: string) => s.trim()).filter(Boolean)
           : ['*'];
       }
+      const rawAppId = typeof dc.applicationId === 'string' ? dc.applicationId.trim() : '';
+      if (!rawAppId || rawAppId === '1234567890' || rawAppId.startsWith('env:') || /^\$\{[A-Za-z0-9_]+\}$/.test(rawAppId)) {
+        delete dc.applicationId;
+      }
     }
   }
 
@@ -1855,7 +1858,9 @@ export function generateOpenClawJson(
         ...existingDiscord,
         enabled: uiChannels.discord.enabled ?? false,
         ...(uiChannels.discord.botToken ? { token: uiChannels.discord.botToken } : {}),
-        ...(uiChannels.discord.clientId ? { applicationId: uiChannels.discord.clientId } : {}),
+        ...(uiChannels.discord.clientId && String(uiChannels.discord.clientId).trim() !== '1234567890'
+          ? { applicationId: String(uiChannels.discord.clientId).trim() }
+          : {}),
         allowFrom,
         intents: {
           messageContent: true,

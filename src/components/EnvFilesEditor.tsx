@@ -85,6 +85,16 @@ const ZEROCLAW_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
   { key: "DISCORD_REQUIRE_MENTION", value: "true" },
 ];
 
+const OPENCLAW_DISCORD_TEMPLATE_KEYS: Array<{ key: string; value: string }> = [
+  { key: "DISCORD_BOT_TOKEN", value: "" },
+  { key: "OPENCLAW_DISCORD_TOKEN", value: "" },
+  { key: "OPENCLAW_TELEGRAM_TOKEN", value: "" },
+  { key: "DISCORD_WEBHOOK_URL", value: "" },
+  { key: "DISCORD_GUILD_ID", value: "" },
+  { key: "DISCORD_ALLOWED_USERS", value: "" },
+  { key: "DISCORD_REQUIRE_MENTION", value: "true" },
+];
+
 async function parseJsonResponse<T>(res: Response, fallbackError: string): Promise<T> {
   const contentType = res.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
@@ -319,7 +329,9 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
         ? PICOCLAW_DISCORD_TEMPLATE_KEYS
         : effectiveAgent === "zeroclaw"
           ? ZEROCLAW_DISCORD_TEMPLATE_KEYS
-          : HERMES_DISCORD_TEMPLATE_KEYS;
+          : effectiveAgent === "openclaw"
+            ? OPENCLAW_DISCORD_TEMPLATE_KEYS
+            : HERMES_DISCORD_TEMPLATE_KEYS;
     const existingKeys = new Set(
       fileData.lines
         .filter((l): l is EnvVarLine => l.kind === "var")
@@ -480,9 +492,11 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
           {(agentId === "hermes-agent" ||
             agentId === "picoclaw" ||
             agentId === "zeroclaw" ||
+            agentId === "openclaw" ||
             selectedEntry?.agent === "hermes-agent" ||
             selectedEntry?.agent === "picoclaw" ||
-            selectedEntry?.agent === "zeroclaw") && (
+            selectedEntry?.agent === "zeroclaw" ||
+            selectedEntry?.agent === "openclaw") && (
             <button
               type="button"
               onClick={handleStageDiscordVars}
