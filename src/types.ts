@@ -136,6 +136,9 @@ export interface StorageConfig {
   autoSummarizeInterval: number;
   maxHistoryTurns: number;
   vectorDbUrl?: string;
+  embeddingProvider?: string;
+  embeddingBaseUrl?: string;
+  embeddingApiKey?: string;
   embeddingModel?: string;
   embeddingCacheSizeMb?: number;
   hybridAlpha?: number;

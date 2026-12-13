@@ -22,7 +22,9 @@ import {
   fetchMemoryBackendState,
   saveMemoryBackendConfig,
   testMemoryBackendConnection,
+  fetchProxyModels,
   MemoryBackendTestResponse,
+  ModelOptionItem,
 } from '../utils/apiBridge';
 import { ContainerHealthDot } from './ContainerHealthDot';
 import {
@@ -192,6 +194,26 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   const [liveLatencyMs, setLiveLatencyMs] = useState<number | null>(null);
   const [pingCount, setPingCount] = useState(0);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [probedEmbeddingModels, setProbedEmbeddingModels] = useState<ModelOptionItem[]>([]);
+  const [isProbingEmbeddings, setIsProbingEmbeddings] = useState(false);
+  const [embeddingModelQuery, setEmbeddingModelQuery] = useState('');
+
+  const handleProbeEmbeddingModels = async () => {
+    setIsProbingEmbeddings(true);
+    try {
+      const res = await fetchProxyModels(
+        rawStorage.embeddingBaseUrl || rawStorage.vectorDbUrl,
+        rawStorage.embeddingProvider || 'ollama',
+        rawStorage.embeddingApiKey,
+        selectedAgentId
+      );
+      if (res.models && res.models.length > 0) {
+        setProbedEmbeddingModels(res.models);
+      }
+    } finally {
+      setIsProbingEmbeddings(false);
+    }
+  };
 
   useEffect(() => {
     setTestResult(null);
@@ -748,23 +770,132 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               />
             </div>
 
+            {rawStorage.memoryBackend === 'everos' && (
+              <div className="sm:col-span-2 p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Server className="w-4 h-4 text-indigo-400" />
+                  <span className="text-xs font-bold text-white tracking-wide uppercase">
+                    EverOS LLM &amp; Embedding Provider Configuration
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Embedding Provider Base URL
+                    </label>
+                    <input
+                      type="text"
+                      value={rawStorage.embeddingBaseUrl || ''}
+                      onChange={(e) => updateField('embeddingBaseUrl', e.target.value)}
+                      placeholder="http://192.168.1.49:11434/v1"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Embedding Provider API Key
+                    </label>
+                    <input
+                      type="password"
+                      value={rawStorage.embeddingApiKey || ''}
+                      onChange={(e) => updateField('embeddingApiKey', e.target.value)}
+                      placeholder="env:PICOCLAW_MODEL_API_KEY or secret"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
             {rawStorage.memoryBackend !== 'markdown' && (
-              <div>
-                <label
-                  htmlFor="memory-embedding-model"
-                  className="block text-xs font-semibold text-slate-300 mb-1.5"
-                >
-                  Embedding Model
-                </label>
-                <input
-                  id="memory-embedding-model"
-                  data-testid="memory-embedding-model-input"
-                  type="text"
-                  value={rawStorage.embeddingModel || ''}
-                  onChange={(e) => updateField('embeddingModel', e.target.value)}
-                  placeholder={activeMeta.defaultEmbeddingModel}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
+              <div className="sm:col-span-2 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Embedding Provider
+                    </label>
+                    <select
+                      value={rawStorage.embeddingProvider || 'ollama'}
+                      onChange={(e) => updateField('embeddingProvider', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="ollama">Ollama (Local / Proxy)</option>
+                      <option value="openai">OpenAI API</option>
+                      <option value="openrouter">OpenRouter</option>
+                      <option value="custom">Custom Endpoint</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="memory-embedding-model" className="block text-xs font-semibold text-slate-300">
+                        Embedding Model
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleProbeEmbeddingModels}
+                        disabled={isProbingEmbeddings}
+                        className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-mono transition-colors disabled:opacity-50"
+                        title="Probe provider for available embedding models"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isProbingEmbeddings ? 'animate-spin' : ''}`} />
+                        {isProbingEmbeddings ? 'Probing...' : 'Probe Models'}
+                      </button>
+                    </div>
+                    <input
+                      id="memory-embedding-model"
+                      data-testid="memory-embedding-model-input"
+                      type="text"
+                      value={rawStorage.embeddingModel || ''}
+                      onChange={(e) => updateField('embeddingModel', e.target.value)}
+                      placeholder={activeMeta.defaultEmbeddingModel}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+                {probedEmbeddingModels.length > 0 && (
+                  <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        Search Probed Models ({probedEmbeddingModels.length} available)
+                      </div>
+                      <input
+                        type="text"
+                        value={embeddingModelQuery}
+                        onChange={(e) => setEmbeddingModelQuery(e.target.value)}
+                        placeholder="Filter embedding models..."
+                        className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-48"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                      {probedEmbeddingModels
+                        .filter(m => !embeddingModelQuery || m.value.toLowerCase().includes(embeddingModelQuery.toLowerCase()) || (m.label && m.label.toLowerCase().includes(embeddingModelQuery.toLowerCase())))
+                        .map((m) => {
+                          const isEmbed = /embed|nomic|bge|mxbai|text-embedding/i.test(m.value);
+                          return (
+                            <button
+                              key={m.value}
+                              type="button"
+                              onClick={() => updateField('embeddingModel', m.value)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors flex items-center gap-1.5 ${
+                                rawStorage.embeddingModel === m.value
+                                  ? 'bg-indigo-600 text-white font-semibold'
+                                  : isEmbed
+                                  ? 'bg-indigo-950/60 text-indigo-300 border border-indigo-800/60 hover:bg-indigo-900/60'
+                                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                              }`}
+                            >
+                              <span>{m.label || m.value}</span>
+                              {isEmbed && (
+                                <span className="text-[9px] px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-200">
+                                  Embedding
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
