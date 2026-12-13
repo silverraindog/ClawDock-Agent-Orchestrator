@@ -62,7 +62,7 @@ services:
       - /opt/bots/home:/opt/bots/home
       - /opt/bots/home/hermes-agent:/home/hermes-agent
       - /opt/bots/home/zeroclaw:/home/zeroclaw
-      - /opt/bots/home/openclaw:/home/openclaw
+      - /opt/bots/home/openclaw/.openclaw:/home/openclaw
       - /opt/bots/home/picoclaw:/home/picoclaw
       - /opt/bots:/opt/bots
     environment:
