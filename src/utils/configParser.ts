@@ -1460,9 +1460,22 @@ const OPENCLAW_DISALLOWED_ROOT_KEYS = new Set([
 const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   meta: {
-    lastTouchedVersion: '2.0.0',
+    lastTouchedVersion: '2026.12.2',
     migrations: {
-      modelPolicyAllowlist: true
+      modelPolicyAllowlist: true,
+      utilityModelSeparation: true,
+      skillWorkshopPlugin: true,
+      skillLibraryToolSplit: true
+    }
+  },
+  plugins: {
+    entries: {
+      discord: { enabled: true },
+      ollama: { enabled: true },
+      xai: { enabled: false },
+      anthropic: { enabled: false },
+      canvas: { enabled: false },
+      'cua-computer': { enabled: false }
     }
   },
   env: {
@@ -1501,28 +1514,41 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
   },
   models: {
     mode: 'merge',
-    providers: {}
+    providers: {
+      ollama: {
+        api: 'openai-completions',
+        baseUrl: 'http://192.168.1.49:11434/v1',
+        models: [
+          {
+            id: 'bonsai-2:9b-65k',
+            name: 'bonsai-2:9b-65k',
+            contextWindow: 64000,
+            maxTokens: 4096
+          }
+        ]
+      }
+    }
   },
   agents: {
     ownership: 'explicit',
     defaults: {
-      model: 'openai/gpt-4o',
-      workspace: '/workspace',
+      model: 'ollama/bonsai-2:9b-65k',
+      workspace: '/home/openclaw/.openclaw/workspace',
       contextInjection: 'always',
       sandbox: {
-        mode: 'non-main',
+        mode: 'off',
         docker: {
           image: 'openclaw/openclaw:latest',
-          workdir: '/workspace'
+          workdir: '/home/openclaw/.openclaw/workspace'
         }
       }
     },
     entries: {
       openclaw: {
         name: 'OpenClaw Gateway',
-        description: 'Multi-channel cooperative assistant gateway and coordinator',
-        workspace: '/workspace',
-        model: 'openai/gpt-4o',
+        description: 'You are Echo an energetic, charming, fun, enthusiastic, thoughtful, sarcastic, sassy, helpful coding assistant.',
+        workspace: '/home/openclaw/.openclaw/workspace',
+        model: 'ollama/bonsai-2:9b-65k',
         runtime: {
           type: 'embedded'
         }
@@ -1545,7 +1571,13 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
       token: 'env:OPENCLAW_DISCORD_TOKEN',
       applicationId: '1234567890',
       dmPolicy: 'allowlist',
-      groupPolicy: 'allowlist'
+      groupPolicy: 'allowlist',
+      allowFrom: ['*'],
+      intents: {
+        messageContent: true,
+        guildMembers: true
+      },
+      guilds: {}
     },
     slack: {
       enabled: false,
@@ -1598,6 +1630,27 @@ export function sanitizeOpenClawNativeObject(
   if (!cleaned.meta || typeof cleaned.meta !== 'object') {
     cleaned.meta = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.meta));
   }
+  if (!cleaned.plugins || typeof cleaned.plugins !== 'object') {
+    cleaned.plugins = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.plugins));
+  } else {
+    cleaned.plugins.entries = {
+      ...DEFAULT_OPENCLAW_V2_TEMPLATE.plugins.entries,
+      ...(cleaned.plugins.entries && typeof cleaned.plugins.entries === 'object' ? cleaned.plugins.entries : {})
+    };
+  }
+
+  // Ensure agents defaults & workspace & sandbox mode
+  if (!cleaned.agents || typeof cleaned.agents !== 'object') {
+    cleaned.agents = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.agents));
+  }
+  if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
+    cleaned.agents.defaults = {};
+  }
+  cleaned.agents.defaults.workspace = cleaned.agents.defaults.workspace || '/home/openclaw/.openclaw/workspace';
+  cleaned.agents.defaults.sandbox = {
+    ...(cleaned.agents.defaults.sandbox || {}),
+    mode: 'off'
+  };
 
   // Map ClawDock model -> agents.defaults.model & models.providers
   if (src.model && typeof src.model === 'object') {
@@ -1606,12 +1659,6 @@ export function sanitizeOpenClawNativeObject(
     const modelRef = rawMod.includes('/') ? rawMod : `${prov}/${rawMod}`;
     const shortModId = rawMod.includes('/') ? rawMod.split('/').slice(1).join('/') : rawMod;
 
-    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
-      cleaned.agents = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.agents));
-    }
-    if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') {
-      cleaned.agents.defaults = {};
-    }
     cleaned.agents.defaults.model = modelRef;
     if (cleaned.agents.entries?.openclaw && typeof cleaned.agents.entries.openclaw === 'object') {
       cleaned.agents.entries.openclaw.model = modelRef;
@@ -1626,12 +1673,17 @@ export function sanitizeOpenClawNativeObject(
     const existingProv = cleaned.models.providers[prov] && typeof cleaned.models.providers[prov] === 'object'
       ? cleaned.models.providers[prov]
       : {};
-    const resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
+    let resolvedBaseUrl = src.model.baseUrl || src.model.base_url || existingProv.baseUrl || (
       prov === 'openai' ? 'https://api.openai.com/v1'
         : prov === 'anthropic' ? 'https://api.anthropic.com/v1'
           : prov === 'ollama' || prov === 'custom' ? 'http://192.168.1.49:11434/v1'
             : undefined
     );
+    if (resolvedBaseUrl && (prov === 'ollama' || prov === 'custom' || resolvedBaseUrl.includes('11434') || resolvedBaseUrl.includes('192.168.'))) {
+      if (!resolvedBaseUrl.endsWith('/v1')) {
+        resolvedBaseUrl = `${resolvedBaseUrl.replace(/\/+$/, '')}/v1`;
+      }
+    }
     const provApi = existingProv.api || (prov === 'anthropic' ? 'anthropic-messages' : 'openai-completions');
     cleaned.models.providers[prov] = {
       ...existingProv,
@@ -1644,17 +1696,21 @@ export function sanitizeOpenClawNativeObject(
         : [{
             id: shortModId,
             name: shortModId,
-            contextWindow: Number(src.model.contextWindow) || 128000,
+            contextWindow: Number(src.model.contextWindow) || 32768,
             maxTokens: Number(src.model.maxTokens) || 4096
           }]
     };
   }
 
+  // Ensure ollama provider has /v1 baseUrl if present in models.providers
+  if (cleaned.models?.providers?.ollama && typeof cleaned.models.providers.ollama === 'object') {
+    const oUrl = cleaned.models.providers.ollama.baseUrl || cleaned.models.providers.ollama.base_url || 'http://192.168.1.49:11434/v1';
+    cleaned.models.providers.ollama.baseUrl = oUrl.endsWith('/v1') ? oUrl : `${oUrl.replace(/\/+$/, '')}/v1`;
+    cleaned.models.providers.ollama.api = cleaned.models.providers.ollama.api || 'openai-completions';
+  }
+
   // Map ClawDock system -> agents.entries.openclaw
   if (src.system && typeof src.system === 'object') {
-    if (!cleaned.agents || typeof cleaned.agents !== 'object') {
-      cleaned.agents = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.agents));
-    }
     if (!cleaned.agents.entries || typeof cleaned.agents.entries !== 'object') {
       cleaned.agents.entries = {};
     }
@@ -1662,7 +1718,14 @@ export function sanitizeOpenClawNativeObject(
       ...(cleaned.agents.entries.openclaw || {}),
       name: src.system.agentName || cleaned.agents.entries.openclaw?.name || 'OpenClaw Gateway',
       description: src.system.systemPrompt || cleaned.agents.entries.openclaw?.description || 'Multi-channel cooperative assistant gateway and coordinator',
-      workspace: cleaned.agents.entries.openclaw?.workspace || '/workspace'
+      workspace: cleaned.agents.entries.openclaw?.workspace || '/home/openclaw/.openclaw/workspace'
+    };
+  }
+  if (!cleaned.agents.entries?.openclaw?.workspace) {
+    if (!cleaned.agents.entries) cleaned.agents.entries = {};
+    cleaned.agents.entries.openclaw = {
+      ...(cleaned.agents.entries.openclaw || {}),
+      workspace: '/home/openclaw/.openclaw/workspace'
     };
   }
 
@@ -1686,6 +1749,20 @@ export function sanitizeOpenClawNativeObject(
     }
     if ('whatsapp' in cleaned.channels && cleaned.channels.whatsapp && 'webhookUrl' in cleaned.channels.whatsapp) {
       delete cleaned.channels.whatsapp.webhookUrl;
+    }
+    if (cleaned.channels.discord && typeof cleaned.channels.discord === 'object') {
+      const dc = cleaned.channels.discord;
+      if (!dc.intents || typeof dc.intents !== 'object') {
+        dc.intents = { messageContent: true, guildMembers: true };
+      } else {
+        dc.intents.messageContent = true;
+        dc.intents.guildMembers = true;
+      }
+      if (!Array.isArray(dc.allowFrom)) {
+        dc.allowFrom = typeof dc.allowFrom === 'string' && dc.allowFrom.trim()
+          ? dc.allowFrom.split(',').map((s: string) => s.trim()).filter(Boolean)
+          : ['*'];
+      }
     }
   }
 
@@ -1760,20 +1837,36 @@ export function generateOpenClawJson(
       if (guildIds.length) {
         const guilds = existingDiscord.guilds;
         if ((existingDiscord.groupPolicy !== undefined && existingDiscord.groupPolicy !== 'allowlist') ||
-            (guilds !== undefined && (!guilds || typeof guilds !== 'object' || Array.isArray(guilds) ||
-              Object.keys(guilds).length !== new Set(guildIds).size ||
-              guildIds.some(id => !Object.prototype.hasOwnProperty.call(guilds, id))))) {
+            (guilds !== undefined && guilds && typeof guilds === 'object' && !Array.isArray(guilds) &&
+              Object.keys(guilds).length > 0 &&
+              (Object.keys(guilds).length !== new Set(guildIds).size ||
+               guildIds.some(id => !Object.prototype.hasOwnProperty.call(guilds, id))))) {
           throw new Error('Discord guild IDs conflict with native guild settings; review them before saving.');
         }
       }
+      const allowUsersRaw = uiChannels.discord.allowedUsers;
+      const allowFrom = Array.isArray(allowUsersRaw)
+        ? allowUsersRaw
+        : typeof allowUsersRaw === 'string' && allowUsersRaw.trim()
+          ? allowUsersRaw.split(',').map((s: string) => s.trim()).filter(Boolean)
+          : (existingDiscord.allowFrom || ['*']);
+
       nextChannels.discord = {
         ...existingDiscord,
         enabled: uiChannels.discord.enabled ?? false,
         ...(uiChannels.discord.botToken ? { token: uiChannels.discord.botToken } : {}),
         ...(uiChannels.discord.clientId ? { applicationId: uiChannels.discord.clientId } : {}),
+        allowFrom,
+        intents: {
+          messageContent: true,
+          guildMembers: true,
+          ...(existingDiscord.intents || {})
+        },
         ...(guildIds.length ? {
           groupPolicy: 'allowlist',
-          guilds: existingDiscord.guilds ?? Object.fromEntries(guildIds.map(id => [id, {}]))
+          guilds: (existingDiscord.guilds && typeof existingDiscord.guilds === 'object' && Object.keys(existingDiscord.guilds).length > 0)
+            ? existingDiscord.guilds
+            : Object.fromEntries(guildIds.map(id => [id, {}]))
         } : {})
       };
     }
@@ -1870,15 +1963,21 @@ export function sanitizePicoClawNativeObject(
     ? existingAgents.defaults
     : {};
 
-  const modelId = String(modelObj?.model || existingDefaults.model_name || 'qwen2.5-coder:7b').trim();
-  const provider = String(modelObj?.provider || '').trim();
-  const apiBase = String(modelObj?.baseUrl || modelObj?.base_url || '').trim();
-  const apiKey = String(modelObj?.apiKey || modelObj?.api_key || '').trim();
+  const rawModelId = String(modelObj?.model || existingDefaults.model_name || 'bonsai-2:9b-65k').trim();
+  const modelId = rawModelId.includes('/') ? rawModelId.split('/').pop() || rawModelId : rawModelId;
+  const rawApiBase = String(modelObj?.baseUrl || modelObj?.base_url || '').trim() || 'http://192.168.1.49:11434/v1';
+  const apiBase = rawApiBase.endsWith('/v1') ? rawApiBase : `${rawApiBase.replace(/\/+$/, '')}/v1`;
+  const rawApiKey = String(modelObj?.apiKey || modelObj?.api_key || '').trim();
+  const apiKey = rawApiKey || 'env:PICOCLAW_MODEL_API_KEY';
+  const apiKeys = [apiKey];
 
-  const workspaceDir =
+  let workspaceDir =
     existingDefaults.workspace ||
     (Array.isArray(securityObj?.allowedDirectories) && securityObj.allowedDirectories[0]) ||
-    '~/.picoclaw/workspace';
+    '/home/picoclaw/workspace';
+  if (workspaceDir === '/workspace' || workspaceDir === '~/.picoclaw/workspace' || workspaceDir === '~/workspace') {
+    workspaceDir = '/home/picoclaw/workspace';
+  }
 
   next.agents = {
     list: Array.isArray(existingAgents.list) ? existingAgents.list : [],
@@ -1887,7 +1986,6 @@ export function sanitizePicoClawNativeObject(
       : { rules: [] },
     ...existingAgents,
     defaults: {
-      workspace: workspaceDir,
       restrict_to_workspace:
         existingDefaults.restrict_to_workspace ?? (securityObj?.sandboxMode !== 'unrestricted'),
       model_name: modelId,
@@ -1904,6 +2002,7 @@ export function sanitizePicoClawNativeObject(
           ? Number(modelObj.temperature)
           : (existingDefaults.temperature ?? 0.4),
       ...existingDefaults,
+      workspace: workspaceDir,
       ...(modelObj?.model ? { model_name: modelId } : {}),
       ...(modelObj?.maxTokens !== undefined ? { max_tokens: Number(modelObj.maxTokens) || 2048 } : {}),
       ...(modelObj?.contextWindow !== undefined ? { context_window: Number(modelObj.contextWindow) || 32000 } : {}),
@@ -1913,34 +2012,28 @@ export function sanitizePicoClawNativeObject(
 
   const currentModelList = Array.isArray(next.model_list) ? [...next.model_list] : [];
   if (modelId) {
+    const entry = {
+      model_name: modelId,
+      provider: 'openai',
+      model: modelId,
+      api_base: apiBase,
+      api_keys: apiKeys,
+    };
     const existingIdx = currentModelList.findIndex(
       (m: any) => m && (m.model_name === modelId || m.model === modelId)
     );
     if (existingIdx >= 0) {
       currentModelList[existingIdx] = {
         ...currentModelList[existingIdx],
-        ...(provider ? { provider } : {}),
-        model: modelId,
-        ...(apiBase ? { api_base: apiBase } : {}),
-        ...(apiKey ? { api_keys: [apiKey] } : {}),
+        ...entry,
       };
-    } else if (currentModelList.length > 0 && modelObj) {
+    } else if (currentModelList.length > 0) {
       currentModelList[0] = {
         ...currentModelList[0],
-        model_name: modelId,
-        model: modelId,
-        ...(provider ? { provider } : {}),
-        ...(apiBase ? { api_base: apiBase } : {}),
-        ...(apiKey ? { api_keys: [apiKey] } : {}),
+        ...entry,
       };
-    } else if (currentModelList.length === 0) {
-      currentModelList.push({
-        model_name: modelId,
-        provider: provider || 'ollama',
-        model: modelId,
-        ...(apiBase ? { api_base: apiBase } : { api_base: 'http://localhost:11434' }),
-        ...(apiKey ? { api_keys: [apiKey] } : {}),
-      });
+    } else {
+      currentModelList.push(entry);
     }
   }
   next.model_list = currentModelList;

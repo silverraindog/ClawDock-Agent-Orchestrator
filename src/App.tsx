@@ -2100,22 +2100,26 @@ export default function App() {
       let nativeContent = manualNativeContent;
       if (!nativeContent) {
         const nativeInfo = DEFAULT_NATIVE_FILES[selectedAgentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
-        if (nativeInfo.format === 'yaml') {
-          if (selectedAgentId === 'hermes-agent') {
-            nativeContent = generateHermesYaml(normalizedConfig);
+        try {
+          if (nativeInfo.format === 'yaml') {
+            if (selectedAgentId === 'hermes-agent') {
+              nativeContent = generateHermesYaml(normalizedConfig);
+            } else {
+              nativeContent = YAML.dump(normalizedConfig);
+            }
+          } else if (nativeInfo.format === 'toml') {
+            const existingLocalNative = getLocalPersistence()?.nativeFiles?.[selectedAgentId];
+            nativeContent = generateZeroClawToml(normalizedConfig, existingLocalNative);
+          } else if (selectedAgentId === 'openclaw') {
+            const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
+            nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);
+          } else if (selectedAgentId === 'picoclaw') {
+            const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
+            nativeContent = generatePicoClawJson(normalizedConfig, existingLocalNative);
           } else {
-            nativeContent = YAML.dump(normalizedConfig);
+            nativeContent = JSON.stringify(normalizedConfig, null, 2);
           }
-        } else if (nativeInfo.format === 'toml') {
-          const existingLocalNative = getLocalPersistence()?.nativeFiles?.[selectedAgentId];
-          nativeContent = generateZeroClawToml(normalizedConfig, existingLocalNative);
-        } else if (selectedAgentId === 'openclaw') {
-          const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
-          nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);
-        } else if (selectedAgentId === 'picoclaw') {
-          const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
-          nativeContent = generatePicoClawJson(normalizedConfig, existingLocalNative);
-        } else {
+        } catch {
           nativeContent = JSON.stringify(normalizedConfig, null, 2);
         }
       } else if (selectedAgentId === 'openclaw' && nativeContent.trim().startsWith('{')) {
