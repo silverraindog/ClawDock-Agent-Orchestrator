@@ -3335,6 +3335,9 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
       if ('mode' in tg) {
         delete tg.mode;
       }
+      if (tg.webhookUrl === null || tg.webhookUrl === '') {
+        delete tg.webhookUrl;
+      }
       if (!tg.dmPolicy) tg.dmPolicy = 'open';
       if (!Array.isArray(tg.allowFrom)) {
         tg.allowFrom = typeof tg.allowFrom === 'string' && tg.allowFrom.trim()
@@ -3378,6 +3381,20 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
         }
         delete dc.guildIds;
       }
+      for (const uiDcKey of [
+        'webhookUrl',
+        'allowAllUsers',
+        'allowedRoles',
+        'allowedChannels',
+        'freeResponseChannels',
+        'homeChannel',
+        'requireMention',
+        'autoThread',
+        'ignoreNoMention',
+        'commandSyncPolicy'
+      ]) {
+        delete dc[uiDcKey];
+      }
       dc.intents = {
         messageContent: true,
         guildMembers: true,
@@ -3403,6 +3420,10 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
     if (cleaned.channels.whatsapp && typeof cleaned.channels.whatsapp === 'object') {
       delete cleaned.channels.whatsapp.sessionId;
       delete cleaned.channels.whatsapp.webhookUrl;
+      const wa = cleaned.channels.whatsapp;
+      if (!wa.enabled && !Object.entries(wa).some(([k, v]) => k !== 'enabled' && Boolean(v))) {
+        delete cleaned.channels.whatsapp;
+      }
     }
 
     if (cleaned.channels.matrix && typeof cleaned.channels.matrix === 'object') {
@@ -3493,10 +3514,11 @@ function inspectOpenClawConfigFiles() {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: getDockerExecEnv()
       });
-      if (/missing gateway\.mode|Gateway start blocked|Invalid config at|Unrecognized keys/i.test(logs || '')) {
+      const blockedRe = /missing gateway\.mode|Gateway start blocked|Invalid config at|Unrecognized keys|OpenClaw config is invalid|invalid config:|must not have additional properties/i;
+      if (blockedRe.test(logs || '')) {
         // Only mark blocked if the latest log lines still show blocked without a subsequent listening/started message
         const lines = (logs || '').split(/\r?\n/);
-        const lastBlockedIdx = lines.reduce((acc, line, idx) => (/missing gateway\.mode|Gateway start blocked|Invalid config at|Unrecognized keys/i.test(line) ? idx : acc), -1);
+        const lastBlockedIdx = lines.reduce((acc, line, idx) => (blockedRe.test(line) ? idx : acc), -1);
         const lastStartedIdx = lines.reduce((acc, line, idx) => (/listening on|Gateway started|ready on|gateway running/i.test(line) ? idx : acc), -1);
         if (lastBlockedIdx > lastStartedIdx) {
           containerLogBlocked = true;
@@ -3659,7 +3681,7 @@ function syncOpenClawGatewayConfig(opts: {
       if (c.running) {
         try {
           execSync(
-            `docker exec -i ${c.name} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /workspace && cat > /home/openclaw/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json"`,
+            `docker exec -i ${c.name} sh -c "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)"`,
             {
               input: serializedForContainer,
               encoding: 'utf8',
@@ -3671,13 +3693,14 @@ function syncOpenClawGatewayConfig(opts: {
           containerOnboarded = true;
           execLogs.push(`Wrote gateway.mode="${mode}" to running container ${c.name}`);
         } catch {}
-        for (const extra of containerEnvTargets) {
+        for (const extra of Array.from(new Set([...containerEnvTargets, '/home/openclaw/.openclaw/openclaw.json']))) {
           try {
             execSync(`docker cp ${tmpStageFile} ${c.name}:${extra}`, {
               timeout: 2500,
               stdio: ['ignore', 'pipe', 'ignore'],
               env: getDockerExecEnv()
             });
+            containerOnboarded = true;
           } catch {}
         }
         try {
@@ -5914,7 +5937,7 @@ app.put('/api/agents/:id/config', (req, res) => {
               }
             } else if (agentId === 'openclaw') {
               try {
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.openclaw /home/openclaw/.openclaw /etc/openclaw /workspace && cat > /root/.openclaw/config.json && cp /root/.openclaw/config.json /root/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/openclaw.json && cp /root/.openclaw/config.json /home/openclaw/.openclaw/config.json && cp /root/.openclaw/config.json /home/openclaw/openclaw.json && cp /root/.openclaw/config.json /etc/openclaw/config.json && cp /root/.openclaw/config.json /workspace/openclaw.json"`, {
+                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /etc/openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /etc/openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)"`, {
                   input: nativeContent,
                   encoding: 'utf8',
                   timeout: 4000,

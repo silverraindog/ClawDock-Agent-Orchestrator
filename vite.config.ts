@@ -506,15 +506,24 @@ env:
       }
     }
   },
+  "plugins": {
+    "entries": {
+      "discord": { "enabled": true },
+      "ollama": { "enabled": true }
+    }
+  },
   "agents": {
     "defaults": {
       "model": "openai/gpt-4o",
-      "workspace": "/workspace"
+      "workspace": "/home/openclaw/.openclaw/workspace",
+      "sandbox": {
+        "mode": "off"
+      }
     },
     "entries": {
       "openclaw": {
         "name": "OpenClaw Gateway",
-        "workspace": "/workspace",
+        "workspace": "/home/openclaw/.openclaw/workspace",
         "model": "openai/gpt-4o"
       }
     }
@@ -842,13 +851,39 @@ vector_db_url = "http://everos:8080"
     ]));
     const checkedFiles: string[] = [];
     const missingFiles: string[] = [];
+    const disallowedRootKeys = new Set([
+      'agentId', 'agent_id', 'version', 'schemaVersion', 'openclawFormatVersion',
+      'model', 'system', 'security', 'storage', 'customEnv', 'moa', 'fallback',
+      'providerMapping', 'agent_name', 'persona', 'name', 'port', 'logLevel', 'mode'
+    ]);
     for (const filePath of candidates) {
       try {
         if (!fs.existsSync(filePath)) continue;
         checkedFiles.push(filePath);
         const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         const mode = typeof parsed?.gateway?.mode === 'string' ? parsed.gateway.mode.trim() : '';
-        if (!mode) missingFiles.push(filePath);
+        const hasDisallowed = Boolean(
+          parsed && typeof parsed === 'object' && (
+            Object.keys(parsed).some(k => disallowedRootKeys.has(k)) ||
+            (parsed.channels && typeof parsed.channels === 'object' && (
+              'webhook' in parsed.channels ||
+              'allowedUsers' in (parsed.channels.telegram || {}) ||
+              'mode' in (parsed.channels.telegram || {}) ||
+              'botToken' in (parsed.channels.discord || {}) ||
+              'clientId' in (parsed.channels.discord || {}) ||
+              'guildIds' in (parsed.channels.discord || {}) ||
+              'allowedUsers' in (parsed.channels.discord || {}) ||
+              'socketMode' in (parsed.channels.slack || {}) ||
+              'sessionId' in (parsed.channels.whatsapp || {}) ||
+              'webhookUrl' in (parsed.channels.whatsapp || {}) ||
+              'roomIds' in (parsed.channels.matrix || {})
+            )) ||
+            (parsed.agents?.defaults && 'tools' in parsed.agents.defaults) ||
+            (parsed.agents?.defaults?.sandbox?.mode && parsed.agents.defaults.sandbox.mode !== 'off') ||
+            (parsed.gateway && typeof parsed.gateway === 'object' && 'onboardedAt' in parsed.gateway)
+          )
+        );
+        if (!mode || hasDisallowed) missingFiles.push(filePath);
       } catch {
         missingFiles.push(filePath);
       }
@@ -861,7 +896,7 @@ vector_db_url = "http://everos:8080"
     const DISALLOWED_ROOT_KEYS = [
       'agentId', 'agent_id', 'version', 'schemaVersion', 'openclawFormatVersion',
       'model', 'system', 'security', 'storage', 'customEnv', 'moa', 'fallback',
-      'providerMapping', 'agent_name', 'persona', 'name'
+      'providerMapping', 'agent_name', 'persona', 'name', 'port', 'logLevel', 'mode'
     ];
     const cleaned: Record<string, any> = {};
     for (const [k, v] of Object.entries(src)) {
@@ -870,29 +905,146 @@ vector_db_url = "http://everos:8080"
       }
     }
 
+    if (!cleaned.plugins || typeof cleaned.plugins !== 'object') {
+      cleaned.plugins = { entries: { discord: { enabled: true }, ollama: { enabled: true } } };
+    } else {
+      cleaned.plugins.entries = {
+        discord: { enabled: true },
+        ollama: { enabled: true },
+        ...(cleaned.plugins.entries && typeof cleaned.plugins.entries === 'object' ? cleaned.plugins.entries : {})
+      };
+    }
+
+    if (!cleaned.agents || typeof cleaned.agents !== 'object') cleaned.agents = {};
+    if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') cleaned.agents.defaults = {};
+    delete cleaned.agents.defaults.tools;
+    cleaned.agents.defaults.workspace = cleaned.agents.defaults.workspace || '/home/openclaw/.openclaw/workspace';
+    cleaned.agents.defaults.sandbox = {
+      ...(cleaned.agents.defaults.sandbox && typeof cleaned.agents.defaults.sandbox === 'object' ? cleaned.agents.defaults.sandbox : {}),
+      mode: 'off'
+    };
+
+    const normalizeOllamaV1 = (urlVal: string) => {
+      const trimmed = String(urlVal || '').trim().replace(/\/+$/, '');
+      if (!trimmed) return 'http://192.168.1.49:11434/v1';
+      return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`;
+    };
+
+    const parseAllowList = (rawVal: any): string[] => {
+      if (Array.isArray(rawVal)) {
+        const parsed = rawVal.map((v: any) => String(v || '').trim()).filter(Boolean);
+        return parsed.length > 0 ? parsed : ['*'];
+      }
+      if (typeof rawVal === 'string' && rawVal.trim()) {
+        const parsed = rawVal.split(',').map((s: string) => s.trim()).filter(Boolean);
+        return parsed.length > 0 ? parsed : ['*'];
+      }
+      return ['*'];
+    };
+
     // Map ClawDock model -> agents.defaults.model & models.providers if provided
     if (src.model && typeof src.model === 'object') {
       const prov = String(src.model.provider || 'openai').trim() || 'openai';
       const mod = String(src.model.model || src.model.default || 'gpt-4o').trim() || 'gpt-4o';
       const primaryRef = mod.includes('/') ? mod : `${prov}/${mod}`;
-      if (!cleaned.agents || typeof cleaned.agents !== 'object') cleaned.agents = {};
-      if (!cleaned.agents.defaults || typeof cleaned.agents.defaults !== 'object') cleaned.agents.defaults = {};
       cleaned.agents.defaults.model = primaryRef;
-      if (src.model.baseUrl || src.model.base_url) {
+      let resolvedBaseUrl = src.model.baseUrl || src.model.base_url;
+      if (resolvedBaseUrl && (prov === 'ollama' || prov === 'custom' || String(resolvedBaseUrl).includes('11434') || String(resolvedBaseUrl).includes('192.168.'))) {
+        resolvedBaseUrl = normalizeOllamaV1(String(resolvedBaseUrl));
+      }
+      if (resolvedBaseUrl) {
         if (!cleaned.models || typeof cleaned.models !== 'object') cleaned.models = { mode: 'merge', providers: {} };
         if (!cleaned.models.providers || typeof cleaned.models.providers !== 'object') cleaned.models.providers = {};
         const prevProv = cleaned.models.providers[prov] || {};
         cleaned.models.providers[prov] = {
           ...prevProv,
-          baseUrl: src.model.baseUrl || src.model.base_url,
+          baseUrl: resolvedBaseUrl,
+          api: prevProv.api || (prov === 'anthropic' ? 'anthropic-messages' : 'openai-completions'),
           ...(src.model.apiKey || src.model.api_key ? { apiKey: src.model.apiKey || src.model.api_key } : {})
         };
       }
     }
 
-    // Strip disallowed channels.webhook
-    if (cleaned.channels && typeof cleaned.channels === 'object' && 'webhook' in cleaned.channels) {
-      delete cleaned.channels.webhook;
+    if (cleaned.models?.providers?.ollama && typeof cleaned.models.providers.ollama === 'object') {
+      cleaned.models.providers.ollama.baseUrl = normalizeOllamaV1(
+        cleaned.models.providers.ollama.baseUrl || cleaned.models.providers.ollama.base_url || 'http://192.168.1.49:11434/v1'
+      );
+      delete cleaned.models.providers.ollama.base_url;
+      cleaned.models.providers.ollama.api = cleaned.models.providers.ollama.api || 'openai-completions';
+    }
+
+    // Sanitize channels to strict OpenClaw v2 schema
+    if (cleaned.channels && typeof cleaned.channels === 'object') {
+      if ('webhook' in cleaned.channels) delete cleaned.channels.webhook;
+
+      if (cleaned.channels.telegram && typeof cleaned.channels.telegram === 'object') {
+        const tg = cleaned.channels.telegram;
+        if ('allowedUsers' in tg) {
+          if (!Array.isArray(tg.allowFrom) || tg.allowFrom.length === 0) {
+            tg.allowFrom = parseAllowList(tg.allowedUsers);
+          }
+          delete tg.allowedUsers;
+        }
+        delete tg.mode;
+        if (!tg.dmPolicy) tg.dmPolicy = 'open';
+        if (!Array.isArray(tg.allowFrom)) tg.allowFrom = parseAllowList(tg.allowFrom);
+      }
+
+      if (cleaned.channels.discord && typeof cleaned.channels.discord === 'object') {
+        const dc = cleaned.channels.discord;
+        if ('botToken' in dc) {
+          if (dc.botToken && !dc.token) dc.token = dc.botToken;
+          delete dc.botToken;
+        }
+        if ('clientId' in dc) {
+          if (dc.clientId && !dc.applicationId) dc.applicationId = dc.clientId;
+          delete dc.clientId;
+        }
+        if ('allowedUsers' in dc) {
+          if (!Array.isArray(dc.allowFrom) || dc.allowFrom.length === 0) {
+            dc.allowFrom = parseAllowList(dc.allowedUsers);
+          }
+          delete dc.allowedUsers;
+        }
+        if ('guildIds' in dc) {
+          const rawGids = typeof dc.guildIds === 'string'
+            ? dc.guildIds.split(/[,\s]+/).map((s: string) => s.trim()).filter((id: string) => /^\d+$/.test(id))
+            : Array.isArray(dc.guildIds)
+              ? dc.guildIds.map((s: any) => String(s || '').trim()).filter((id: string) => /^\d+$/.test(id))
+              : [];
+          if (rawGids.length > 0 && (!dc.guilds || typeof dc.guilds !== 'object' || Object.keys(dc.guilds).length === 0)) {
+            dc.groupPolicy = 'allowlist';
+            dc.guilds = Object.fromEntries(rawGids.map((id: string) => [id, {}]));
+          }
+          delete dc.guildIds;
+        }
+        dc.intents = {
+          messageContent: true,
+          guildMembers: true,
+          ...(dc.intents && typeof dc.intents === 'object' ? dc.intents : {})
+        };
+        if (!Array.isArray(dc.allowFrom)) dc.allowFrom = parseAllowList(dc.allowFrom);
+      }
+
+      if (cleaned.channels.slack && typeof cleaned.channels.slack === 'object') {
+        const sk = cleaned.channels.slack;
+        if ('socketMode' in sk) {
+          if (!sk.mode) sk.mode = sk.socketMode ? 'socket' : 'http';
+          delete sk.socketMode;
+        }
+      }
+
+      if (cleaned.channels.whatsapp && typeof cleaned.channels.whatsapp === 'object') {
+        delete cleaned.channels.whatsapp.sessionId;
+        delete cleaned.channels.whatsapp.webhookUrl;
+      }
+
+      if (cleaned.channels.matrix && typeof cleaned.channels.matrix === 'object') {
+        delete cleaned.channels.matrix.roomIds;
+        if (!cleaned.channels.matrix.enabled && !cleaned.channels.matrix.homeserver && !cleaned.channels.matrix.accessToken) {
+          delete cleaned.channels.matrix;
+        }
+      }
     }
 
     // Normalize gateway without custom ClawDock-only fields like onboardedAt

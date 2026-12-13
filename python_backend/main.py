@@ -58,6 +58,7 @@ logger = logging.getLogger("clawdock_api")
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
     _bootstrap_everos_for_agents_py()
+    _auto_heal_openclaw_configs_on_startup()
     yield
 
 
@@ -1017,43 +1018,106 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
     slack_enabled = False
     webhook_enabled = True
 
-    if ffmt == "json":
-        try:
-            data = json.loads(native_content)
-            if isinstance(data, dict):
-                m = data.get("model", {})
-                provider = m.get("provider", provider)
-                model_name = m.get("model", model_name)
-                if "temperature" in m:
-                    temp = float(m["temperature"])
-                if "maxTokens" in m or "max_tokens" in m:
-                    max_tokens = int(m.get("maxTokens", m.get("max_tokens", max_tokens)))
-                if "contextWindow" in m or "context_window" in m:
-                    ctx = int(m.get("contextWindow", m.get("context_window", ctx)))
-                
-                s = data.get("system", {})
-                preset = s.get("preset", preset)
-                system_prompt = s.get("systemPrompt", s.get("system_prompt", system_prompt))
-                agent_name = s.get("agentName", data.get("name", data.get("agent_name", agent_id)))
-                persona = s.get("personaName", data.get("persona", persona))
-                
-                ch = data.get("channels", {})
-                if "telegram" in ch:
-                    telegram_enabled = bool(ch["telegram"].get("enabled", True))
-                if "discord" in ch:
-                    discord_enabled = bool(ch["discord"].get("enabled", False))
-                if "slack" in ch:
-                    slack_enabled = bool(ch["slack"].get("enabled", False))
-                if "webhook" in ch:
-                    webhook_enabled = bool(ch["webhook"].get("enabled", True))
-        except Exception:
-            pass
     base_url = ""
     sandbox_mode = "docker_isolated"
     toml_discord: Optional[Dict[str, Any]] = None
     toml_telegram: Optional[Dict[str, Any]] = None
     toml_storage: Optional[Dict[str, Any]] = None
     toml_fallback: Optional[Dict[str, Any]] = None
+    json_discord: Optional[Dict[str, Any]] = None
+    json_telegram: Optional[Dict[str, Any]] = None
+    json_slack: Optional[Dict[str, Any]] = None
+
+    if ffmt == "json":
+        try:
+            data = json.loads(native_content)
+            if isinstance(data, dict):
+                m = data.get("model") if isinstance(data.get("model"), dict) else {}
+                provider = m.get("provider", provider)
+                model_name = m.get("model", model_name)
+                if m.get("baseUrl") or m.get("base_url"):
+                    base_url = str(m.get("baseUrl") or m.get("base_url") or "")
+                if "temperature" in m:
+                    temp = float(m["temperature"])
+                if "maxTokens" in m or "max_tokens" in m:
+                    max_tokens = int(m.get("maxTokens", m.get("max_tokens", max_tokens)))
+                if "contextWindow" in m or "context_window" in m:
+                    ctx = int(m.get("contextWindow", m.get("context_window", ctx)))
+
+                v2_agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
+                v2_defaults = v2_agents.get("defaults") if isinstance(v2_agents.get("defaults"), dict) else {}
+                v2_entries = v2_agents.get("entries") if isinstance(v2_agents.get("entries"), dict) else {}
+                v2_oc_entry = v2_entries.get("openclaw") if isinstance(v2_entries.get("openclaw"), dict) else {}
+                v2_model_ref = v2_defaults.get("model") or v2_oc_entry.get("model")
+                if isinstance(v2_model_ref, str) and v2_model_ref.strip():
+                    ref_str = v2_model_ref.strip()
+                    if "/" in ref_str:
+                        p_part, m_part = ref_str.split("/", 1)
+                        if p_part.strip():
+                            provider = p_part.strip()
+                        if m_part.strip():
+                            model_name = m_part.strip()
+                    else:
+                        model_name = ref_str
+                v2_providers = (data.get("models") or {}).get("providers") if isinstance(data.get("models"), dict) else None
+                if isinstance(v2_providers, dict) and isinstance(v2_providers.get(provider), dict):
+                    p_cfg = v2_providers[provider]
+                    if isinstance(p_cfg.get("baseUrl"), str) and p_cfg["baseUrl"].strip():
+                        base_url = p_cfg["baseUrl"].strip()
+                    if p_cfg.get("maxTokens"):
+                        max_tokens = int(p_cfg["maxTokens"])
+                    if isinstance(p_cfg.get("models"), list) and p_cfg["models"]:
+                        first_m = p_cfg["models"][0]
+                        if isinstance(first_m, dict):
+                            if first_m.get("contextWindow"):
+                                ctx = int(first_m["contextWindow"])
+                            if first_m.get("maxTokens"):
+                                max_tokens = int(first_m["maxTokens"])
+
+                s = data.get("system") if isinstance(data.get("system"), dict) else {}
+                preset = s.get("preset", preset)
+                system_prompt = s.get("systemPrompt", s.get("system_prompt", v2_oc_entry.get("description", system_prompt)))
+                agent_name = s.get("agentName", v2_oc_entry.get("name", data.get("name", data.get("agent_name", agent_id))))
+                persona = s.get("personaName", data.get("persona", persona))
+
+                ch = data.get("channels") if isinstance(data.get("channels"), dict) else {}
+                if isinstance(ch.get("telegram"), dict):
+                    tg_raw = ch["telegram"]
+                    telegram_enabled = bool(tg_raw.get("enabled", True))
+                    json_telegram = {
+                        "enabled": telegram_enabled,
+                        **({"botToken": tg_raw["botToken"]} if isinstance(tg_raw.get("botToken"), str) else {}),
+                        **({"allowedUsers": ", ".join(str(x) for x in tg_raw["allowFrom"]) if isinstance(tg_raw.get("allowFrom"), list) else str(tg_raw["allowedUsers"])} if ("allowFrom" in tg_raw or "allowedUsers" in tg_raw) else {}),
+                    }
+                if isinstance(ch.get("discord"), dict):
+                    dc_raw = ch["discord"]
+                    discord_enabled = bool(dc_raw.get("enabled", False))
+                    gids_str = ""
+                    if isinstance(dc_raw.get("guilds"), dict) and dc_raw["guilds"]:
+                        gids_str = ", ".join(str(k) for k in dc_raw["guilds"].keys())
+                    elif isinstance(dc_raw.get("guildIds"), str):
+                        gids_str = dc_raw["guildIds"]
+                    json_discord = {
+                        "enabled": discord_enabled,
+                        **({"botToken": str(dc_raw.get("token") or dc_raw.get("botToken") or "")} if ("token" in dc_raw or "botToken" in dc_raw) else {}),
+                        **({"clientId": str(dc_raw.get("applicationId") or dc_raw.get("clientId") or "")} if ("applicationId" in dc_raw or "clientId" in dc_raw) else {}),
+                        **({"guildIds": gids_str} if gids_str else {}),
+                        **({"allowedUsers": ", ".join(str(x) for x in dc_raw["allowFrom"]) if isinstance(dc_raw.get("allowFrom"), list) else str(dc_raw.get("allowedUsers") or "")} if ("allowFrom" in dc_raw or "allowedUsers" in dc_raw) else {}),
+                    }
+                if isinstance(ch.get("slack"), dict):
+                    sk_raw = ch["slack"]
+                    slack_enabled = bool(sk_raw.get("enabled", False))
+                    json_slack = {
+                        "enabled": slack_enabled,
+                        "botToken": str(sk_raw.get("botToken") or ""),
+                        "appToken": str(sk_raw.get("appToken") or ""),
+                        "signingSecret": str(sk_raw.get("signingSecret") or ""),
+                        "socketMode": bool(sk_raw["socketMode"]) if "socketMode" in sk_raw else (str(sk_raw.get("mode") or "socket") == "socket"),
+                    }
+                if isinstance(ch.get("webhook"), dict):
+                    webhook_enabled = bool(ch["webhook"].get("enabled", True))
+        except Exception:
+            pass
 
     if ffmt == "toml":
         v4: Dict[str, Any] = {}
@@ -1175,12 +1239,20 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
         storage_block = _normalize_storage_for_read_py(agent_id, storage_block)
 
     tg_block = {"enabled": telegram_enabled, "botToken": "env:TELEGRAM_BOT_TOKEN", "allowedUsers": "@developer", "mode": "polling"}
+    if isinstance(json_telegram, dict):
+        tg_block = {**tg_block, **json_telegram}
     if isinstance(toml_telegram, dict):
         tg_block = {**tg_block, **toml_telegram}
 
     dc_block = {"enabled": discord_enabled, "botToken": "", "clientId": "", "guildIds": ""}
+    if isinstance(json_discord, dict):
+        dc_block = {**dc_block, **json_discord}
     if isinstance(toml_discord, dict):
         dc_block = {**dc_block, **toml_discord}
+
+    sk_block = {"enabled": slack_enabled, "botToken": "", "appToken": "", "signingSecret": "", "socketMode": True}
+    if isinstance(json_slack, dict):
+        sk_block = {**sk_block, **json_slack}
 
     return {
         "agentId": agent_id,
@@ -1199,7 +1271,7 @@ def parse_native_content_to_schema(agent_id: str, native_content: str, ffmt: str
         "channels": {
             "telegram": tg_block,
             "discord": dc_block,
-            "slack": {"enabled": slack_enabled, "botToken": "", "appToken": "", "signingSecret": "", "socketMode": True},
+            "slack": sk_block,
             "whatsapp": {"enabled": False, "sessionId": "", "webhookUrl": ""},
             "matrix": {"enabled": False, "homeserver": "", "accessToken": "", "roomIds": ""},
             "webhook": {"enabled": webhook_enabled, "port": 8080, "authToken": os.environ.get("CLAWDOCK_WEBHOOK_AUTH_TOKEN", ""), "corsOrigin": "*"}
@@ -1315,11 +1387,23 @@ def docker_exec_config(agent_id: str):
             os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json"),
         ]
         if agent_id == "zeroclaw"
-        else [
-            f"/data/clawdock/{fname}",
-            os.path.join("data", "clawdock", fname),
-            os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json"),
-        ]
+        else (
+            [
+                "/home/openclaw/.openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+                "/home/openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/openclaw.json",
+                f"/data/clawdock/{fname}",
+                os.path.join("data", "clawdock", fname),
+                os.path.join(CONFIG_STORE_DIR, "openclaw.json"),
+            ]
+            if agent_id == "openclaw"
+            else [
+                f"/data/clawdock/{fname}",
+                os.path.join("data", "clawdock", fname),
+                os.path.join(CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+            ]
+        )
     )
 
     native_content = ""
@@ -1334,7 +1418,11 @@ def docker_exec_config(agent_id: str):
                     if len(content.strip()) > 10:
                         native_content = content
                         file_path = p
-                        source = f"runtime_home_file:{p}" if p.startswith(("/home/zeroclaw", "/opt/bots/home/zeroclaw")) else f"file_mount:{p}"
+                        source = (
+                            f"runtime_home_file:{p}"
+                            if p.startswith(("/home/zeroclaw", "/opt/bots/home/zeroclaw", "/home/openclaw", "/opt/bots/home/openclaw"))
+                            else f"file_mount:{p}"
+                        )
                         break
             except Exception:
                 pass
@@ -1343,7 +1431,7 @@ def docker_exec_config(agent_id: str):
         container_candidates = {
             "hermes-agent": ["hermes-agent-core", "hermes-agent"],
             "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
-            "openclaw": ["openclaw-hub", "openclaw"],
+            "openclaw": ["openclaw-gateway", "openclaw-hub", "openclaw"],
             "picoclaw": ["picoclaw-edge", "picoclaw"]
         }.get(agent_id, [agent_id])
 
@@ -1690,7 +1778,21 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             zeroclaw_discord_logs = _sync_zeroclaw_discord_toml_files_py(raw_discord_input, runtime_secret_overrides)
         elif agent_id == "openclaw":
             gw = _get_persisted_gateway_settings()
-            sync_openclaw_gateway_config(mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False)
+            parsed_saved_oc = None
+            try:
+                cand_oc = json.loads(native_content)
+                if isinstance(cand_oc, dict):
+                    parsed_saved_oc = cand_oc
+            except Exception:
+                parsed_saved_oc = None
+            sync_openclaw_gateway_config(
+                mode=gw["mode"],
+                port=gw["port"],
+                bind=gw["bind"],
+                auth=gw["auth"],
+                restart_if_needed=False,
+                override_obj=parsed_saved_oc,
+            )
 
     raw_restart = payload.get("restartContainer")
     if raw_restart is None:
@@ -1783,7 +1885,7 @@ async def execute_agent_command(agent_id: str, request: Request):
     container_candidates = {
         "hermes-agent": ["hermes-agent-core", "hermes-agent"],
         "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
-        "openclaw": ["openclaw-hub", "openclaw"],
+        "openclaw": ["openclaw-gateway", "openclaw-hub", "openclaw"],
         "picoclaw": ["picoclaw-edge", "picoclaw"]
     }.get(agent_id, [agent_id])
 
@@ -1830,7 +1932,7 @@ async def execute_agent_command(agent_id: str, request: Request):
         # Real execution
         sanitized = trimmed_cmd.replace('"', '\\"')
         exec_cmd = ["docker", "exec", target_container, "sh", "-c", sanitized]
-        res = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=15)
+        res = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=15, env=get_docker_env())
         
         output = res.stdout.strip() or res.stderr.strip() or "Command executed successfully (no output)."
         
@@ -2133,6 +2235,46 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
     if "meta" not in cleaned or not isinstance(cleaned.get("meta"), dict):
         cleaned["meta"] = {"lastTouchedVersion": "2.0.0", "migrations": {"modelPolicyAllowlist": True}}
 
+    # Ensure plugin entries defaults
+    default_plugin_entries = {"discord": {"enabled": True}, "ollama": {"enabled": True}}
+    if not isinstance(cleaned.get("plugins"), dict):
+        cleaned["plugins"] = {"entries": {k: dict(v) for k, v in default_plugin_entries.items()}}
+    else:
+        existing_entries = cleaned["plugins"].get("entries")
+        cleaned["plugins"]["entries"] = {
+            **{k: dict(v) for k, v in default_plugin_entries.items()},
+            **(existing_entries if isinstance(existing_entries, dict) else {}),
+        }
+
+    # Ensure agents.defaults baseline (sandbox.mode="off", no agents.defaults.tools)
+    agents_obj = cleaned.setdefault("agents", {})
+    if not isinstance(agents_obj, dict):
+        agents_obj = {}
+        cleaned["agents"] = agents_obj
+    defaults_obj = agents_obj.setdefault("defaults", {})
+    if not isinstance(defaults_obj, dict):
+        defaults_obj = {}
+        agents_obj["defaults"] = defaults_obj
+    defaults_obj.pop("tools", None)
+    defaults_obj["workspace"] = defaults_obj.get("workspace") or "/home/openclaw/.openclaw/workspace"
+    existing_sandbox = defaults_obj.get("sandbox") if isinstance(defaults_obj.get("sandbox"), dict) else {}
+    defaults_obj["sandbox"] = {**existing_sandbox, "mode": "off"}
+
+    def _normalize_ollama_v1_url(url_val: str) -> str:
+        trimmed = str(url_val or "").strip().rstrip("/")
+        if not trimmed:
+            return "http://192.168.1.49:11434/v1"
+        return trimmed if trimmed.endswith("/v1") else f"{trimmed}/v1"
+
+    def _parse_allow_list(raw_val: Any) -> List[str]:
+        if isinstance(raw_val, list):
+            parsed = [str(v or "").strip() for v in raw_val if str(v or "").strip()]
+            return parsed if parsed else ["*"]
+        if isinstance(raw_val, str) and raw_val.strip():
+            parsed = [s.strip() for s in raw_val.split(",") if s.strip()]
+            return parsed if parsed else ["*"]
+        return ["*"]
+
     # Map ClawDock UI model -> agents.defaults.model & models.providers
     if isinstance(src.get("model"), dict):
         m = src["model"]
@@ -2140,20 +2282,18 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
         raw_mod = str(m.get("model") or m.get("default") or "gpt-4o").strip() or "gpt-4o"
         model_ref = raw_mod if "/" in raw_mod else f"{prov}/{raw_mod}"
         short_mod_id = raw_mod.split("/", 1)[1] if "/" in raw_mod else raw_mod
-        agents_obj = cleaned.setdefault("agents", {})
-        if not isinstance(agents_obj, dict):
-            agents_obj = {}
-            cleaned["agents"] = agents_obj
-        defaults_obj = agents_obj.setdefault("defaults", {})
-        if not isinstance(defaults_obj, dict):
-            defaults_obj = {}
-            agents_obj["defaults"] = defaults_obj
         defaults_obj["model"] = model_ref
         if isinstance(agents_obj.get("entries"), dict) and isinstance(agents_obj["entries"].get("openclaw"), dict):
             agents_obj["entries"]["openclaw"]["model"] = model_ref
 
         models_obj = cleaned.setdefault("models", {"mode": "merge", "providers": {}})
+        if not isinstance(models_obj, dict):
+            models_obj = {"mode": "merge", "providers": {}}
+            cleaned["models"] = models_obj
         providers_obj = models_obj.setdefault("providers", {})
+        if not isinstance(providers_obj, dict):
+            providers_obj = {}
+            models_obj["providers"] = providers_obj
         prev_prov = providers_obj.get(prov) if isinstance(providers_obj.get(prov), dict) else {}
         base_url = m.get("baseUrl") or m.get("base_url") or prev_prov.get("baseUrl")
         if not base_url:
@@ -2163,6 +2303,8 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
                 base_url = "https://api.anthropic.com/v1"
             elif prov in ("ollama", "custom"):
                 base_url = "http://192.168.1.49:11434/v1"
+        if base_url and (prov in ("ollama", "custom") or "11434" in str(base_url) or "192.168." in str(base_url)):
+            base_url = _normalize_ollama_v1_url(str(base_url))
         prov_entry = {
             **prev_prov,
             "api": prev_prov.get("api") or ("anthropic-messages" if prov == "anthropic" else "openai-completions"),
@@ -2182,17 +2324,29 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
             }]
         providers_obj[prov] = prov_entry
 
+    # Ensure existing ollama provider baseUrl includes /v1
+    if isinstance(cleaned.get("models"), dict) and isinstance(cleaned["models"].get("providers"), dict):
+        ollama_prov = cleaned["models"]["providers"].get("ollama")
+        if isinstance(ollama_prov, dict):
+            ollama_prov["baseUrl"] = _normalize_ollama_v1_url(
+                ollama_prov.get("baseUrl") or ollama_prov.get("base_url") or "http://192.168.1.49:11434/v1"
+            )
+            ollama_prov.pop("base_url", None)
+            ollama_prov["api"] = ollama_prov.get("api") or "openai-completions"
+
     # Map system -> agents.entries.openclaw
     if isinstance(src.get("system"), dict):
         s = src["system"]
-        agents_obj = cleaned.setdefault("agents", {})
         entries_obj = agents_obj.setdefault("entries", {})
+        if not isinstance(entries_obj, dict):
+            entries_obj = {}
+            agents_obj["entries"] = entries_obj
         prev_oc = entries_obj.get("openclaw") if isinstance(entries_obj.get("openclaw"), dict) else {}
         entries_obj["openclaw"] = {
             **prev_oc,
             "name": s.get("agentName") or prev_oc.get("name") or "OpenClaw Gateway",
             "description": s.get("systemPrompt") or prev_oc.get("description") or "Multi-channel cooperative assistant gateway and coordinator",
-            "workspace": prev_oc.get("workspace") or "/workspace",
+            "workspace": prev_oc.get("workspace") or "/home/openclaw/.openclaw/workspace",
         }
 
     # Map customEnv -> env.vars
@@ -2202,11 +2356,91 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
         for k, v in src["customEnv"].items():
             vars_obj[k] = str(v if v is not None else "")
 
-    # Strip disallowed channel keys
-    if isinstance(cleaned.get("channels"), dict):
-        cleaned["channels"].pop("webhook", None)
-        if isinstance(cleaned["channels"].get("whatsapp"), dict):
-            cleaned["channels"]["whatsapp"].pop("webhookUrl", None)
+    # Sanitize channels to strict OpenClaw v2 schema (strip/convert ClawDock UI channel keys)
+    channels = cleaned.get("channels")
+    if isinstance(channels, dict):
+        channels.pop("webhook", None)
+
+        tg = channels.get("telegram")
+        if isinstance(tg, dict):
+            if "allowedUsers" in tg:
+                if not isinstance(tg.get("allowFrom"), list) or len(tg["allowFrom"]) == 0:
+                    tg["allowFrom"] = _parse_allow_list(tg.get("allowedUsers"))
+                tg.pop("allowedUsers", None)
+            tg.pop("mode", None)
+            if tg.get("webhookUrl") is None or tg.get("webhookUrl") == "":
+                tg.pop("webhookUrl", None)
+            if not tg.get("dmPolicy"):
+                tg["dmPolicy"] = "open"
+            if not isinstance(tg.get("allowFrom"), list):
+                tg["allowFrom"] = _parse_allow_list(tg.get("allowFrom"))
+
+        dc = channels.get("discord")
+        if isinstance(dc, dict):
+            if "botToken" in dc:
+                if dc.get("botToken") and not dc.get("token"):
+                    dc["token"] = dc["botToken"]
+                dc.pop("botToken", None)
+            if "clientId" in dc:
+                if dc.get("clientId") and not dc.get("applicationId"):
+                    dc["applicationId"] = dc["clientId"]
+                dc.pop("clientId", None)
+            if "allowedUsers" in dc:
+                if not isinstance(dc.get("allowFrom"), list) or len(dc["allowFrom"]) == 0:
+                    dc["allowFrom"] = _parse_allow_list(dc.get("allowedUsers"))
+                dc.pop("allowedUsers", None)
+            if "guildIds" in dc:
+                raw_gids_val = dc.get("guildIds")
+                if isinstance(raw_gids_val, str):
+                    raw_gids = [s.strip() for s in re.split(r"[,\s]+", raw_gids_val) if s.strip() and re.fullmatch(r"\d+", s.strip())]
+                elif isinstance(raw_gids_val, list):
+                    raw_gids = [str(s or "").strip() for s in raw_gids_val if str(s or "").strip() and re.fullmatch(r"\d+", str(s or "").strip())]
+                else:
+                    raw_gids = []
+                if raw_gids and (not isinstance(dc.get("guilds"), dict) or len(dc["guilds"]) == 0):
+                    dc["groupPolicy"] = "allowlist"
+                    dc["guilds"] = {gid: {} for gid in raw_gids}
+                dc.pop("guildIds", None)
+            for ui_dc_key in (
+                "webhookUrl",
+                "allowAllUsers",
+                "allowedRoles",
+                "allowedChannels",
+                "freeResponseChannels",
+                "homeChannel",
+                "requireMention",
+                "autoThread",
+                "ignoreNoMention",
+                "commandSyncPolicy",
+            ):
+                dc.pop(ui_dc_key, None)
+            existing_intents = dc.get("intents") if isinstance(dc.get("intents"), dict) else {}
+            dc["intents"] = {
+                "messageContent": True,
+                "guildMembers": True,
+                **existing_intents,
+            }
+            if not isinstance(dc.get("allowFrom"), list):
+                dc["allowFrom"] = _parse_allow_list(dc.get("allowFrom"))
+
+        sk = channels.get("slack")
+        if isinstance(sk, dict) and "socketMode" in sk:
+            if not sk.get("mode"):
+                sk["mode"] = "socket" if sk.get("socketMode") else "http"
+            sk.pop("socketMode", None)
+
+        wa = channels.get("whatsapp")
+        if isinstance(wa, dict):
+            wa.pop("sessionId", None)
+            wa.pop("webhookUrl", None)
+            if not wa.get("enabled") and not any(k != "enabled" and bool(v) for k, v in wa.items()):
+                channels.pop("whatsapp", None)
+
+        mx = channels.get("matrix")
+        if isinstance(mx, dict):
+            mx.pop("roomIds", None)
+            if not mx.get("enabled") and not mx.get("homeserver") and not mx.get("accessToken"):
+                channels.pop("matrix", None)
 
     # Normalize gateway without ClawDock-only fields such as onboardedAt
     merged_gw = {
@@ -2355,10 +2589,36 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
             parsed = json.loads(raw)
             gw = parsed.get("gateway") if isinstance(parsed, dict) else None
             mode_val = gw.get("mode") if isinstance(gw, dict) else None
+            channels = parsed.get("channels") if isinstance(parsed, dict) else None
+            tg = channels.get("telegram") if isinstance(channels, dict) and isinstance(channels.get("telegram"), dict) else {}
+            dc = channels.get("discord") if isinstance(channels, dict) and isinstance(channels.get("discord"), dict) else {}
+            sk = channels.get("slack") if isinstance(channels, dict) and isinstance(channels.get("slack"), dict) else {}
+            wa = channels.get("whatsapp") if isinstance(channels, dict) and isinstance(channels.get("whatsapp"), dict) else {}
+            mx = channels.get("matrix") if isinstance(channels, dict) and isinstance(channels.get("matrix"), dict) else {}
+            agents_defaults = (parsed.get("agents") or {}).get("defaults") if isinstance(parsed, dict) and isinstance(parsed.get("agents"), dict) else None
+            sandbox_mode = (
+                (agents_defaults.get("sandbox") or {}).get("mode")
+                if isinstance(agents_defaults, dict) and isinstance(agents_defaults.get("sandbox"), dict)
+                else None
+            )
             has_disallowed = bool(
                 isinstance(parsed, dict) and (
                     any(k in OPENCLAW_DISALLOWED_ROOT_KEYS_PY for k in parsed.keys())
-                    or (isinstance(parsed.get("channels"), dict) and "webhook" in parsed["channels"])
+                    or (isinstance(channels, dict) and (
+                        "webhook" in channels
+                        or "allowedUsers" in tg
+                        or "mode" in tg
+                        or "botToken" in dc
+                        or "clientId" in dc
+                        or "guildIds" in dc
+                        or "allowedUsers" in dc
+                        or "socketMode" in sk
+                        or "sessionId" in wa
+                        or "webhookUrl" in wa
+                        or "roomIds" in mx
+                    ))
+                    or (isinstance(agents_defaults, dict) and "tools" in agents_defaults)
+                    or (sandbox_mode is not None and sandbox_mode != "off")
                     or (isinstance(gw, dict) and "onboardedAt" in gw)
                 )
             )
@@ -2386,7 +2646,15 @@ def inspect_openclaw_config_files() -> Dict[str, Any]:
             last_started = -1
             for idx, line in enumerate(lines):
                 low = line.lower()
-                if "missing gateway.mode" in low or "gateway start blocked" in low or "invalid config at" in low or "unrecognized keys" in low:
+                if (
+                    "missing gateway.mode" in low
+                    or "gateway start blocked" in low
+                    or "invalid config at" in low
+                    or "unrecognized keys" in low
+                    or "openclaw config is invalid" in low
+                    or "invalid config:" in low
+                    or "must not have additional properties" in low
+                ):
                     last_blocked = idx
                 if "listening on" in low or "gateway started" in low or "gateway running" in low:
                     last_started = idx
@@ -2410,6 +2678,7 @@ def sync_openclaw_gateway_config(
     bind: str = "lan",
     auth: Optional[Dict[str, Any]] = None,
     restart_if_needed: bool = False,
+    override_obj: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     mode_val = str(mode or "local").strip() or "local"
     bind_val = str(bind or "lan").strip() or "lan"
@@ -2429,24 +2698,25 @@ def sync_openclaw_gateway_config(
         cleaned["gateway"].pop("onboardedAt", None)
         return cleaned
 
-    best_existing: Dict[str, Any] = {}
-    for cand in [
-        "/home/openclaw/openclaw.json",
-        "/opt/bots/home/openclaw/openclaw.json",
-        "/home/openclaw/.openclaw/openclaw.json",
-        "/opt/bots/home/openclaw/.openclaw/openclaw.json",
-        "/data/clawdock/openclaw.json",
-        os.path.join("data", "clawdock", "openclaw.json"),
-    ]:
-        if os.path.isfile(cand):
-            try:
-                with open(cand, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                    if isinstance(loaded, dict) and loaded:
-                        best_existing = loaded
-                        break
-            except Exception:
-                pass
+    best_existing: Dict[str, Any] = dict(override_obj) if isinstance(override_obj, dict) and override_obj else {}
+    if not best_existing:
+        for cand in [
+            "/home/openclaw/.openclaw/openclaw.json",
+            "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+            "/home/openclaw/openclaw.json",
+            "/opt/bots/home/openclaw/openclaw.json",
+            "/data/clawdock/openclaw.json",
+            os.path.join("data", "clawdock", "openclaw.json"),
+        ]:
+            if os.path.isfile(cand):
+                try:
+                    with open(cand, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, dict) and loaded:
+                            best_existing = loaded
+                            break
+                except Exception:
+                    pass
 
     if _has_invalid_openclaw_default_tools(best_existing):
         raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools before starting.")
@@ -2528,28 +2798,29 @@ def sync_openclaw_gateway_config(
         env_targets = list(dict.fromkeys([*explicit_config_targets, *env_targets]))
 
         container_obj = merged_baseline
-        tmp_probe = f"/tmp/openclaw_inspect_{os.getpid()}.json"
-        for probe_path in all_container_targets:
-            try:
-                cp_res = subprocess.run(
-                    ["docker", "cp", f"{container_name}:{probe_path}", tmp_probe],
-                    capture_output=True,
-                    timeout=3,
-                    env=get_docker_env(),
-                )
-                if cp_res.returncode == 0 and os.path.isfile(tmp_probe):
-                    with open(tmp_probe, "r", encoding="utf-8") as f:
-                        loaded_c = json.load(f)
-                    if isinstance(loaded_c, dict):
-                        container_obj = merge_gw(loaded_c)
-                        break
-            except Exception:
-                pass
-        if os.path.exists(tmp_probe):
-            try:
-                os.remove(tmp_probe)
-            except OSError:
-                pass
+        if not isinstance(override_obj, dict) or not override_obj:
+            tmp_probe = f"/tmp/openclaw_inspect_{os.getpid()}.json"
+            for probe_path in all_container_targets:
+                try:
+                    cp_res = subprocess.run(
+                        ["docker", "cp", f"{container_name}:{probe_path}", tmp_probe],
+                        capture_output=True,
+                        timeout=3,
+                        env=get_docker_env(),
+                    )
+                    if cp_res.returncode == 0 and os.path.isfile(tmp_probe):
+                        with open(tmp_probe, "r", encoding="utf-8") as f:
+                            loaded_c = json.load(f)
+                        if isinstance(loaded_c, dict):
+                            container_obj = merge_gw(loaded_c)
+                            break
+                except Exception:
+                    pass
+            if os.path.exists(tmp_probe):
+                try:
+                    os.remove(tmp_probe)
+                except OSError:
+                    pass
 
         serialized_c = json.dumps(container_obj, indent=2)
         tmp_stage = f"/tmp/openclaw_sync_{os.getpid()}.json"
@@ -2558,10 +2829,10 @@ def sync_openclaw_gateway_config(
                 f.write(serialized_c)
             if c["running"]:
                 try:
-                    subprocess.run(
+                    exec_res = subprocess.run(
                         [
                             "docker", "exec", "-i", container_name, "sh", "-c",
-                            "mkdir -p /root/.openclaw /home/openclaw/.openclaw /workspace && cat > /home/openclaw/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json && cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json"
+                            "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null || true)"
                         ],
                         input=serialized_c,
                         text=True,
@@ -2569,13 +2840,16 @@ def sync_openclaw_gateway_config(
                         timeout=5,
                         env=get_docker_env(),
                     )
-                    container_onboarded = True
-                    exec_logs.append(f'Wrote gateway.mode="{mode_val}" to running container {container_name}')
+                    if exec_res.returncode == 0:
+                        container_onboarded = True
+                        exec_logs.append(f'Wrote gateway.mode="{mode_val}" to running container {container_name}')
                 except Exception:
                     pass
-                for extra in env_targets:
+                for extra in list(dict.fromkeys([*env_targets, "/home/openclaw/.openclaw/openclaw.json"])):
                     try:
-                        subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{extra}"], capture_output=True, timeout=3, env=get_docker_env())
+                        cp_extra = subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{extra}"], capture_output=True, timeout=3, env=get_docker_env())
+                        if cp_extra.returncode == 0:
+                            container_onboarded = True
                     except Exception:
                         pass
                 try:
@@ -2623,6 +2897,33 @@ def sync_openclaw_gateway_config(
         "containerRestarted": container_restarted,
         "containerName": container_name,
     }
+
+
+def _auto_heal_openclaw_configs_on_startup() -> None:
+    try:
+        inspection = inspect_openclaw_config_files()
+        needs_heal = bool(
+            inspection.get("checkedFiles")
+            and (
+                inspection.get("missingGatewayFiles")
+                or inspection.get("invalidSchemaFiles")
+                or inspection.get("containerLogBlocked")
+            )
+        )
+        if not needs_heal:
+            return
+        gw = _get_persisted_gateway_settings()
+        sync_openclaw_gateway_config(
+            mode=gw["mode"],
+            port=gw["port"],
+            bind=gw["bind"],
+            auth=gw["auth"],
+            restart_if_needed=bool(inspection.get("containerLogBlocked") or inspection.get("invalidSchemaFiles")),
+        )
+    except HTTPException as exc:
+        logger.warning("Startup OpenClaw auto-heal skipped (%s): %s", exc.status_code, exc.detail)
+    except Exception as exc:
+        logger.warning("Startup OpenClaw auto-heal skipped: %s", exc)
 
 
 @app.get("/api/gateway/status")
