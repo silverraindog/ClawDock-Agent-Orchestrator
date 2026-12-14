@@ -2897,12 +2897,36 @@ if (startupMigrationReport.migratedFilesCount > 0 || startupMigrationReport.sani
   });
 }
 
+function isDirWritableOrCreatableServer(dirPath: string): boolean {
+  try {
+    let cur = path.resolve(dirPath);
+    while (true) {
+      if (fs.existsSync(cur)) {
+        if (!fs.statSync(cur).isDirectory()) return false;
+        fs.accessSync(cur, fs.constants.W_OK | fs.constants.X_OK);
+        return true;
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) return false;
+      cur = parent;
+    }
+  } catch {
+    return false;
+  }
+}
+
 function getPersistenceTargetPaths(): string[] {
   const localPath = path.resolve(PERSISTENCE_FILE_PATH);
   const mountPath = path.resolve('/data/clawdock/persistence.json');
-  const paths = [localPath];
-  if (mountPath !== localPath && fs.existsSync('/data/clawdock')) {
+  const paths: string[] = [];
+  if (fs.existsSync('/data/clawdock') && isDirWritableOrCreatableServer('/data/clawdock')) {
     paths.push(mountPath);
+  }
+  if (localPath !== mountPath && isDirWritableOrCreatableServer(path.dirname(localPath))) {
+    paths.push(localPath);
+  }
+  if (paths.length === 0) {
+    paths.push(localPath);
   }
   return paths;
 }

@@ -7,7 +7,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Frontend Builder
 # ------------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS frontend-builder
+FROM node:24-bookworm-slim AS frontend-builder
 
 # Install build dependencies: Python, compilers (build-essential), and utility tools (pkg-config)
 RUN apt-get update && apt-get install -y python3 build-essential libssl-dev libffi-dev procps pkg-config libtool autotools-dev zlib1g-dev && rm -rf /var/lib/apt/lists/*

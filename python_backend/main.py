@@ -473,9 +473,29 @@ app.state.docker_manager = docker_mgr
 CONFIG_STORE_DIR = os.environ.get("CONFIG_STORE_DIR", "/tmp/clawdock_configs")
 os.makedirs(CONFIG_STORE_DIR, exist_ok=True)
 
-_MIGRATION_DB_DIR = "/data/clawdock" if os.path.isdir("/data/clawdock") and os.access("/data/clawdock", os.W_OK) else os.path.join("data", "clawdock")
-if not os.path.isdir(_MIGRATION_DB_DIR):
-    _MIGRATION_DB_DIR = CONFIG_STORE_DIR
+def _is_dir_writable_or_creatable_py(dir_path: str) -> bool:
+    try:
+        cur = os.path.abspath(dir_path)
+        while True:
+            if os.path.exists(cur):
+                return os.path.isdir(cur) and os.access(cur, os.W_OK | os.X_OK)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                return False
+            cur = parent
+    except OSError:
+        return False
+
+
+_MIGRATION_DB_DIR = (
+    "/data/clawdock"
+    if os.path.isdir("/data/clawdock") and os.access("/data/clawdock", os.W_OK | os.X_OK)
+    else (
+        os.path.join("data", "clawdock")
+        if os.path.isdir(os.path.join("data", "clawdock")) and os.access(os.path.join("data", "clawdock"), os.W_OK | os.X_OK)
+        else CONFIG_STORE_DIR
+    )
+)
 CONFIG_MIGRATOR = SqliteConfigMigrator(os.path.join(_MIGRATION_DB_DIR, "clawdock_migrations.db"))
 try:
     _STARTUP_MIGRATION_REPORT = CONFIG_MIGRATOR.run_migrations([
@@ -2072,16 +2092,28 @@ PERSISTENCE_FILE = os.path.join(CONFIG_STORE_DIR, "clawdock_persistence.json")
 
 
 def get_persistence_target_paths() -> List[str]:
-    paths = [os.path.abspath(PERSISTENCE_FILE)]
+    paths: List[str] = []
+    primary = os.path.abspath(PERSISTENCE_FILE)
+    if _is_dir_writable_or_creatable_py(os.path.dirname(primary)):
+        paths.append(primary)
     for extra_dir in ["/data/clawdock", os.path.join("data", "clawdock")]:
+        if not _is_dir_writable_or_creatable_py(extra_dir):
+            continue
         candidate = os.path.abspath(os.path.join(extra_dir, "persistence.json"))
-        if candidate not in paths and (os.path.isdir(extra_dir) or extra_dir.startswith("data")):
+        if candidate not in paths:
             paths.append(candidate)
+    if not paths:
+        paths.append(primary)
     return paths
 
 
 def read_persistence_all() -> Dict[str, Any]:
-    for p_file in get_persistence_target_paths():
+    read_candidates = list(get_persistence_target_paths())
+    for fallback_dir in ["/data/clawdock", os.path.join("data", "clawdock")]:
+        cand = os.path.abspath(os.path.join(fallback_dir, "persistence.json"))
+        if cand not in read_candidates:
+            read_candidates.append(cand)
+    for p_file in read_candidates:
         if os.path.isfile(p_file):
             try:
                 with open(p_file, "r", encoding="utf-8") as f:
@@ -2771,7 +2803,7 @@ def sync_openclaw_gateway_config(
             elif target.startswith(CONFIG_STORE_DIR):
                 should_write = os.path.isdir(CONFIG_STORE_DIR)
             else:
-                should_write = True
+                should_write = _is_dir_writable_or_creatable_py(os.path.dirname(target))
         if not should_write:
             continue
         try:
@@ -6514,12 +6546,26 @@ AGENTGATEWAY_DEFAULT_SETTINGS: Dict[str, Any] = {
 
 
 def _agentgateway_paths() -> Dict[str, Path]:
-    base_dir = Path.cwd().resolve() / "data" / "agentgateway"
+    cwd_root = Path.cwd().resolve()
+    compose_env = (os.environ.get("CLAWDOCK_COMPOSE_DIR") or os.environ.get("CLAWDOCK_HOST_DIR") or "").strip()
+    compose_root = Path(compose_env).resolve() if compose_env else cwd_root
+    if (cwd_root / "docker-compose.yml").is_file() and _is_dir_writable_or_creatable_py(str(cwd_root / "data")):
+        project_root = cwd_root
+    elif (compose_root / "docker-compose.yml").is_file():
+        project_root = compose_root
+    else:
+        project_root = cwd_root
+    candidate_data_dir = project_root / "data" / "agentgateway"
+    base_dir = (
+        candidate_data_dir
+        if _is_dir_writable_or_creatable_py(str(candidate_data_dir))
+        else Path("/data/clawdock/agentgateway")
+    )
     return {
         "base": base_dir,
         "config": base_dir / "config.yaml",
         "data": base_dir / "data",
-        "compose": Path.cwd().resolve() / "docker-compose.yml",
+        "compose": project_root / "docker-compose.yml",
     }
 
 
