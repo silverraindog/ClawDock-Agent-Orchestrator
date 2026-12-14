@@ -1,3 +1,7 @@
 {
-    "python.terminal.useEnvFile": true
+    "python.terminal.useEnvFile": true,
+    "sonarlint.connectedMode.project": {
+        "connectionId": "https-sonar-sargus-net",
+        "projectKey": "silverraindog_ClawDock-Agent-Orchestrator_d20919ef-bf21-44c4-8595-085219972cef"
+    }
 }
