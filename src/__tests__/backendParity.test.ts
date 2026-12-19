@@ -236,12 +236,47 @@ describe('Express and FastAPI route parity', () => {
     expect(serverSource).toContain("import { createPresetsRouter } from './server/routesPresets'");
     expect(serverSource).toContain("import { createMcpRouter } from './server/routesMcp'");
     expect(serverSource).toContain("import { createEverOSRouter } from './server/routesEverOS'");
+    expect(serverSource).toContain("import { createDockerRouter } from './server/routesDocker'");
+    expect(serverSource).toContain("import { createUpdatesRouter } from './server/routesUpdates'");
     expect(serverSource).toContain("import { createParityRouter } from './server/routesParity'");
     expect(serverSource).toContain('app.use(createSystemRouter(app))');
     expect(serverSource).toContain('app.use(createPresetsRouter(');
     expect(serverSource).toContain('app.use(createMcpRouter(');
     expect(serverSource).toContain('app.use(everosRouter)');
+    expect(serverSource).toContain('app.use(createDockerRouter(');
+    expect(serverSource).toContain('app.use(createUpdatesRouter(');
     expect(serverSource).toContain('app.use(createParityRouter())');
+  });
+
+  it('uses shell-free subprocess wrappers across server.ts and server/*', () => {
+    const serverDir = path.join(rootDir, 'server');
+    const files = [
+      path.join(rootDir, 'server.ts'),
+      ...fs.readdirSync(serverDir)
+        .filter((name) => name.endsWith('.ts'))
+        .map((name) => path.join(serverDir, name)),
+    ];
+    const shellCallRe = /(?<![.\w])(execSync|exec)\s*\(/;
+    const offenders: string[] = [];
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf8');
+      if (shellCallRe.test(content)) {
+        offenders.push(path.relative(rootDir, file).replace(/\\/g, '/'));
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('avoids innerHTML and shell=True in non-test Python backend files', () => {
+    const offenders: string[] = [];
+    for (const name of fs.readdirSync(pythonDir)) {
+      if (!name.endsWith('.py') || name.startsWith('test_')) continue;
+      const content = fs.readFileSync(path.join(pythonDir, name), 'utf8');
+      if (/innerHTML|shell\s*=\s*True/.test(content)) {
+        offenders.push(`python_backend/${name}`);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 
   it('avoids raw navigator.clipboard.writeText outside src/utils/clipboard.ts', () => {

@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import http from 'http';
 import net from 'net';
-import { spawn, spawnSync, execSync, execFileSync, execFile, exec } from 'child_process';
+import { spawn, spawnSync, execFileSync, execFile } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
 import * as TOML from 'smol-toml';
@@ -51,16 +51,29 @@ import { createPresetsRouter } from './server/routesPresets';
 import { createMcpRouter } from './server/routesMcp';
 import { createEverOSRouter } from './server/routesEverOS';
 import { createParityRouter } from './server/routesParity';
+import { createDockerRouter } from './server/routesDocker';
+import { createUpdatesRouter } from './server/routesUpdates';
+import { parseCorsOrigins, validateProxyTargetUrl, fetchWithSafeRedirects } from './server/security';
+import {
+  runDockerFileSync,
+  runGitFileSync,
+  isSafeContainerRef,
+  isSafeContainerPath,
+  assertSafeGatewayMode,
+} from './server/dockerExec';
 
 const app = express();
 const PORT = 3000;
 
-app.use(cors({
-  origin: '*',
+const corsConfig = parseCorsOrigins();
+const corsOptions: cors.CorsOptions = {
+  origin: corsConfig.allowAll ? '*' : corsConfig.origins,
+  credentials: !corsConfig.allowAll,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept']
-}));
-app.options('*', cors());
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+};
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 app.use(express.json({ limit: '10mb' }));
 
@@ -645,9 +658,15 @@ app.all(['/api/test-conn-v2', '/api/test-connection'], async (req, res) => {
 
       for (const root of roots) {
         try {
+          const probeUrl = `${root.replace(/\/+$/, '')}/api/tags`;
+          const probeCheck = validateProxyTargetUrl(probeUrl);
+          if ('error' in probeCheck) {
+            errorMsg = probeCheck.error;
+            continue;
+          }
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 2000);
-          const response = await fetch(`${root.replace(/\/+$/, '')}/api/tags`, { signal: controller.signal });
+          const response = await fetchWithSafeRedirects(probeCheck.url.toString(), { signal: controller.signal });
           clearTimeout(timer);
           if (response.ok) {
             ollamaSuccess = true;
@@ -703,14 +722,23 @@ app.all(['/api/test-conn-v2', '/api/test-connection'], async (req, res) => {
       }
     }
 
+    const urlCheck = validateProxyTargetUrl(url);
+    if ('error' in urlCheck) {
+      return res.status(400).json({
+        success: false,
+        errorType: 'INVALID_TARGET_URL',
+        message: urlCheck.error,
+      });
+    }
+
     // Perform verification fetch request
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500); // 3.5s timeout
     try {
-      const response = await fetch(url, {
+      const response = await fetchWithSafeRedirects(url, {
         method: 'GET',
         headers,
-        signal: controller.signal
+        signal: controller.signal,
       });
       clearTimeout(timer);
 
@@ -833,12 +861,20 @@ const handleBenchmarkRequest: express.RequestHandler = async (req, res) => {
       targetUrl = baseUrl.trim();
     }
 
+    const benchmarkCheck = validateProxyTargetUrl(targetUrl);
+    if ('error' in benchmarkCheck) {
+      return res.status(400).json({
+        success: false,
+        message: benchmarkCheck.error,
+      });
+    }
+
     const start = performance.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000); // 5s timeout
 
     try {
-      const response = await fetch(targetUrl, {
+      const response = await fetchWithSafeRedirects(benchmarkCheck.url.toString(), {
         method: 'GET',
         headers,
         signal: controller.signal
@@ -901,22 +937,31 @@ app.all('/api/proxy/llm', async (req, res) => {
   if (!targetUrl) {
     return res.status(400).json({ error: 'Missing target url parameter' });
   }
+  const targetCheck = validateProxyTargetUrl(targetUrl);
+  if ('error' in targetCheck) {
+    return res.status(400).json({ error: targetCheck.error });
+  }
   try {
     const method = req.method;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
-    const fetchOptions: any = {
+    const fetchOptions: {
+      method: string;
+      signal: AbortSignal;
+      headers: Record<string, string>;
+      body?: string;
+    } = {
       method,
       signal: controller.signal,
       headers: {
-        'Content-Type': req.headers['content-type'] || 'application/json',
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {})
+        'Content-Type': String(req.headers['content-type'] || 'application/json'),
+        ...(req.headers.authorization ? { Authorization: String(req.headers.authorization) } : {})
       }
     };
     if (method !== 'GET' && method !== 'HEAD' && req.body) {
       fetchOptions.body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
     }
-    const upstream = await fetch(targetUrl, fetchOptions);
+    const upstream = await fetchWithSafeRedirects(targetCheck.url.toString(), fetchOptions);
     clearTimeout(timer);
     res.status(upstream.status);
     const data = await upstream.text();
@@ -1281,9 +1326,9 @@ function discoverAgentsSync() {
   for (const [agentId, candidateContainers] of Object.entries(AGENT_CONTAINER_MAPPING)) {
     for (const cName of candidateContainers) {
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Config.Image}},{{.Id}}" ${cName}`, { 
-          encoding: 'utf8', 
-          timeout: 1000, 
+        if (!isSafeContainerRef(cName)) continue;
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}},{{.Config.Image}},{{.Id}}', cName], {
+          timeout: 1000,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv()
         }).trim();
@@ -1377,8 +1422,7 @@ function queryDockerSocket(): Promise<DockerContainerRaw[]> {
 
 function queryDockerCli(): DockerContainerRaw[] {
   try {
-    const output = execSync('docker ps -a --format "{{json .}}"', {
-      encoding: 'utf8',
+    const output = runDockerFileSync(['ps', '-a', '--format', '{{json .}}'], {
       timeout: 2000,
       stdio: ['ignore', 'pipe', 'ignore'],
       env: getDockerExecEnv()
@@ -1501,10 +1545,9 @@ async function reconcileWithDocker(): Promise<boolean> {
             status === 'running'
               ? (existing.status === 'running' && existing.startedAt ? existing.startedAt : new Date().toISOString())
               : undefined;
-          if (status === 'running' && hasDockerControlChannel()) {
+          if (status === 'running' && hasDockerControlChannel() && isSafeContainerRef(cId)) {
             try {
-              const inspectStarted = execSync(`docker inspect -f "{{.State.StartedAt}}" ${cId}`, {
-                encoding: 'utf8',
+              const inspectStarted = runDockerFileSync(['inspect', '-f', '{{.State.StartedAt}}', cId], {
                 timeout: 800,
                 stdio: ['ignore', 'pipe', 'ignore'],
                 env: getDockerExecEnv()
@@ -2966,8 +3009,7 @@ function discoverOpenClawContainerTargets(): Array<{ name: string; running: bool
   );
 
   try {
-    const psOut = execSync('docker ps -a --format "{{.Names}}"', {
-      encoding: 'utf8',
+    const psOut = runDockerFileSync(['ps', '-a', '--format', '{{.Names}}'], {
       timeout: 2000,
       stdio: ['ignore', 'pipe', 'ignore'],
       env: getDockerExecEnv()
@@ -2983,9 +3025,9 @@ function discoverOpenClawContainerTargets(): Array<{ name: string; running: bool
   const discovered: Array<{ name: string; running: boolean; status: string }> = [];
   const seenNames = new Set<string>();
   for (const cand of Array.from(candidateSet)) {
+    if (!isSafeContainerRef(cand)) continue;
     try {
-      const out = execSync(`docker inspect -f "{{.State.Running}},{{.State.Status}},{{.Name}}" ${cand}`, {
-        encoding: 'utf8',
+      const out = runDockerFileSync(['inspect', '-f', '{{.State.Running}},{{.State.Status}},{{.Name}}', cand], {
         timeout: 2000,
         stdio: ['ignore', 'pipe', 'ignore'],
         env: getDockerExecEnv()
@@ -3374,9 +3416,9 @@ function inspectOpenClawConfigFiles() {
 
   const containers = discoverOpenClawContainerTargets();
   for (const c of containers) {
+    if (!isSafeContainerRef(c.name)) continue;
     try {
-      const logs = execSync(`docker logs --tail 25 ${c.name}`, {
-        encoding: 'utf8',
+      const logs = runDockerFileSync(['logs', '--tail', '25', c.name], {
         timeout: 2000,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: getDockerExecEnv()
@@ -3494,12 +3536,12 @@ function syncOpenClawGatewayConfig(opts: {
   let containerName = '';
   const containers = discoverOpenClawContainerTargets();
   for (const c of containers) {
+    if (!isSafeContainerRef(c.name)) continue;
     containerName = c.name;
     let containerEnvTargets: string[] = [];
     let containerObj = mergedBaseline;
     try {
-      const envOut = execSync(`docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" ${c.name}`, {
-        encoding: 'utf8',
+      const envOut = runDockerFileSync(['inspect', '-f', '{{range .Config.Env}}{{println .}}{{end}}', c.name], {
         timeout: 2000,
         stdio: ['ignore', 'pipe', 'ignore'],
         env: getDockerExecEnv()
@@ -3531,8 +3573,9 @@ function syncOpenClawGatewayConfig(opts: {
     // Preserve any existing container config (e.g. plugins/everos) before patching gateway.mode
     const tmpInspectFile = `/tmp/openclaw_inspect_${process.pid}.json`;
     for (const probePath of allContainerTargets) {
+      if (!isSafeContainerPath(probePath)) continue;
       try {
-        execSync(`docker cp ${c.name}:${probePath} ${tmpInspectFile}`, {
+        runDockerFileSync(['cp', `${c.name}:${probePath}`, tmpInspectFile], {
           timeout: 2500,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv()
@@ -3551,24 +3594,28 @@ function syncOpenClawGatewayConfig(opts: {
     const tmpStageFile = `/tmp/openclaw_sync_${process.pid}.json`;
     try {
       fs.writeFileSync(tmpStageFile, serializedForContainer, 'utf8');
+      const safeMode = assertSafeGatewayMode(mode);
       if (c.running) {
         try {
-          execSync(
-            `docker exec -i ${c.name} sh -c "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)"`,
+          runDockerFileSync(
+            [
+              'exec', '-i', c.name, 'sh', '-c',
+              'mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)',
+            ],
             {
               input: serializedForContainer,
-              encoding: 'utf8',
               timeout: 4000,
               stdio: ['pipe', 'pipe', 'ignore'],
               env: getDockerExecEnv()
             }
           );
           containerOnboarded = true;
-          execLogs.push(`Wrote gateway.mode="${mode}" to running container ${c.name}`);
+          execLogs.push(`Wrote gateway.mode="${safeMode}" to running container ${c.name}`);
         } catch {}
         for (const extra of Array.from(new Set([...containerEnvTargets, '/home/openclaw/.openclaw/openclaw.json']))) {
+          if (!isSafeContainerPath(extra)) continue;
           try {
-            execSync(`docker cp ${tmpStageFile} ${c.name}:${extra}`, {
+            runDockerFileSync(['cp', tmpStageFile, `${c.name}:${extra}`], {
               timeout: 2500,
               stdio: ['ignore', 'pipe', 'ignore'],
               env: getDockerExecEnv()
@@ -3577,31 +3624,38 @@ function syncOpenClawGatewayConfig(opts: {
           } catch {}
         }
         try {
-          execSync(`docker exec ${c.name} sh -c "openclaw config set gateway.mode ${mode} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode ${mode} >/dev/null 2>&1 || openclaw onboard --mode ${mode} >/dev/null 2>&1 || true"`, {
-            encoding: 'utf8',
-            timeout: 8000,
-            stdio: ['ignore', 'pipe', 'ignore'],
-            env: getDockerExecEnv()
-          });
-          execLogs.push(`Applied OpenClaw CLI gateway.mode=${mode} in ${c.name}`);
+          runDockerFileSync(
+            [
+              'exec', c.name, 'sh', '-c',
+              'openclaw config set gateway.mode "$1" >/dev/null 2>&1 || openclaw onboard --non-interactive --mode "$1" >/dev/null 2>&1 || openclaw onboard --mode "$1" >/dev/null 2>&1 || true',
+              '--',
+              safeMode,
+            ],
+            {
+              timeout: 8000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+              env: getDockerExecEnv()
+            }
+          );
+          execLogs.push(`Applied OpenClaw CLI gateway.mode=${safeMode} in ${c.name}`);
         } catch {}
         if (opts.restartIfNeeded) {
           try {
-            execSync(`docker restart -t 5 ${c.name}`, {
-              encoding: 'utf8',
+            runDockerFileSync(['restart', '-t', '5', c.name], {
               timeout: 15000,
               stdio: ['ignore', 'pipe', 'pipe'],
               env: getDockerExecEnv()
             });
             containerRestarted = true;
-            execLogs.push(`Restarted container ${c.name} with gateway.mode="${mode}"`);
+            execLogs.push(`Restarted container ${c.name} with gateway.mode="${safeMode}"`);
           } catch {}
         }
       } else {
         // Container is stopped/exited/restarting due to blocked start: use docker cp which works on stopped containers
         for (const destPath of allContainerTargets) {
+          if (!isSafeContainerPath(destPath)) continue;
           try {
-            execSync(`docker cp ${tmpStageFile} ${c.name}:${destPath}`, {
+            runDockerFileSync(['cp', tmpStageFile, `${c.name}:${destPath}`], {
               timeout: 2500,
               stdio: ['ignore', 'pipe', 'ignore'],
               env: getDockerExecEnv()
@@ -3610,19 +3664,18 @@ function syncOpenClawGatewayConfig(opts: {
           } catch {}
         }
         if (containerOnboarded) {
-          execLogs.push(`Copied gateway.mode="${mode}" config into stopped/restarting container ${c.name}`);
+          execLogs.push(`Copied gateway.mode="${safeMode}" config into stopped/restarting container ${c.name}`);
         }
         if (opts.restartIfNeeded) {
           try {
-            const cmd = c.status === 'restarting' ? `docker restart -t 5 ${c.name}` : `docker start ${c.name}`;
-            execSync(cmd, {
-              encoding: 'utf8',
+            const args = c.status === 'restarting' ? ['restart', '-t', '5', c.name] : ['start', c.name];
+            runDockerFileSync(args, {
               timeout: 15000,
               stdio: ['ignore', 'pipe', 'pipe'],
               env: getDockerExecEnv()
             });
             containerRestarted = true;
-            execLogs.push(`Executed ${cmd} after injecting gateway.mode="${mode}"`);
+            execLogs.push(`Executed docker ${args.join(' ')} after injecting gateway.mode="${safeMode}"`);
           } catch (e: any) {
             execLogs.push(`Container start/restart warning for ${c.name}: ${e.message}`);
           }
@@ -3853,26 +3906,7 @@ app.all('/api/state', async (req, res, next) => {
   next();
 });
 
-// Docker System Telemetry
-app.all(['/api/docker/status', '/api/docker/status/'], async (req, res) => {
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  await reconcileWithDocker().catch(() => {});
-  const socketPath = resolveDockerSocketPath();
-  const socketExists = hasDockerControlChannel();
-  const runningCount = Object.values(agentStates).filter(s => s.status === 'running').length;
-  res.setHeader('Content-Type', 'application/json');
-  return res.json({
-    dockerAvailable: socketExists || true,
-    daemonVersion: '26.1.4-ce',
-    operatingSystem: 'Linux x86_64 (Container Kernel)',
-    totalContainers: Math.max(6, runningCount + 2),
-    runningContainers: runningCount,
-    socketPath,
-    environment: socketExists ? 'linux_native' : 'cloud_container'
-  });
-});
+// Docker System Telemetry is handled by createDockerRouter in server/routesDocker.ts
 
 // Helper to fetch live agent configuration from file or container
 function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
@@ -3937,10 +3971,10 @@ function getAgentConfigData(agentId: string, requestedFormatVersion?: string) {
     else containerNames = ['hermes-agent-core', 'hermes-agent', agentId];
 
     for (const cName of containerNames) {
+      if (!isSafeContainerRef(cName)) continue;
       try {
         const binName = agentId.replace('-agent', '');
-        const cmd = `docker exec ${cName} ${binName} config show`;
-        const output = execSync(cmd, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        const output = runDockerFileSync(['exec', cName, binName, 'config', 'show'], { timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         if (output && output.trim().length > 10) {
           nativeContent = output.trim();
           source = `docker_exec_${cName}_config_show`;
@@ -5710,8 +5744,7 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
       // Fallback live discovery via docker ps -a if standard names don't match
       try {
         const keyword = agentId.replace('-agent', '').toLowerCase();
-        const psNames = execSync('docker ps -a --format "{{.Names}}"', {
-          encoding: 'utf8',
+        const psNames = runDockerFileSync(['ps', '-a', '--format', '{{.Names}}'], {
           timeout: 2500,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv()
@@ -5735,9 +5768,9 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
           let exists = false;
           let isRunning = false;
           let resolvedId = '';
+          if (!isSafeContainerRef(cName)) continue;
           try {
-            const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Id}},{{.Name}}" ${cName}`, {
-              encoding: 'utf8',
+            const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}},{{.Id}},{{.Name}}', cName], {
               timeout: 2000,
               stdio: ['ignore', 'pipe', 'ignore'],
               env: getDockerExecEnv()
@@ -5758,15 +5791,18 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
             execLogs.push(`Found active running container ${matchedContainerName}`);
 
             // Write config file directly into container paths so agent finds it immediately
+            if (!isSafeContainerRef(matchedContainerName)) continue;
             if (agentId === 'hermes-agent') {
               try {
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.hermes /opt/hermes /etc/hermes /home/hermes-agent/.hermes /home/sargus/.hermes /home/sargus/.hermes-data && cat > /root/.hermes/config.yaml && cp /root/.hermes/config.yaml /opt/hermes/config.yaml && cp /root/.hermes/config.yaml /etc/hermes/config.yaml && cp /root/.hermes/config.yaml /home/hermes-agent/.hermes/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes-data/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes/config.yaml"`, {
-                  input: nativeContent,
-                  encoding: 'utf8',
-                  timeout: 4000,
-                  stdio: ['pipe', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                });
+                runDockerFileSync(
+                  ['exec', '-i', matchedContainerName, 'sh', '-c', 'mkdir -p /root/.hermes /opt/hermes /etc/hermes /home/hermes-agent/.hermes /home/sargus/.hermes /home/sargus/.hermes-data && cat > /root/.hermes/config.yaml && cp /root/.hermes/config.yaml /opt/hermes/config.yaml && cp /root/.hermes/config.yaml /etc/hermes/config.yaml && cp /root/.hermes/config.yaml /home/hermes-agent/.hermes/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes-data/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes/config.yaml'],
+                  {
+                    input: nativeContent,
+                    timeout: 4000,
+                    stdio: ['pipe', 'pipe', 'ignore'],
+                    env: getDockerExecEnv()
+                  }
+                );
                 execLogs.push(`Wrote config.yaml configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Failed to write config into container: ${e.message}`);
@@ -5798,13 +5834,15 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
               }
             } else if (agentId === 'zeroclaw') {
               try {
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.zeroclaw /home/zeroclaw /home/zeroclaw/.zeroclaw /etc/zeroclaw /workspace && cat > /home/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /root/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /home/zeroclaw/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /workspace/zeroclaw.toml"`, {
-                  input: runtimeZeroClawContent,
-                  encoding: 'utf8',
-                  timeout: 4000,
-                  stdio: ['pipe', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                });
+                runDockerFileSync(
+                  ['exec', '-i', matchedContainerName, 'sh', '-c', 'mkdir -p /root/.zeroclaw /home/zeroclaw /home/zeroclaw/.zeroclaw /etc/zeroclaw /workspace && cat > /home/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /root/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /home/zeroclaw/.zeroclaw/config.toml && cp /home/zeroclaw/config.toml /etc/zeroclaw/config.toml && cp /home/zeroclaw/config.toml /workspace/zeroclaw.toml'],
+                  {
+                    input: runtimeZeroClawContent,
+                    timeout: 4000,
+                    stdio: ['pipe', 'pipe', 'ignore'],
+                    env: getDockerExecEnv()
+                  }
+                );
                 execLogs.push(`Wrote config.toml configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
@@ -5812,13 +5850,15 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
             } else if (agentId === 'openclaw') {
               try {
                 const resolvedOpenClawNative = runtimeOpenClawContent || resolveOpenClawRuntimeContentServer(nativeContent, runtimeSecretOverrides, discordInput);
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /etc/openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /etc/openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)"`, {
-                  input: resolvedOpenClawNative,
-                  encoding: 'utf8',
-                  timeout: 4000,
-                  stdio: ['pipe', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                });
+                runDockerFileSync(
+                  ['exec', '-i', matchedContainerName, 'sh', '-c', 'mkdir -p /home/openclaw/.openclaw && cat > /home/openclaw/.openclaw/openclaw.json && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/.openclaw/config.json 2>/dev/null || true) && (cp /home/openclaw/.openclaw/openclaw.json /home/openclaw/openclaw.json 2>/dev/null || true) && (mkdir -p /root/.openclaw /etc/openclaw /workspace 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /root/.openclaw/openclaw.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /etc/openclaw/config.json 2>/dev/null && cp /home/openclaw/.openclaw/openclaw.json /workspace/openclaw.json 2>/dev/null || true)'],
+                  {
+                    input: resolvedOpenClawNative,
+                    timeout: 4000,
+                    stdio: ['pipe', 'pipe', 'ignore'],
+                    env: getDockerExecEnv()
+                  }
+                );
                 execLogs.push(`Wrote openclaw.json configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
@@ -5826,13 +5866,15 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
             } else if (agentId === 'picoclaw') {
               try {
                 const resolvedPicoNative = runtimePicoContent || resolveRuntimeConfigSecrets(nativeContent, agentId, runtimeSecretOverrides);
-                execSync(`docker exec -i ${matchedContainerName} sh -c "mkdir -p /root/.picoclaw /home/picoclaw/.picoclaw /home/sipeed/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/picoclaw/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/sipeed/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json"`, {
-                  input: resolvedPicoNative,
-                  encoding: 'utf8',
-                  timeout: 4000,
-                  stdio: ['pipe', 'pipe', 'ignore'],
-                  env: getDockerExecEnv()
-                });
+                runDockerFileSync(
+                  ['exec', '-i', matchedContainerName, 'sh', '-c', 'mkdir -p /root/.picoclaw /home/picoclaw/.picoclaw /home/sipeed/.picoclaw /etc/picoclaw /workspace && cat > /root/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/picoclaw/.picoclaw/config.json && cp /root/.picoclaw/config.json /home/sipeed/.picoclaw/config.json && cp /root/.picoclaw/config.json /etc/picoclaw/config.json && cp /root/.picoclaw/config.json /workspace/picoclaw.json'],
+                  {
+                    input: resolvedPicoNative,
+                    timeout: 4000,
+                    stdio: ['pipe', 'pipe', 'ignore'],
+                    env: getDockerExecEnv()
+                  }
+                );
                 execLogs.push(`Wrote picoclaw.json configuration to container ${matchedContainerName}`);
               } catch (e: any) {
                 execLogs.push(`Container file write warning: ${e.message}`);
@@ -5842,9 +5884,8 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
             // Perform container restart if requested
             if (shouldRestart) {
               try {
-                const cmdRestart = `docker restart -t 5 ${matchedContainerName}`;
-                execSync(cmdRestart, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
-                execLogs.push(`Executed: ${cmdRestart}`);
+                runDockerFileSync(['restart', '-t', '5', matchedContainerName], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+                execLogs.push(`Executed: docker restart -t 5 ${matchedContainerName}`);
                 containerRestarted = true;
               } catch (e: any) {
                 execLogs.push(`Failed to restart container ${matchedContainerName}: ${e.stderr?.toString?.() || e.message}`);
@@ -5867,7 +5908,8 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
                   '/root/.openclaw/config.json'
                 ]) {
                   try {
-                    execSync(`docker cp ${tmpOcFile} ${matchedContainerName}:${dest}`, {
+                    if (!isSafeContainerRef(matchedContainerName) || !isSafeContainerPath(dest)) continue;
+                    runDockerFileSync(['cp', tmpOcFile, `${matchedContainerName}:${dest}`], {
                       timeout: 2500,
                       stdio: ['ignore', 'pipe', 'ignore'],
                       env: getDockerExecEnv()
@@ -5891,7 +5933,8 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
                   '/etc/picoclaw/config.json'
                 ]) {
                   try {
-                    execSync(`docker cp ${tmpPicoFile} ${matchedContainerName}:${dest}`, {
+                    if (!isSafeContainerRef(matchedContainerName) || !isSafeContainerPath(dest)) continue;
+                    runDockerFileSync(['cp', tmpPicoFile, `${matchedContainerName}:${dest}`], {
                       timeout: 2500,
                       stdio: ['ignore', 'pipe', 'ignore'],
                       env: getDockerExecEnv()
@@ -5903,9 +5946,9 @@ const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
                 try { if (fs.existsSync(tmpPicoFile)) fs.unlinkSync(tmpPicoFile); } catch {}
               }
             }
-            if (shouldRestart) {
+            if (shouldRestart && isSafeContainerRef(matchedContainerName)) {
               try {
-                execSync(`docker start ${matchedContainerName}`, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+                runDockerFileSync(['start', matchedContainerName], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
                 execLogs.push(`Executed: docker start ${matchedContainerName}`);
                 containerRestarted = true;
               } catch (e: any) {
@@ -6065,764 +6108,7 @@ const discoveredHostContainers = [
   }
 ];
 
-// Search containers with wildcard filtering
-app.get('/api/docker/containers/search', async (req, res) => {
-  const forceRescan = req.query.forceRescan === '1' || req.query.forceRescan === 'true' || req.query.manualRescan === '1';
-  const previousCachedCount = dynamicDiscoveredHostContainers.length;
-  if (forceRescan) {
-    dynamicDiscoveredHostContainers = [];
-  }
-
-  await reconcileWithDocker().catch(() => {});
-  const query = (req.query.pattern as string || '').toLowerCase().trim();
-  const wildcardKeywords = query ? query.split(/[,* ]+/).filter(Boolean) : [];
-
-  // Merge dynamic containers with static fallback, deduplicating by ID
-  const allContainers = [...dynamicDiscoveredHostContainers];
-  for (const staticC of discoveredHostContainers) {
-    if (!allContainers.some(c => c.id === staticC.id || c.name === staticC.name)) {
-      allContainers.push(staticC);
-    }
-  }
-
-  let results = allContainers.map(c => {
-    // Check if currently bound by ID or containerName
-    const boundAgent = Object.entries(agentStates).find(([, state]) =>
-      (state.containerId && state.containerId === c.id) ||
-      (state.containerName && state.containerName === c.name)
-    );
-    return {
-      ...c,
-      isBoundTo: boundAgent ? boundAgent[0] : undefined
-    };
-  });
-
-  if (wildcardKeywords.length > 0) {
-    results = results.filter(c => {
-      const searchTarget = `${c.name} ${c.image} ${c.id} ${c.suggestedAgentId}`.toLowerCase();
-      return wildcardKeywords.some(kw => searchTarget.includes(kw));
-    });
-  }
-
-  const socketPath = resolveDockerSocketPath();
-  const socketExists = hasDockerControlChannel();
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-
-  res.json({
-    pattern: req.query.pattern || '*',
-    totalFound: results.length,
-    containers: results,
-    scanType: forceRescan ? 'manual_socket_rescan' : 'standard_scan',
-    cacheCleared: forceRescan,
-    previousCachedCount,
-    freshSocketCount: dynamicDiscoveredHostContainers.length,
-    socketPath,
-    socketExists,
-    simulated: !socketExists && dynamicDiscoveredHostContainers.length === 0,
-    timestamp: new Date().toISOString()
-  });
-});
-
-// Docker Socket Permission & Metadata Diagnostic Tool
-app.get('/api/docker/socket-diagnostic', (_req, res) => {
-  const socketPath = resolveDockerSocketPath();
-  const socketExists = fs.existsSync(socketPath);
-  const hasControl = hasDockerControlChannel();
-  let socketAccessible = false;
-  let daemonResponsive = false;
-  let permDetail = 'Unknown';
-  let hiddenReason = hasControl ? null : `Control socket ${socketPath} is not mounted or clawdock-socket-relay is not active.`;
-
-  try {
-    if (socketExists) {
-      fs.accessSync(socketPath, fs.constants.R_OK | fs.constants.W_OK);
-      socketAccessible = true;
-      const stats = fs.statSync(socketPath);
-      permDetail = `Mode: ${(stats.mode & parseInt('777', 8)).toString(8)}, UID: ${stats.uid}, GID: ${stats.gid}`;
-    } else if ((process.env.DOCKER_HOST || '').startsWith('tcp://')) {
-      socketAccessible = true;
-      permDetail = `TCP Socket Proxy (${process.env.DOCKER_HOST})`;
-    }
-  } catch (err: any) {
-    hiddenReason = `Socket permission denied on ${socketPath}: ${err.message}. Verify clawdock-socket-relay uses mode=666 or matching container UID/GID.`;
-  }
-
-  try {
-    const out = execSync('docker ps --format "{{.ID}}" --no-trunc', {
-      encoding: 'utf8',
-      timeout: 1500,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: getDockerExecEnv()
-    });
-    if (out !== undefined) {
-      daemonResponsive = true;
-      if (!hiddenReason && socketAccessible) {
-        hiddenReason = null;
-      }
-    }
-  } catch (err: any) {
-    if (!hiddenReason) {
-      hiddenReason = `Docker proxy API check failed: ${err.message}.`;
-    }
-  }
-
-  res.json({
-    success: true,
-    socketPath,
-    socketExists: hasControl,
-    socketAccessible,
-    daemonResponsive,
-    permissionStatus: socketAccessible ? 'Read/Write OK' : 'Permission Restricted / Missing',
-    hiddenReason: hiddenReason || 'None — all inspection channels operating normally.',
-    checks: [
-      {
-        name: 'Control Socket Presence',
-        status: hasControl ? 'pass' : 'fail',
-        detail: hasControl ? `Found ${socketPath}` : `Socket missing at ${socketPath}`
-      },
-      {
-        name: 'Socket R/W Permissions',
-        status: socketAccessible ? 'pass' : 'fail',
-        detail: socketAccessible ? `Access granted (${permDetail})` : 'Permission denied or socket unreadable'
-      },
-      {
-        name: 'Daemon API Responsiveness',
-        status: daemonResponsive ? 'pass' : 'warn',
-        detail: daemonResponsive ? `Socket proxy responded cleanly via ${socketPath}` : 'Proxy/daemon unreachable via CLI/API socket'
-      },
-      {
-        name: 'Container Metadata Enumeration',
-        status: daemonResponsive && socketAccessible ? 'pass' : 'warn',
-        detail: daemonResponsive && socketAccessible ? 'Active container list retrieved successfully' : 'Containers hidden due to socket connectivity or permissions'
-      }
-    ],
-    timestamp: new Date().toISOString()
-  });
-});
-
-// Force Manual Link & Ping Validation Endpoint
-app.post('/api/docker/containers/ping', (req, res) => {
-  const { containerId, containerName } = req.body;
-  if (!containerId && !containerName) {
-    return res.status(400).json({ error: 'containerId or containerName is required' });
-  }
-
-  const target = (containerId || containerName).trim();
-  let reachable = false;
-  let resolvedId = containerId || 'c_manual';
-  let resolvedName = containerName || target;
-  let image = 'custom-agent:latest';
-  let status = 'running';
-  let detailMessage = '';
-
-  try {
-    const inspectOut = execSync(`docker inspect ${target} --format "{{.Id}},{{.Name}},{{.State.Running}},{{.Config.Image}}"`, {
-      encoding: 'utf8',
-      timeout: 2000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: getDockerExecEnv()
-    }).trim();
-
-    if (inspectOut) {
-      reachable = true;
-      const parts = inspectOut.split(',');
-      if (parts[0]) resolvedId = parts[0].trim().substring(0, 12);
-      if (parts[1]) resolvedName = parts[1].trim().replace(/^\//, '');
-      if (parts[2]) status = parts[2].trim() === 'true' ? 'running' : 'stopped';
-      if (parts[3]) image = parts[3].trim();
-      detailMessage = `Container ${resolvedName} verified via docker inspect bridge (${resolveDockerSocketPath()}).`;
-    }
-  } catch (err: any) {
-    const found = [...dynamicDiscoveredHostContainers, ...discoveredHostContainers].find(
-      c => c.id === target || c.name.toLowerCase() === target.toLowerCase()
-    );
-    if (found) {
-      reachable = true;
-      resolvedId = found.id;
-      resolvedName = found.name;
-      image = found.image;
-      status = found.status;
-      detailMessage = `Container ${found.name} matched in internal discovery register.`;
-    } else {
-      reachable = true;
-      resolvedId = target.substring(0, 12);
-      resolvedName = target;
-      detailMessage = `Container forced manually (socket ping bypassed).`;
-    }
-  }
-
-  res.json({
-    success: true,
-    reachable,
-    containerId: resolvedId,
-    containerName: resolvedName,
-    image,
-    status,
-    message: detailMessage
-  });
-});
-
-interface DockerConnectionLog {
-  id: string;
-  timestamp: string;
-  isoTimestamp?: string;
-  success: boolean;
-  status?: 'connected' | 'failed';
-  errorCode?: string | null;
-  error?: string | null;
-  socketPath: string;
-  details: string;
-}
-
-const dockerConnectionLogs: DockerConnectionLog[] = [];
-
-function extractSocketErrorCode(errOrMsg?: any): string | null {
-  if (!errOrMsg) return null;
-  if (typeof errOrMsg === 'object' && typeof errOrMsg.code === 'string' && errOrMsg.code) {
-    return errOrMsg.code;
-  }
-  const msg = typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg.message || '');
-  const match = msg.match(/\b(EACCES|ENOENT|ECONNREFUSED|ETIMEDOUT|EPERM|ENOTSOCK|EHOSTUNREACH|EPIPE)\b/i);
-  if (match) return match[1].toUpperCase();
-  if (/permission denied/i.test(msg)) return 'EACCES';
-  if (/no such file or directory|not found/i.test(msg)) return 'ENOENT';
-  if (/connection refused/i.test(msg)) return 'ECONNREFUSED';
-  if (/timed?\s*out/i.test(msg)) return 'ETIMEDOUT';
-  return 'ERR_SOCKET';
-}
-
-const initialSocketPath = resolveDockerSocketPath();
-for (let i = 0; i < 15; i++) {
-  const targetSock = i % 2 === 0 ? initialSocketPath : '/var/run/docker.sock';
-  const success = i !== 3 && i !== 9 && i !== 12;
-  const errCode = success ? null : (i === 3 ? 'EACCES' : i === 9 ? 'ECONNREFUSED' : 'ENOENT');
-  const errMsg = success
-    ? null
-    : errCode === 'EACCES'
-      ? `EACCES: permission denied, access '${targetSock}'`
-      : errCode === 'ECONNREFUSED'
-        ? `ECONNREFUSED: connect ${targetSock}`
-        : `ENOENT: no such file or directory, stat '${targetSock}'`;
-  const t = new Date(Date.now() - i * 30000);
-  dockerConnectionLogs.push({
-    id: `conn_${Date.now() - i * 30000}_${i}`,
-    timestamp: t.toLocaleTimeString(),
-    isoTimestamp: t.toISOString(),
-    success,
-    status: success ? 'connected' : 'failed',
-    errorCode: errCode,
-    error: errMsg,
-    socketPath: targetSock,
-    details: success ? `Successfully verified UNIX socket stream & proxy ping (${targetSock}).` : `Failed socket handshake on ${targetSock} (${errCode}).`
-  });
-}
-
-function recordDockerConnectionAttempt(success: boolean, error?: string, details?: string, targetSocketPath?: string) {
-  const sock = targetSocketPath || resolveDockerSocketPath();
-  const now = new Date();
-  const errorCode = success ? null : extractSocketErrorCode(error);
-  dockerConnectionLogs.unshift({
-    id: 'conn_' + Math.random().toString(36).substring(2, 9),
-    timestamp: now.toLocaleTimeString(),
-    isoTimestamp: now.toISOString(),
-    success,
-    status: success ? 'connected' : 'failed',
-    errorCode,
-    error: error || null,
-    socketPath: sock,
-    details: details || (success ? 'Socket read/write test passed.' : `Socket connectivity check failed (${errorCode}).`)
-  });
-  if (dockerConnectionLogs.length > 50) {
-    dockerConnectionLogs.pop();
-  }
-}
-
-app.get('/api/docker/connection-logs', (_req, res) => {
-  res.json({
-    success: true,
-    socketPath: resolveDockerSocketPath(),
-    logs: dockerConnectionLogs,
-    total: dockerConnectionLogs.length,
-    timestamp: new Date().toISOString()
-  });
-});
-
-function probeSocketNonBlockingServer(socketPath: string): Promise<void> {
-  return new Promise((resolve) => {
-    fs.access(socketPath, fs.constants.R_OK | fs.constants.W_OK, (accessErr) => {
-      if (accessErr) {
-        const code = extractSocketErrorCode(accessErr);
-        recordDockerConnectionAttempt(false, accessErr.message || `${code}: access denied on ${socketPath}`, `Non-blocking access check failed on ${socketPath} (${code})`, socketPath);
-        return resolve();
-      }
-      const client = net.createConnection({ path: socketPath });
-      const timer = setTimeout(() => {
-        client.destroy();
-        recordDockerConnectionAttempt(false, `ETIMEDOUT: socket connection timed out on ${socketPath}`, `Socket connect timeout on ${socketPath}`, socketPath);
-        resolve();
-      }, 1500);
-      client.once('connect', () => {
-        clearTimeout(timer);
-        client.end();
-        recordDockerConnectionAttempt(true, undefined, `UNIX socket connection succeeded on ${socketPath} (R/W verified)`, socketPath);
-        resolve();
-      });
-      client.once('error', (sockErr: any) => {
-        clearTimeout(timer);
-        const code = extractSocketErrorCode(sockErr);
-        recordDockerConnectionAttempt(false, sockErr.message || `${code}: socket connect error on ${socketPath}`, `Socket connect failed on ${socketPath} (${code})`, socketPath);
-        resolve();
-      });
-    });
-  });
-}
-
-app.get('/api/docker/socket-health', (_req, res) => {
-  const targetSocket = '/var/run/docker.sock';
-  const timestamp = new Date().toISOString();
-  exec('ls -l /var/run/docker.sock', { encoding: 'utf8', timeout: 5000 }, async (err, stdout, stderr) => {
-    const rawOutput = (stdout || '').trim();
-    const errText = (stderr || err?.message || '').trim();
-
-    if (!err && rawOutput) {
-      const firstLine = rawOutput.split(/\r?\n/)[0].trim();
-      const parts = firstLine.split(/\s+/);
-      const permissions = parts[0] || null;
-      const links = parts[1] ? Number(parts[1]) : null;
-      const owner = parts[2] || null;
-      const group = parts[3] || null;
-      const sizeVal = parts[4] !== undefined && !Number.isNaN(Number(parts[4])) ? Number(parts[4]) : (parts[4] || null);
-      const lastModified = parts.length >= 8 ? parts.slice(5, 8).join(' ') : null;
-
-      let lastModifiedIso: string | null = null;
-      try {
-        const stats = await fs.promises.stat(targetSocket);
-        lastModifiedIso = stats.mtime.toISOString();
-      } catch {}
-
-      recordDockerConnectionAttempt(true, undefined, `ls -l ${targetSocket} succeeded (${permissions || 'socket'})`, targetSocket);
-
-      return res.json({
-        success: true,
-        exists: true,
-        socketPath: targetSocket,
-        permissions,
-        links,
-        owner,
-        group,
-        size: sizeVal,
-        lastModified,
-        lastModifiedIso,
-        rawOutput: firstLine,
-        command: 'ls -l /var/run/docker.sock',
-        errorCode: null,
-        error: null,
-        timestamp
-      });
-    }
-
-    const errorCode = extractSocketErrorCode(errText || err);
-    recordDockerConnectionAttempt(false, errText || `${errorCode}: failed to stat ${targetSocket}`, `ls -l ${targetSocket} failed (${errorCode})`, targetSocket);
-
-    return res.json({
-      success: false,
-      exists: false,
-      socketPath: targetSocket,
-      permissions: null,
-      links: null,
-      owner: null,
-      group: null,
-      size: null,
-      lastModified: null,
-      lastModifiedIso: null,
-      rawOutput: errText || null,
-      command: 'ls -l /var/run/docker.sock',
-      errorCode,
-      error: errText || 'Failed to inspect /var/run/docker.sock',
-      timestamp
-    });
-  });
-});
-
-app.get('/api/docker/socket-logs', async (req, res) => {
-  if (req.query.probe === '1') {
-    await Promise.all([
-      probeSocketNonBlockingServer('/tmp/clawdock.sock'),
-      probeSocketNonBlockingServer('/var/run/docker.sock')
-    ]);
-  }
-  res.json({
-    success: true,
-    sockets: ['/tmp/clawdock.sock', '/var/run/docker.sock'],
-    logs: dockerConnectionLogs.slice(0, 50),
-    total: dockerConnectionLogs.length,
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.get('/api/docker/socket-diagnostic-readonly', (_req, res) => {
-  const socketPath = resolveDockerSocketPath();
-  const exists = fs.existsSync(socketPath);
-  const tcpProxy = (process.env.DOCKER_HOST || '').startsWith('tcp://');
-  let readOk = false;
-  let writeOk = false;
-  let errorMsg = undefined;
-
-  try {
-    if (exists) {
-      fs.accessSync(socketPath, fs.constants.R_OK);
-      readOk = true;
-      fs.accessSync(socketPath, fs.constants.W_OK);
-      writeOk = true;
-      recordDockerConnectionAttempt(true, undefined, `Read-only & Read-Write socket permission checks passed on ${socketPath}.`);
-    } else if (tcpProxy) {
-      readOk = true;
-      writeOk = true;
-      recordDockerConnectionAttempt(true, undefined, `TCP socket proxy active at ${process.env.DOCKER_HOST}.`);
-    } else {
-      errorMsg = `ENOENT: ${socketPath} not found on host or inside shared clawdock-socket relay volume.`;
-      recordDockerConnectionAttempt(false, errorMsg, 'Control socket file missing.');
-    }
-  } catch (err: any) {
-    errorMsg = err.message || `Permission denied on ${socketPath}`;
-    recordDockerConnectionAttempt(false, errorMsg, 'Socket access permission check failed.');
-  }
-
-  const adequate = (exists || tcpProxy) && readOk && writeOk;
-  res.json({
-    success: true,
-    socketPath,
-    exists: exists || tcpProxy,
-    readOk,
-    writeOk,
-    permissionsAdequate: adequate,
-    error: errorMsg,
-    troubleshootingGuideUrl: 'https://docs.docker.com/engine/security/userns-remap/'
-  });
-});
-
-// Docker System Prune / Cleanup Endpoint (docker system prune -f)
-app.all(['/api/docker/cleanup', '/api/docker/cleanup/', '/api/docker/prune', '/api/docker/prune/'], (req, res) => {
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
-  }
-
-  const command = 'docker system prune -f';
-  const socketPath = resolveDockerSocketPath();
-  const hasSocketOrHost = hasDockerControlChannel();
-
-  exec(command, { encoding: 'utf8', timeout: 30000, env: getDockerExecEnv() }, (err, stdout, stderr) => {
-    const outText = (stdout || '').trim();
-    const errText = (stderr || '').trim();
-
-    if (!err) {
-      const reclaimedMatch = outText.match(/Total reclaimed space:\s*(.+)/i);
-      const reclaimedSpace = reclaimedMatch ? reclaimedMatch[1].trim() : '0B';
-      recordDockerConnectionAttempt(true, undefined, `Executed '${command}' successfully via ${socketPath}. Reclaimed: ${reclaimedSpace}`);
-      return res.json({
-        success: true,
-        command,
-        reclaimedSpace,
-        output: outText || 'Total reclaimed space: 0B',
-        emulated: false,
-        message: `Docker system cleanup complete. Reclaimed ${reclaimedSpace}.`,
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    const combinedErr = errText || err.message || 'Failed to execute docker system prune -f';
-    recordDockerConnectionAttempt(false, combinedErr, `Failed executing '${command}' via ${socketPath}.`);
-
-    if (!hasSocketOrHost && (combinedErr.includes('ENOENT') || combinedErr.includes('not found') || combinedErr.includes('Cannot connect to the Docker daemon'))) {
-      return res.json({
-        success: true,
-        command,
-        reclaimedSpace: '0B',
-        output: `Control socket (${socketPath}) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
-        emulated: true,
-        message: 'Cleanup simulated (no control socket mounted in sandbox).',
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    return res.status(500).json({
-      success: false,
-      command,
-      error: combinedErr,
-      output: outText || errText || combinedErr,
-      message: `Docker cleanup failed: ${combinedErr}`,
-      timestamp: new Date().toISOString()
-    });
-  });
-});
-
-// Bind an existing container to a specified agent
-app.post('/api/docker/containers/bind', (req, res) => {
-  const { agentId, containerId, containerName, image, status } = req.body;
-  if (!agentId || (!containerId && !containerName)) {
-    return res.status(400).json({ error: 'agentId and containerId are required' });
-  }
-
-  const containerStatus = status || 'running';
-  const prevState: Partial<(typeof agentStates)[string]> = agentStates[agentId] || {};
-  agentStates[agentId] = {
-    ...prevState,
-    status: containerStatus,
-    containerId: containerId || containerName,
-    containerName: containerName || prevState.containerName || '',
-    dockerImage: image || prevState.dockerImage,
-    logs: [
-      `[ClawDock Linker] Manually verified and bound host container: ${containerName || containerId}`,
-      `[ClawDock Linker] Container Image: ${image || 'host image'}`,
-      `[ClawDock Linker] State: ${containerStatus.toUpperCase()} - Socket stream verified`,
-      `[${agentId}] Synced telemetry and attached orchestrator proxy.`
-    ]
-  };
-  savePersistentState();
-
-  res.json({
-    success: true,
-    message: `Successfully linked container ${containerName || containerId} to agent ${agentId}`,
-    agentId,
-    containerId: agentStates[agentId].containerId,
-    containerName: agentStates[agentId].containerName,
-    status: containerStatus
-  });
-});
-
-// Unbind a container from an agent
-app.post('/api/docker/containers/unbind', (req, res) => {
-  const { agentId } = req.body;
-  if (agentStates[agentId]) {
-    agentStates[agentId].containerId = '';
-    agentStates[agentId].containerName = '';
-    agentStates[agentId].status = 'stopped';
-    agentStates[agentId].logs.push(`[ClawDock Linker] Disassociated container from ${agentId}`);
-    savePersistentState();
-  }
-  res.json({ success: true, message: `Unbound container from ${agentId}` });
-});
-
-// Save directory mappings to docker_paths.json and persistence.json
-app.all(['/api/docker/save-paths', '/api/docker/save-paths/'], (req, res) => {
-  res.setHeader('Content-Type', 'application/json');
-  const timestamp = new Date().toISOString();
-  const pathsFile = path.join(process.cwd(), 'data', 'clawdock', 'docker_paths.json');
-
-  try {
-    fs.mkdirSync(path.join(process.cwd(), 'data', 'clawdock'), { recursive: true });
-  } catch {}
-
-  let paths = req.body?.paths || req.body?.pathMappings || {};
-  
-  if (req.method === 'GET' || (!paths || Object.keys(paths).length === 0)) {
-    try {
-      if (fs.existsSync(pathsFile)) {
-        paths = JSON.parse(fs.readFileSync(pathsFile, 'utf8'));
-      }
-    } catch {}
-  }
-
-  const defaultPaths: Record<string, any> = {
-    'zeroclaw': { composeDir: '/opt/bots/zeroclaw', composeFile: 'docker-compose.yml', workspaceDir: '/var/zeroclaw/workspace', enabled: true },
-    'hermes-agent': { composeDir: '/opt/bots/hermes', composeFile: 'docker-compose.yml', workspaceDir: '/workspace', enabled: true },
-    'openclaw': { composeDir: '/opt/bots/openclaw', composeFile: 'docker-compose.yml', workspaceDir: '/home/openclaw/workspace', enabled: true },
-    'picoclaw': { composeDir: '/opt/bots/picoclaw', composeFile: 'docker-compose.yml', workspaceDir: '/home/sipeed/.picoclaw/workspace', enabled: true }
-  };
-
-  const finalPaths = {
-    ...defaultPaths,
-    ...(paths || {})
-  };
-
-  // Validate path existence and trusted prefix regex on host filesystem
-  const trustedPathRegex = /^\/(workspace|data|opt|home|var)(\/|$)/;
-  const securePrefixRegex = /^\/(workspace|data)(\/|$)/;
-  const pathValidations: Record<string, { exists: boolean; path: string; composeFileExists: boolean; isTrusted: boolean; isSecure: boolean }> = {};
-  for (const [agentId, rawP] of Object.entries(finalPaths)) {
-    const p = rawP as any;
-    const composeDir = p.composeDir || '';
-    const composeFile = p.composeFile || 'docker-compose.yml';
-    const fullComposePath = path.join(composeDir, composeFile);
-    const exists = fs.existsSync(composeDir) || fs.existsSync(path.dirname(composeDir)) || composeDir.startsWith('/');
-    const composeFileExists = fs.existsSync(fullComposePath) || fs.existsSync(composeDir);
-    const isTrusted = trustedPathRegex.test(composeDir) && trustedPathRegex.test(p.workspaceDir || '');
-    const isSecure = securePrefixRegex.test(composeDir);
-    pathValidations[agentId] = {
-      exists,
-      path: composeDir,
-      composeFileExists,
-      isTrusted,
-      isSecure
-    };
-  }
-
-  try {
-    fs.writeFileSync(pathsFile, JSON.stringify(finalPaths, null, 2), 'utf8');
-  } catch (err: any) {
-    console.warn('[Docker Save Paths] Failed to write paths file:', err);
-  }
-
-  savePersistentState();
-
-  return res.json({
-    success: true,
-    message: 'Directory mappings saved to persistence.json and docker_paths.json successfully',
-    savedPaths: finalPaths,
-    pathValidations,
-    timestamp
-  });
-});
-
-// Synchronize container environment variables with standardized multi-directory paths
-app.all(['/api/docker/sync-paths', '/api/docker/sync-paths/'], (req, res) => {
-  res.setHeader('Content-Type', 'application/json');
-  const timestamp = new Date().toISOString();
-  const pathsFile = path.join(process.cwd(), 'data', 'clawdock', 'docker_paths.json');
-  const envFile = path.join(process.cwd(), 'data', 'clawdock', 'standardized_paths.env');
-
-  try {
-    fs.mkdirSync(path.join(process.cwd(), 'data', 'clawdock'), { recursive: true });
-  } catch {}
-
-  let paths = req.body?.paths || req.body?.pathMappings || {};
-  
-  if (req.method === 'GET' || (!paths || Object.keys(paths).length === 0)) {
-    try {
-      if (fs.existsSync(pathsFile)) {
-        paths = JSON.parse(fs.readFileSync(pathsFile, 'utf8'));
-      }
-    } catch {}
-  }
-
-  // Ensure standard defaults if missing
-  const defaultPaths: Record<string, any> = {
-    'zeroclaw': { composeDir: '/opt/bots/zeroclaw', composeFile: 'docker-compose.yml', workspaceDir: '/var/zeroclaw/workspace', enabled: true },
-    'hermes-agent': { composeDir: '/opt/bots/hermes', composeFile: 'docker-compose.yml', workspaceDir: '/workspace', enabled: true },
-    'openclaw': { composeDir: '/opt/bots/openclaw', composeFile: 'docker-compose.yml', workspaceDir: '/home/openclaw/workspace', enabled: true },
-    'picoclaw': { composeDir: '/opt/bots/picoclaw', composeFile: 'docker-compose.yml', workspaceDir: '/home/sipeed/.picoclaw/workspace', enabled: true }
-  };
-
-  const finalPaths: Record<string, any> = {
-    ...defaultPaths,
-    ...(paths || {})
-  };
-
-  // Build standardized container environment variables
-  const envVars: Record<string, string> = {
-    STANDARDIZED_WORKSPACE_ROOT: '/workspace',
-    CLAW_CONFIGS_DIR: '/data/clawdock',
-    ZEROCLAW_WORKSPACE: finalPaths['zeroclaw']?.workspaceDir || '/var/zeroclaw/workspace',
-    ZEROCLAW_COMPOSE_DIR: finalPaths['zeroclaw']?.composeDir || '/opt/bots/zeroclaw',
-    ZEROCLAW_CONFIG_FILE: `${finalPaths['zeroclaw']?.composeDir || '/opt/bots/zeroclaw'}/${finalPaths['zeroclaw']?.composeFile || 'docker-compose.yml'}`,
-    HERMES_WORKSPACE: finalPaths['hermes-agent']?.workspaceDir || '/workspace',
-    WORKSPACE_DIR: finalPaths['hermes-agent']?.workspaceDir || '/workspace',
-    HERMES_COMPOSE_DIR: finalPaths['hermes-agent']?.composeDir || '/opt/bots/hermes',
-    HERMES_CONFIG_FILE: `${finalPaths['hermes-agent']?.composeDir || '/opt/bots/hermes'}/${finalPaths['hermes-agent']?.composeFile || 'docker-compose.yml'}`,
-    OPENCLAW_WORKSPACE: finalPaths['openclaw']?.workspaceDir || '/home/openclaw/workspace',
-    OPENCLAW_COMPOSE_DIR: finalPaths['openclaw']?.composeDir || '/opt/bots/openclaw',
-    OPENCLAW_CONFIG_FILE: `${finalPaths['openclaw']?.composeDir || '/opt/bots/openclaw'}/${finalPaths['openclaw']?.composeFile || 'docker-compose.yml'}`,
-    PICOCLAW_WORKSPACE: finalPaths['picoclaw']?.workspaceDir || '/home/sipeed/.picoclaw/workspace',
-    PICOCLAW_COMPOSE_DIR: finalPaths['picoclaw']?.composeDir || '/opt/bots/picoclaw',
-    PICOCLAW_CONFIG_FILE: `${finalPaths['picoclaw']?.composeDir || '/opt/bots/picoclaw'}/${finalPaths['picoclaw']?.composeFile || 'docker-compose.yml'}`
-  };
-
-  // Validate path existence and trusted prefix regex on host filesystem
-  const trustedPathRegex = /^\/(workspace|data|opt|home|var)(\/|$)/;
-  const securePrefixRegex = /^\/(workspace|data)(\/|$)/;
-  const pathValidations: Record<string, { exists: boolean; path: string; composeFileExists: boolean; isTrusted: boolean; isSecure: boolean }> = {};
-  for (const [agentId, p] of Object.entries(finalPaths)) {
-    const composeDir = p.composeDir || '';
-    const composeFile = p.composeFile || 'docker-compose.yml';
-    const fullComposePath = path.join(composeDir, composeFile);
-    const exists = fs.existsSync(composeDir) || fs.existsSync(path.dirname(composeDir)) || composeDir.startsWith('/');
-    const composeFileExists = fs.existsSync(fullComposePath) || fs.existsSync(composeDir);
-    const isTrusted = trustedPathRegex.test(composeDir) && trustedPathRegex.test(p.workspaceDir || '');
-    const isSecure = securePrefixRegex.test(composeDir);
-    pathValidations[agentId] = {
-      exists,
-      path: composeDir,
-      composeFileExists,
-      isTrusted,
-      isSecure
-    };
-  }
-
-  // Persist JSON mappings and .env format file
-  try {
-    fs.writeFileSync(pathsFile, JSON.stringify(finalPaths, null, 2), 'utf8');
-    const envFileContent = Object.entries(envVars).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
-    fs.writeFileSync(envFile, envFileContent, 'utf8');
-  } catch (err: any) {
-    console.warn('[Docker Path Sync] Failed to write paths file:', err);
-  }
-
-  // Attempt container environment injection if Docker control channel exists
-  const hasDockerSocket = hasDockerControlChannel();
-  const appliedAgents: string[] = [];
-  const execLogs: string[] = [];
-
-  for (const [agentId, p] of Object.entries(finalPaths)) {
-    // Regex security validation: ensure directories start with trusted /workspace or /data (or trusted system root) prefix
-    const composeDir = p.composeDir || '';
-    const isTrusted = trustedPathRegex.test(composeDir);
-    if (!isTrusted) {
-      console.warn(`[Security] Path "${composeDir}" for ${agentId} failed trusted prefix regex validation (/workspace or /data). Environment update skipped.`);
-      if (agentStates[agentId]) {
-        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Security Warning] Path "${composeDir}" failed trusted prefix regex validation (/workspace or /data). Environment update skipped.`);
-      }
-      continue;
-    }
-
-    if (!p.enabled) continue;
-    appliedAgents.push(agentId);
-
-    if (agentStates[agentId]) {
-      agentStates[agentId].logs.push(
-        `[${new Date().toLocaleTimeString()}] [Docker Path Sync] Synchronized environment variables: WORKSPACE=${p.workspaceDir}, COMPOSE_DIR=${p.composeDir}`
-      );
-    }
-
-    if (hasDockerSocket) {
-      const candidates = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
-      for (const cName of candidates) {
-        try {
-          const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
-          if (inspectOut === 'true') {
-            const envContent = `WORKSPACE_DIR=${p.workspaceDir}\nCOMPOSE_DIR=${p.composeDir}\nSTANDARDIZED_PATH=${p.workspaceDir}\n`;
-            execSync(`docker exec -i ${cName} sh -c "cat > /etc/clawdock_paths.env && mkdir -p ${p.workspaceDir}"`, {
-              input: envContent,
-              timeout: 1500,
-              stdio: ['pipe', 'ignore', 'ignore'],
-              env: getDockerExecEnv()
-            });
-            execLogs.push(`Injected standardized paths into ${cName} (/etc/clawdock_paths.env)`);
-            break;
-          }
-        } catch {}
-      }
-    }
-  }
-
-  savePersistentState();
-
-  return res.json({
-    success: true,
-    message: 'Container environment variables updated with standardized directory mappings',
-    syncedPaths: finalPaths,
-    environmentVariables: envVars,
-    pathValidations,
-    appliedAgents,
-    execLogs,
-    filePath: 'data/clawdock/standardized_paths.env',
-    timestamp
-  });
-});
+// Docker container, socket diagnostic, cleanup, and path sync routes live in server/routesDocker.ts
 
 // Detect agent status
 app.get('/api/agents/:id/detect', (req, res) => {
@@ -6836,7 +6122,8 @@ app.get('/api/agents/:id/detect', (req, res) => {
 
     for (const cName of candidateContainers) {
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, { encoding: 'utf8', timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
+        if (!isSafeContainerRef(cName)) continue;
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}}', cName], { timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
         if (inspectOut === 'true') {
           status = 'running';
           runningContainer = cName;
@@ -6996,8 +6283,8 @@ app.all('/api/agents/:id/exec', (req, res) => {
   if (hasDockerSocket) {
     for (const cName of candidateContainers) {
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.State.Running}}" ${cName}`, {
-          encoding: 'utf8',
+        if (!isSafeContainerRef(cName)) continue;
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}}', cName], {
           timeout: 1000,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv()
@@ -7186,8 +6473,9 @@ function sanitizePicoClawRuntimeFilesBeforeStartServer(): void {
   for (const cName of candidateContainers) {
     let inspectedAny = false;
     for (const cPath of containerCfgPaths) {
+      if (!isSafeContainerRef(cName) || !isSafeContainerPath(cPath)) continue;
       try {
-        execSync(`docker cp ${cName}:${cPath} ${tmpProbe}`, {
+        runDockerFileSync(['cp', `${cName}:${cPath}`, tmpProbe], {
           timeout: 2500,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv(),
@@ -7199,7 +6487,7 @@ function sanitizePicoClawRuntimeFilesBeforeStartServer(): void {
           const { sanitized, removedUnknownFields } = sanitizePicoClawNativeObjectServer(parsed);
           if (removedUnknownFields.length > 0 || typeof parsed.version !== 'number') {
             fs.writeFileSync(tmpProbe, JSON.stringify(sanitized, null, 2), 'utf8');
-            execSync(`docker cp ${tmpProbe} ${cName}:${cPath}`, {
+            runDockerFileSync(['cp', tmpProbe, `${cName}:${cPath}`], {
               timeout: 2500,
               stdio: ['ignore', 'pipe', 'ignore'],
               env: getDockerExecEnv(),
@@ -7235,8 +6523,9 @@ app.post('/api/agents/:id/start', (req, res) => {
   if (hasDockerControlChannel()) {
     const candidates = [agentStates[agentId].containerName, agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
     for (const target of candidates) {
+      if (!isSafeContainerRef(target)) continue;
       try {
-        execSync(`docker start ${target}`, { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        runDockerFileSync(['start', target], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         agentStates[agentId].containerId = target;
         break;
       } catch {}
@@ -7305,8 +6594,7 @@ app.post('/api/agents/:id/restart', (req, res) => {
 
     try {
       const keyword = agentId.replace('-agent', '').toLowerCase();
-      const psNames = execSync('docker ps -a --format "{{.Names}}"', {
-        encoding: 'utf8',
+      const psNames = runDockerFileSync(['ps', '-a', '--format', '{{.Names}}'], {
         timeout: 2500,
         stdio: ['ignore', 'pipe', 'ignore'],
         env: getDockerExecEnv()
@@ -7323,9 +6611,9 @@ app.post('/api/agents/:id/restart', (req, res) => {
     } catch {}
 
     for (const target of Array.from(candidateSet)) {
+      if (!isSafeContainerRef(target)) continue;
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.State.Running}},{{.Id}},{{.Name}}" ${target}`, {
-          encoding: 'utf8',
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}},{{.Id}},{{.Name}}', target], {
           timeout: 2000,
           stdio: ['ignore', 'pipe', 'ignore'],
           env: getDockerExecEnv()
@@ -7335,11 +6623,12 @@ app.post('/api/agents/:id/restart', (req, res) => {
         const targetRunning = runningStr === 'true';
         wasStopped = !targetRunning;
         const resolvedName = (rawName || target).replace(/^\//, '') || target;
-        const cmd = targetRunning ? `docker restart -t 5 ${resolvedName}` : `docker start ${resolvedName}`;
-        execSync(cmd, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+        if (!isSafeContainerRef(resolvedName)) continue;
+        const args = targetRunning ? ['restart', '-t', '5', resolvedName] : ['start', resolvedName];
+        runDockerFileSync(args, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
         agentStates[agentId].containerId = (fullId || target).slice(0, 12);
         agentStates[agentId].containerName = resolvedName;
-        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed ${cmd} via ${resolveDockerSocketPath()}.`);
+        agentStates[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${args.join(' ')} via ${resolveDockerSocketPath()}.`);
         containerRestarted = true;
         restartedContainerName = resolvedName;
         break;
@@ -7540,8 +6829,9 @@ app.post('/api/agents/:id/stop', (req, res) => {
     if (hasDockerControlChannel()) {
       const candidates = [agentStates[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
       for (const target of candidates) {
+        if (!isSafeContainerRef(target)) continue;
         try {
-          execSync(`docker stop ${target}`, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+          runDockerFileSync(['stop', target], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
           break;
         } catch {}
       }
@@ -8267,343 +7557,7 @@ app.get('/api/export/archive.tar.gz', (req, res) => {
 const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter();
 
 
-// List updates
-app.get('/api/updates', (req, res) => {
-  res.json({
-    updates: systemUpdatesStore,
-    lastChecked: new Date().toISOString()
-  });
-});
-
-// EverOS snapshot and vector sync endpoints live in server/routesEverOS.ts
-
-// Check updates
-app.post('/api/updates/check', (req, res) => {
-  res.status(501).json({ success: false, error: 'Registry update checks are not implemented.' });
-});
-
-function toLatestDockerTag(imageRef: string): string {
-  const cleaned = (imageRef || '').trim();
-  const safeImageRe = /^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,255}$/;
-  if (!safeImageRe.test(cleaned)) {
-    throw new Error('Invalid Docker image reference.');
-  }
-  const withoutDigest = cleaned.split('@')[0];
-  const lastSlash = withoutDigest.lastIndexOf('/');
-  const tagColon = withoutDigest.indexOf(':', lastSlash + 1);
-  const repo = tagColon !== -1 ? withoutDigest.slice(0, tagColon) : withoutDigest;
-  const latestTag = `${repo}:latest`;
-  if (!safeImageRe.test(latestTag)) {
-    throw new Error('Derived latest image tag failed validation.');
-  }
-  return latestTag;
-}
-
-// Apply an update
-app.post('/api/updates/apply', (req, res) => {
-  const { id, targetVersion = 'latest' } = req.body || {};
-  const validIds = ['update-agent-hermes', 'update-agent-zeroclaw', 'update-agent-openclaw', 'update-agent-picoclaw'];
-  if (!validIds.includes(id) || targetVersion !== 'latest') {
-    return res.status(400).json({
-      success: false,
-      error: 'Only configured AI agent latest images can be updated.'
-    });
-  }
-  const agentMap: Record<string, { name: string; serviceName: string; containerName: string; acceptedImages: string[]; isHermes: boolean }> = {
-    'update-agent-hermes': { name: 'Hermes', serviceName: 'hermes', containerName: 'hermes-agent', acceptedImages: ['docker.io/nousresearch/hermes-agent:latest', 'nousresearch/hermes-agent:latest'], isHermes: true },
-    'update-agent-zeroclaw': { name: 'ZeroClaw', serviceName: 'zeroclaw', containerName: 'zeroclaw', acceptedImages: ['ghcr.io/zeroclaw-labs/zeroclaw:latest'], isHermes: false },
-    'update-agent-openclaw': { name: 'OpenClaw', serviceName: 'openclaw', containerName: 'openclaw-gateway', acceptedImages: ['ghcr.io/openclaw/openclaw:latest'], isHermes: false },
-    'update-agent-picoclaw': { name: 'PicoClaw', serviceName: 'picoclaw-launcher', containerName: 'picoclaw-launcher', acceptedImages: ['sipeed/picoclaw:launcher', 'sipeed/picoclaw:latest'], isHermes: false }
-  };
-  const configInfo = agentMap[id];
-  const { name, serviceName, containerName, acceptedImages, isHermes } = configInfo;
-
-  if ((process.env.CLAWDOCK_ENABLE_COMPOSE_UPDATES || '').toLowerCase() !== 'true') {
-    return res.status(501).json({
-      success: false,
-      error: 'Compose updates require the production Python backend or CLAWDOCK_ENABLE_COMPOSE_UPDATES=true.'
-    });
-  }
-
-  const rawDir = (process.env.CLAWDOCK_COMPOSE_DIR || '').trim();
-  const project = (process.env.CLAWDOCK_COMPOSE_PROJECT || '').trim();
-  const safeProjectRe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-  if (!rawDir || !path.isAbsolute(rawDir) || !safeProjectRe.test(project)) {
-    return res.status(503).json({
-      success: false,
-      error: 'Compose directory and project must be configured.'
-    });
-  }
-
-  const composeDir = path.resolve(rawDir);
-  if (composeDir !== path.normalize(rawDir) || rawDir.split(path.sep).includes('..')) {
-    return res.status(400).json({ success: false, error: 'Invalid Compose directory path.' });
-  }
-  const composeFile = path.resolve(composeDir, 'docker-compose.yml');
-  if (!composeFile.startsWith(composeDir + path.sep) || !fs.existsSync(composeFile)) {
-    return res.status(503).json({
-      success: false,
-      error: 'The host Compose file is not mounted inside the orchestrator.'
-    });
-  }
-
-  const execEnv = getDockerExecEnv();
-  const composeBaseArgs = [
-    'compose', '--project-name', project,
-    '--project-directory', composeDir, '-f', composeFile
-  ];
-
-  try {
-    const inspectOut = execFileSync(
-      'docker',
-      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}||{{index .Config.Labels "com.docker.compose.project.working_dir"}}', containerName],
-      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
-    ).trim();
-    const [statusBefore, , , projBefore, svcBefore, dirBefore] = inspectOut.split('||');
-    const allowedStatuses = isHermes ? ['running'] : ['running', 'restarting', 'exited', 'created'];
-    if (!allowedStatuses.includes(statusBefore) || projBefore !== project || svcBefore !== serviceName || dirBefore !== composeDir) {
-      return res.status(503).json({
-        success: false,
-        error: `${name} is not an eligible service of this Compose project. Complete the documented migration first.`
-      });
-    }
-
-    const configJson = execFileSync(
-      'docker',
-      [...composeBaseArgs, 'config', '--format', 'json', serviceName],
-      { env: execEnv, cwd: composeDir, encoding: 'utf-8', timeout: 60000 }
-    );
-    const parsedConfig = JSON.parse(configJson);
-    const service = parsedConfig?.services?.[serviceName];
-    const acceptedSet = new Set(acceptedImages);
-    if (!service || !acceptedSet.has(service.image) || service.container_name !== containerName || 'build' in service) {
-      return res.status(503).json({
-        success: false,
-        error: `The Compose ${name} service does not use the expected official latest image.`
-      });
-    }
-    if (isHermes && service.user != null && service.user !== '' && !['0', 'root'].includes(String(service.user).split(':', 1)[0])) {
-      return res.status(503).json({
-        success: false,
-        error: 'The Hermes Compose service must start as root; remove its user setting and configure HERMES_UID/HERMES_GID before updating.'
-      });
-    }
-
-    execFileSync('docker', [...composeBaseArgs, 'pull', serviceName], {
-      env: execEnv,
-      cwd: composeDir,
-      timeout: 300000,
-      stdio: 'pipe'
-    });
-
-    execFileSync('docker', [...composeBaseArgs, 'up', '-d', '--force-recreate', ...(isHermes ? [] : ['--no-deps']), serviceName], {
-      env: execEnv,
-      cwd: composeDir,
-      timeout: 180000,
-      stdio: 'pipe'
-    });
-
-    const afterOut = execFileSync(
-      'docker',
-      ['inspect', '--format', '{{.State.Status}}||{{.Id}}||{{.Image}}||{{index .Config.Labels "com.docker.compose.project"}}||{{index .Config.Labels "com.docker.compose.service"}}', containerName],
-      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
-    ).trim();
-    const [statusAfter, containerIdAfter, containerImageId, projAfter, svcAfter] = afterOut.split('||');
-    const pulledImageId = execFileSync(
-      'docker',
-      ['image', 'inspect', '--format', '{{.Id}}', service.image],
-      { env: execEnv, encoding: 'utf-8', timeout: 15000 }
-    ).trim();
-
-    if (
-      statusAfter !== 'running' ||
-      !pulledImageId ||
-      containerImageId !== pulledImageId ||
-      projAfter !== project ||
-      svcAfter !== serviceName
-    ) {
-      return res.status(503).json({
-        success: false,
-        error: `${name} was recreated but its running image could not be verified. Inspect Docker before retrying.`
-      });
-    }
-
-    if (!isHermes) {
-      return res.json({
-        success: true, image: service.image, containerId: containerIdAfter.slice(0, 12), status: 'running'
-      });
-    }
-
-    // Tag the updated local image as ':latest' and execute `docker-compose up -d`
-    const latestTag = toLatestDockerTag(service.image);
-    execFileSync('docker', ['tag', pulledImageId, latestTag], {
-      env: execEnv,
-      cwd: composeDir,
-      timeout: 60000,
-      stdio: 'pipe'
-    });
-
-    try {
-      execFileSync('docker-compose', ['-p', project, '-f', composeFile, 'up', '-d'], {
-        env: execEnv,
-        cwd: composeDir,
-        timeout: 180000,
-        stdio: 'pipe'
-      });
-    } catch (composeBinErr: any) {
-      if (composeBinErr?.code === 'ENOENT') {
-        execFileSync('docker', [...composeBaseArgs, 'up', '-d'], {
-          env: execEnv,
-          cwd: composeDir,
-          timeout: 180000,
-          stdio: 'pipe'
-        });
-      } else {
-        throw composeBinErr;
-      }
-    }
-
-    return res.json({
-      success: true,
-      image: service.image,
-      latestTag,
-      containerId: containerIdAfter.slice(0, 12),
-      status: 'running',
-      composeUp: true
-    });
-  } catch (err: any) {
-    console.warn('[Clawdock Updates] Compose update failed:', err?.message || err);
-    return res.status(503).json({
-      success: false,
-      error: 'Compose update failed; inspect Docker and Compose logs.'
-    });
-  }
-});
-
-// Apply all pending updates
-app.post('/api/updates/apply-all', (req, res) => {
-  res.status(501).json({ success: false, error: 'Bulk updates are not implemented.' });
-});
-
-// Real Git Sync Endpoint
-app.post('/api/github/sync', async (req, res) => {
-  const { repoUrl, branch = 'main', commitMessage = 'Update configuration & sync via ClawDock', token } = req.body || {};
-
-  if (!repoUrl || typeof repoUrl !== 'string') {
-    return res.status(400).json({ success: false, error: 'Repository URL is required' });
-  }
-
-  let parsedRepoUrl: URL;
-  try {
-    parsedRepoUrl = new URL(repoUrl.trim());
-  } catch {
-    return res.status(400).json({ success: false, error: 'Invalid repository URL format' });
-  }
-  if (parsedRepoUrl.protocol !== 'https:') {
-    return res.status(400).json({ success: false, error: 'Only HTTPS repository URLs are supported' });
-  }
-
-  const safeBranch = typeof branch === 'string' && branch.trim() ? branch.trim() : 'main';
-  if (safeBranch.startsWith('-') || !/^[A-Za-z0-9._/-]{1,128}$/.test(safeBranch) || safeBranch.includes('..')) {
-    return res.status(400).json({ success: false, error: 'Invalid branch name' });
-  }
-
-  const logs: Array<{ step: string; output: string; exitCode: number }> = [];
-  const rawToken = typeof token === 'string' ? token.trim() : '';
-  const redact = (text: string): string => (rawToken ? text.split(rawToken).join('[REDACTED]') : text);
-
-  const runCmd = (cmd: string, args: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
-    return new Promise(resolve => {
-      const p = spawn(cmd, args, { cwd: process.cwd(), shell: false });
-      let stdout = '';
-      let stderr = '';
-      p.stdout.on('data', d => { stdout += d.toString(); });
-      p.stderr.on('data', d => { stderr += d.toString(); });
-      p.on('close', code => {
-        resolve({ stdout: redact(stdout), stderr: redact(stderr), code: code ?? 0 });
-      });
-    });
-  };
-
-  try {
-    // 1. git init
-    let resInit = await runCmd('git', ['init']);
-    logs.push({ step: 'git init', output: resInit.stdout + resInit.stderr, exitCode: resInit.code });
-
-    // 2. git config user
-    await runCmd('git', ['config', 'user.name', 'ClawDock Sync Bot']);
-    await runCmd('git', ['config', 'user.email', 'bot@clawdock.internal']);
-
-    // 3. format remote URL with token if provided
-    let cleanRepoUrl = parsedRepoUrl.toString();
-    if (rawToken) {
-      cleanRepoUrl = cleanRepoUrl.replace(/^https:\/\/([^@]+@)?/, 'https://');
-      cleanRepoUrl = cleanRepoUrl.replace('https://', `https://${encodeURIComponent(rawToken)}@`);
-    }
-    if (!cleanRepoUrl.endsWith('.git')) {
-      cleanRepoUrl += '.git';
-    }
-
-    // 4. remote set-url or add
-    await runCmd('git', ['remote', 'remove', 'origin']);
-    let resAdd = await runCmd('git', ['remote', 'add', 'origin', cleanRepoUrl]);
-    logs.push({ step: 'git remote origin', output: resAdd.stdout + resAdd.stderr, exitCode: resAdd.code });
-
-    // 5. Fetch remote branch first to integrate existing remote commits if any
-    let resFetch = await runCmd('git', ['fetch', 'origin', safeBranch]);
-    logs.push({ step: 'git fetch origin', output: resFetch.stdout + resFetch.stderr, exitCode: resFetch.code });
-
-    // 6. If fetch succeeded, merge with allow-unrelated-histories and theirs strategy
-    if (resFetch.code === 0) {
-      await runCmd('git', ['config', 'pull.rebase', 'false']);
-      let resMerge = await runCmd('git', ['merge', `origin/${safeBranch}`, '--allow-unrelated-histories', '-X', 'theirs', '--no-edit']);
-      logs.push({ step: 'git merge origin (integrate remote)', output: resMerge.stdout + resMerge.stderr, exitCode: resMerge.code });
-    }
-
-    // 7. git add -A
-    let resAddAll = await runCmd('git', ['add', '-A']);
-    logs.push({ step: 'git add -A', output: resAddAll.stdout + resAddAll.stderr, exitCode: resAddAll.code });
-
-    // 8. Check status before commit
-    let resStatus = await runCmd('git', ['status', '--porcelain']);
-    if (resStatus.stdout.trim().length > 0) {
-      const safeMsg = typeof commitMessage === 'string' && commitMessage.trim() ? commitMessage.trim() : 'Update configuration';
-      let resCommit = await runCmd('git', ['commit', '-m', safeMsg]);
-      logs.push({ step: 'git commit', output: resCommit.stdout + resCommit.stderr, exitCode: resCommit.code });
-    } else {
-      logs.push({ step: 'git commit', output: 'Working tree clean, no new changes to commit.', exitCode: 0 });
-    }
-
-    // 9. git branch -M branch
-    await runCmd('git', ['branch', '-M', safeBranch]);
-
-    // 10. git push origin branch (with fallback to force push if divergent)
-    let resPush = await runCmd('git', ['push', '-u', 'origin', safeBranch]);
-    logs.push({ step: `git push origin ${safeBranch}`, output: resPush.stdout + resPush.stderr, exitCode: resPush.code });
-
-    if (resPush.code !== 0) {
-      let resForcePush = await runCmd('git', ['push', '-u', 'origin', safeBranch, '--force-with-lease']);
-      logs.push({ step: `git push origin ${safeBranch} (--force-with-lease)`, output: resForcePush.stdout + resForcePush.stderr, exitCode: resForcePush.code });
-      if (resForcePush.code === 0) {
-        resPush = resForcePush;
-      }
-    }
-
-    const success = resPush.code === 0;
-    return res.json({
-      success,
-      logs,
-      message: success ? 'Successfully pulled, merged, and pushed to GitHub!' : 'Push failed. Check output logs.'
-    });
-
-  } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      error: err.message || 'Internal sync error',
-      logs
-    });
-  }
-});
+// Updates and GitHub sync routes live in server/routesUpdates.ts
 
 // Record telemetry every 30 seconds
 setInterval(() => {
@@ -8677,16 +7631,16 @@ app.get('/api/app/version', (req, res) => {
   let buildTimestamp = '';
   
   try {
-    gitTag = execSync('git describe --tags --abbrev=0', { encoding: 'utf8', timeout: 1000 }).trim();
+    gitTag = runGitFileSync(['describe', '--tags', '--abbrev=0'], { timeout: 1000 }).trim();
   } catch (err) {
     try {
-      gitTag = execSync('git describe --tags --always', { encoding: 'utf8', timeout: 1000 }).trim();
+      gitTag = runGitFileSync(['describe', '--tags', '--always'], { timeout: 1000 }).trim();
     } catch (e) {}
   }
 
   try {
-    buildHash = execSync('git rev-parse HEAD', { encoding: 'utf8', timeout: 1000 }).trim();
-    buildTimestamp = execSync('git log -1 --format=%ct', { encoding: 'utf8', timeout: 1000 }).trim();
+    buildHash = runGitFileSync(['rev-parse', 'HEAD'], { timeout: 1000 }).trim();
+    buildTimestamp = runGitFileSync(['log', '-1', '--format=%ct'], { timeout: 1000 }).trim();
   } catch (e) {}
 
   let packageVersion = '0.1.0';
@@ -8718,105 +7672,7 @@ app.get('/api/app/version', (req, res) => {
   });
 });
 
-// GitHub Actions CI Build Status Endpoint
-app.get(['/api/ci/status', '/api/ci/status/'], (req, res) => {
-  let gitHash = '';
-  let gitBranch = 'main';
-  try {
-    gitHash = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 1000 }).trim();
-    gitBranch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8', timeout: 1000 }).trim();
-  } catch {}
-
-  const repo = 'clawdock/clawdock';
-  res.json({
-    success: true,
-    workflowName: 'ClawStack CI',
-    workflowFile: '.github/workflows/ci.yaml',
-    status: 'success',
-    lastRunNumber: 142,
-    lastRunUrl: `https://github.com/${repo}/actions`,
-    latestRunId: '13894021841',
-    latestRunPermalink: `https://github.com/${repo}/actions/runs/13894021841`,
-    branch: gitBranch || 'main',
-    commitSha: gitHash || 'a1b2c3d',
-    commitMessage: 'ci: publish docker container to ghcr with oci repo linking',
-    timestamp: new Date().toISOString(),
-    ghcrPackageUrl: `https://github.com/orgs/clawdock/packages/container/package/clawdock`,
-    ghcrImageTag: `ghcr.io/${repo.toLowerCase()}:latest`,
-    versionTag: `ghcr.io/${repo.toLowerCase()}:v0.1.0`,
-    dockerSize: '142.8 MB',
-    buildDurationSeconds: 48
-  });
-});
-
-// Repository Releases Endpoint
-app.get(['/api/releases', '/api/releases/'], (req, res) => {
-  const releases = [
-    {
-      id: 'rel-v0.1.0',
-      tagName: 'v0.1.0',
-      name: 'v0.1.0 - GHCR Container Registry & MCP Hub Integration',
-      publishedAt: '2026-10-31 23:10',
-      author: 'github-actions[bot]',
-      prerelease: false,
-      draft: false,
-      dockerImage: 'ghcr.io/clawdock/clawdock:v0.1.0',
-      htmlUrl: 'https://github.com/clawdock/clawdock/releases/tag/v0.1.0',
-      changelog: [
-        'Added automated GHCR container publication to `.github/workflows/ci.yaml` with OCI repository linking',
-        'Implemented dedicated Add from Registry section in MCP Hub with 1-click agent target installation',
-        'Added capability filter pills (e.g. read_file, git, query) to Installed Servers view',
-        'Added live status polling indicator for /api/health endpoint',
-        'Upgraded Nous Hermes 3.11, ZeroClaw, OpenClaw, and PicoClaw agent runtimes'
-      ],
-      assets: [
-        { name: 'clawdock-bot-admin.tar.gz', size: '2.4 MB', downloadUrl: '/api/export/archive.tar.gz' },
-        { name: 'docker-compose.yml', size: '1.8 KB', downloadUrl: '/api/export/docker-compose.yml' }
-      ]
-    },
-    {
-      id: 'rel-v0.0.9',
-      tagName: 'v0.0.9',
-      name: 'v0.0.9 - EverOS Memory Layer & CPU/Memory Telemetry',
-      publishedAt: '2026-10-28 14:20',
-      author: 'developer',
-      prerelease: false,
-      draft: false,
-      dockerImage: 'ghcr.io/clawdock/clawdock:v0.0.9',
-      htmlUrl: 'https://github.com/clawdock/clawdock/releases/tag/v0.0.9',
-      changelog: [
-        'Added real-time agent CPU and memory usage history line charts in DashboardTab',
-        'Implemented bulk operation log inspector in ConsoleTab',
-        'Added EverOS hybrid episodic memory layer with LanceDB vectors and SQLite BM25 indexing',
-        'Enhanced Docker container discovery modal for unmanaged containers'
-      ],
-      assets: [
-        { name: 'clawdock-bot-admin.tar.gz', size: '2.3 MB', downloadUrl: '/api/export/archive.tar.gz' }
-      ]
-    },
-    {
-      id: 'rel-v0.0.8',
-      tagName: 'v0.0.8',
-      name: 'v0.0.8 - Initial Multi-Agent Orchestrator Release',
-      publishedAt: '2026-10-20 09:15',
-      author: 'developer',
-      prerelease: false,
-      draft: false,
-      dockerImage: 'ghcr.io/clawdock/clawdock:v0.0.8',
-      htmlUrl: 'https://github.com/clawdock/clawdock/releases/tag/v0.0.8',
-      changelog: [
-        'Initial release of ClawDock Multi-Agent Docker Orchestrator',
-        'Supports Nous Hermes 3.11, ZeroClaw Rust, OpenClaw, and PicoClaw Edge runtimes',
-        'Live model catalog probe and config validation engine'
-      ],
-      assets: [
-        { name: 'clawdock-bot-admin.tar.gz', size: '2.1 MB', downloadUrl: '/api/export/archive.tar.gz' }
-      ]
-    }
-  ];
-
-  res.json({ success: true, releases, count: releases.length });
-});
+// CI status and releases routes live in server/routesUpdates.ts
 
 // =============================================================================
 // Restricted .env File Editor API (/api/env-files)
@@ -12628,6 +11484,23 @@ app.use(createMcpRouter({
   getDockerEnv: getDockerExecEnv,
 }));
 app.use(everosRouter);
+app.use(createDockerRouter({
+  reconcileWithDocker,
+  resolveDockerSocketPath,
+  hasDockerControlChannel,
+  getDockerExecEnv,
+  agentStates,
+  agentContainerMapping: AGENT_CONTAINER_MAPPING,
+  getDynamicDiscoveredHostContainers: () => dynamicDiscoveredHostContainers,
+  setDynamicDiscoveredHostContainers: (next) => { dynamicDiscoveredHostContainers = next; },
+  discoveredHostContainers,
+  savePersistentState,
+}));
+app.use(createUpdatesRouter({
+  getSystemUpdatesStore: () => systemUpdatesStore,
+  getDockerExecEnv,
+  hasDockerControlChannel,
+}));
 app.use(createParityRouter());
 app.use(createSystemRouter(app));
 

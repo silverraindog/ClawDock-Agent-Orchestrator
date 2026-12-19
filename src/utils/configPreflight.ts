@@ -27,12 +27,14 @@ export interface PreflightOptions {
   source?: 'client' | 'express' | 'python';
 }
 
-const VALID_AGENTS: ReadonlySet<string> = new Set([
+export const SUPPORTED_AGENT_IDS: readonly AgentId[] = [
   'hermes-agent',
   'zeroclaw',
   'openclaw',
   'picoclaw',
-]);
+];
+
+const VALID_AGENTS: ReadonlySet<string> = new Set(SUPPORTED_AGENT_IDS);
 
 const OPENCLAW_DISALLOWED_CHANNEL_KEYS: Record<string, string[]> = {
   telegram: ['allowedUsers', 'mode'],

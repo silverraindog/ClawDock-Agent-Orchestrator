@@ -11,7 +11,8 @@ import {
   CheckCircle2, 
   ExternalLink,
   Code2,
-  GitBranch
+  GitBranch,
+  FileJson
 } from 'lucide-react';
 import { GitHubSyncDiagnosticsModal } from './GitHubSyncDiagnosticsModal';
 
@@ -22,7 +23,11 @@ interface ExportFile {
   content: string;
 }
 
-export const ExportTab: React.FC = () => {
+export interface ExportTabProps {
+  onOpenConfigBackup?: () => void;
+}
+
+export const ExportTab: React.FC<ExportTabProps> = ({ onOpenConfigBackup }) => {
   const [files, setFiles] = useState<ExportFile[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('python_backend/main.py');
   const [copied, setCopied] = useState(false);
@@ -86,6 +91,17 @@ export const ExportTab: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {onOpenConfigBackup && (
+              <button
+                type="button"
+                onClick={onOpenConfigBackup}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-indigo-200 border border-indigo-500/30 transition-colors shadow-sm cursor-pointer"
+                title="Export or import secret-redacted JSON agent configurations"
+              >
+                <FileJson className="w-3.5 h-3.5 text-indigo-400" />
+                Backup / Import Configs
+              </button>
+            )}
             <button
               onClick={() => setShowSyncDiagnostics(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-sm"

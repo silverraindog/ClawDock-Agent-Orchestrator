@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, useId, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { 
   LayoutDashboard, 
   Sliders, 
@@ -25,7 +25,9 @@ import {
   FolderTree,
   Network,
   PackageCheck,
-  Database
+  Database,
+  FileJson,
+  Keyboard
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -71,7 +73,6 @@ import {
   getLocalUpdates,
   saveLocalUpdates,
   fetchSystemUpdates,
-  fetchDockerSystemStatus,
   executeAgentCommand,
   AgentExecResult,
   getLocalPresets,
@@ -117,7 +118,6 @@ import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { ConfigSnapshotHistoryModal } from './components/ConfigSnapshotHistoryModal';
-import { useModalEscape } from './utils/useModalEscape';
 
 const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
 const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
@@ -134,7 +134,15 @@ const DockerPathsTab = lazy(() => import('./components/DockerPathsTab').then(m =
 const GatewayTab = lazy(() => import('./components/GatewayTab').then(m => ({ default: m.GatewayTab })));
 
 import { BulkUpdateSummaryModal } from './components/BulkUpdateSummaryModal';
-import ToastContainer, { ToastMessage } from './components/Toast';
+import ToastContainer from './components/Toast';
+import { AppSidebar } from './components/AppSidebar';
+import { SimulationModeBanner } from './components/SimulationModeBanner';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { ConfigBundleModal } from './components/ConfigBundleModal';
+import { RestartConfirmModal } from './components/RestartConfirmModal';
+import { useToastQueue } from './hooks/useToastQueue';
+import { useDockerStatus } from './hooks/useDockerStatus';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
 import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
 import { ConfigInjectionAlert, InjectionStatusInfo } from './components/ConfigInjectionAlert';
@@ -149,23 +157,13 @@ import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigStri
 export default function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
+  const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [pendingAgentSwitch, setPendingAgentSwitch] = useState<{
     targetAgentId: AgentId;
     targetTab?: MainTab;
   } | null>(null);
   const switchAfterSaveRef = useRef<{ targetAgentId: AgentId; targetTab?: MainTab } | null>(null);
-  const restartModalTitleId = useId();
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsCommandPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
     try {
@@ -279,7 +277,7 @@ export default function App() {
   useEffect(() => {
     if (currentTab !== 'config') setOpenDoctorInConfig(false);
   }, [currentTab]);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const { toasts, addToast, removeToast } = useToastQueue();
   const [gatewayStatus, setGatewayStatus] = useState<GatewayOnboardingStatus>({
     checked: false,
     modeExists: false,
@@ -307,15 +305,7 @@ export default function App() {
   } | null>(null);
   const [saveConfirmationState, setSaveConfirmationState] = useState<SaveConfirmationState | null>(null);
 
-  const [dockerInfo, setDockerInfo] = useState<DockerSystemInfo>({
-    dockerAvailable: true,
-    daemonVersion: '26.1.4-ce',
-    operatingSystem: 'Linux Container (Cloud/Host)',
-    totalContainers: 4,
-    runningContainers: 2,
-    socketPath: '/tmp/clawdock.sock',
-    environment: 'linux_native'
-  });
+  const { dockerInfo, isSimulatedMode, refreshDockerStatus } = useDockerStatus();
 
   const [containerLogs, setContainerLogs] = useState<string[]>([
     '[Hermes Core] Initializing Nous Hermes 3.11 Runtime in Docker...',
@@ -621,27 +611,7 @@ export default function App() {
     });
 
     // 3. Docker status check
-    const checkDocker = () => {
-      fetchDockerSystemStatus().then(data => {
-        if (data) {
-          setDockerInfo(prev => {
-            if (
-              prev.dockerAvailable === data.dockerAvailable &&
-              prev.daemonVersion === data.daemonVersion &&
-              prev.operatingSystem === data.operatingSystem &&
-              prev.totalContainers === data.totalContainers &&
-              prev.runningContainers === data.runningContainers &&
-              prev.socketPath === data.socketPath &&
-              prev.environment === data.environment
-            ) {
-              return prev;
-            }
-            return data;
-          });
-        }
-      });
-    };
-    checkDocker();
+    void refreshDockerStatus();
 
     // 4. Synchronize system updates state from backend
     fetchSystemUpdates().then(serverUpdates => {
@@ -717,7 +687,7 @@ export default function App() {
       if (pollInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       pollInFlight = true;
-      Promise.allSettled([loadAgentStates(), checkDocker()]).finally(() => {
+      Promise.allSettled([loadAgentStates(), refreshDockerStatus()]).finally(() => {
         pollInFlight = false;
       });
     }, 5000);
@@ -1194,18 +1164,6 @@ export default function App() {
   };
 
 
-
-  const addToast = useCallback((type: 'success' | 'error' | 'info', title: string, description?: string) => {
-    const id = 'toast_' + Date.now() + Math.random().toString(36).substring(2, 6);
-    setToasts(prev => [...prev.slice(-9), { id, type, title, description }]);
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4500);
-  }, []);
-
-  const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
-  }, []);
 
   const logPersistenceStateForGatewayWrite = async (
     contextLabel: string,
@@ -2584,36 +2542,34 @@ export default function App() {
   const handleSaveConfigRef = useRef(handleSaveConfig);
   handleSaveConfigRef.current = handleSaveConfig;
 
-  useEffect(() => {
-    const onSaveShortcut = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-        if (
-          isCommandPaletteOpen ||
-          isSnapshotHistoryOpen ||
-          isDiscoveryOpen ||
-          Boolean(saveConfirmationState?.isOpen) ||
-          Boolean(restartConfirmationState?.isOpen) ||
-          Boolean(pendingAgentSwitch)
-        ) {
-          return;
-        }
-        event.preventDefault();
-        void handleSaveConfigRef.current(true);
-      }
-    };
-    window.addEventListener('keydown', onSaveShortcut);
-    return () => window.removeEventListener('keydown', onSaveShortcut);
-  }, [
-    isCommandPaletteOpen,
-    isSnapshotHistoryOpen,
-    isDiscoveryOpen,
-    saveConfirmationState?.isOpen,
-    restartConfirmationState?.isOpen,
-    pendingAgentSwitch,
-  ]);
-
   const closeRestartConfirmation = useCallback(() => setRestartConfirmationState(null), []);
-  useModalEscape(Boolean(restartConfirmationState?.isOpen), closeRestartConfirmation);
+
+  const hasOpenModal =
+    isCommandPaletteOpen ||
+    isSnapshotHistoryOpen ||
+    isConfigBundleOpen ||
+    isShortcutsOpen ||
+    isDiscoveryOpen ||
+    isBulkUpdateSummaryOpen ||
+    Boolean(saveConfirmationState?.isOpen) ||
+    Boolean(restartConfirmationState?.isOpen) ||
+    Boolean(pendingAgentSwitch);
+
+  useKeyboardShortcuts({
+    hasOpenModal,
+    onToggleCommandPalette: () => setIsCommandPaletteOpen((prev) => !prev),
+    onSaveConfig: () => void handleSaveConfigRef.current(true),
+    onOpenSnapshotHistory: () => setIsSnapshotHistoryOpen(true),
+    onOpenConfigBackup: () => setIsConfigBundleOpen(true),
+    onToggleShortcutsHelp: () => setIsShortcutsOpen((prev) => !prev),
+    onSwitchAgentByIndex: (index) => {
+      const list = agents.length > 0 ? agents : INITIAL_AGENTS;
+      const target = list[index];
+      if (target) {
+        handleRequestAgentSwitch(target.id);
+      }
+    },
+  });
 
   // Restore Last Known Good Configuration (LKGC) for an agent
   const handleRestoreLastKnownGoodConfig = async (agentId: AgentId = selectedAgentId) => {
@@ -3588,307 +3544,35 @@ export default function App() {
 
   const navItems = [...topNavItems, ...bottomNavItems];
 
+  const dirtyCountByAgent = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const key of Object.keys(dirtyEntriesByAgent) as AgentId[]) {
+      counts[key] = dirtyEntriesByAgent[key]?.length || 0;
+    }
+    return counts;
+  }, [dirtyEntriesByAgent]);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 flex font-sans selection:bg-indigo-600 selection:text-white">
-      {/* Mobile Slide-out Drawer */}
-      {isMobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
-          {/* Backdrop */}
-          <div 
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
-            onClick={() => setIsMobileMenuOpen(false)}
-          />
-          {/* Drawer Content */}
-          <div className="relative w-72 max-w-[85vw] bg-slate-900 border-r border-slate-800 shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-left duration-200">
-            {/* Drawer Header */}
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white">
-                    <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
-                  </svg>
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-white">ClawDock Manager</h2>
-                  <p className="text-[10px] text-slate-400 font-mono">Mobile Navigation</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Selected Agent Quick Status */}
-            <div className="p-3 m-3 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold text-xs">
-                {currentAgent?.name?.slice(0, 2).toUpperCase() || 'AG'}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-bold text-white truncate">{currentAgent?.name || selectedAgentId}</div>
-                <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-1">
-                  <ContainerHealthBadge
-                    status={currentAgent?.status || 'stopped'}
-                    uptimeSeconds={currentAgent?.uptimeSeconds}
-                    transitioning={Boolean(
-                      (currentAgent && sidebarTransitionMap[currentAgent.id]) ||
-                        currentAgent?.status === 'restarting' ||
-                        isDetecting
-                    )}
-                    label={currentAgent?.status || 'stopped'}
-                    statusTestId="mobile-drawer-status-badge"
-                    uptimeTestId="mobile-drawer-uptime"
-                    className="rounded-full capitalize"
-                  />
-                  <span>•</span>
-                  <span className="tabular-nums">Port {currentAgent?.defaultPort || 8080}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Scrollable Navigation Sections */}
-            <div className="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-6">
-              {/* Workspace & Intelligence */}
-              <div>
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Workspace & Intelligence
-                </div>
-                <div className="flex flex-col gap-1">
-                  {topNavItems.map(item => {
-                    const Icon = item.icon;
-                    const isActive = isNavItemActive(currentTab, item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          setCurrentTab(item.id as MainTab);
-                          setIsMobileMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                            isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-300'
-                          }`}>
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* System Engine & Diagnostics */}
-              <div>
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  System Engine & Diagnostics
-                </div>
-                <div className="flex flex-col gap-1">
-                  {bottomNavItems.map(item => {
-                    const Icon = item.icon;
-                    const isActive = currentTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          setCurrentTab(item.id as MainTab);
-                          setIsMobileMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                            isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-300'
-                          }`}>
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Drawer Footer */}
-            <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 bg-slate-900/80">
-              <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded-full border transition-all duration-300 ease-out text-[11px] font-medium bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
-                <ContainerHealthDot
-                  status={dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'running' : 'stopped'}
-                  size="sm"
-                />
-                <span>{dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'Docker Active' : 'Docker Idle'}</span>
-              </span>
-              <button
-                onClick={handleToggleMenuLayout}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 text-[11px] font-medium"
-              >
-                {menuLayout === 'stacked' ? 'Dock Footer' : 'Stack Top'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Sleek Left Sidebar Rail */}
-      <aside className="w-16 border-r border-slate-800 flex flex-col items-center py-5 gap-6 bg-slate-950 shrink-0 hidden md:flex">
-        {/* Glowing Indigo Logo Icon */}
-        <div 
-          onClick={() => setCurrentTab('dashboard')}
-          className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20 cursor-pointer hover:bg-indigo-500 transition-colors"
-          title="ClawDock Manager"
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white">
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
-          </svg>
-        </div>
-
-        {/* Sidebar Nav Icons */}
-        <nav className="flex flex-col gap-3 flex-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = isNavItemActive(currentTab, item.id);
-            return (
-              <button
-                key={item.id}
-                id={`sidebar-nav-${item.id}`}
-                onClick={() => setCurrentTab(item.id as MainTab)}
-                title={item.label}
-                className={`p-2.5 rounded-xl transition-all relative group flex items-center justify-center ${
-                  isActive
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/80'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span className={`absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center ${
-                    isActive ? 'bg-white text-indigo-700' : 'bg-indigo-500 text-white'
-                  }`}>
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Bottom Per-Agent Container Health & Docker Ping Indicators */}
-        <div
-          data-testid="sidebar-health-panel"
-          className="pt-3 border-t border-slate-800/80 flex flex-col items-center gap-2 w-full px-1.5"
-        >
-          <div className="flex flex-col items-center gap-1.5 w-full" title="Agent Container Health">
-            {(agents.length > 0 ? agents : INITIAL_AGENTS).map((ag) => {
-              const isSelected = ag.id === selectedAgentId;
-              const isAgentTransitioning = Boolean(sidebarTransitionMap[ag.id]) || ag.status === 'restarting';
-              const unselectedStatusBorder =
-                ag.status === 'running'
-                  ? 'border-emerald-500/25 text-slate-300'
-                  : ag.status === 'restarting' || ag.status === 'warning'
-                  ? 'border-amber-500/30 text-amber-200/90'
-                  : ag.status === 'error'
-                  ? 'border-rose-500/35 text-rose-200/90'
-                  : 'border-slate-800/80 text-slate-400';
-              const uptimeDisplay =
-                ag.status === 'running'
-                  ? formatCompactUptime(ag.uptimeSeconds)
-                  : ag.status === 'restarting'
-                  ? '0s'
-                  : 'off';
-              return (
-                <button
-                  key={ag.id}
-                  type="button"
-                  data-testid={`sidebar-agent-health-${ag.id}`}
-                  data-health-status={ag.status}
-                  data-transitioning={isAgentTransitioning ? 'true' : 'false'}
-                  onClick={() => handleRequestAgentSwitch(ag.id)}
-                  title={`${ag.name}: ${ag.status}${ag.status === 'running' ? ` • Up ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 ? ' • Unsaved changes' : ''}`}
-                  aria-label={`${ag.name} container health: ${ag.status}${ag.status === 'running' ? `, uptime ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 ? ', has unsaved changes' : ''}`}
-                  className={`relative w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
-                    isSelected
-                      ? `${getHealthBadgeClasses(ag.status, isAgentTransitioning)} ring-1 ring-indigo-400/50`
-                      : `bg-slate-900/80 ${unselectedStatusBorder} ${isAgentTransitioning ? 'animate-health-badge-pulse ring-1 ring-current/35' : ''} hover:border-slate-700 hover:bg-slate-800/80`
-                  }`}
-                >
-                  {(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 && (
-                    <span
-                      data-testid={`sidebar-agent-dirty-${ag.id}`}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950"
-                    />
-                  )}
-                  {isAgentTransitioning && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -inset-px rounded-[inherit] border border-current/40 animate-health-badge-halo"
-                    />
-                  )}
-                  <span className="inline-flex items-center gap-1">
-                    <ContainerHealthDot status={ag.status} size="xs" transitioning={isAgentTransitioning} />
-                    <span key={ag.status} className="text-[9px] font-mono font-bold uppercase tracking-tighter animate-health-badge-transition leading-none">
-                      {ag.name.slice(0, 2)}
-                    </span>
-                  </span>
-                  <span
-                    data-testid={`sidebar-agent-uptime-${ag.id}`}
-                    className={`text-[8px] font-mono leading-none tabular-nums whitespace-nowrap ${
-                      ag.status === 'running' ? 'opacity-90' : 'opacity-65'
-                    }`}
-                  >
-                    {uptimeDisplay}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {(() => {
-            const activeCount = agents.filter(a => a.status === 'running').length;
-            const totalCount = agents.length || INITIAL_AGENTS.length;
-            const dockerHealthy = activeCount > 0 || dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable;
-            return (
-              <div
-                data-testid="sidebar-docker-health-indicator"
-                data-health-status={dockerHealthy ? 'running' : 'stopped'}
-                className={`w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${getHealthBadgeClasses(
-                  dockerHealthy ? 'running' : 'stopped',
-                  Object.keys(sidebarTransitionMap).length > 0
-                )}`}
-                title={`Docker Engine: ${activeCount}/${totalCount} running`}
-              >
-                <ContainerHealthDot
-                  status={dockerHealthy ? 'running' : 'stopped'}
-                  size="xs"
-                  transitioning={Object.keys(sidebarTransitionMap).length > 0}
-                />
-                <span className="text-[8px] font-mono leading-none tabular-nums font-semibold">
-                  {activeCount}/{totalCount}
-                </span>
-              </div>
-            );
-          })()}
-        </div>
-      </aside>
+      <AppSidebar
+        isMobileMenuOpen={isMobileMenuOpen}
+        onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
+        currentTab={currentTab}
+        onSelectTab={(tab) => setCurrentTab(tab)}
+        topNavItems={topNavItems}
+        bottomNavItems={bottomNavItems}
+        agents={agents}
+        fallbackAgents={INITIAL_AGENTS}
+        selectedAgentId={selectedAgentId}
+        currentAgent={currentAgent}
+        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
+        sidebarTransitionMap={sidebarTransitionMap}
+        dirtyCountByAgent={dirtyCountByAgent}
+        isDetecting={isDetecting}
+        dockerInfo={dockerInfo}
+        menuLayout={menuLayout}
+        onToggleMenuLayout={handleToggleMenuLayout}
+      />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
@@ -3915,6 +3599,12 @@ export default function App() {
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           versionErrors={versionErrors}
           onResyncVersion={refreshAgentVersions}
+        />
+
+        <SimulationModeBanner
+          isSimulated={isSimulatedMode}
+          socketPath={dockerInfo.socketPath}
+          onOpenDocker={() => setCurrentTab('docker')}
         />
 
         {/* Navigation Bar: Top Menu & Bottom Menu (Zero Horizontal Scrolling) */}
@@ -4009,6 +3699,26 @@ export default function App() {
                 <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[9px] font-mono text-slate-400">
                   ⌘K
                 </kbd>
+              </button>
+              <button
+                type="button"
+                data-testid="open-config-backup-btn"
+                onClick={() => setIsConfigBundleOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                title="Export or import secret-redacted JSON configuration backup (Ctrl/Cmd+Shift+B)"
+              >
+                <FileJson className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden sm:inline">Backup</span>
+              </button>
+              <button
+                type="button"
+                data-testid="open-shortcuts-btn"
+                onClick={() => setIsShortcutsOpen(true)}
+                className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                title="Keyboard Shortcuts (?)"
+                aria-label="Open keyboard shortcuts overlay"
+              >
+                <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
               </button>
               <button
                 onClick={handleToggleMenuLayout}
@@ -4356,7 +4066,7 @@ export default function App() {
           )}
 
           {currentTab === 'export' && (
-            <ExportTab />
+            <ExportTab onOpenConfigBackup={() => setIsConfigBundleOpen(true)} />
           )}
 
           {currentTab === 'docker-paths' && (
@@ -4580,6 +4290,22 @@ export default function App() {
             onSelect: () => setIsSnapshotHistoryOpen(true),
           },
           {
+            id: 'action-config-backup',
+            label: 'Export / Import Config Backup',
+            subtitle: 'Secret-redacted JSON bundle for all agents (Ctrl/Cmd+Shift+B)',
+            group: 'Actions',
+            keywords: 'backup export import json bundle redact',
+            onSelect: () => setIsConfigBundleOpen(true),
+          },
+          {
+            id: 'action-keyboard-shortcuts',
+            label: 'Keyboard Shortcuts',
+            subtitle: 'View quick agent switching and editing shortcuts (?)',
+            group: 'Actions',
+            keywords: 'shortcuts keyboard hotkeys help',
+            onSelect: () => setIsShortcutsOpen(true),
+          },
+          {
             id: 'action-refresh-fleet',
             label: 'Refresh Agent Detection',
             subtitle: 'Re-probe all four containers',
@@ -4600,83 +4326,36 @@ export default function App() {
 
       {isBulkUpdateSummaryOpen && <BulkUpdateSummaryModal isOpen={isBulkUpdateSummaryOpen} onClose={() => setIsBulkUpdateSummaryOpen(false)} updates={lastBulkUpdate} />}
 
-      {/* Visual Restart Confirmation Modal */}
-      {restartConfirmationState?.isOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={restartModalTitleId}
-          onClick={closeRestartConfirmation}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl animate-in zoom-in-95 duration-200"
-          >
-            <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20">
-                  <Terminal className="w-5 h-5 text-indigo-400" />
-                </div>
-                <div>
-                  <h3 id={restartModalTitleId} className="text-sm font-bold text-white">Confirm Container Restart</h3>
-                  <p className="text-[11px] text-slate-400">Explicit verification of target container</p>
-                </div>
-              </div>
-              <button 
-                type="button"
-                aria-label="Close restart confirmation modal"
-                onClick={closeRestartConfirmation}
-                className="text-slate-400 hover:text-white p-1 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <RestartConfirmModal
+        state={restartConfirmationState}
+        onCancel={closeRestartConfirmation}
+        onConfirm={executeConfirmedRestart}
+      />
 
-            <div className="p-5 space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                You are about to restart container <strong className="text-indigo-300 font-mono">{restartConfirmationState.agentName}</strong>. Please verify the exact command below before sending to the Docker daemon:
-              </p>
+      <ConfigBundleModal
+        isOpen={isConfigBundleOpen}
+        onClose={() => setIsConfigBundleOpen(false)}
+        configs={configs}
+        presets={presets}
+        onImportConfigs={(mergedAgents, bundle) => {
+          const importedIds = Object.keys(mergedAgents) as AgentId[];
+          if (importedIds.length === 0) return;
+          setConfigs((prev) => ({
+            ...prev,
+            ...mergedAgents,
+          }));
+          addToast(
+            'success',
+            'Backup imported into editor',
+            `Loaded ${importedIds.length} agent config(s) from ${new Date(bundle.exportedAt).toLocaleDateString()}. Existing secrets were preserved; review and save to apply.`
+          );
+        }}
+      />
 
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800/60">
-                  <span className="text-slate-400 font-medium">Target Agent:</span>
-                  <span className="text-white font-semibold">{restartConfirmationState.agentName}</span>
-                </div>
-                <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800/60">
-                  <span className="text-slate-400 font-medium">Container Name:</span>
-                  <code className="text-indigo-400 font-mono font-bold">{restartConfirmationState.containerName}</code>
-                </div>
-                <div className="pt-1">
-                  <span className="text-[11px] text-slate-400 font-medium block mb-1">Docker Daemon Command:</span>
-                  <div className="bg-slate-900 border border-indigo-500/30 rounded-lg p-2.5 font-mono text-xs text-indigo-300 select-all">
-                    {restartConfirmationState.command}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 border-t border-slate-800 bg-slate-950/60 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setRestartConfirmationState(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 cursor-pointer transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                id="confirm-execute-restart-btn"
-                onClick={executeConfirmedRestart}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer transition-all"
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                <span>Execute Restart</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+      />
 
       {/* Toast Notification Container */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />

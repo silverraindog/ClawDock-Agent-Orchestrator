@@ -136,7 +136,7 @@ export function createSystemRouter(app: Express): Router {
     return res.json({
       backend: 'node-express',
       agents: [...SUPPORTED_PARITY_AGENTS].sort(),
-      routers: ['routesSystem', 'routesPresets', 'routesMcp', 'routesEverOS', 'routesParity'],
+      routers: ['routesSystem', 'routesPresets', 'routesMcp', 'routesEverOS', 'routesParity', 'routesDocker', 'routesUpdates'],
       routeCount: routes.length,
       routes,
       preflightSupported: true,

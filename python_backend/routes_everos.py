@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
+import logging
 import os
 import re
 import time
@@ -274,40 +276,19 @@ _relationships_store: List[Dict[str, Any]] = [
 ]
 
 
-async def _read_json_dict(request: Request) -> Dict[str, Any]:
-    try:
-        body = await request.json()
-        return body if isinstance(body, dict) else {}
-    except Exception:
-        return {}
+_logger = logging.getLogger(__name__)
+_DEFAULT_MEMORIES = copy.deepcopy(_memories_store)
+_DEFAULT_SKILLS = copy.deepcopy(_skills_store)
+_DEFAULT_CONFIG = copy.deepcopy(_config_store)
+_DEFAULT_TASKS = copy.deepcopy(_tasks_store)
+_DEFAULT_RELATIONSHIPS = copy.deepcopy(_relationships_store)
 
 
-@router.get("/api/everos/status")
-def get_everos_status(request: Request) -> Dict[str, Any]:
-    return {
-        "status": "healthy",
-        "totalMemories": len(_memories_store),
-        "totalCases": 47,
-        "consolidatedSkills": len(_skills_store),
-        "vectorEmbeddings": len(_memories_store) * 6 + 148,
-        "markdownFiles": len(_memories_store) + 30,
-        "hybridSearchLatencyMs": 312,
-        "diskUsageMb": 42.8,
-        "activeBots": 4,
-        "lastSyncTime": "Just now",
-        "storageEngine": "Markdown-Native + SQLite BM25 + LanceDB Vectors",
-        "serverUrl": _resolve_server_url(request),
-    }
+def _strip_unsafe_dict(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in item.items() if isinstance(k, str) and k not in _UNSAFE_KEYS}
 
 
-@router.get("/api/everos/config")
-def get_everos_config() -> Dict[str, Any]:
-    return _config_store
-
-
-@router.post("/api/everos/config")
-async def update_everos_config(request: Request) -> Dict[str, Any]:
-    body = await _read_json_dict(request)
+def _apply_config_patch(body: Dict[str, Any]) -> None:
     for key, val in body.items():
         if key not in _ALLOWED_CONFIG_KEYS or key in _UNSAFE_KEYS:
             continue
@@ -334,6 +315,104 @@ async def update_everos_config(request: Request) -> Dict[str, Any]:
             _config_store[key] = max(0.0, min(1.0, float(val)))
         elif key == "consolidationIntervalMin" and isinstance(val, (int, float)) and not isinstance(val, bool):
             _config_store[key] = max(1, min(1440, int(round(val))))
+
+
+def _load_state() -> None:
+    global _memories_store, _skills_store, _tasks_store, _relationships_store
+    try:
+        state_path = _resolve_inside_root(_storage_root(), "state.json")
+        if not state_path.exists():
+            return
+        parsed = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict):
+            return
+        if isinstance(parsed.get("config"), dict):
+            _apply_config_patch(parsed["config"])
+        if isinstance(parsed.get("memories"), list):
+            _memories_store = [_strip_unsafe_dict(m) for m in parsed["memories"] if isinstance(m, dict)]
+        if isinstance(parsed.get("skills"), list):
+            _skills_store = [_strip_unsafe_dict(s) for s in parsed["skills"] if isinstance(s, dict)]
+        if isinstance(parsed.get("tasks"), list):
+            _tasks_store = [_strip_unsafe_dict(t) for t in parsed["tasks"] if isinstance(t, dict)]
+        if isinstance(parsed.get("relationships"), list):
+            _relationships_store = [_strip_unsafe_dict(r) for r in parsed["relationships"] if isinstance(r, dict)]
+    except Exception as exc:
+        _logger.warning("Failed to load EverOS state.json; keeping current defaults: %s", exc)
+
+
+def _save_state() -> None:
+    try:
+        root = _storage_root()
+        root.mkdir(parents=True, exist_ok=True)
+        state_path = _resolve_inside_root(root, "state.json")
+        tmp_path = _resolve_inside_root(root, f"state.json.tmp.{os.getpid()}.{time.time_ns()}")
+        payload = {
+            "version": 1,
+            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "config": _config_store,
+            "memories": _memories_store,
+            "skills": _skills_store,
+            "tasks": _tasks_store,
+            "relationships": _relationships_store,
+        }
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp_path, state_path)
+    except Exception as exc:
+        _logger.warning("Failed to persist EverOS state.json: %s", exc)
+
+
+def reload_state_from_disk() -> None:
+    """Reset in-memory stores to defaults and reload from EVEROS_DATA_DIR/state.json."""
+    global _memories_store, _skills_store, _tasks_store, _relationships_store
+    _memories_store = copy.deepcopy(_DEFAULT_MEMORIES)
+    _skills_store = copy.deepcopy(_DEFAULT_SKILLS)
+    _config_store.clear()
+    _config_store.update(copy.deepcopy(_DEFAULT_CONFIG))
+    _tasks_store = copy.deepcopy(_DEFAULT_TASKS)
+    _relationships_store = copy.deepcopy(_DEFAULT_RELATIONSHIPS)
+    _load_state()
+
+
+_load_state()
+
+
+async def _read_json_dict(request: Request) -> Dict[str, Any]:
+    try:
+        body = await request.json()
+        return body if isinstance(body, dict) else {}
+    except Exception:
+        return {}
+
+
+@router.get("/api/everos/status")
+def get_everos_status(request: Request) -> Dict[str, Any]:
+    return {
+        "status": "healthy",
+        "totalMemories": len(_memories_store),
+        "totalCases": 47,
+        "consolidatedSkills": len(_skills_store),
+        "vectorEmbeddings": len(_memories_store) * 6 + 148,
+        "markdownFiles": len(_memories_store) + 30,
+        "hybridSearchLatencyMs": 312,
+        "diskUsageMb": 42.8,
+        "activeBots": 4,
+        "lastSyncTime": "Just now",
+        "storageEngine": "Markdown-Native + SQLite BM25 + LanceDB Vectors",
+        "serverUrl": _resolve_server_url(request),
+        "persisted": True,
+    }
+
+
+@router.get("/api/everos/config")
+def get_everos_config() -> Dict[str, Any]:
+    return _config_store
+
+
+@router.post("/api/everos/config")
+async def update_everos_config(request: Request) -> Dict[str, Any]:
+    body = await _read_json_dict(request)
+    _apply_config_patch(body)
+    _save_state()
     return {"success": True, "config": _config_store}
 
 
@@ -391,6 +470,7 @@ async def create_everos_memory(request: Request) -> Dict[str, Any]:
         "accessCount": 1,
     }
     _memories_store.insert(0, new_memory)
+    _save_state()
     return {"success": True, "memory": new_memory}
 
 
@@ -398,6 +478,7 @@ async def create_everos_memory(request: Request) -> Dict[str, Any]:
 def delete_everos_memory(memory_id: str) -> Dict[str, Any]:
     global _memories_store
     _memories_store = [m for m in _memories_store if m.get("id") != memory_id]
+    _save_state()
     return {"success": True, "message": f"Removed memory {memory_id}"}
 
 
@@ -472,6 +553,7 @@ def consolidate_everos_cases() -> Dict[str, Any]:
         "executablePrompt": "When message frequency from a single user exceeds 4 msgs/5s, invoke EverOS trajectory debouncer.",
     }
     _skills_store.insert(0, new_skill)
+    _save_state()
     return {
         "success": True,
         "message": "EverOS self-evolving consolidation cycle completed successfully.",
@@ -488,6 +570,7 @@ async def toggle_everos_bot_sync(request: Request) -> Dict[str, Any]:
     enabled = body.get("enabled")
     if isinstance(bot_id, str) and bot_id in _config_store["botSync"] and isinstance(enabled, bool):
         _config_store["botSync"][bot_id]["enabled"] = enabled
+        _save_state()
     return {"success": True, "botSync": _config_store["botSync"]}
 
 
@@ -545,6 +628,7 @@ async def upsert_everos_relationship(request: Request) -> Any:
             rel["reason"] = reason
             rel["lastReinforced"] = "Just now"
             rel["accessFrequency"] = int(rel.get("accessFrequency", 0)) + 1
+            _save_state()
             return {"success": True, "relationship": rel}
 
     new_rel = {
@@ -557,6 +641,7 @@ async def upsert_everos_relationship(request: Request) -> Any:
         "lastReinforced": "Just now",
     }
     _relationships_store.insert(0, new_rel)
+    _save_state()
     return {"success": True, "relationship": new_rel}
 
 
@@ -576,6 +661,7 @@ async def reinforce_everos_relationships(request: Request) -> Dict[str, Any]:
             rel["weight"] = next_weight
             rel["accessFrequency"] = int(rel.get("accessFrequency", 0)) + 1
             rel["lastReinforced"] = "Just now"
+    _save_state()
     return {"success": True, "relationships": _relationships_store}
 
 

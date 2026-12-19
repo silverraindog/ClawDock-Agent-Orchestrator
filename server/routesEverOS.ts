@@ -325,13 +325,134 @@ function resolveInsideRoot(rootDir: string, ...segments: string[]): string {
   return candidate;
 }
 
-export function createEverOSRouter(): { router: Router; configStore: EverOSConfigStore } {
+export interface EverOSRouterOptions {
+  dataDir?: string;
+}
+
+function stripUnsafeKeysRecord<T extends Record<string, any>>(input: T): T {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (UNSAFE_KEYS.has(k)) continue;
+    out[k] = v;
+  }
+  return out as T;
+}
+
+function applyEverOSConfigPatch(configStore: EverOSConfigStore, body: Record<string, any>): void {
+  for (const [key, val] of Object.entries(body)) {
+    if (!ALLOWED_CONFIG_KEYS.has(key) || UNSAFE_KEYS.has(key)) continue;
+    if (key === 'botSync') {
+      if (isPlainRecord(val)) {
+        for (const [botId, entry] of Object.entries(val)) {
+          if (!Object.prototype.hasOwnProperty.call(configStore.botSync, botId)) continue;
+          if (!isPlainRecord(entry)) continue;
+          const current = configStore.botSync[botId];
+          configStore.botSync[botId] = {
+            enabled: typeof entry.enabled === 'boolean' ? entry.enabled : current.enabled,
+            namespace:
+              typeof entry.namespace === 'string' && entry.namespace.trim()
+                ? entry.namespace.trim().slice(0, 64)
+                : current.namespace,
+            autoRecordCases:
+              typeof entry.autoRecordCases === 'boolean' ? entry.autoRecordCases : current.autoRecordCases,
+            mragInjection: typeof entry.mragInjection === 'boolean' ? entry.mragInjection : current.mragInjection,
+            maxContextTokens:
+              typeof entry.maxContextTokens === 'number' && Number.isFinite(entry.maxContextTokens)
+                ? Math.max(128, Math.min(32768, Math.round(entry.maxContextTokens)))
+                : current.maxContextTokens,
+          };
+        }
+      }
+      continue;
+    }
+    if (key === 'enabled' || key === 'autoConsolidateCases' || key === 'sharedNamespace') {
+      if (typeof val === 'boolean') (configStore as any)[key] = val;
+    } else if (key === 'serverUrl' || key === 'storagePath' || key === 'storageEngine') {
+      if (typeof val === 'string' && val.trim().length > 0 && val.length <= 512) {
+        (configStore as any)[key] = val.trim();
+      }
+    } else if (key === 'hybridMragAlpha') {
+      const num = Number(val);
+      if (Number.isFinite(num)) configStore.hybridMragAlpha = Math.max(0, Math.min(1, num));
+    } else if (key === 'consolidationIntervalMin') {
+      const num = Number(val);
+      if (Number.isFinite(num)) configStore.consolidationIntervalMin = Math.max(1, Math.min(1440, Math.round(num)));
+    }
+  }
+}
+
+export function createEverOSRouter(
+  options: EverOSRouterOptions = {}
+): { router: Router; configStore: EverOSConfigStore } {
   const router = express.Router();
   let memoriesStore = createInitialMemories();
-  const skillsStore = createInitialSkills();
+  let skillsStore = createInitialSkills();
   const configStore = createInitialConfig();
-  const tasksStore = createInitialTasks();
+  let tasksStore = createInitialTasks();
   let relationshipsStore = createInitialRelationships();
+
+  const resolveStorageRoot = (): string => {
+    const customDir = typeof options.dataDir === 'string' ? options.dataDir.trim() : '';
+    if (customDir) return path.resolve(customDir);
+    const envDir = (process.env.EVEROS_DATA_DIR || '').trim();
+    if (envDir) return path.resolve(envDir);
+    return path.resolve(process.cwd(), 'data', 'everos');
+  };
+
+  const loadPersistedState = (): void => {
+    try {
+      const storageRoot = resolveStorageRoot();
+      const statePath = resolveInsideRoot(storageRoot, 'state.json');
+      if (!fs.existsSync(statePath)) return;
+      const raw = fs.readFileSync(statePath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (!isPlainRecord(parsed)) return;
+      if (isPlainRecord(parsed.config)) {
+        applyEverOSConfigPatch(configStore, parsed.config);
+      }
+      if (Array.isArray(parsed.memories)) {
+        memoriesStore = parsed.memories.filter(isPlainRecord).map(stripUnsafeKeysRecord) as typeof memoriesStore;
+      }
+      if (Array.isArray(parsed.skills)) {
+        skillsStore = parsed.skills.filter(isPlainRecord).map(stripUnsafeKeysRecord) as typeof skillsStore;
+      }
+      if (Array.isArray(parsed.tasks)) {
+        tasksStore = parsed.tasks.filter(isPlainRecord).map(stripUnsafeKeysRecord) as typeof tasksStore;
+      }
+      if (Array.isArray(parsed.relationships)) {
+        relationshipsStore = parsed.relationships
+          .filter(isPlainRecord)
+          .map(stripUnsafeKeysRecord) as typeof relationshipsStore;
+      }
+    } catch (err: any) {
+      console.warn('[EverOS] Failed to load persisted state.json; using defaults:', err?.message || err);
+    }
+  };
+
+  const persistState = (): void => {
+    try {
+      const storageRoot = resolveStorageRoot();
+      fs.mkdirSync(storageRoot, { recursive: true });
+      const statePath = resolveInsideRoot(storageRoot, 'state.json');
+      const tmpName = `state.json.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const tmpPath = resolveInsideRoot(storageRoot, tmpName);
+      const payload = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        config: configStore,
+        memories: memoriesStore,
+        skills: skillsStore,
+        tasks: tasksStore,
+        relationships: relationshipsStore,
+      };
+      fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf-8');
+      fs.renameSync(tmpPath, statePath);
+    } catch (err: any) {
+      console.warn('[EverOS] Failed to persist state.json:', err?.message || err);
+    }
+  };
+
+  loadPersistedState();
 
   router.get('/api/everos/status', (_req, res) => {
     return res.json({
@@ -347,6 +468,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       lastSyncTime: 'Just now',
       storageEngine: 'Markdown-Native + SQLite BM25 + LanceDB Vectors',
       serverUrl: configStore.serverUrl,
+      persisted: true,
     });
   });
 
@@ -356,42 +478,8 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
 
   router.post('/api/everos/config', (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
-    for (const [key, val] of Object.entries(body)) {
-      if (!ALLOWED_CONFIG_KEYS.has(key) || UNSAFE_KEYS.has(key)) continue;
-      if (key === 'botSync') {
-        if (isPlainRecord(val)) {
-          for (const [botId, entry] of Object.entries(val)) {
-            if (!Object.prototype.hasOwnProperty.call(configStore.botSync, botId)) continue;
-            if (!isPlainRecord(entry)) continue;
-            const current = configStore.botSync[botId];
-            configStore.botSync[botId] = {
-              enabled: typeof entry.enabled === 'boolean' ? entry.enabled : current.enabled,
-              namespace: typeof entry.namespace === 'string' && entry.namespace.trim() ? entry.namespace.trim().slice(0, 64) : current.namespace,
-              autoRecordCases: typeof entry.autoRecordCases === 'boolean' ? entry.autoRecordCases : current.autoRecordCases,
-              mragInjection: typeof entry.mragInjection === 'boolean' ? entry.mragInjection : current.mragInjection,
-              maxContextTokens:
-                typeof entry.maxContextTokens === 'number' && Number.isFinite(entry.maxContextTokens)
-                  ? Math.max(128, Math.min(32768, Math.round(entry.maxContextTokens)))
-                  : current.maxContextTokens,
-            };
-          }
-        }
-        continue;
-      }
-      if (key === 'enabled' || key === 'autoConsolidateCases' || key === 'sharedNamespace') {
-        if (typeof val === 'boolean') (configStore as any)[key] = val;
-      } else if (key === 'serverUrl' || key === 'storagePath' || key === 'storageEngine') {
-        if (typeof val === 'string' && val.trim().length > 0 && val.length <= 512) {
-          (configStore as any)[key] = val.trim();
-        }
-      } else if (key === 'hybridMragAlpha') {
-        const num = Number(val);
-        if (Number.isFinite(num)) configStore.hybridMragAlpha = Math.max(0, Math.min(1, num));
-      } else if (key === 'consolidationIntervalMin') {
-        const num = Number(val);
-        if (Number.isFinite(num)) configStore.consolidationIntervalMin = Math.max(1, Math.min(1440, Math.round(num)));
-      }
-    }
+    applyEverOSConfigPatch(configStore, body);
+    persistState();
     return res.json({ success: true, config: configStore });
   });
 
@@ -454,12 +542,14 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       accessCount: 1,
     };
     memoriesStore.unshift(newMemory);
+    persistState();
     return res.json({ success: true, memory: newMemory });
   });
 
   router.delete('/api/everos/memories/:id', (req, res) => {
     const id = String(req.params.id || '');
     memoriesStore = memoriesStore.filter((m) => m.id !== id);
+    persistState();
     return res.json({ success: true, message: `Removed memory ${id}` });
   });
 
@@ -534,6 +624,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       executablePrompt: 'When message frequency from a single user exceeds 4 msgs/5s, invoke EverOS trajectory debouncer.',
     };
     skillsStore.unshift(newSkill);
+    persistState();
 
     return res.json({
       success: true,
@@ -550,6 +641,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
     const enabled = body.enabled;
     if (botId && Object.prototype.hasOwnProperty.call(configStore.botSync, botId) && typeof enabled === 'boolean') {
       configStore.botSync[botId].enabled = enabled;
+      persistState();
     }
     return res.json({ success: true, botSync: configStore.botSync });
   });
@@ -613,6 +705,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       relationshipsStore[existingIdx].reason = reason;
       relationshipsStore[existingIdx].lastReinforced = 'Just now';
       relationshipsStore[existingIdx].accessFrequency += 1;
+      persistState();
       return res.json({ success: true, relationship: relationshipsStore[existingIdx] });
     }
 
@@ -626,6 +719,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       lastReinforced: 'Just now',
     };
     relationshipsStore.unshift(newRel);
+    persistState();
     return res.json({ success: true, relationship: newRel });
   });
 
@@ -648,6 +742,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
       }
       return r;
     });
+    persistState();
     return res.json({ success: true, relationships: relationshipsStore });
   });
 
@@ -659,7 +754,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
     }
 
     try {
-      const storageRoot = path.resolve(process.cwd(), 'data', 'everos');
+      const storageRoot = resolveStorageRoot();
       const snapshotDir = resolveInsideRoot(storageRoot, 'snapshots');
       fs.mkdirSync(snapshotDir, { recursive: true });
 
@@ -692,7 +787,7 @@ export function createEverOSRouter(): { router: Router; configStore: EverOSConfi
 
   const handleVectorSync: express.RequestHandler = (_req, res) => {
     try {
-      const storageDir = path.resolve(process.cwd(), 'data', 'everos');
+      const storageDir = resolveStorageRoot();
       const vectorDbDir = resolveInsideRoot(storageDir, 'lancedb');
       const sqliteDbPath = resolveInsideRoot(storageDir, 'bm25_index.sqlite');
       fs.mkdirSync(vectorDbDir, { recursive: true });

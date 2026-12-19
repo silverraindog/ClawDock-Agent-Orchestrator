@@ -24,9 +24,11 @@ import re
 from contextlib import asynccontextmanager
 import errno
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 import yaml
 
+from security_helpers import parse_cors_origins, validate_proxy_target_url
+from registry_checks import check_agent_updates
 from config_schema import AgentFullConfigSchema
 from docker_manager import (
     DockerManager,
@@ -82,10 +84,12 @@ app.include_router(routes_everos.router)
 app.include_router(routes_mcp.router)
 app.include_router(routes_parity.router)
 
+_CORS_ALLOWED_ORIGINS, _CORS_ALLOW_CREDENTIALS = parse_cors_origins()
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_CORS_ALLOWED_ORIGINS,
+    allow_credentials=_CORS_ALLOW_CREDENTIALS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -3469,25 +3473,71 @@ async def get_system_resources():
         }
     return {"success": True, "resources": resources, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
+_SENSITIVE_REDIRECT_HEADERS = {"authorization", "proxy-authorization", "x-api-key", "api-key", "cookie"}
+
 @app.api_route("/api/proxy/llm", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
 async def proxy_llm_request(request: Request):
     if request.method == "OPTIONS":
-        return Response(status_code=200, headers={"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*"})
+        req_origin = (request.headers.get("origin") or "").strip()
+        if _CORS_ALLOWED_ORIGINS == ["*"]:
+            allow_origin = "*"
+        elif req_origin in _CORS_ALLOWED_ORIGINS:
+            allow_origin = req_origin
+        else:
+            return Response(status_code=403)
+        return Response(
+            status_code=200,
+            headers={
+                "Access-Control-Allow-Origin": allow_origin,
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Target-Url, X-Requested-With, Accept",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+            },
+        )
     target_url = request.query_params.get("url") or request.headers.get("x-target-url")
     if not target_url:
         return Response(content=json.dumps({"error": "Missing target url parameter"}), status_code=400, media_type="application/json")
+    ok_url, safe_url, url_err = validate_proxy_target_url(target_url)
+    if not ok_url or not safe_url:
+        return Response(content=json.dumps({"error": url_err or "Target URL is blocked"}), status_code=400, media_type="application/json")
     try:
         method = request.method
-        headers = {}
+        headers: Dict[str, str] = {}
         if "content-type" in request.headers:
             headers["Content-Type"] = request.headers["content-type"]
         if "authorization" in request.headers:
             headers["Authorization"] = request.headers["authorization"]
 
         body = await request.body() if method not in ["GET", "HEAD"] else None
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.request(method, target_url, headers=headers, content=body)
-            return Response(content=resp.content, status_code=resp.status_code, media_type=resp.headers.get("content-type", "application/json"))
+        current_url = safe_url
+        current_method = method
+        current_headers = dict(headers)
+        current_body = body
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            for hop in range(4):
+                resp = await client.request(
+                    current_method,
+                    current_url,
+                    headers=current_headers,
+                    content=current_body if current_method not in ["GET", "HEAD"] else None,
+                )
+                if 300 <= resp.status_code < 400 and resp.headers.get("location"):
+                    if hop == 3:
+                        return Response(content=json.dumps({"error": "Upstream exceeded maximum redirect count"}), status_code=502, media_type="application/json")
+                    next_raw = urljoin(current_url, resp.headers["location"])
+                    ok_next, safe_next, next_err = validate_proxy_target_url(next_raw)
+                    if not ok_next or not safe_next:
+                        return Response(content=json.dumps({"error": f"Redirect blocked: {next_err}"}), status_code=400, media_type="application/json")
+                    prev_parts = urlsplit(current_url)
+                    next_parts = urlsplit(safe_next)
+                    if (prev_parts.scheme.lower(), prev_parts.netloc.lower()) != (next_parts.scheme.lower(), next_parts.netloc.lower()):
+                        current_headers = {k: v for k, v in current_headers.items() if k.lower() not in _SENSITIVE_REDIRECT_HEADERS}
+                    if resp.status_code == 303 or (resp.status_code in (301, 302) and current_method == "POST"):
+                        current_method = "GET"
+                        current_body = None
+                    current_url = safe_next
+                    continue
+                return Response(content=resp.content, status_code=resp.status_code, media_type=resp.headers.get("content-type", "application/json"))
+            return Response(content=json.dumps({"error": "Upstream exceeded maximum redirect count"}), status_code=502, media_type="application/json")
     except Exception as err:
         return Response(content=json.dumps({"error": "Proxy request failed", "message": str(err)}), status_code=502, media_type="application/json")
 
@@ -4057,8 +4107,14 @@ def get_system_updates():
     }
 
 @app.post("/api/updates/check")
-def check_updates(payload: Dict[str, Any] = Body(...)):
-    raise HTTPException(status_code=501, detail="Registry update checks are not implemented.")
+def check_updates(payload: Optional[Dict[str, Any]] = Body(default=None)):
+    body = payload if isinstance(payload, dict) else {}
+    selector = body.get("ids") or body.get("agentId") or body.get("id") or body.get("targetId")
+    has_docker = bool(getattr(docker_mgr, "client", None) is not None or os.path.exists(resolve_docker_socket_path()) or (os.environ.get("DOCKER_HOST") or "").startswith("tcp://"))
+    result = check_agent_updates(selector, env=get_docker_env(), has_docker=has_docker, timeout=8.0)
+    if selector and not result.get("results"):
+        raise HTTPException(status_code=400, detail="Unknown agent identifier. Expected hermes-agent, zeroclaw, openclaw, or picoclaw.")
+    return result
 
 @app.post("/api/updates/apply")
 def apply_update(payload: Dict[str, Any] = Body(...)):
@@ -6992,7 +7048,7 @@ else:
   </div>
   <script>
     fetch('/api/docker/status').then(r=>r.json()).then(d=>{document.getElementById('status').innerText=JSON.stringify(d,null,2)}).catch(e=>{document.getElementById('status').innerText='Docker API active'});
-    fetch('/api/agents').then(r=>r.json()).then(agents=>{document.getElementById('agents').innerHTML=agents.map(a=>`<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between"><div><span class="font-bold text-white">${a.name}</span> <span class="text-slate-500">(${a.framework})</span></div><span class="px-2 py-0.5 rounded text-[11px] font-mono ${a.status==='running'?'bg-emerald-500/10 text-emerald-400':'bg-slate-800 text-slate-400'}">${a.status}</span></div>`).join('')}).catch(e=>{document.getElementById('agents').innerText='API active'});
+    fetch('/api/agents').then(r=>r.json()).then(agents=>{const root=document.getElementById('agents');if(!root||!Array.isArray(agents))return;const nodes=agents.map(a=>{const row=document.createElement('div');row.className='p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between';const left=document.createElement('div');const nameEl=document.createElement('span');nameEl.className='font-bold text-white';nameEl.textContent=String(a&&a.name||'');const fwEl=document.createElement('span');fwEl.className='text-slate-500';fwEl.textContent=' ('+String(a&&a.framework||'')+')';left.append(nameEl,fwEl);const badge=document.createElement('span');const isRunning=a&&a.status==='running';badge.className='px-2 py-0.5 rounded text-[11px] font-mono '+(isRunning?'bg-emerald-500/10 text-emerald-400':'bg-slate-800 text-slate-400');badge.textContent=String(a&&a.status||'unknown');row.append(left,badge);return row;});root.replaceChildren(...nodes);}).catch(()=>{const root=document.getElementById('agents');if(root)root.textContent='API active';});
   </script>
 </body>
 </html>""")

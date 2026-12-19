@@ -343,6 +343,8 @@ export interface DockerSystemInfo {
   runningContainers: number;
   socketPath: string;
   environment: 'docker_desktop' | 'linux_native' | 'cloud_container' | 'mock_simulation';
+  simulated?: boolean;
+  socketConnected?: boolean;
 }
 
 export interface ChatMessage {
