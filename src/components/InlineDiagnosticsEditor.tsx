@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   AlertCircle, 
   AlertTriangle, 
@@ -79,9 +80,12 @@ export const InlineDiagnosticsEditor: React.FC<InlineDiagnosticsEditorProps> = (
   });
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyTextToClipboard(content).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+    });
   };
 
   const handleFixIssue = (issue: DeepSchemaIssue) => {

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Database, 
   Search, 
@@ -357,9 +358,12 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
 
   // Copy helper
   const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 2000);
+      }
+    });
   };
 
   // Filtered bank list

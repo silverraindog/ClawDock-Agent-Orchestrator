@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   AlertCircle,
   Check,
@@ -351,10 +352,12 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
   }, [discord.clientId]);
 
   const handleCopyInvite = async () => {
-    if (!inviteUrl || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    await navigator.clipboard.writeText(inviteUrl);
-    setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 2000);
+    if (!inviteUrl) return;
+    const ok = await copyTextToClipboard(inviteUrl);
+    if (ok) {
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    }
   };
 
   const busy = loadingEnv || savingEnv || recreating;

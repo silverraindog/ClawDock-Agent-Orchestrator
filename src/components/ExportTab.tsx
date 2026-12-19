@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   FolderTree, 
   FileCode, 
@@ -45,11 +46,13 @@ export const ExportTab: React.FC = () => {
 
   const currentFile = files.find(f => f.path === selectedPath) || files[0];
 
-  const copyContent = () => {
+  const copyContent = async () => {
     if (!currentFile) return;
-    navigator.clipboard.writeText(currentFile.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyTextToClipboard(currentFile.content);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const downloadFile = () => {

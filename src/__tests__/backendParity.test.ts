@@ -11,24 +11,44 @@ function normalizeRoutePath(routePath: string): string {
   );
 }
 
-function collectExpressRoutes(source: string): Set<string> {
+function collectExpressRoutes(sources: string[]): { routes: Set<string>; duplicates: string[] } {
   const routes = new Set<string>();
-  const singleRe = /app\.(get|post|put|delete|patch)\(\s*['"`](\/api\/[^'"`]+)['"`]/g;
-  let match: RegExpExecArray | null;
-  while ((match = singleRe.exec(source)) !== null) {
-    routes.add(`${match[1].toUpperCase()} ${normalizeRoutePath(match[2])}`);
-  }
+  const counts = new Map<string, number>();
 
-  const arrayRe = /app\.(get|post|put|delete|patch)\(\s*\[([^\]]+)\]/g;
-  while ((match = arrayRe.exec(source)) !== null) {
-    const method = match[1].toUpperCase();
-    const pathLiteralRe = /['"`](\/api\/[^'"`]+)['"`]/g;
-    let pMatch: RegExpExecArray | null;
-    while ((pMatch = pathLiteralRe.exec(match[2])) !== null) {
-      routes.add(`${method} ${normalizeRoutePath(pMatch[1])}`);
+  const record = (method: string, routePath: string) => {
+    const key = `${method.toUpperCase()} ${normalizeRoutePath(routePath)}`;
+    routes.add(key);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  };
+
+  for (const source of sources) {
+    const singleRe = /(?:app|router)\.(get|post|put|delete|patch)\(\s*['"`](\/api\/[^'"`]+)['"`]/g;
+    let match: RegExpExecArray | null;
+    while ((match = singleRe.exec(source)) !== null) {
+      record(match[1], match[2]);
+    }
+
+    const arrayRe = /(?:app|router)\.(get|post|put|delete|patch)\(\s*\[([^\]]+)\]/g;
+    while ((match = arrayRe.exec(source)) !== null) {
+      const method = match[1];
+      const pathLiteralRe = /['"`](\/api\/[^'"`]+)['"`]/g;
+      const seenInDecl = new Set<string>();
+      let pMatch: RegExpExecArray | null;
+      while ((pMatch = pathLiteralRe.exec(match[2])) !== null) {
+        const normalized = `${method.toUpperCase()} ${normalizeRoutePath(pMatch[1])}`;
+        if (!seenInDecl.has(normalized)) {
+          seenInDecl.add(normalized);
+          record(method, pMatch[1]);
+        }
+      }
     }
   }
-  return routes;
+
+  const duplicates = Array.from(counts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([key, count]) => `${key} (${count}x)`);
+
+  return { routes, duplicates };
 }
 
 function collectFastApiRoutes(sources: string[]): Set<string> {
@@ -67,13 +87,24 @@ function collectFastApiRoutes(sources: string[]): Set<string> {
 describe('Express and FastAPI route parity', () => {
   const rootDir = process.cwd();
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.ts'), 'utf8');
+  const serverDir = path.join(rootDir, 'server');
+  const extraServerSources = fs.existsSync(serverDir)
+    ? fs
+        .readdirSync(serverDir)
+        .filter((f) => f.endsWith('.ts'))
+        .map((f) => fs.readFileSync(path.join(serverDir, f), 'utf8'))
+    : [];
+
   const pythonDir = path.join(rootDir, 'python_backend');
   const pythonSources = fs
     .readdirSync(pythonDir)
     .filter((f) => f.endsWith('.py') && !f.startsWith('test_'))
     .map((f) => fs.readFileSync(path.join(pythonDir, f), 'utf8'));
 
-  const expressRoutes = collectExpressRoutes(serverSource);
+  const { routes: expressRoutes, duplicates: expressDuplicates } = collectExpressRoutes([
+    serverSource,
+    ...extraServerSources,
+  ]);
   const fastApiRoutes = collectFastApiRoutes(pythonSources);
 
   const criticalSharedRoutes = [
@@ -81,6 +112,7 @@ describe('Express and FastAPI route parity', () => {
     'GET /api/agents/:param/config',
     'PUT /api/agents/:param/config',
     'POST /api/agents/:param/config/preflight',
+    'POST /api/fleet/preflight',
     'GET /api/agents/:param/logs',
     'GET /api/agents/:param/detect',
     'GET /api/system/parity',
@@ -90,14 +122,42 @@ describe('Express and FastAPI route parity', () => {
 
   it('registers all critical shared endpoints in both Express and FastAPI', () => {
     for (const route of criticalSharedRoutes) {
-      expect(expressRoutes.has(route), `Missing in server.ts: ${route}`).toBe(true);
+      expect(expressRoutes.has(route), `Missing in Express: ${route}`).toBe(true);
       expect(fastApiRoutes.has(route), `Missing in python_backend/*.py: ${route}`).toBe(true);
     }
   });
 
-  it('wires routes_preflight router into python_backend/main.py', () => {
+  it('has no duplicate Express route registrations across server.ts and server/*', () => {
+    expect(expressDuplicates).toEqual([]);
+  });
+
+  it('wires modular routers in both Express and FastAPI entrypoints', () => {
     const mainPy = fs.readFileSync(path.join(pythonDir, 'main.py'), 'utf8');
     expect(mainPy).toContain('import routes_preflight');
     expect(mainPy).toContain('app.include_router(routes_preflight.router)');
+    expect(serverSource).toContain("import { createSystemRouter } from './server/routesSystem'");
+    expect(serverSource).toContain('app.use(createSystemRouter(app))');
+  });
+
+  it('avoids raw navigator.clipboard.writeText outside src/utils/clipboard.ts', () => {
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name === '__tests__') continue;
+          walk(full);
+        } else if (/\.(ts|tsx)$/.test(entry.name)) {
+          const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+          if (rel === 'src/utils/clipboard.ts') continue;
+          const content = fs.readFileSync(full, 'utf8');
+          if (content.includes('navigator.clipboard.writeText')) {
+            offenders.push(rel);
+          }
+        }
+      }
+    };
+    walk(path.join(rootDir, 'src'));
+    expect(offenders).toEqual([]);
   });
 });

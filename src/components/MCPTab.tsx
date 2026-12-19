@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Server, 
   Search, 
@@ -504,9 +505,12 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   };
 
   const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 1500);
+      }
+    });
   };
 
   const renderCategoryIcon = (cat: string) => {

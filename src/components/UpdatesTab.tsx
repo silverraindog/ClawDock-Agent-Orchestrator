@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   RefreshCw, 
   ArrowUpCircle, 
@@ -212,9 +213,12 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
   };
 
   const handleCopyCommand = (id: string, cmd: string) => {
-    navigator.clipboard.writeText(cmd);
-    setCopiedCommandId(id);
-    setTimeout(() => setCopiedCommandId(null), 2500);
+    void copyTextToClipboard(cmd).then((ok) => {
+      if (ok) {
+        setCopiedCommandId(id);
+        setTimeout(() => setCopiedCommandId(null), 2500);
+      }
+    });
   };
 
   const handleSingleUpdate = async (item: SystemUpdateItem) => {
@@ -606,9 +610,12 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
                       </div>
                       <button
                         onClick={() => {
-                          navigator.clipboard.writeText(`docker pull ${release.dockerImage}`);
-                          setCopiedTagId(release.id);
-                          setTimeout(() => setCopiedTagId(null), 2000);
+                          void copyTextToClipboard(`docker pull ${release.dockerImage}`).then((ok) => {
+                            if (ok) {
+                              setCopiedTagId(release.id);
+                              setTimeout(() => setCopiedTagId(null), 2000);
+                            }
+                          });
                         }}
                         className="p-1 rounded text-slate-400 hover:text-white transition-colors shrink-0"
                         title="Copy docker pull command"

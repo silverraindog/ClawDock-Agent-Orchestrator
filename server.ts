@@ -46,7 +46,7 @@ import {
   generateZeroClawToml as generateZeroClawV4Toml,
   mergeZeroClawTomlConfig,
 } from './src/utils/configParser';
-import { isSupportedAgentId, runConfigPreflight } from './src/utils/configPreflight';
+import { createSystemRouter } from './server/routesSystem';
 
 const app = express();
 const PORT = 3000;
@@ -1021,74 +1021,7 @@ app.all('/api/proxy/llm', async (req, res) => {
   }
 });
 
-// EverOS Memory Hub API Endpoints
-app.get('/api/everos/status', (req, res) => {
-  res.json({
-    status: 'online',
-    daemonVersion: 'v2.1.0',
-    backend: 'everos-vector-graph',
-    totalMemories: 1420,
-    activeBots: ['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw'],
-    serverUrl: resolveDefaultEverosUrl(),
-  });
-});
-
-app.get('/api/everos/memories', (req, res) => {
-  res.json({
-    success: true,
-    count: 12,
-    memories: [
-      { id: 'mem-1', title: 'Cross-bot Architecture Sync', category: 'architecture', confidence: 0.98, timestamp: '2026-09-05T20:15:00Z', agentId: 'hermes-agent', tags: ['sync', 'shared-memory'] },
-      { id: 'mem-2', title: 'Sipeed RISC-V Hardware Pins', category: 'hardware', confidence: 0.95, timestamp: '2026-09-05T21:00:00Z', agentId: 'zeroclaw', tags: ['riscv', 'gpio'] }
-    ]
-  });
-});
-
-app.get('/api/everos/skills', (req, res) => {
-  res.json({
-    success: true,
-    count: 9,
-    skills: [
-      { id: 'skill-1', name: 'Docker Container Control', category: 'system', version: '1.2.0' },
-      { id: 'skill-2', name: 'LanceDB Vector Search', category: 'memory', version: '2.0.1' }
-    ]
-  });
-});
-
-app.get('/api/everos/tasks', (req, res) => {
-  res.json({
-    success: true,
-    count: 5,
-    tasks: [
-      { id: 'task-1', title: 'Consolidate Cross-Bot Trajectories', status: 'running', agentId: 'everos-daemon' },
-      { id: 'task-2', title: 'Prune Low-Confidence Memory Nodes', status: 'completed', agentId: 'everos-daemon' }
-    ]
-  });
-});
-
-app.get('/api/everos/relationships', (req, res) => {
-  res.json({
-    success: true,
-    count: 8,
-    nodes: [
-      { id: 'hermes-agent', name: 'Hermes Agent', type: 'agent' },
-      { id: 'zeroclaw', name: 'ZeroClaw', type: 'agent' },
-      { id: 'openclaw', name: 'OpenClaw', type: 'agent' },
-      { id: 'picoclaw', name: 'PicoClaw', type: 'agent' },
-      { id: 'everos-hub', name: 'EverOS Memory Hub', type: 'hub' }
-    ],
-    links: [
-      { source: 'hermes-agent', target: 'everos-hub', label: 'shared-memory' },
-      { source: 'zeroclaw', target: 'everos-hub', label: 'mrag-vector' },
-      { source: 'openclaw', target: 'everos-hub', label: 'trajectory-log' },
-      { source: 'picoclaw', target: 'everos-hub', label: 'edge-sync' }
-    ]
-  });
-});
-
-app.all('/api/everos/*', (req, res) => {
-  res.json({ success: true, count: 0, items: [] });
-});
+// (Duplicate early EverOS stub routes and catch-all removed so the full EverOS API below handles all requests.)
 
 // OpenClaw VPS Skills & MCP Sync Endpoint
 const OPENCLAW_VPS_SKILLS_URL = 'https://openclawvps.io/skills';
@@ -13451,93 +13384,7 @@ app.delete('/api/agents/:agentId/installed-skills/:skillId', (req, res) => {
   });
 });
 
-const SUPPORTED_PARITY_AGENTS: AgentId[] = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
-
-app.get('/api/agents', (_req, res) => {
-  return res.json([
-    {
-      id: 'hermes-agent',
-      name: 'Hermes Agent',
-      framework: 'Nous Research / Python',
-      language: 'Python 3.11',
-      defaultPort: 8080,
-      dockerImage: 'ghcr.io/nousresearch/hermes-agent:latest',
-      version: 'v0.9.4',
-    },
-    {
-      id: 'zeroclaw',
-      name: 'ZeroClaw',
-      framework: 'ZeroClaw Engine',
-      language: 'Rust',
-      defaultPort: 8081,
-      dockerImage: 'zeroclaw/zeroclaw:latest',
-      version: 'v0.4.1',
-    },
-    {
-      id: 'openclaw',
-      name: 'OpenClaw',
-      framework: 'OpenClaw Foundation',
-      language: 'TypeScript / Node.js',
-      defaultPort: 8082,
-      dockerImage: 'openclaw/openclaw:latest',
-      version: 'v1.2.0',
-    },
-    {
-      id: 'picoclaw',
-      name: 'PicoClaw',
-      framework: 'Sipeed Edge Go',
-      language: 'Go 1.22',
-      defaultPort: 8083,
-      dockerImage: 'sipeed/picoclaw:latest',
-      version: 'v0.8.2',
-    },
-  ]);
-});
-
-function collectExpressApiRoutes(): string[] {
-  const routes = new Set<string>();
-  const stack: any[] = (app as any)?._router?.stack || [];
-  for (const layer of stack) {
-    if (layer?.route?.path && typeof layer.route.path === 'string' && layer.route.path.startsWith('/api/')) {
-      const methods = Object.keys(layer.route.methods || {}).filter((m) => layer.route.methods[m]);
-      for (const method of methods) {
-        routes.add(`${method.toUpperCase()} ${layer.route.path}`);
-      }
-    }
-  }
-  return Array.from(routes).sort();
-}
-
-app.post('/api/agents/:agentId/config/preflight', (req, res) => {
-  const { agentId } = req.params;
-  if (!isSupportedAgentId(agentId)) {
-    return res.status(400).json({
-      error: `Unsupported agentId '${agentId}'. Expected one of: ${SUPPORTED_PARITY_AGENTS.join(', ')}.`,
-    });
-  }
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const config = body.config && typeof body.config === 'object' ? body.config : body;
-  const manualNativeContent = typeof body.manualNativeContent === 'string' ? body.manualNativeContent : undefined;
-
-  return res.json(
-    runConfigPreflight(agentId, config, {
-      manualNativeContent,
-      source: 'express',
-    })
-  );
-});
-
-app.get('/api/system/parity', (_req, res) => {
-  const routes = collectExpressApiRoutes();
-  return res.json({
-    backend: 'node-express',
-    agents: [...SUPPORTED_PARITY_AGENTS].sort(),
-    routeCount: routes.length,
-    routes,
-    preflightSupported: true,
-    checkedAt: new Date().toISOString(),
-  });
-});
+app.use(createSystemRouter(app));
 
 // Explicit API catch-all to prevent unhandled /api/* requests from returning index.html
 app.all('/api/*', (req, res) => {

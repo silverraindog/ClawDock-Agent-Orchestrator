@@ -105,6 +105,9 @@ import { DashboardTab } from './components/DashboardTab';
 import { TabLoadingFallback } from './components/TabLoadingFallback';
 import { MainTab, isNavItemActive } from './config/navigation';
 import { runConfigPreflight } from './utils/configPreflight';
+import { computeConfigDiff, getLatestConfigSnapshot, saveConfigSnapshot } from './utils/configDiff';
+import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 
 const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
 const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
@@ -134,6 +137,19 @@ import {
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
 
 export default function App() {
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
     try {
       const local = getLocalAgentStates();
@@ -1868,6 +1884,11 @@ export default function App() {
           manualNativeContent,
           source: 'client',
         });
+        const baselineConfig =
+          lastKnownGoodConfigs[selectedAgentId] ||
+          getLatestConfigSnapshot(selectedAgentId)?.config ||
+          DEFAULT_CONFIGS[selectedAgentId];
+        const configDiff = computeConfigDiff(baselineConfig, currentConfig);
         setSaveConfirmationState({
           isOpen: true,
           restartContainer,
@@ -1879,9 +1900,14 @@ export default function App() {
           containerId,
           webhookNotificationsEnabled: currentConfig.channels?.webhook?.enabled ?? true,
           preflightReport,
+          configDiff,
         });
         return;
       }
+    }
+
+    if (currentConfig) {
+      saveConfigSnapshot(selectedAgentId, currentConfig, 'Pre-save snapshot');
     }
 
     setIsSavingConfig(true);
@@ -3805,6 +3831,19 @@ export default function App() {
             {/* Quick Agent Info & Docking Switch */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs text-slate-400">
               <button
+                type="button"
+                id="open-command-palette-btn"
+                data-testid="open-command-palette-btn"
+                onClick={() => setIsCommandPaletteOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                title="Open Command Palette (Ctrl+K / Cmd+K)"
+              >
+                <span>Quick Jump</span>
+                <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[9px] font-mono text-slate-400">
+                  ⌘K
+                </kbd>
+              </button>
+              <button
                 onClick={handleToggleMenuLayout}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors"
                 title={menuLayout === 'stacked' ? 'Dock Bottom Menu to screen footer' : 'Stack both menus at top'}
@@ -3912,6 +3951,23 @@ export default function App() {
               versionErrors={versionErrors}
               onResyncVersion={refreshAgentVersions}
             />
+          )}
+
+          {currentTab === 'dashboard' && (
+            <div className="mt-6">
+              <FleetPreflightMatrix
+                agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+                configs={configs}
+                onSelectAgentTab={(agentId, tab) => {
+                  setSelectedAgentId(agentId);
+                  setCurrentTab(tab as MainTab);
+                }}
+                onRefresh={() => {
+                  void handleDetectAgents();
+                  addToast('info', 'Fleet Pre-flight Refreshed', 'Checked all four agent configurations.');
+                }}
+              />
+            </div>
           )}
 
           {currentTab === 'gateway' && (
@@ -4231,8 +4287,51 @@ export default function App() {
               handleSaveConfig(true, state.manualNativeContent, true, state.webhookNotificationsEnabled);
             }
           }}
+          onRollbackConfig={() => {
+            const state = saveConfirmationState;
+            if (!state) return;
+            const snapshot =
+              getLatestConfigSnapshot(state.agentId)?.config ||
+              lastKnownGoodConfigs[state.agentId];
+            if (snapshot) {
+              setConfigs((prev) => {
+                const next = { ...prev, [state.agentId]: snapshot };
+                saveLocalPersistence('configs', next);
+                return next;
+              });
+              setSaveConfirmationState(null);
+              addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
+            }
+          }}
         />
       )}
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+        selectedAgentId={selectedAgentId}
+        onSelectAgent={setSelectedAgentId}
+        onNavigateTab={(tab) => setCurrentTab(tab)}
+        extraActions={[
+          {
+            id: 'action-refresh-fleet',
+            label: 'Refresh Agent Detection',
+            subtitle: 'Re-probe all four containers',
+            group: 'Actions',
+            keywords: 'detect status docker fleet',
+            onSelect: () => void handleDetectAgents(),
+          },
+          {
+            id: 'action-toggle-menu-layout',
+            label: 'Toggle Menu Layout',
+            subtitle: menuLayout === 'stacked' ? 'Dock bottom menu' : 'Stack menus at top',
+            group: 'Actions',
+            keywords: 'dock stack layout menu',
+            onSelect: handleToggleMenuLayout,
+          },
+        ]}
+      />
 
       {isBulkUpdateSummaryOpen && <BulkUpdateSummaryModal isOpen={isBulkUpdateSummaryOpen} onClose={() => setIsBulkUpdateSummaryOpen(false)} updates={lastBulkUpdate} />}
 

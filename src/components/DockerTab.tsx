@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   AreaChart, 
   Area, 
@@ -370,9 +371,12 @@ volumes:
   clawdock-socket:`;
 
   const copyCompose = () => {
-    navigator.clipboard.writeText(dockerComposeSnippet);
-    setCopiedCompose(true);
-    setTimeout(() => setCopiedCompose(false), 2000);
+    void copyTextToClipboard(dockerComposeSnippet).then((ok) => {
+      if (ok) {
+        setCopiedCompose(true);
+        setTimeout(() => setCopiedCompose(false), 2000);
+      }
+    });
   };
 
   const filteredLogs = containerLogs.filter(line => 

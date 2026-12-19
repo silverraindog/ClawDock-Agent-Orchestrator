@@ -2,7 +2,9 @@ import React from 'react';
 import { AlertTriangle, Bell, BellOff, Info, Save, X } from 'lucide-react';
 import { AgentId } from '../types';
 import { PreflightReport } from '../utils/configPreflight';
+import { ConfigDiffEntry } from '../utils/configDiff';
 import { ConfigPreflightPanel } from './ConfigPreflightPanel';
+import { ConfigDiffViewer } from './ConfigDiffViewer';
 
 export interface SaveConfirmationState {
   isOpen: boolean;
@@ -15,6 +17,7 @@ export interface SaveConfirmationState {
   containerId?: string;
   webhookNotificationsEnabled: boolean;
   preflightReport?: PreflightReport;
+  configDiff?: ConfigDiffEntry[];
 }
 
 interface AuthorizeContainerModalProps {
@@ -24,6 +27,8 @@ interface AuthorizeContainerModalProps {
   onSaveFileOnly: () => void;
   onAuthorizeAndExecute: () => void;
   preflightReport?: PreflightReport;
+  configDiff?: ConfigDiffEntry[];
+  onRollbackConfig?: () => void;
 }
 
 export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = ({
@@ -33,11 +38,14 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
   onSaveFileOnly,
   onAuthorizeAndExecute,
   preflightReport,
+  configDiff,
+  onRollbackConfig,
 }) => {
   if (!state?.isOpen) return null;
 
   const webhookEnabled = Boolean(state.webhookNotificationsEnabled);
   const activeReport = preflightReport ?? state.preflightReport;
+  const activeDiff = configDiff ?? state.configDiff;
   const hasBlockers = Boolean(activeReport && !activeReport.canProceed);
 
   return (
@@ -171,6 +179,13 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
 
           {activeReport && (
             <ConfigPreflightPanel report={activeReport} />
+          )}
+
+          {activeDiff && (
+            <ConfigDiffViewer
+              entries={activeDiff}
+              onRollback={onRollbackConfig}
+            />
           )}
 
           <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-500/20 text-[11px] text-amber-200 flex items-start gap-2">

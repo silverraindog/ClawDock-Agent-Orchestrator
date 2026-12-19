@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   Activity,
   AlertTriangle,
@@ -355,7 +356,8 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
 
   const handleCopy = async (target: 'docker' | 'compose', text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      const ok = await copyTextToClipboard(text);
+      if (!ok) throw new Error('Clipboard unavailable');
       setCopiedTarget(target);
       setTimeout(() => setCopiedTarget(null), 1800);
       onAddToast?.(

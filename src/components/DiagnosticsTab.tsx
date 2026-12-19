@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { BackendParityPanel } from './BackendParityPanel';
 import { 
   RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock, 
   ChevronDown, ChevronUp, Copy, Check, Activity, Info, 
@@ -431,9 +433,12 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
 
   const handleCopy = (content: any, key: string) => {
     const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1500);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(null), 1500);
+      }
+    });
   };
 
   const handleSendProbe = async () => {
@@ -1061,9 +1066,12 @@ export const DiagnosticsTab = ({
   }, []);
 
   const handleCopy = (id: string, payload: any) => {
-    navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    void copyTextToClipboard(JSON.stringify(payload, null, 2)).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 1500);
+      }
+    });
   };
 
   // Filter logs for Latency & Errors view (405, 500, or exceptionally high latency > 200ms)
@@ -1134,6 +1142,7 @@ export const DiagnosticsTab = ({
 
   return (
     <div className="space-y-4 p-6">
+      <BackendParityPanel />
       {/* Top Gateway Validation Failure / Clobbered Config Alert Banner */}
       {isGatewayValidationFailed && (
         <div

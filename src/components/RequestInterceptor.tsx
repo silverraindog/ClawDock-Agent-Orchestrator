@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   ShieldAlert, 
   Play, 
@@ -72,9 +73,13 @@ export const RequestInterceptor: React.FC<RequestInterceptorProps> = ({ currentA
   }, []);
 
   const handleCopy = (id: string, text: any) => {
-    navigator.clipboard.writeText(typeof text === 'string' ? text : JSON.stringify(text, null, 2));
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    const serialized = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
+    void copyTextToClipboard(serialized).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 1500);
+      }
+    });
   };
 
   const handleSendProbe = async () => {

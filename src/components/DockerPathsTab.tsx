@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   FolderTree, 
   Save, 
@@ -309,9 +310,12 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
     const text = Object.entries(lastSyncResult.environmentVariables)
       .map(([k, v]) => `${k}=${v}`)
       .join('\n');
-    navigator.clipboard.writeText(text);
-    setCopiedEnv(true);
-    setTimeout(() => setCopiedEnv(false), 2000);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setCopiedEnv(true);
+        setTimeout(() => setCopiedEnv(false), 2000);
+      }
+    });
   };
 
   const agentLabels: Record<AgentId, string> = {
