@@ -80,6 +80,8 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
 
   // Master search and source grouping state
   const [searchQuery, setSearchQuery] = useState('');
+  const [useRegex, setUseRegex] = useState(false);
+  const [copiedErrors, setCopiedErrors] = useState(false);
   const [sourceGroup, setSourceGroup] = useState<'ALL' | 'DOCKER' | 'RUNTIME'>('ALL');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL');
 
@@ -298,16 +300,33 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
 
   const allEntries = [...dockerEntries, ...runtimeEntries];
 
+  let searchRegex: RegExp | null = null;
+  let invalidRegex = false;
+  if (useRegex && searchQuery.trim() !== '') {
+    try {
+      searchRegex = new RegExp(searchQuery.trim(), 'i');
+    } catch {
+      invalidRegex = true;
+    }
+  }
+
   const filteredEntries = allEntries.filter(entry => {
     const matchesSource = sourceGroup === 'ALL' || entry.source === sourceGroup;
     const matchesLevel = levelFilter === 'ALL' || entry.level === levelFilter;
-    const matchesSearch = searchQuery.trim() === '' ||
-      entry.message.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      entry.type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      entry.source.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      entry.timestamp.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = searchQuery.trim() === ''
+      ? true
+      : useRegex
+      ? (searchRegex
+          ? searchRegex.test(entry.message) || searchRegex.test(entry.type) || searchRegex.test(entry.source) || searchRegex.test(entry.timestamp)
+          : true)
+      : (entry.message.toLowerCase().includes(searchQuery.toLowerCase()) ||
+         entry.type.toLowerCase().includes(searchQuery.toLowerCase()) ||
+         entry.source.toLowerCase().includes(searchQuery.toLowerCase()) ||
+         entry.timestamp.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesSource && matchesLevel && matchesSearch;
   });
+
+  const errorEntriesCount = allEntries.filter(e => e.level === 'ERROR').length;
 
   const buildCombinedLogDump = (entries: NormalizedLogEntry[]) => {
     const dockerLines = entries
@@ -326,6 +345,18 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
       sections.push(`=== RUNTIME ORCHESTRATION LOGS ===\n${runtimeLines}`);
     }
     return sections.join('\n\n') || formatNormalizedLogEntries(entries) || '// No logs captured yet.';
+  };
+
+  const copyErrorLogs = async () => {
+    const errorEntries = allEntries.filter(e => e.level === 'ERROR');
+    const combined = buildCombinedLogDump(errorEntries);
+    const copied = await copyTextToClipboard(combined);
+    if (copied) {
+      setCopiedErrors(true);
+      setTimeout(() => setCopiedErrors(false), 2000);
+    } else {
+      setManualCopyText(combined);
+    }
   };
 
   const copyAllLogs = async () => {
@@ -439,11 +470,26 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
             <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search & find specific log events within container logs and runtime state..."
+              placeholder={useRegex ? 'Regex filter across container and runtime logs...' : 'Search & find specific log events within container logs and runtime state...'}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono shadow-inner"
+              className={`w-full bg-slate-950 border rounded-xl pl-10 pr-12 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none font-mono shadow-inner ${
+                invalidRegex ? 'border-amber-500/70 focus:border-amber-400' : 'border-slate-800 focus:border-indigo-500'
+              }`}
             />
+            <button
+              type="button"
+              data-testid="agent-logs-regex-toggle"
+              onClick={() => setUseRegex(prev => !prev)}
+              className={`absolute right-2 top-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
+                useRegex
+                  ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-200'
+                  : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+              }`}
+              title="Toggle regular expression matching"
+            >
+              .*
+            </button>
           </div>
 
           {/* Source Grouping Selector */}
@@ -550,6 +596,19 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
               <Download className="w-3.5 h-3.5" />
               <span>Export</span>
             </button>
+
+            {errorEntriesCount > 0 && (
+              <button
+                type="button"
+                data-testid="copy-error-logs-btn"
+                onClick={() => void copyErrorLogs()}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-500/30 transition-colors"
+                title="Copy only ERROR-level events"
+              >
+                {copiedErrors ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedErrors ? 'Errors Copied' : `Copy Errors (${errorEntriesCount})`}</span>
+              </button>
+            )}
 
             <button
               type="button"

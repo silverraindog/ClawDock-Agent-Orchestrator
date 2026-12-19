@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AgentId } from '../types';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface DockerLogsInspectorProps {
   agentId: AgentId;
@@ -49,9 +50,14 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   const [isPolling, setIsPolling] = useState(true);
   const [pollIntervalMs, setPollIntervalMs] = useState<number>(3000);
   const [filterText, setFilterText] = useState('');
+  const [excludeText, setExcludeText] = useState('');
+  const [useRegex, setUseRegex] = useState(false);
+  const [stripTimestampsOnCopy, setStripTimestampsOnCopy] = useState(false);
+  const [manualCopyText, setManualCopyText] = useState<string | null>(null);
   const [levelFilter, setLevelFilter] = useState<LogLevel>('all');
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copiedErrors, setCopiedErrors] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [lastFetchedTime, setLastFetchedTime] = useState<string>('');
   const [fetchLatencyMs, setFetchLatencyMs] = useState<number | null>(null);
@@ -207,10 +213,35 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
     return 'normal';
   };
 
-  // Filter logs based on search text and level filter
+  // Build safe matcher for search (plain substring or regex)
+  let searchRegex: RegExp | null = null;
+  let invalidRegex = false;
+  if (useRegex && filterText.trim()) {
+    try {
+      searchRegex = new RegExp(filterText.trim(), 'i');
+    } catch {
+      invalidRegex = true;
+    }
+  }
+
+  const excludeTerms = excludeText
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
+  // Filter logs based on search text, regex, exclude terms, and level filter
   const filteredLogs = logs.filter((log) => {
-    const matchesSearch = filterText === '' || log.toLowerCase().includes(filterText.toLowerCase());
+    const lower = log.toLowerCase();
+    const matchesSearch = !filterText.trim()
+      ? true
+      : useRegex
+      ? searchRegex ? searchRegex.test(log) : true
+      : lower.includes(filterText.trim().toLowerCase());
     if (!matchesSearch) return false;
+
+    if (excludeTerms.some((term) => lower.includes(term))) {
+      return false;
+    }
 
     if (levelFilter === 'all') return true;
     const severity = getLogSeverity(log);
@@ -221,12 +252,42 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
     return true;
   });
 
-  const handleCopyLogs = () => {
-    const textToCopy = filteredLogs.join('\n');
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    if (onAddToast) onAddToast('info', 'Logs Copied', `${filteredLogs.length} log lines copied to clipboard.`);
-    setTimeout(() => setCopied(false), 2000);
+  const formatLinesForCopy = (lines: string[]): string => {
+    if (!stripTimestampsOnCopy) return lines.join('\n');
+    return lines
+      .map((line) => {
+        const parsed = parseDockerTimestampedLine(line);
+        return parsed.hasTimestamp ? parsed.message : line;
+      })
+      .join('\n');
+  };
+
+  const handleCopyLogs = async () => {
+    const textToCopy = formatLinesForCopy(filteredLogs);
+    const ok = await copyTextToClipboard(textToCopy);
+    if (ok) {
+      setCopied(true);
+      setManualCopyText(null);
+      if (onAddToast) onAddToast('info', 'Logs Copied', `${filteredLogs.length} log lines copied to clipboard.`);
+      setTimeout(() => setCopied(false), 2000);
+    } else {
+      setManualCopyText(textToCopy);
+      if (onAddToast) onAddToast('info', 'Clipboard Blocked', 'Select the text below to copy manually.');
+    }
+  };
+
+  const handleCopyErrors = async () => {
+    const errorLines = logs.filter((l) => getLogSeverity(l) === 'error');
+    const textToCopy = formatLinesForCopy(errorLines);
+    const ok = await copyTextToClipboard(textToCopy);
+    if (ok) {
+      setCopiedErrors(true);
+      setManualCopyText(null);
+      if (onAddToast) onAddToast('info', 'Errors Copied', `${errorLines.length} error line(s) copied.`);
+      setTimeout(() => setCopiedErrors(false), 2000);
+    } else {
+      setManualCopyText(textToCopy);
+    }
   };
 
   const handleDownloadLogs = () => {
@@ -377,10 +438,23 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
 
+          {/* Copy Errors Quick Action */}
+          {errorCount > 0 && (
+            <button
+              id="docker-logs-copy-errors-btn"
+              onClick={() => void handleCopyErrors()}
+              className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-500/30 transition-colors text-[11px] font-medium"
+              title="Copy only error lines"
+            >
+              {copiedErrors ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              <span className="hidden sm:inline">{copiedErrors ? 'Copied' : 'Copy Errors'}</span>
+            </button>
+          )}
+
           {/* Copy Logs */}
           <button
             id="docker-logs-copy-btn"
-            onClick={handleCopyLogs}
+            onClick={() => void handleCopyLogs()}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
             title="Copy visible logs"
           >
@@ -441,25 +515,66 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-950/60 border-b border-slate-800/80">
-        {/* Search Input */}
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+        {/* Search + Regex + Exclude Inputs */}
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+            <input
+              id="docker-logs-search-input"
+              type="text"
+              placeholder={useRegex ? 'Regex pattern (e.g. error|timeout)...' : 'Search container logs...'}
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              className={`w-full pl-8 pr-14 py-1.5 rounded-lg bg-slate-900 border text-xs text-slate-200 placeholder-slate-500 focus:outline-none font-mono ${
+                invalidRegex ? 'border-amber-500/70 focus:border-amber-400' : 'border-slate-700 focus:border-indigo-500'
+              }`}
+            />
+            <div className="absolute right-1.5 top-1 flex items-center gap-1">
+              {filterText && (
+                <button
+                  type="button"
+                  onClick={() => setFilterText('')}
+                  className="text-slate-500 hover:text-slate-300 text-xs px-1"
+                  title="Clear search"
+                >
+                  ×
+                </button>
+              )}
+              <button
+                type="button"
+                id="docker-logs-regex-toggle"
+                onClick={() => setUseRegex((prev) => !prev)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
+                  useRegex
+                    ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-200'
+                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Toggle regular expression search"
+              >
+                .*
+              </button>
+            </div>
+          </div>
+
           <input
-            id="docker-logs-search-input"
+            id="docker-logs-exclude-input"
             type="text"
-            placeholder="Search container logs (e.g. error, port, exec)..."
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
+            placeholder="Exclude (comma-sep)..."
+            value={excludeText}
+            onChange={(e) => setExcludeText(e.target.value)}
+            className="w-40 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
+            title="Hide lines matching any comma-separated term"
           />
-          {filterText && (
-            <button
-              onClick={() => setFilterText('')}
-              className="absolute right-2.5 top-2 text-slate-500 hover:text-slate-300 text-xs"
-            >
-              ×
-            </button>
-          )}
+
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={stripTimestampsOnCopy}
+              onChange={(e) => setStripTimestampsOnCopy(e.target.checked)}
+              className="rounded border-slate-700 bg-slate-900 text-indigo-500"
+            />
+            <span>Strip timestamps on copy</span>
+          </label>
         </div>
 
         {/* Severity Category Chips */}
@@ -511,6 +626,28 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           </button>
         </div>
       </div>
+
+      {manualCopyText !== null && (
+        <div className="p-3 bg-slate-950 border-b border-indigo-500/30 space-y-2">
+          <div className="flex items-center justify-between text-[11px] text-indigo-200">
+            <span>Clipboard access is blocked. Select all and press Ctrl+C / Cmd+C to copy:</span>
+            <button
+              type="button"
+              onClick={() => setManualCopyText(null)}
+              className="text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800"
+            >
+              Close
+            </button>
+          </div>
+          <textarea
+            readOnly
+            value={manualCopyText}
+            onFocus={(e) => e.currentTarget.select()}
+            rows={4}
+            className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 font-mono text-[11px] text-slate-200"
+          />
+        </div>
+      )}
 
       {/* Terminal Content Body */}
       <div

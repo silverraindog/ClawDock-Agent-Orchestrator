@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AgentInfo } from '../types';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 export type LogLevel = 'All' | 'Info' | 'Warning' | 'Error';
 
@@ -445,11 +446,13 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
     }
   };
 
-  const handleCopyLogs = () => {
+  const handleCopyLogs = async () => {
     const toCopy = filteredLogs.length > 0 ? filteredLogs : logs;
-    navigator.clipboard.writeText((toCopy || []).join('\n'));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyTextToClipboard((toCopy || []).join('\n'));
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const handleClearLogs = async () => {

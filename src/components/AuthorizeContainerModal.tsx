@@ -1,6 +1,8 @@
 import React from 'react';
 import { AlertTriangle, Bell, BellOff, Info, Save, X } from 'lucide-react';
 import { AgentId } from '../types';
+import { PreflightReport } from '../utils/configPreflight';
+import { ConfigPreflightPanel } from './ConfigPreflightPanel';
 
 export interface SaveConfirmationState {
   isOpen: boolean;
@@ -12,6 +14,7 @@ export interface SaveConfirmationState {
   provider: string;
   containerId?: string;
   webhookNotificationsEnabled: boolean;
+  preflightReport?: PreflightReport;
 }
 
 interface AuthorizeContainerModalProps {
@@ -20,6 +23,7 @@ interface AuthorizeContainerModalProps {
   onToggleWebhookNotifications: (enabled: boolean) => void;
   onSaveFileOnly: () => void;
   onAuthorizeAndExecute: () => void;
+  preflightReport?: PreflightReport;
 }
 
 export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = ({
@@ -28,10 +32,13 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
   onToggleWebhookNotifications,
   onSaveFileOnly,
   onAuthorizeAndExecute,
+  preflightReport,
 }) => {
   if (!state?.isOpen) return null;
 
   const webhookEnabled = Boolean(state.webhookNotificationsEnabled);
+  const activeReport = preflightReport ?? state.preflightReport;
+  const hasBlockers = Boolean(activeReport && !activeReport.canProceed);
 
   return (
     <div
@@ -162,6 +169,10 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
             </div>
           </div>
 
+          {activeReport && (
+            <ConfigPreflightPanel report={activeReport} />
+          )}
+
           <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-500/20 text-[11px] text-amber-200 flex items-start gap-2">
             <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
@@ -191,10 +202,11 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
             type="button"
             id="confirm-authorize-container-btn"
             onClick={onAuthorizeAndExecute}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 border border-indigo-400/50 hover:border-indigo-300 shadow-lg shadow-indigo-600/30 hover:shadow-[0_0_24px_rgba(129,140,248,0.65)] hover:scale-[1.03] active:scale-[0.98] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/80"
+            disabled={hasBlockers}
+            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 border border-indigo-400/50 hover:border-indigo-300 shadow-lg shadow-indigo-600/30 hover:shadow-[0_0_24px_rgba(129,140,248,0.65)] hover:scale-[1.03] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/80"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Authorize &amp; Execute</span>
+            <span>{hasBlockers ? 'Resolve Blockers First' : 'Authorize & Execute'}</span>
           </button>
         </div>
       </div>

@@ -1,0 +1,72 @@
+"""Modular FastAPI router exposing config pre-flight validation and backend parity diagnostics."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, HTTPException, Request
+
+try:
+    from .config_preflight import VALID_AGENTS, is_supported_agent_id, run_config_preflight
+except ImportError:
+    from config_preflight import VALID_AGENTS, is_supported_agent_id, run_config_preflight
+
+router = APIRouter(tags=["preflight", "parity"])
+
+
+@router.post("/api/agents/{agent_id}/config/preflight")
+async def api_config_preflight(agent_id: str, request: Request) -> Dict[str, Any]:
+    """Validate an agent config payload before saving or restarting a container."""
+    if not is_supported_agent_id(agent_id):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported agentId '{agent_id}'. Expected one of: {', '.join(sorted(VALID_AGENTS))}.",
+        )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    config = body.get("config") if isinstance(body.get("config"), dict) else body
+    manual_native = body.get("manualNativeContent")
+    if not isinstance(manual_native, str):
+        manual_native = None
+
+    return run_config_preflight(
+        agent_id=agent_id,
+        config=config,
+        manual_native_content=manual_native,
+        source="python",
+    )
+
+
+@router.get("/api/system/parity")
+async def api_system_parity(request: Request) -> Dict[str, Any]:
+    """Return registered FastAPI route summary and supported agents for parity checks."""
+    route_entries: List[str] = []
+    app = request.app
+    for route in getattr(app, "routes", []):
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None)
+        if not path or not path.startswith("/api/"):
+            continue
+        if methods:
+            for method in sorted(methods):
+                if method in {"HEAD", "OPTIONS"}:
+                    continue
+                route_entries.append(f"{method} {path}")
+        else:
+            route_entries.append(f"ANY {path}")
+
+    route_entries = sorted(set(route_entries))
+    return {
+        "backend": "python-fastapi",
+        "agents": sorted(VALID_AGENTS),
+        "routeCount": len(route_entries),
+        "routes": route_entries,
+        "preflightSupported": True,
+        "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }

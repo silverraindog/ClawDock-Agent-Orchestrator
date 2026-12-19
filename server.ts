@@ -46,6 +46,7 @@ import {
   generateZeroClawToml as generateZeroClawV4Toml,
   mergeZeroClawTomlConfig,
 } from './src/utils/configParser';
+import { isSupportedAgentId, runConfigPreflight } from './src/utils/configPreflight';
 
 const app = express();
 const PORT = 3000;
@@ -13447,6 +13448,94 @@ app.delete('/api/agents/:agentId/installed-skills/:skillId', (req, res) => {
     skills: agentSkillsStore[agentId],
     summary: summarizeAgentSkills(agentSkillsStore[agentId]),
     message: `Removed ${existing.name} from ${agentId}.`,
+  });
+});
+
+const SUPPORTED_PARITY_AGENTS: AgentId[] = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+
+app.get('/api/agents', (_req, res) => {
+  return res.json([
+    {
+      id: 'hermes-agent',
+      name: 'Hermes Agent',
+      framework: 'Nous Research / Python',
+      language: 'Python 3.11',
+      defaultPort: 8080,
+      dockerImage: 'ghcr.io/nousresearch/hermes-agent:latest',
+      version: 'v0.9.4',
+    },
+    {
+      id: 'zeroclaw',
+      name: 'ZeroClaw',
+      framework: 'ZeroClaw Engine',
+      language: 'Rust',
+      defaultPort: 8081,
+      dockerImage: 'zeroclaw/zeroclaw:latest',
+      version: 'v0.4.1',
+    },
+    {
+      id: 'openclaw',
+      name: 'OpenClaw',
+      framework: 'OpenClaw Foundation',
+      language: 'TypeScript / Node.js',
+      defaultPort: 8082,
+      dockerImage: 'openclaw/openclaw:latest',
+      version: 'v1.2.0',
+    },
+    {
+      id: 'picoclaw',
+      name: 'PicoClaw',
+      framework: 'Sipeed Edge Go',
+      language: 'Go 1.22',
+      defaultPort: 8083,
+      dockerImage: 'sipeed/picoclaw:latest',
+      version: 'v0.8.2',
+    },
+  ]);
+});
+
+function collectExpressApiRoutes(): string[] {
+  const routes = new Set<string>();
+  const stack: any[] = (app as any)?._router?.stack || [];
+  for (const layer of stack) {
+    if (layer?.route?.path && typeof layer.route.path === 'string' && layer.route.path.startsWith('/api/')) {
+      const methods = Object.keys(layer.route.methods || {}).filter((m) => layer.route.methods[m]);
+      for (const method of methods) {
+        routes.add(`${method.toUpperCase()} ${layer.route.path}`);
+      }
+    }
+  }
+  return Array.from(routes).sort();
+}
+
+app.post('/api/agents/:agentId/config/preflight', (req, res) => {
+  const { agentId } = req.params;
+  if (!isSupportedAgentId(agentId)) {
+    return res.status(400).json({
+      error: `Unsupported agentId '${agentId}'. Expected one of: ${SUPPORTED_PARITY_AGENTS.join(', ')}.`,
+    });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const config = body.config && typeof body.config === 'object' ? body.config : body;
+  const manualNativeContent = typeof body.manualNativeContent === 'string' ? body.manualNativeContent : undefined;
+
+  return res.json(
+    runConfigPreflight(agentId, config, {
+      manualNativeContent,
+      source: 'express',
+    })
+  );
+});
+
+app.get('/api/system/parity', (_req, res) => {
+  const routes = collectExpressApiRoutes();
+  return res.json({
+    backend: 'node-express',
+    agents: [...SUPPORTED_PARITY_AGENTS].sort(),
+    routeCount: routes.length,
+    routes,
+    preflightSupported: true,
+    checkedAt: new Date().toISOString(),
   });
 });
 

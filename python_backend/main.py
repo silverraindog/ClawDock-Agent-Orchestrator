@@ -42,6 +42,7 @@ import openclaw_doctor
 import picoclaw_launcher
 import hermes_config
 import env_files
+import routes_preflight
 import semver_utils
 import zeroclaw_v4
 from sqlite_migration import (
@@ -71,6 +72,7 @@ app = FastAPI(
 app.include_router(picoclaw_launcher.router)
 app.include_router(hermes_config.router)
 app.include_router(env_files.router)
+app.include_router(routes_preflight.router)
 
 app.add_middleware(
     CORSMiddleware,

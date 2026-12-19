@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Code2
 } from 'lucide-react';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 export interface VerboseLogData {
   action: string;
@@ -48,11 +49,13 @@ export const VerboseLogInspector: React.FC<VerboseLogInspectorProps> = ({ data, 
     }
   }, [data.rawJson]);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     const textToCopy = activeTab === 'logs' ? data.logs.join('\n') : jsonString;
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyTextToClipboard(textToCopy);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   return (

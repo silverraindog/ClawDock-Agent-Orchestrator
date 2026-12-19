@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { 
   LayoutDashboard, 
   Sliders, 
@@ -102,21 +102,24 @@ import {
   getHealthBadgeClasses
 } from './components/ContainerHealthDot';
 import { DashboardTab } from './components/DashboardTab';
-import { ConfigTab } from './components/ConfigTab';
-import { PresetsTab } from './components/PresetsTab';
-import { SkillsTab } from './components/SkillsTab';
-import { AgentSkillsTab } from './components/AgentSkillsTab';
-import { MCPTab } from './components/MCPTab';
-import { DockerTab } from './components/DockerTab';
-import { ConsoleTab } from './components/ConsoleTab';
-import { ExportTab } from './components/ExportTab';
-import { VerifiedUpdatesTab } from './components/VerifiedUpdatesTab';
-import { EverOSTab } from './components/EverOSTab';
-import { MemoryBackendTab } from './components/MemoryBackendTab';
-import { DiagnosticsTab } from './components/DiagnosticsTab';
-import { AgentLogsTab } from './components/AgentLogsTab';
-import { DockerPathsTab } from './components/DockerPathsTab';
-import { GatewayTab } from './components/GatewayTab';
+import { TabLoadingFallback } from './components/TabLoadingFallback';
+import { MainTab, isNavItemActive } from './config/navigation';
+import { runConfigPreflight } from './utils/configPreflight';
+
+const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
+const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
+const MemoryHubTab = lazy(() => import('./components/MemoryHubTab').then(m => ({ default: m.MemoryHubTab })));
+const SkillsHubTab = lazy(() => import('./components/SkillsHubTab').then(m => ({ default: m.SkillsHubTab })));
+const MCPTab = lazy(() => import('./components/MCPTab').then(m => ({ default: m.MCPTab })));
+const DockerTab = lazy(() => import('./components/DockerTab').then(m => ({ default: m.DockerTab })));
+const ConsoleTab = lazy(() => import('./components/ConsoleTab').then(m => ({ default: m.ConsoleTab })));
+const ExportTab = lazy(() => import('./components/ExportTab').then(m => ({ default: m.ExportTab })));
+const VerifiedUpdatesTab = lazy(() => import('./components/VerifiedUpdatesTab').then(m => ({ default: m.VerifiedUpdatesTab })));
+const DiagnosticsTab = lazy(() => import('./components/DiagnosticsTab').then(m => ({ default: m.DiagnosticsTab })));
+const AgentLogsTab = lazy(() => import('./components/AgentLogsTab').then(m => ({ default: m.AgentLogsTab })));
+const DockerPathsTab = lazy(() => import('./components/DockerPathsTab').then(m => ({ default: m.DockerPathsTab })));
+const GatewayTab = lazy(() => import('./components/GatewayTab').then(m => ({ default: m.GatewayTab })));
+
 import { BulkUpdateSummaryModal } from './components/BulkUpdateSummaryModal';
 import ToastContainer, { ToastMessage } from './components/Toast';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
@@ -129,8 +132,6 @@ import {
   NetworkTransportError 
 } from './utils/configValidator';
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
-
-type MainTab = 'dashboard' | 'gateway' | 'config' | 'presets' | 'everos' | 'memory-backend' | 'skills' | 'agent-skills' | 'mcp' | 'docker' | 'console' | 'export' | 'updates' | 'diagnostics' | 'agent-logs' | 'docker-paths';
 
 export default function App() {
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
@@ -1863,6 +1864,10 @@ export default function App() {
       }
 
       if (isRunning) {
+        const preflightReport = runConfigPreflight(selectedAgentId, currentConfig, {
+          manualNativeContent,
+          source: 'client',
+        });
         setSaveConfirmationState({
           isOpen: true,
           restartContainer,
@@ -1872,7 +1877,8 @@ export default function App() {
           model: currentConfig.model?.model || 'default',
           provider: currentConfig.model?.provider || 'default',
           containerId,
-          webhookNotificationsEnabled: currentConfig.channels?.webhook?.enabled ?? true
+          webhookNotificationsEnabled: currentConfig.channels?.webhook?.enabled ?? true,
+          preflightReport,
         });
         return;
       }
@@ -3403,26 +3409,15 @@ export default function App() {
     { id: 'config', label: 'Configuration', icon: Sliders },
     { id: 'presets', label: 'Presets', icon: BookmarkCheck, badge: presets.length },
     { 
-      id: 'everos', 
-      label: 'EverOS Memory', 
-      icon: Brain 
-    },
-    { 
       id: 'memory-backend', 
-      label: 'Memory Backend', 
+      label: 'Memory', 
       icon: Database 
     },
     { 
-      id: 'agent-skills', 
-      label: 'Agent Skills', 
-      icon: PackageCheck, 
-      badge: currentAgentInstalledSkills.length 
-    },
-    { 
       id: 'skills', 
-      label: 'Skills Hub', 
+      label: 'Skills', 
       icon: Boxes, 
-      badge: skills.filter(s => s.installed).length 
+      badge: currentAgentInstalledSkills.length + skills.filter(s => s.installed).length
     },
     { 
       id: 'mcp', 
@@ -3519,7 +3514,7 @@ export default function App() {
                 <div className="flex flex-col gap-1">
                   {topNavItems.map(item => {
                     const Icon = item.icon;
-                    const isActive = currentTab === item.id;
+                    const isActive = isNavItemActive(currentTab, item.id);
                     return (
                       <button
                         key={item.id}
@@ -3627,7 +3622,7 @@ export default function App() {
         <nav className="flex flex-col gap-3 flex-1">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = currentTab === item.id;
+            const isActive = isNavItemActive(currentTab, item.id);
             return (
               <button
                 key={item.id}
@@ -3781,7 +3776,7 @@ export default function App() {
               </span>
               {topNavItems.map((tab) => {
                 const Icon = tab.icon;
-                const isActive = currentTab === tab.id;
+                const isActive = isNavItemActive(currentTab, tab.id);
                 return (
                   <button
                     key={tab.id}
@@ -3895,6 +3890,7 @@ export default function App() {
             />
           )}
 
+          <Suspense fallback={<TabLoadingFallback />}>
           {currentTab === 'dashboard' && (
             <DashboardTab
               agent={currentAgent}
@@ -3995,17 +3991,10 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'everos' && (
-            <EverOSTab
-              onOpenAgentConfig={(agentId) => {
-                setSelectedAgentId(agentId);
-                setCurrentTab('config');
-              }}
-            />
-          )}
-
-          {currentTab === 'memory-backend' && (
-            <MemoryBackendTab
+          {(currentTab === 'everos' || currentTab === 'memory-backend') && (
+            <MemoryHubTab
+              activeSection={currentTab === 'everos' ? 'everos' : 'memory-backend'}
+              onChangeSection={(section) => setCurrentTab(section)}
               agents={agents.length > 0 ? agents : INITIAL_AGENTS}
               selectedAgentId={selectedAgentId}
               onSelectAgent={setSelectedAgentId}
@@ -4036,18 +4025,23 @@ export default function App() {
               }}
               onSaveAgentConfig={(restart) => handleSaveConfig(restart)}
               onAddToast={addToast}
-              onNavigateEverOS={() => setCurrentTab('everos')}
+              onOpenAgentConfig={(agentId) => {
+                setSelectedAgentId(agentId);
+                setCurrentTab('config');
+              }}
             />
           )}
 
-          {currentTab === 'agent-skills' && (
-            <AgentSkillsTab
+          {(currentTab === 'agent-skills' || currentTab === 'skills') && (
+            <SkillsHubTab
+              activeSection={currentTab === 'agent-skills' ? 'agent-skills' : 'skills'}
+              onChangeSection={(section) => setCurrentTab(section)}
               agents={agents.length > 0 ? agents : INITIAL_AGENTS}
               selectedAgentId={selectedAgentId}
               onSelectAgent={setSelectedAgentId}
-              skills={currentAgentInstalledSkills}
+              installedSkills={currentAgentInstalledSkills}
               allAgentSkillsMap={agentSkillsMap}
-              isLoading={loadingAgentSkills}
+              isLoadingInstalled={loadingAgentSkills}
               busyAction={busySkillAction}
               operationLogs={skillOperationLogs[selectedAgentId] || []}
               onRefreshSkills={(agentId) => loadAgentInstalledSkills(agentId, true)}
@@ -4055,20 +4049,13 @@ export default function App() {
               onUpgradeAllSkills={handleUpgradeAllAgentSkills}
               onReinstallSkill={handleReinstallAgentSkill}
               onRemoveSkill={handleRemoveAgentSkill}
-              onNavigateMarketplace={() => setCurrentTab('skills')}
-            />
-          )}
-
-          {currentTab === 'skills' && (
-            <SkillsTab
-              skills={skills}
+              catalogSkills={skills}
               onToggleSkill={handleToggleSkill}
               onBatchToggleSkills={handleBatchToggleSkills}
               onAddCustomSkill={handleAddCustomSkill}
               onSyncOpenClawRemote={handleSyncOpenClawRemote}
               isSyncingRemote={isSyncingRemote}
               selectedAgentName={currentAgent?.name || selectedAgentId}
-              onOpenAgentSkills={() => setCurrentTab('agent-skills')}
             />
           )}
 
@@ -4153,6 +4140,7 @@ export default function App() {
           {currentTab === 'updates' && (
             <VerifiedUpdatesTab selectedAgentId={selectedAgentId} />
           )}
+          </Suspense>
         </main>
 
         {/* Docked Bottom Menu (When docked to screen bottom) */}
@@ -4315,7 +4303,6 @@ export default function App() {
         </div>
       )}
 
-      {isBulkUpdateSummaryOpen && <BulkUpdateSummaryModal isOpen={isBulkUpdateSummaryOpen} onClose={() => setIsBulkUpdateSummaryOpen(false)} updates={lastBulkUpdate} />}
       {/* Toast Notification Container */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
     </div>
