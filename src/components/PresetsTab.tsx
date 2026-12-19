@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useId, useCallback } from 'react';
+import { useModalEscape } from '../utils/useModalEscape';
 import {
   Sparkles,
   BookmarkCheck,
@@ -64,6 +65,9 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const createModalTitleId = useId();
+  const closeCreateModal = useCallback(() => setIsCreateModalOpen(false), []);
+  useModalEscape(isCreateModalOpen, closeCreateModal);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
   const [jsonExportModalOpen, setJsonExportModalOpen] = useState(false);
@@ -736,15 +740,24 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
 
       {/* Create / Edit Snapshot Modal */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={createModalTitleId}
+          onClick={closeCreateModal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
                   <BookmarkCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 id={createModalTitleId} className="text-base font-bold text-white">
                     {editingPresetId ? 'Edit Configuration Snapshot' : 'Save Configuration Snapshot'}
                   </h3>
                   <p className="text-xs text-slate-400">

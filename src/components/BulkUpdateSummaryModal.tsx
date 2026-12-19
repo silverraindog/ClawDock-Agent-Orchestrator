@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { SystemUpdateItem } from '../types';
+import { useModalEscape } from '../utils/useModalEscape';
 
 interface BulkUpdateSummaryModalProps {
   isOpen: boolean;
@@ -9,17 +10,28 @@ interface BulkUpdateSummaryModalProps {
 }
 
 export const BulkUpdateSummaryModal: React.FC<BulkUpdateSummaryModalProps> = ({ isOpen, onClose, updates }) => {
+  const titleId = useId();
+  useModalEscape(isOpen, onClose);
   if (!isOpen) return null;
 
   const successful = updates.filter(u => u.status === 'up_to_date');
   const failed = updates.filter(u => u.status === 'error');
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-lg space-y-4 shadow-xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={onClose}
+      className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4 shadow-xl"
+      >
         <div className="flex justify-between items-center">
-          <h2 className="text-lg font-bold text-white">Bulk Update Summary</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+          <h2 id={titleId} className="text-lg font-bold text-white">Bulk Update Summary</h2>
+          <button type="button" onClick={onClose} aria-label="Close bulk update summary" className="text-slate-400 hover:text-white cursor-pointer"><X className="w-5 h-5" /></button>
         </div>
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-emerald-400"><CheckCircle2 className="w-5 h-5" /> <span>{successful.length} successfully updated</span></div>
@@ -30,7 +42,7 @@ export const BulkUpdateSummaryModal: React.FC<BulkUpdateSummaryModalProps> = ({ 
             </div>
           )}
         </div>
-        <button onClick={onClose} className="w-full py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 transition-colors">Close</button>
+        <button type="button" onClick={onClose} className="w-full py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 transition-colors cursor-pointer">Close</button>
       </div>
     </div>
   );

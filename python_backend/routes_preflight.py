@@ -98,6 +98,7 @@ async def api_system_parity(request: Request) -> Dict[str, Any]:
     return {
         "backend": "python-fastapi",
         "agents": sorted(VALID_AGENTS),
+        "routers": ["routes_preflight", "routes_presets", "routes_everos", "routes_mcp", "routes_parity"],
         "routeCount": len(route_entries),
         "routes": route_entries,
         "preflightSupported": True,

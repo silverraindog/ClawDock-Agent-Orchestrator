@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useCallback } from 'react';
+import { useModalEscape } from '../utils/useModalEscape';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { BackendParityPanel } from './BackendParityPanel';
 import { 
@@ -374,6 +375,9 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
 export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ currentAgentId }) => {
   const { serverRequestLogs, loading, error, refresh, clearLogs } = useServerRequestLogs();
   const [inspectModalLog, setInspectModalLog] = useState<ServerRequestLog | null>(null);
+  const inspectModalTitleId = useId();
+  const closeInspectModal = useCallback(() => setInspectModalLog(null), []);
+  useModalEscape(Boolean(inspectModalLog), closeInspectModal);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [windowLogs, setWindowLogs] = useState<ServerRequestLog[]>(() => {
     if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
@@ -741,8 +745,17 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
 
       {/* Inspect Modal Dialog */}
       {inspectModalLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={inspectModalTitleId}
+          onClick={closeInspectModal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
             {/* Modal Header */}
             <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
               <div className="flex items-center gap-3">
@@ -754,7 +767,7 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
                   {inspectModalLog.status}
                 </span>
                 <div>
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2 font-mono">
+                  <h4 id={inspectModalTitleId} className="text-sm font-bold text-white flex items-center gap-2 font-mono">
                     <span className="text-indigo-400">{inspectModalLog.method}</span>
                     <span>{inspectModalLog.pathname || inspectModalLog.url}</span>
                   </h4>

@@ -6,12 +6,14 @@ interface ConfigDiffViewerProps {
   entries: ConfigDiffEntry[];
   onRollback?: () => void;
   rollbackLabel?: string;
+  onOpenHistory?: () => void;
 }
 
 export const ConfigDiffViewer: React.FC<ConfigDiffViewerProps> = ({
   entries,
   onRollback,
   rollbackLabel = 'Rollback to Last Snapshot',
+  onOpenHistory,
 }) => {
   return (
     <div
@@ -28,16 +30,31 @@ export const ConfigDiffViewer: React.FC<ConfigDiffViewerProps> = ({
             ({formatConfigDiffSummary(entries)})
           </span>
         </div>
-        {onRollback && (
-          <button
-            type="button"
-            data-testid="config-diff-rollback-btn"
-            onClick={onRollback}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition-colors cursor-pointer"
-          >
-            <History className="w-3 h-3" />
-            <span>{rollbackLabel}</span>
-          </button>
+        {(onRollback || onOpenHistory) && (
+          <div className="flex items-center gap-1.5">
+            {onOpenHistory && (
+              <button
+                type="button"
+                data-testid="config-diff-history-btn"
+                onClick={onOpenHistory}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-indigo-200 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition-colors cursor-pointer"
+              >
+                <History className="w-3 h-3" />
+                <span>Browse History</span>
+              </button>
+            )}
+            {onRollback && (
+              <button
+                type="button"
+                data-testid="config-diff-rollback-btn"
+                onClick={onRollback}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition-colors cursor-pointer"
+              >
+                <History className="w-3 h-3" />
+                <span>{rollbackLabel}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 

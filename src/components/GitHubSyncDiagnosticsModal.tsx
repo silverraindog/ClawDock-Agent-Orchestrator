@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useId } from 'react';
+import { useModalEscape } from '../utils/useModalEscape';
 import { 
   GitBranch, 
   GitCommit, 
@@ -59,6 +60,9 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
   const [syncState, setSyncState] = useState<'idle' | 'validating' | 'success' | 'error'>('idle');
   const [errorCode, setErrorCode] = useState<string | null>(null);
+
+  const titleId = useId();
+  useModalEscape(isOpen, onClose, isPushing);
 
   if (!isOpen) return null;
 
@@ -219,8 +223,19 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={() => {
+        if (!isPushing) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/50">
           <div className="flex items-center gap-3">
@@ -228,7 +243,7 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
               <GitBranch className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 id={titleId} className="text-base font-bold text-white flex items-center gap-2">
                 GitHub Sync Diagnostics &amp; Real Git Push
               </h2>
               <p className="text-xs text-slate-400">
@@ -237,8 +252,11 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
             </div>
           </div>
           <button
+            type="button"
+            disabled={isPushing}
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+            aria-label="Close GitHub sync diagnostics"
+            className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>

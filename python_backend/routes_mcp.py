@@ -1,0 +1,301 @@
+"""Modular FastAPI router exposing MCP catalog, remote discovery, and validated container runner."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+from fastapi import APIRouter, Request
+from starlette.responses import JSONResponse
+
+try:
+    from .config_preflight import is_supported_agent_id
+    from .docker_manager import get_docker_env
+except ImportError:
+    from config_preflight import is_supported_agent_id
+    from docker_manager import get_docker_env
+
+router = APIRouter(tags=["mcp"])
+
+_OPENCLAW_VPS_SKILLS_URL = "https://openclawvps.io/skills"
+_OPENCLAW_VPS_MCP_URL = "https://openclawvps.io/skills/mcp"
+
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,255}$")
+_SAFE_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_SHELL_META_RE = re.compile(r"[;&|`$><\r\n\0]")
+_UNSAFE_KEYS = {"__proto__", "constructor", "prototype"}
+_MAX_ENV_ENTRIES = 64
+_MAX_ENV_VALUE_LEN = 4096
+_MAX_ARGS = 64
+_MAX_ARG_LEN = 1024
+
+_ALLOWLISTED_REMOTE_SOURCES = (
+    ("mcpservers.org", "https://mcpservers.org/remote-mcp-servers"),
+    ("pulsemcp.com", "https://www.pulsemcp.com/servers?other%5B%5D=remote"),
+)
+
+_OPENCLAW_MCP_SERVERS: List[Dict[str, Any]] = [
+    {
+        "id": "mcp-openclaw-vps-hub",
+        "name": "OpenClaw VPS Remote MCP Hub",
+        "description": "Remote MCP registry server connected to https://openclawvps.io/skills/mcp.",
+        "transport": "sse",
+        "command": "openclaw-mcp-client",
+        "args": ["--registry", _OPENCLAW_VPS_MCP_URL, "--agent", "openclaw"],
+        "env": {
+            "OPENCLAW_VPS_SKILLS_URL": _OPENCLAW_VPS_SKILLS_URL,
+            "OPENCLAW_VPS_MCP_URL": _OPENCLAW_VPS_MCP_URL,
+        },
+        "url": f"{_OPENCLAW_VPS_MCP_URL}/sse",
+        "enabled": True,
+        "category": "OpenClaw VPS",
+        "status": "connected",
+        "toolsProvided": [
+            "openclaw_vps_fetch_skills",
+            "openclaw_vps_deploy_webhook",
+            "openclaw_vps_gateway_route",
+            "openclaw_vps_sync_mcp",
+        ],
+    }
+]
+
+_OFFICIAL_MCP_SERVERS: List[Dict[str, Any]] = [
+    {"id": "filesystem", "name": "Filesystem", "description": "Secure file operations with configurable access controls.", "category": "Developer Tools", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"], "official": True},
+    {"id": "git", "name": "Git", "description": "Tools to read, search, and manipulate Git repositories.", "category": "Developer Tools", "transport": "stdio", "command": "uvx", "args": ["mcp-server-git"], "official": True},
+    {"id": "github", "name": "GitHub", "description": "Repository management, file operations, and GitHub API integration.", "category": "Developer Tools", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "official": True},
+    {"id": "fetch", "name": "Fetch", "description": "Web content fetching and conversion optimized for LLM usage.", "category": "Web & Search", "transport": "stdio", "command": "uvx", "args": ["mcp-server-fetch"], "official": True},
+    {"id": "memory", "name": "Memory", "description": "Knowledge graph-based persistent memory system.", "category": "Knowledge & Memory", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"], "official": True},
+    {"id": "postgres", "name": "PostgreSQL", "description": "Read-only database access with schema inspection.", "category": "Databases", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-postgres"], "official": True},
+    {"id": "sqlite", "name": "SQLite", "description": "Database interaction and business intelligence capabilities.", "category": "Databases", "transport": "stdio", "command": "uvx", "args": ["mcp-server-sqlite"], "official": True},
+    {"id": "brave-search", "name": "Brave Search", "description": "Web and local search using Brave Search API.", "category": "Web & Search", "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-brave-search"], "official": True},
+]
+
+_OFFICIAL_MCP_CATEGORIES = sorted({str(s["category"]) for s in _OFFICIAL_MCP_SERVERS})
+
+
+def _strip_unsafe_keys(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_strip_unsafe_keys(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            str(k): _strip_unsafe_keys(v)
+            for k, v in value.items()
+            if str(k) not in _UNSAFE_KEYS
+        }
+    return value
+
+
+def validate_mcp_run_payload(
+    body: Any,
+    now_ms: Optional[int] = None,
+) -> Tuple[bool, Optional[str], Optional[List[str]], Optional[str]]:
+    """Validate /api/mcp/run payload and build argv list for shell-free Docker execution."""
+    if not isinstance(body, dict):
+        return False, None, None, "Request body must be a JSON object."
+
+    raw_name = body.get("name").strip() if isinstance(body.get("name"), str) else ""
+    raw_image = body.get("image").strip() if isinstance(body.get("image"), str) else ""
+
+    if not raw_name or not _SAFE_NAME_RE.match(raw_name):
+        return False, None, None, "Invalid server name. Use 1-64 alphanumeric characters, dots, dashes, or underscores."
+    if not raw_image or not _SAFE_IMAGE_RE.match(raw_image) or ".." in raw_image or raw_image.startswith("-"):
+        return False, None, None, "Invalid Docker image reference."
+
+    env_flags: List[str] = []
+    raw_env = body.get("env")
+    if raw_env is not None:
+        if not isinstance(raw_env, dict):
+            return False, None, None, "Environment variables must be a key-value object."
+        if len(raw_env) > _MAX_ENV_ENTRIES:
+            return False, None, None, f"At most {_MAX_ENV_ENTRIES} environment variables are allowed."
+        for key, val in raw_env.items():
+            key_str = str(key)
+            if key_str in _UNSAFE_KEYS or not _SAFE_ENV_KEY_RE.match(key_str):
+                return False, None, None, f"Invalid environment variable name: {key_str}"
+            if not isinstance(val, (str, int, float, bool)):
+                return False, None, None, f"Environment variable {key_str} must be a primitive value."
+            val_str = str(val)
+            if len(val_str) > _MAX_ENV_VALUE_LEN or any(ch in val_str for ch in ("\r", "\n", "\0")):
+                return False, None, None, f"Invalid value for environment variable {key_str}."
+            env_flags.extend(["-e", f"{key_str}={val_str}"])
+
+    parsed_args: List[str] = []
+    raw_args = body.get("args")
+    if raw_args is not None and raw_args != "":
+        if isinstance(raw_args, list):
+            if len(raw_args) > _MAX_ARGS:
+                return False, None, None, f"At most {_MAX_ARGS} command arguments are allowed."
+            for item in raw_args:
+                if not isinstance(item, str) or len(item) > _MAX_ARG_LEN or any(ch in item for ch in ("\r", "\n", "\0")):
+                    return False, None, None, "Invalid command argument entry."
+                parsed_args.append(item)
+        elif isinstance(raw_args, str):
+            if _SHELL_META_RE.search(raw_args):
+                return False, None, None, "Command arguments contain unsupported control characters."
+            tokens = [t for t in raw_args.strip().split() if t]
+            if len(tokens) > _MAX_ARGS or any(len(t) > _MAX_ARG_LEN for t in tokens):
+                return False, None, None, "Command arguments exceed allowed count or length."
+            parsed_args.extend(tokens)
+        else:
+            return False, None, None, "Command arguments must be a string or array of strings."
+
+    slug = re.sub(r"-+", "-", re.sub(r"[^a-z0-9]", "-", raw_name.lower())).strip("-")[:40] or "server"
+    stamp = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    container_name = f"mcp-{slug}-{stamp}"
+    docker_args = [
+        "run",
+        "-d",
+        "--name",
+        container_name,
+        "--network",
+        "clawdock_default",
+        *env_flags,
+        raw_image,
+        *parsed_args,
+    ]
+    return True, container_name, docker_args, None
+
+
+def _load_persistence(request: Request) -> Dict[str, Any]:
+    reader = getattr(request.app.state, "read_persistence", None)
+    if callable(reader):
+        data = reader()
+        return data if isinstance(data, dict) else {}
+    target = Path(os.environ.get("CONFIG_STORE_DIR", "/tmp/clawdock_configs")).resolve() / "clawdock_persistence.json"
+    if target.is_file():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return loaded
+        except Exception:
+            pass
+    return {}
+
+
+def _save_persistence(request: Request, data: Dict[str, Any], context_label: str) -> None:
+    writer = getattr(request.app.state, "write_persistence", None)
+    if callable(writer):
+        writer(data, context_label)
+        return
+    base = Path(os.environ.get("CONFIG_STORE_DIR", "/tmp/clawdock_configs")).resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "clawdock_persistence.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+@router.api_route("/api/openclaw/mcp", methods=["GET", "POST"])
+@router.api_route("/api/agents/openclaw/mcp", methods=["GET", "POST"])
+def get_openclaw_mcp() -> Dict[str, Any]:
+    return {
+        "success": True,
+        "agentId": "openclaw",
+        "mcpSourceUrl": _OPENCLAW_VPS_MCP_URL,
+        "mcpServers": _OPENCLAW_MCP_SERVERS,
+    }
+
+
+@router.api_route("/api/mcp/official-catalog", methods=["GET", "POST"])
+@router.api_route("/api/mcp/catalog", methods=["GET", "POST"])
+@router.api_route("/api/mcp/servers", methods=["GET", "POST"])
+@router.api_route("/api/mcp/official", methods=["GET", "POST"])
+def get_official_mcp_catalog() -> Dict[str, Any]:
+    return {
+        "success": True,
+        "source": "https://mcpservers.org/official",
+        "officialRegistryUrl": "https://mcpservers.org/official",
+        "totalServers": len(_OFFICIAL_MCP_SERVERS),
+        "categories": _OFFICIAL_MCP_CATEGORIES,
+        "servers": _OFFICIAL_MCP_SERVERS,
+        "fetchedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+@router.get("/api/mcp/remote-sources")
+async def get_remote_mcp_sources() -> Dict[str, Any]:
+    results: List[Dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        for name, url in _ALLOWLISTED_REMOTE_SOURCES:
+            try:
+                resp = await client.get(url)
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Failed to fetch {name} (HTTP {resp.status_code})")
+                data = resp.json()
+                servers = data.get("servers") if isinstance(data, dict) and isinstance(data.get("servers"), list) else []
+                results.append({"source": name, "servers": servers})
+            except Exception as exc:
+                results.append({"source": name, "error": str(exc), "servers": []})
+    return {"success": True, "sources": results}
+
+
+@router.post("/api/mcp/run")
+async def run_mcp_container(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    ok, container_name, docker_args, error = validate_mcp_run_payload(body)
+    if not ok or not container_name or not docker_args:
+        return JSONResponse(status_code=400, content={"success": False, "error": error or "Invalid request"})
+
+    try:
+        proc = subprocess.run(
+            ["docker", *docker_args],
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=get_docker_env(),
+            check=False,
+        )
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or f"docker exited with code {proc.returncode}").strip()
+            return JSONResponse(status_code=500, content={"success": False, "error": err_msg})
+        return {"success": True, "containerName": container_name, "status": "running"}
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
+
+
+@router.post("/api/mcp/install-to-agent")
+async def install_mcp_to_agent(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    agent_id = body.get("agentId").strip() if isinstance(body.get("agentId"), str) else ""
+    server_config = body.get("mcpServerConfig")
+
+    if not is_supported_agent_id(agent_id):
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported or missing agentId."})
+    if not isinstance(server_config, dict):
+        return JSONResponse(status_code=400, content={"success": False, "error": "mcpServerConfig must be an object."})
+
+    try:
+        persistence = _load_persistence(request)
+        if not isinstance(persistence.get("configs"), dict):
+            persistence["configs"] = {}
+        if not isinstance(persistence["configs"].get(agent_id), dict):
+            persistence["configs"][agent_id] = {"mcpServers": []}
+        if not isinstance(persistence["configs"][agent_id].get("mcpServers"), list):
+            persistence["configs"][agent_id]["mcpServers"] = []
+
+        sanitized = _strip_unsafe_keys(server_config)
+        persistence["configs"][agent_id]["mcpServers"].append(sanitized)
+        _save_persistence(request, persistence, "mcp_install_to_agent")
+        return {
+            "success": True,
+            "agentId": agent_id,
+            "mcpServers": persistence["configs"][agent_id]["mcpServers"],
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})

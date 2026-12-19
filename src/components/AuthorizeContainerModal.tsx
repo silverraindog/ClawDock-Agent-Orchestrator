@@ -31,6 +31,7 @@ interface AuthorizeContainerModalProps {
   preflightReport?: PreflightReport;
   configDiff?: ConfigDiffEntry[];
   onRollbackConfig?: () => void;
+  onOpenHistory?: () => void;
 }
 
 export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = ({
@@ -42,6 +43,7 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
   preflightReport,
   configDiff,
   onRollbackConfig,
+  onOpenHistory,
 }) => {
   useEffect(() => {
     if (!state?.isOpen) return;
@@ -250,6 +252,7 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
             <ConfigDiffViewer
               entries={activeDiff}
               onRollback={onRollbackConfig}
+              onOpenHistory={onOpenHistory}
             />
           )}
 

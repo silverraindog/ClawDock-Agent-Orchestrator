@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { X, Check, Download, ExternalLink, ShieldCheck, Box, Terminal } from 'lucide-react';
 import { SkillItem } from '../types';
+import { useModalEscape } from '../utils/useModalEscape';
 
 interface SkillModalProps {
   skill: SkillItem | null;
@@ -13,12 +14,22 @@ export const SkillModal: React.FC<SkillModalProps> = ({
   onClose,
   onToggleInstall
 }) => {
+  const titleId = useId();
+  useModalEscape(Boolean(skill), onClose);
   if (!skill) return null;
 
   return (
-    <div id="skill-modal-backdrop" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
+    <div
+      id="skill-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in"
+    >
       <div 
         id="skill-modal-content"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Modal Header */}
@@ -29,7 +40,7 @@ export const SkillModal: React.FC<SkillModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-white">{skill?.name || 'Skill Details'}</h3>
+                <h3 id={titleId} className="text-base font-bold text-white">{skill?.name || 'Skill Details'}</h3>
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-mono bg-slate-800 text-slate-300 border border-slate-700">
                   {skill?.version}
                 </span>
@@ -39,8 +50,10 @@ export const SkillModal: React.FC<SkillModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Close skill details"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useId, useCallback } from 'react';
+import { useModalEscape } from '../utils/useModalEscape';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Server, 
@@ -78,6 +79,12 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
   // Custom MCP Modal State
   const [isAddingCustom, setIsAddingCustom] = useState(false);
+  const configureModalTitleId = useId();
+  const customModalTitleId = useId();
+  const closeConfigureModal = useCallback(() => setConfiguringServer(null), []);
+  const closeCustomModal = useCallback(() => setIsAddingCustom(false), []);
+  useModalEscape(Boolean(configuringServer), closeConfigureModal);
+  useModalEscape(isAddingCustom, closeCustomModal);
   const [newServerName, setNewServerName] = useState('');
   const [newServerCommand, setNewServerCommand] = useState('');
   const [newServerArgs, setNewServerArgs] = useState('');
@@ -1717,15 +1724,24 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       {/* MODAL 1: CONFIGURE & INSTALL OFFICIAL SERVER                              */}
       {/* ========================================================================= */}
       {configuringServer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-xl bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={configureModalTitleId}
+          onClick={closeConfigureModal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-start justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
                   <Settings2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <h3 id={configureModalTitleId} className="text-base font-bold text-white flex items-center gap-2">
                     Configure {configuringServer.name}
                   </h3>
                   <p className="text-xs text-slate-400">
@@ -1734,8 +1750,10 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                 </div>
               </div>
               <button
-                onClick={() => setConfiguringServer(null)}
-                className="text-slate-400 hover:text-white text-lg p-1"
+                type="button"
+                aria-label="Close configure MCP server modal"
+                onClick={closeConfigureModal}
+                className="text-slate-400 hover:text-white text-lg p-1 cursor-pointer"
               >
                 ✕
               </button>
@@ -1840,16 +1858,26 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       {/* MODAL 2: REGISTER CUSTOM MCP SERVER                                       */}
       {/* ========================================================================= */}
       {isAddingCustom && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={customModalTitleId}
+          onClick={closeCustomModal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-4"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <h3 id={customModalTitleId} className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-400" />
                 Register Custom MCP Server into mcpServers
               </h3>
               <button
-                onClick={() => setIsAddingCustom(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                type="button"
+                onClick={closeCustomModal}
+                className="text-xs text-slate-400 hover:text-white cursor-pointer"
               >
                 Cancel
               </button>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useId, lazy, Suspense } from 'react';
 import { 
   LayoutDashboard, 
   Sliders, 
@@ -21,6 +21,7 @@ import {
   AlertTriangle,
   Info,
   Save,
+  History,
   FolderTree,
   Network,
   PackageCheck,
@@ -103,8 +104,10 @@ import {
 } from './components/ContainerHealthDot';
 import { DashboardTab } from './components/DashboardTab';
 import { TabLoadingFallback } from './components/TabLoadingFallback';
+import { TabErrorBoundary } from './components/TabErrorBoundary';
 import { MainTab, isNavItemActive } from './config/navigation';
 import {
+  computeConfigDiff,
   evaluateSaveReview,
   getLatestConfigSnapshot,
   saveConfigSnapshot,
@@ -112,6 +115,9 @@ import {
 } from './utils/configDiff';
 import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { UnsavedChangesModal } from './components/UnsavedChangesModal';
+import { ConfigSnapshotHistoryModal } from './components/ConfigSnapshotHistoryModal';
+import { useModalEscape } from './utils/useModalEscape';
 
 const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
 const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
@@ -142,6 +148,13 @@ import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigStri
 
 export default function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
+  const [pendingAgentSwitch, setPendingAgentSwitch] = useState<{
+    targetAgentId: AgentId;
+    targetTab?: MainTab;
+  } | null>(null);
+  const switchAfterSaveRef = useRef<{ targetAgentId: AgentId; targetTab?: MainTab } | null>(null);
+  const restartModalTitleId = useId();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -192,6 +205,9 @@ export default function App() {
   });
   const [selectedAgentId, setSelectedAgentId] = useState<AgentId>('hermes-agent');
   const [configs, setConfigs] = useState<Record<AgentId, AgentFullConfig>>(DEFAULT_CONFIGS);
+  const [savedConfigs, setSavedConfigs] = useState<Record<AgentId, AgentFullConfig>>(() =>
+    JSON.parse(JSON.stringify(DEFAULT_CONFIGS))
+  );
   const [skills, setSkills] = useState<SkillItem[]>(INITIAL_SKILLS);
   const [agentSkillsMap, setAgentSkillsMap] = useState<Record<AgentId, AgentInstalledSkill[]>>(() => {
     try {
@@ -573,29 +589,32 @@ export default function App() {
     // 2. Load all agent configs
     fetchAllAgentConfigs().then(loaded => {
       if (loaded && Object.keys(loaded).length > 0) {
-        setConfigs(prev => {
+        const mergeLoaded = (prev: Record<AgentId, AgentFullConfig>) => {
           const merged: Record<string, AgentFullConfig> = { ...prev };
           for (const [key, cfg] of Object.entries(loaded)) {
-            const prevCfg = prev[key];
+            const prevCfg = prev[key as AgentId];
             merged[key] = {
               ...(prevCfg || {}),
               ...cfg,
               ...((prevCfg?.gateway || cfg.gateway) ? {
-                gateway: {
-                  ...(prevCfg?.gateway || {}),
-                  ...(cfg.gateway || {})
-                }
+                gateway: prevCfg?.gateway && cfg.gateway
+                  ? { ...prevCfg.gateway, ...cfg.gateway }
+                  : (cfg.gateway || prevCfg!.gateway)
               } : {}),
               fallback: {
                 ...(prevCfg?.fallback || {}),
                 ...(cfg.fallback || {}),
+                enabled: cfg.fallback?.enabled ?? prevCfg?.fallback?.enabled ?? false,
+                strategy: cfg.fallback?.strategy ?? prevCfg?.fallback?.strategy ?? 'on_error',
                 apiKey: cfg.fallback?.apiKey || prevCfg?.fallback?.apiKey || '',
                 baseUrl: cfg.fallback?.baseUrl || prevCfg?.fallback?.baseUrl || ''
               }
             };
           }
-          return merged;
-        });
+          return merged as Record<AgentId, AgentFullConfig>;
+        };
+        setConfigs(mergeLoaded);
+        setSavedConfigs(prev => JSON.parse(JSON.stringify(mergeLoaded(prev))));
       }
     }).catch(err => {
       console.error('[Clawdock Config] fetchAllAgentConfigs failed:', err);
@@ -899,38 +918,17 @@ export default function App() {
       const endpoint = `/api/agents/${agentId}/docker-exec-config`;
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [HTTP] Requesting container exec config from ${endpoint}...`);
       
-      // Output complete request payload to browser console
-      console.log('[fetchAndInjectConfig] Complete Request Payload:', {
-        agentId,
-        endpoint,
-        method: 'POST',
-        headers: { 'Accept': 'application/json' },
-        body: null,
-        timestamp: new Date().toISOString()
-      });
-
       let res: Response;
       try {
         res = await fetch(endpoint, { method: 'POST' });
         if (res.status === 405) {
           verboseLogs.push(`[${new Date().toLocaleTimeString()}] [WARN] POST returned 405 Method Not Allowed. Retrying with GET...`);
           console.warn(`[Config Injection] POST ${endpoint} returned 405 Method Not Allowed. Falling back to GET...`);
-          console.log('[fetchAndInjectConfig] Complete Request Payload (Fallback Retry):', {
-            agentId,
-            endpoint,
-            method: 'GET',
-            headers: { 'Accept': 'application/json' }
-          });
           res = await fetch(endpoint, { method: 'GET' });
         }
       } catch (netErr: any) {
         try {
           verboseLogs.push(`[${new Date().toLocaleTimeString()}] [RETRY] Network retry with GET ${endpoint}...`);
-          console.log('[fetchAndInjectConfig] Complete Request Payload (Network Retry):', {
-            agentId,
-            endpoint,
-            method: 'GET'
-          });
           res = await fetch(endpoint, { method: 'GET' });
         } catch {
           throw new NetworkTransportError(
@@ -942,8 +940,6 @@ export default function App() {
         }
       }
 
-      // Output response status to browser console
-      console.log('[fetchAndInjectConfig] Response Status:', res.status, res.statusText, 'from', endpoint);
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [HTTP] ${endpoint} responded with HTTP ${res.status} ${res.statusText}`);
 
       if (!res.ok) {
@@ -966,8 +962,6 @@ export default function App() {
         );
       }
 
-      // Output full JSON body to browser console
-      console.log('[fetchAndInjectConfig] Full JSON Body:', data);
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [PARSE] JSON response successfully parsed (keys: ${Object.keys(data).join(', ')})`);
 
       if (!data || !data.success) {
@@ -1100,19 +1094,16 @@ export default function App() {
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [VALIDATION] Schema passed (${appliedConfig.schemaVersion || 'v1'}). Model: ${appliedConfig.model?.provider}/${appliedConfig.model?.model} (temp: ${appliedConfig.model?.temperature})`);
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [APPLY] Updating active application state for ${agentId}...`);
 
-      // Valid configuration passed all checks -> update state
+      // Valid configuration passed all checks -> update state and saved baseline
       setConfigs(prev => ({
         ...prev,
         [agentId]: appliedConfig
       }));
-
-      // Output to Browser Console
-      console.group(`%c[ClawDock Container Exec Injection] Agent: ${agentId}`, 'color: #10b981; font-weight: bold; font-size: 12px;');
-      console.log(`Execution duration: ${Date.now() - startTime}ms | Timestamp: ${timestamp}`);
-      console.log('Verbose Execution Logs:\n' + verboseLogs.join('\n'));
-      console.log('Raw Injected JSON Payload:', data);
-      console.log('Active Injected Configuration:', appliedConfig);
-      console.groupEnd();
+      setSavedConfigs(prev => ({
+        ...prev,
+        [agentId]: JSON.parse(JSON.stringify(appliedConfig))
+      }));
+      verboseLogs.push(`[${timestamp}] [DONE] Completed in ${Date.now() - startTime}ms.`);
 
       // Store in verbose log inspector state
       setInjectionVerboseLogForAgent(agentId, {
@@ -1144,10 +1135,7 @@ export default function App() {
     } catch (e: any) {
       verboseLogs.push(`[${new Date().toLocaleTimeString()}] [ERROR] ${e.message}`);
 
-      console.group(`%c[ClawDock Config Injection ERROR] Agent: ${agentId}`, 'color: #f43f5e; font-weight: bold; font-size: 12px;');
-      console.error('Execution Logs:\n' + verboseLogs.join('\n'));
-      console.error('Error Details:', e);
-      console.groupEnd();
+      console.error(`[ClawDock Config Injection ERROR] Agent ${agentId}:`, e?.message || e);
 
       setInjectionVerboseLogForAgent(agentId, {
         action: 'Inject from Container Exec (Failed)',
@@ -1311,6 +1299,7 @@ export default function App() {
 
       await logPersistenceStateForGatewayWrite('handleSetupGateway (AFTER write)', savedGateway);
 
+      saveLocalPersistence('gateway', savedGateway);
       setConfigs(prev => {
         const nextOpenClaw: AgentFullConfig = {
           ...(prev.openclaw || DEFAULT_CONFIGS.openclaw),
@@ -1321,8 +1310,17 @@ export default function App() {
         };
         const nextConfigs = { ...prev, openclaw: nextOpenClaw };
         saveLocalPersistence('configs', nextConfigs);
-        saveLocalPersistence('gateway', savedGateway);
         return nextConfigs;
+      });
+      setSavedConfigs(savedPrev => {
+        const baseOpenClaw = (savedPrev.openclaw || DEFAULT_CONFIGS.openclaw) as AgentFullConfig;
+        return {
+          ...savedPrev,
+          openclaw: JSON.parse(JSON.stringify({
+            ...baseOpenClaw,
+            gateway: { ...(baseOpenClaw.gateway || {}), ...savedGateway }
+          }))
+        };
       });
 
       setGatewayStatus({
@@ -1432,6 +1430,16 @@ export default function App() {
             }
           }
         }));
+        setSavedConfigs(savedPrev => {
+          const baseOpenClaw = (savedPrev.openclaw || DEFAULT_CONFIGS.openclaw) as AgentFullConfig;
+          return {
+            ...savedPrev,
+            openclaw: JSON.parse(JSON.stringify({
+              ...baseOpenClaw,
+              gateway: { ...(baseOpenClaw.gateway || {}), ...resolvedGateway }
+            }))
+          };
+        });
         return;
       }
 
@@ -2467,11 +2475,25 @@ export default function App() {
         note: restartContainer ? 'Verified and saved to active container' : 'Saved to configuration file on disk'
       };
 
+      setSavedConfigs(prev => ({
+        ...prev,
+        [selectedAgentId]: JSON.parse(JSON.stringify(normalizedConfig))
+      }));
+
       setLastKnownGoodConfigs(prev => {
         const next = { ...prev, [selectedAgentId]: lkgcSnapshot };
         saveLocalLastKnownGoodConfig(lkgcSnapshot);
         return next;
       });
+
+      if (switchAfterSaveRef.current) {
+        const pending = switchAfterSaveRef.current;
+        switchAfterSaveRef.current = null;
+        setSelectedAgentId(pending.targetAgentId);
+        if (pending.targetTab) {
+          setCurrentTab(pending.targetTab);
+        }
+      }
 
       setCheckpointHistoryMap(prev => {
         const currentList = prev[selectedAgentId] || [];
@@ -2512,6 +2534,86 @@ export default function App() {
       setIsSavingConfig(false);
     }
   };
+
+  const dirtyEntriesByAgent = useMemo(() => {
+    const result = {} as Record<AgentId, ReturnType<typeof computeConfigDiff>>;
+    const ids = Object.keys(DEFAULT_CONFIGS) as AgentId[];
+    for (const id of ids) {
+      result[id] = computeConfigDiff(
+        savedConfigs[id] || DEFAULT_CONFIGS[id],
+        configs[id] || DEFAULT_CONFIGS[id]
+      );
+    }
+    return result;
+  }, [configs, savedConfigs]);
+
+  const dirtyAgentIds = useMemo(
+    () => (Object.keys(dirtyEntriesByAgent) as AgentId[]).filter((id) => dirtyEntriesByAgent[id].length > 0),
+    [dirtyEntriesByAgent]
+  );
+
+  const currentDirtyEntries = dirtyEntriesByAgent[selectedAgentId] || [];
+  const isCurrentAgentDirty = currentDirtyEntries.length > 0;
+
+  const handleRequestAgentSwitch = useCallback(
+    (targetAgentId: AgentId, targetTab?: MainTab) => {
+      if (targetAgentId === selectedAgentId) {
+        if (targetTab) setCurrentTab(targetTab);
+        return;
+      }
+      if ((dirtyEntriesByAgent[selectedAgentId] || []).length > 0) {
+        setPendingAgentSwitch({ targetAgentId, targetTab });
+        return;
+      }
+      setSelectedAgentId(targetAgentId);
+      if (targetTab) setCurrentTab(targetTab);
+    },
+    [selectedAgentId, dirtyEntriesByAgent]
+  );
+
+  useEffect(() => {
+    if (dirtyAgentIds.length === 0) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyAgentIds.length]);
+
+  const handleSaveConfigRef = useRef(handleSaveConfig);
+  handleSaveConfigRef.current = handleSaveConfig;
+
+  useEffect(() => {
+    const onSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        if (
+          isCommandPaletteOpen ||
+          isSnapshotHistoryOpen ||
+          isDiscoveryOpen ||
+          Boolean(saveConfirmationState?.isOpen) ||
+          Boolean(restartConfirmationState?.isOpen) ||
+          Boolean(pendingAgentSwitch)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        void handleSaveConfigRef.current(true);
+      }
+    };
+    window.addEventListener('keydown', onSaveShortcut);
+    return () => window.removeEventListener('keydown', onSaveShortcut);
+  }, [
+    isCommandPaletteOpen,
+    isSnapshotHistoryOpen,
+    isDiscoveryOpen,
+    saveConfirmationState?.isOpen,
+    restartConfirmationState?.isOpen,
+    pendingAgentSwitch,
+  ]);
+
+  const closeRestartConfirmation = useCallback(() => setRestartConfirmationState(null), []);
+  useModalEscape(Boolean(restartConfirmationState?.isOpen), closeRestartConfirmation);
 
   // Restore Last Known Good Configuration (LKGC) for an agent
   const handleRestoreLastKnownGoodConfig = async (agentId: AgentId = selectedAgentId) => {
@@ -3720,15 +3822,22 @@ export default function App() {
                   data-testid={`sidebar-agent-health-${ag.id}`}
                   data-health-status={ag.status}
                   data-transitioning={isAgentTransitioning ? 'true' : 'false'}
-                  onClick={() => setSelectedAgentId(ag.id)}
-                  title={`${ag.name}: ${ag.status}${ag.status === 'running' ? ` • Up ${formatContainerUptime(ag.uptimeSeconds)}` : ''}`}
-                  aria-label={`${ag.name} container health: ${ag.status}${ag.status === 'running' ? `, uptime ${formatContainerUptime(ag.uptimeSeconds)}` : ''}`}
+                  onClick={() => handleRequestAgentSwitch(ag.id)}
+                  title={`${ag.name}: ${ag.status}${ag.status === 'running' ? ` • Up ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 ? ' • Unsaved changes' : ''}`}
+                  aria-label={`${ag.name} container health: ${ag.status}${ag.status === 'running' ? `, uptime ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 ? ', has unsaved changes' : ''}`}
                   className={`relative w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
                     isSelected
                       ? `${getHealthBadgeClasses(ag.status, isAgentTransitioning)} ring-1 ring-indigo-400/50`
                       : `bg-slate-900/80 ${unselectedStatusBorder} ${isAgentTransitioning ? 'animate-health-badge-pulse ring-1 ring-current/35' : ''} hover:border-slate-700 hover:bg-slate-800/80`
                   }`}
                 >
+                  {(dirtyEntriesByAgent[ag.id]?.length || 0) > 0 && (
+                    <span
+                      data-testid={`sidebar-agent-dirty-${ag.id}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950"
+                    />
+                  )}
                   {isAgentTransitioning && (
                     <span
                       aria-hidden="true"
@@ -3787,7 +3896,7 @@ export default function App() {
         <Navbar
           agents={agents}
           selectedAgentId={selectedAgentId}
-          onSelectAgent={setSelectedAgentId}
+          onSelectAgent={(id) => handleRequestAgentSwitch(id)}
           dockerInfo={dockerInfo}
           onRefreshDetect={handleDetectAgents}
           onToggleContainer={() => {
@@ -3846,6 +3955,48 @@ export default function App() {
 
             {/* Quick Agent Info & Docking Switch */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs text-slate-400">
+              {dirtyAgentIds.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="unsaved-changes-indicator"
+                  onClick={() => {
+                    if (isCurrentAgentDirty) {
+                      void handleSaveConfig(true);
+                    } else if (dirtyAgentIds[0]) {
+                      handleRequestAgentSwitch(dirtyAgentIds[0], 'config');
+                    }
+                  }}
+                  title={
+                    isCurrentAgentDirty
+                      ? `${currentDirtyEntries.length} unsaved change(s) on ${currentAgent?.name || selectedAgentId} — click to save (Ctrl/Cmd+S)`
+                      : `Unsaved draft edits on ${dirtyAgentIds.join(', ')}`
+                  }
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span>
+                    {isCurrentAgentDirty
+                      ? `Unsaved (${currentDirtyEntries.length})`
+                      : `${dirtyAgentIds.length} Draft${dirtyAgentIds.length === 1 ? '' : 's'}`}
+                  </span>
+                  {isCurrentAgentDirty && (
+                    <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-950/80 border border-amber-500/30 text-[9px] font-mono text-amber-300">
+                      ⌘S
+                    </kbd>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                id="open-snapshot-history-btn"
+                data-testid="open-snapshot-history-btn"
+                onClick={() => setIsSnapshotHistoryOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                title={`Browse snapshot history for ${currentAgent?.name || selectedAgentId}`}
+              >
+                <History className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden sm:inline">History</span>
+              </button>
               <button
                 type="button"
                 id="open-command-palette-btn"
@@ -3945,6 +4096,11 @@ export default function App() {
             />
           )}
 
+          <TabErrorBoundary
+            resetKey={`${currentTab}:${selectedAgentId}`}
+            tabLabel={navItems.find((item) => isNavItemActive(currentTab, item.id))?.label || currentTab}
+            onGoHome={() => setCurrentTab('dashboard')}
+          >
           <Suspense fallback={<TabLoadingFallback />}>
           {currentTab === 'dashboard' && (
             <DashboardTab
@@ -3959,7 +4115,7 @@ export default function App() {
               onOpenDiscovery={handleOpenDiscoveryModal}
               allAgents={agents}
               onRestartAgent={handleRestartAgent}
-              onSelectAgent={setSelectedAgentId}
+              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               presets={presets}
               onApplyPresetToAgent={handleApplyPresetToAgent}
               onAddToast={addToast}
@@ -3975,8 +4131,7 @@ export default function App() {
                 agents={agents.length > 0 ? agents : INITIAL_AGENTS}
                 configs={configs}
                 onSelectAgentTab={(agentId, tab) => {
-                  setSelectedAgentId(agentId);
-                  setCurrentTab(tab as MainTab);
+                  handleRequestAgentSwitch(agentId, tab as MainTab);
                 }}
                 onRefresh={() => {
                   void handleDetectAgents();
@@ -4069,7 +4224,7 @@ export default function App() {
               onChangeSection={(section) => setCurrentTab(section)}
               agents={agents.length > 0 ? agents : INITIAL_AGENTS}
               selectedAgentId={selectedAgentId}
-              onSelectAgent={setSelectedAgentId}
+              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               configs={configs}
               onUpdateAgentStorage={(targetId, storage) => {
                 setConfigs(prev => {
@@ -4098,8 +4253,7 @@ export default function App() {
               onSaveAgentConfig={(restart) => handleSaveConfig(restart)}
               onAddToast={addToast}
               onOpenAgentConfig={(agentId) => {
-                setSelectedAgentId(agentId);
-                setCurrentTab('config');
+                handleRequestAgentSwitch(agentId, 'config');
               }}
             />
           )}
@@ -4110,7 +4264,7 @@ export default function App() {
               onChangeSection={(section) => setCurrentTab(section)}
               agents={agents.length > 0 ? agents : INITIAL_AGENTS}
               selectedAgentId={selectedAgentId}
-              onSelectAgent={setSelectedAgentId}
+              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               installedSkills={currentAgentInstalledSkills}
               allAgentSkillsMap={agentSkillsMap}
               isLoadingInstalled={loadingAgentSkills}
@@ -4197,7 +4351,7 @@ export default function App() {
             <AgentLogsTab
               agents={agents}
               selectedAgentId={selectedAgentId}
-              onSelectAgent={setSelectedAgentId}
+              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
             />
           )}
 
@@ -4213,6 +4367,7 @@ export default function App() {
             <VerifiedUpdatesTab selectedAgentId={selectedAgentId} />
           )}
           </Suspense>
+          </TabErrorBoundary>
         </main>
 
         {/* Docked Bottom Menu (When docked to screen bottom) */}
@@ -4276,7 +4431,10 @@ export default function App() {
       {saveConfirmationState?.isOpen && (
         <AuthorizeContainerModal
           state={saveConfirmationState}
-          onClose={() => setSaveConfirmationState(null)}
+          onClose={() => {
+            switchAfterSaveRef.current = null;
+            setSaveConfirmationState(null);
+          }}
           onToggleWebhookNotifications={(enabled) =>
             setSaveConfirmationState((prev) =>
               prev ? { ...prev, webhookNotificationsEnabled: enabled } : prev
@@ -4328,17 +4486,99 @@ export default function App() {
                 }
               : undefined
           }
+          onOpenHistory={() => {
+            setSaveConfirmationState(null);
+            setIsSnapshotHistoryOpen(true);
+          }}
         />
       )}
+
+      <ConfigSnapshotHistoryModal
+        isOpen={isSnapshotHistoryOpen}
+        agentId={selectedAgentId}
+        agentName={currentAgent?.name || selectedAgentId}
+        currentConfig={currentConfig}
+        lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
+        onClose={() => setIsSnapshotHistoryOpen(false)}
+        onRestoreSnapshot={(restoredConfig, label) => {
+          setConfigs((prev) => {
+            const next = { ...prev, [selectedAgentId]: restoredConfig };
+            saveLocalPersistence('configs', next);
+            return next;
+          });
+          addToast(
+            'info',
+            'Snapshot Loaded into Editor',
+            `Loaded "${label}" for ${currentAgent?.name || selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
+          );
+        }}
+      />
+
+      <UnsavedChangesModal
+        isOpen={Boolean(pendingAgentSwitch)}
+        currentAgentName={currentAgent?.name || selectedAgentId}
+        targetAgentName={
+          (agents.length > 0 ? agents : INITIAL_AGENTS).find(
+            (ag) => ag.id === pendingAgentSwitch?.targetAgentId
+          )?.name || pendingAgentSwitch?.targetAgentId || ''
+        }
+        changedEntries={currentDirtyEntries}
+        onCancel={() => setPendingAgentSwitch(null)}
+        onKeepDraftAndSwitch={() => {
+          if (!pendingAgentSwitch) return;
+          const { targetAgentId, targetTab } = pendingAgentSwitch;
+          setPendingAgentSwitch(null);
+          setSelectedAgentId(targetAgentId);
+          if (targetTab) setCurrentTab(targetTab);
+        }}
+        onDiscardAndSwitch={() => {
+          if (!pendingAgentSwitch) return;
+          const { targetAgentId, targetTab } = pendingAgentSwitch;
+          const reverted = JSON.parse(
+            JSON.stringify(savedConfigs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId])
+          );
+          setConfigs((prev) => {
+            const next = { ...prev, [selectedAgentId]: reverted };
+            saveLocalPersistence('configs', next);
+            return next;
+          });
+          setPendingAgentSwitch(null);
+          setSelectedAgentId(targetAgentId);
+          if (targetTab) setCurrentTab(targetTab);
+          addToast('info', 'Draft Discarded', `Reverted unsaved edits on ${currentAgent?.name || selectedAgentId}.`);
+        }}
+        onSaveAndSwitch={() => {
+          if (!pendingAgentSwitch) return;
+          switchAfterSaveRef.current = pendingAgentSwitch;
+          setPendingAgentSwitch(null);
+          void handleSaveConfig(true);
+        }}
+      />
 
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         agents={agents.length > 0 ? agents : INITIAL_AGENTS}
         selectedAgentId={selectedAgentId}
-        onSelectAgent={setSelectedAgentId}
+        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
         onNavigateTab={(tab) => setCurrentTab(tab)}
         extraActions={[
+          {
+            id: 'action-save-active-config',
+            label: `Save ${currentAgent?.name || 'Agent'} Configuration`,
+            subtitle: 'Run pre-flight checks and review diff (Ctrl/Cmd+S)',
+            group: 'Actions',
+            keywords: 'save apply commit shortcut diff',
+            onSelect: () => void handleSaveConfig(true),
+          },
+          {
+            id: 'action-snapshot-history',
+            label: 'Open Snapshot History',
+            subtitle: `Browse & diff saved snapshots for ${currentAgent?.name || selectedAgentId}`,
+            group: 'Actions',
+            keywords: 'history rollback snapshot restore diff',
+            onSelect: () => setIsSnapshotHistoryOpen(true),
+          },
           {
             id: 'action-refresh-fleet',
             label: 'Refresh Agent Detection',
@@ -4362,20 +4602,31 @@ export default function App() {
 
       {/* Visual Restart Confirmation Modal */}
       {restartConfirmationState?.isOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={restartModalTitleId}
+          onClick={closeRestartConfirmation}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl animate-in zoom-in-95 duration-200"
+          >
             <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20">
                   <Terminal className="w-5 h-5 text-indigo-400" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Confirm Container Restart</h3>
+                  <h3 id={restartModalTitleId} className="text-sm font-bold text-white">Confirm Container Restart</h3>
                   <p className="text-[11px] text-slate-400">Explicit verification of target container</p>
                 </div>
               </div>
               <button 
-                onClick={() => setRestartConfirmationState(null)}
+                type="button"
+                aria-label="Close restart confirmation modal"
+                onClick={closeRestartConfirmation}
                 className="text-slate-400 hover:text-white p-1 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />

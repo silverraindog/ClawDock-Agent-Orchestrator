@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { 
   Search, 
   Container, 
@@ -23,6 +23,7 @@ import {
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';
 import { buildAgentSelectionMap, normalizeDiscoveredContainers } from '../utils/containerDiscovery';
+import { useModalEscape } from '../utils/useModalEscape';
 
 interface ContainerDiscoveryModalProps {
   isOpen: boolean;
@@ -41,6 +42,8 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   onUnbindContainer,
   onStartAgent
 }) => {
+  const titleId = useId();
+  useModalEscape(isOpen, onClose);
   const linkableAgents = React.useMemo<AgentInfo[]>(() => {
     const map = new Map<AgentId, AgentInfo>();
     INITIAL_AGENTS.forEach(ag => map.set(ag.id, ag));
@@ -128,44 +131,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
         parsedPayload?.containers
       );
 
-      const previewSelectionMap = buildAgentSelectionMap(containers, linkableAgents);
-
       const cacheControlHeader = res.headers.get('cache-control') || '(none)';
-      console.groupCollapsed(
-        `[ContainerDiscoveryModal] ${isManual ? 'Manual Socket Re-scan' : 'Discovery Scan'} Raw Output (${res.status} • ${containers.length} containers)`
-      );
-      console.log('Endpoint:', endpoint);
-      console.log('HTTP Status:', res.status, res.statusText);
-      console.log('Response Cache-Control:', cacheControlHeader);
-      console.log('Raw Backend Response Text:', rawResponseText);
-      console.log('Parsed Backend JSON Payload:', parsedPayload);
-      console.log('Props `agents` received:', agents);
-      console.log('Resolved `linkableAgents` for "Link to:" select:', linkableAgents.map(a => ({ id: a.id, name: a.name })));
-      console.log(
-        'Container -> "Link to:" target resolution:',
-        containers.map(c => ({
-          id: c.id,
-          name: c.name,
-          suggestedAgentId: c.suggestedAgentId ?? null,
-          isBoundTo: c.isBoundTo ?? null,
-          resolvedDropdownValue: previewSelectionMap[c.id]
-        }))
-      );
-      if (isManual) {
-        const prevIds = new Set<string>(previousContainers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
-        const nextIds = new Set<string>(containers.map(c => `${c.id}:${c.status}:${c.isBoundTo || ''}`));
-        const added = Array.from(nextIds).filter(x => !prevIds.has(x));
-        const removed = Array.from(prevIds).filter(x => !nextIds.has(x));
-        console.log('Cache Verification Diff (Previous vs Fresh Socket Scan):', {
-          cacheMatched: added.length === 0 && removed.length === 0,
-          added,
-          removed,
-          previousCachedCount: parsedPayload?.previousCachedCount ?? previousContainers.length,
-          freshSocketCount: parsedPayload?.freshSocketCount ?? containers.length,
-          simulated: Boolean(parsedPayload?.simulated)
-        });
-      }
-      console.groupEnd();
 
       if (res.ok && parsedPayload) {
         setDiscoveredContainers(containers);
@@ -313,9 +279,16 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+    >
       <div 
         id="container-discovery-modal"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden"
       >
         {/* Modal Header */}
@@ -326,7 +299,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white">
+                <h2 id={titleId} className="text-base font-bold text-white">
                   Find Existing Docker Containers &amp; Socket Diagnostics
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
@@ -340,7 +313,9 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
           </div>
 
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close container discovery modal"
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />

@@ -9,7 +9,7 @@ import { spawn, spawnSync, execSync, execFileSync, execFile, exec } from 'child_
 import { createServer as createViteServer } from 'vite';
 import YAML from 'yaml';
 import * as TOML from 'smol-toml';
-import { OFFICIAL_MCP_REGISTRY, OFFICIAL_MCP_CATEGORIES } from './src/data/officialMcpServers';
+
 import {
   AGENTGATEWAY_DEFAULT_SETTINGS,
   AGENTGATEWAY_SAFE_CONTAINER_NAME_RE,
@@ -47,6 +47,10 @@ import {
   mergeZeroClawTomlConfig,
 } from './src/utils/configParser';
 import { createSystemRouter } from './server/routesSystem';
+import { createPresetsRouter } from './server/routesPresets';
+import { createMcpRouter } from './server/routesMcp';
+import { createEverOSRouter } from './server/routesEverOS';
+import { createParityRouter } from './server/routesParity';
 
 const app = express();
 const PORT = 3000;
@@ -590,10 +594,13 @@ async function handleModelsRequest(req: any, res: any) {
 app.all([
   '/api/models',
   '/api/models/*',
+  '/api/model/list',
+  '/api/proxy',
   '/api/proxy/models',
   '/api/proxy/models/*',
   '/api/proxy/model-list',
   '/api/proxy/model-list/*',
+  '/api/agents/models',
   '/api/agents/:id/models'
 ], async (req, res) => {
   return handleModelsRequest(req, res);
@@ -774,9 +781,13 @@ app.all(['/api/test-conn-v2', '/api/test-connection'], async (req, res) => {
 });
 
 // Benchmark Latency Route for LLM Provider base URLs
-app.post('/api/benchmark', async (req, res) => {
+const handleBenchmarkRequest: express.RequestHandler = async (req, res) => {
   try {
-    const { provider, baseUrl: rawBaseUrl } = req.body;
+    const payload: any = {
+      ...(req.query || {}),
+      ...(req.body && typeof req.body === 'object' ? req.body : {})
+    };
+    const { provider, baseUrl: rawBaseUrl } = payload;
     const cleanProvider = (provider || 'ollama').toLowerCase();
     const baseUrl = (rawBaseUrl || '')
       .replace(/11434host:11434/g, '11434')
@@ -876,114 +887,13 @@ app.post('/api/benchmark', async (req, res) => {
       message: `Internal server failure in /api/benchmark: ${err.message}`
     });
   }
-});
+};
 
-// OpenClaw MCP endpoint
-app.all(['/api/openclaw/mcp', '/api/agents/openclaw/mcp'], (req, res) => {
-  res.json({
-    success: true,
-    agentId: 'openclaw',
-    mcpServers: [
-      {
-        id: 'mcp-openclaw-vps-hub',
-        name: 'OpenClaw VPS Remote MCP Hub',
-        description: 'Remote MCP registry server connected to https://openclawvps.io/skills/mcp.',
-        transport: 'sse',
-        command: 'openclaw-mcp-client',
-        args: ['--registry', 'https://openclawvps.io/skills/mcp', '--agent', 'openclaw'],
-        env: {
-          OPENCLAW_VPS_SKILLS_URL: 'https://openclawvps.io/skills',
-          OPENCLAW_VPS_MCP_URL: 'https://openclawvps.io/skills/mcp'
-        },
-        url: 'https://openclawvps.io/skills/mcp/sse',
-        enabled: true,
-        category: 'OpenClaw VPS',
-        status: 'connected',
-        toolsProvided: ['openclaw_vps_fetch_skills', 'openclaw_vps_deploy_webhook', 'openclaw_vps_gateway_route', 'openclaw_vps_sync_mcp']
-      }
-    ]
-  });
-});
+app.get('/api/benchmark', handleBenchmarkRequest);
+app.post('/api/benchmark', handleBenchmarkRequest);
+app.put('/api/benchmark', handleBenchmarkRequest);
 
-// Official MCP Servers Catalog Endpoint (https://mcpservers.org/official)
-app.all(['/api/mcp/official-catalog', '/api/mcp/catalog', '/api/mcp/servers', '/api/mcp/official'], (req, res) => {
-  res.json({
-    success: true,
-    source: 'https://mcpservers.org/official',
-    officialRegistryUrl: 'https://mcpservers.org/official',
-    totalServers: OFFICIAL_MCP_REGISTRY.length,
-    categories: OFFICIAL_MCP_CATEGORIES,
-    servers: OFFICIAL_MCP_REGISTRY,
-    fetchedAt: new Date().toISOString()
-  });
-});
-
-// New Remote MCP Sources Endpoints
-app.get('/api/mcp/remote-sources', async (req, res) => {
-  const sources = [
-    { name: 'mcpservers.org', url: 'https://mcpservers.org/remote-mcp-servers' },
-    { name: 'pulsemcp.com', url: 'https://www.pulsemcp.com/servers?other%5B%5D=remote' }
-  ];
-
-  const results = await Promise.all(
-    sources.map(async (source) => {
-      try {
-        const response = await fetch(source.url);
-        if (!response.ok) throw new Error(`Failed to fetch ${source.name}`);
-        const data = await response.json();
-        return { source: source.name, servers: data.servers || [] };
-      } catch (err: any) {
-        return { source: source.name, error: err.message, servers: [] };
-      }
-    })
-  );
-
-  res.json({ success: true, sources: results });
-});
-
-
-// Run MCP server as Docker container
-app.post('/api/mcp/run', async (req, res) => {
-  const { image, name, env, args } = req.body;
-  const containerName = `mcp-${name.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now()}`;
-  const envArgs = Object.entries(env || {}).map(([k, v]) => `-e ${k}=${v}`).join(' ');
-  const command = `docker run -d --name ${containerName} --network clawdock_default ${envArgs} ${image} ${args || ''}`;
-
-  try {
-    execSync(command);
-    jsonConsoleLog('INFO', 'mcp-orchestrator', `Started MCP server container: ${containerName}`);
-    res.json({ success: true, containerName, status: 'running' });
-  } catch (err: any) {
-    jsonConsoleLog('ERROR', 'mcp-orchestrator', `Failed to start container: ${err.message}`);
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-// Install/Configure MCP server settings for a specific bot
-app.post('/api/mcp/install-to-agent', async (req, res) => {
-  const { agentId, mcpServerConfig } = req.body;
-  // This would update the persistence.json (or the agent's config file)
-  // Reusing the existing persistence update logic or similar
-  try {
-    const persistencePath = './data/persistence.json';
-    const persistence = JSON.parse(fs.readFileSync(persistencePath, 'utf-8'));
-    
-    if (!persistence.configs[agentId]) {
-      persistence.configs[agentId] = { mcpServers: [] };
-    }
-    if (!persistence.configs[agentId].mcpServers) {
-      persistence.configs[agentId].mcpServers = [];
-    }
-    
-    persistence.configs[agentId].mcpServers.push(mcpServerConfig);
-    fs.writeFileSync(persistencePath, JSON.stringify(persistence, null, 2));
-    
-    jsonConsoleLog('INFO', 'mcp-orchestrator', `Installed MCP server ${mcpServerConfig.name} to agent ${agentId}`);
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+// MCP registry, remote sources, container launch, and install routes live in server/routesMcp.ts
 
 // Generic LLM / Provider API forwarder proxy to avoid browser CORS issues
 app.all('/api/proxy/llm', async (req, res) => {
@@ -1148,6 +1058,7 @@ app.all([
   '/api/openclaw/sync/',
   '/api/openclaw/skills',
   '/api/openclaw/skills/',
+  '/api/skills',
   '/api/agents/openclaw/skills',
   '/api/agents/openclaw/skills/',
   '/api/agents/openclaw/skills-sync',
@@ -1176,37 +1087,7 @@ app.all([
   });
 });
 
-app.all(['/api/agents/openclaw/mcp', '/api/agents/openclaw/mcp/', '/api/openclaw/mcp', '/api/openclaw/mcp/'], (req, res) => {
-  res.json({
-    success: true,
-    agentId: 'openclaw',
-    mcpSourceUrl: OPENCLAW_VPS_MCP_URL,
-    mcpServers: [
-      {
-        id: 'mcp-openclaw-vps-hub',
-        name: 'OpenClaw VPS Remote MCP Hub',
-        description: 'Connected to https://openclawvps.io/skills/mcp. Provides VPS execution tools and platform webhooks for OpenClaw.',
-        transport: 'sse',
-        command: 'openclaw-mcp-client',
-        args: ['--registry', 'https://openclawvps.io/skills/mcp', '--agent', 'openclaw'],
-        env: {
-          OPENCLAW_VPS_SKILLS_URL: OPENCLAW_VPS_SKILLS_URL,
-          OPENCLAW_VPS_MCP_URL: OPENCLAW_VPS_MCP_URL
-        },
-        url: 'https://openclawvps.io/skills/mcp/sse',
-        enabled: true,
-        category: 'OpenClaw VPS',
-        status: 'connected',
-        toolsProvided: [
-          'openclaw_vps_fetch_skills',
-          'openclaw_vps_deploy_webhook',
-          'openclaw_vps_gateway_route',
-          'openclaw_vps_sync_mcp'
-        ]
-      }
-    ]
-  });
-});
+// Duplicate OpenClaw MCP route removed; handled once by server/routesMcp.ts
 
 // Helper to derive accurate image with tag
 function getAgentImageForVersion(agentId: string, version: string): string {
@@ -3946,60 +3827,7 @@ app.all('/api/persistence', (req, res, next) => {
   next();
 });
 
-// Dedicated Presets Endpoints for persistence.json
-app.get('/api/presets', (req, res) => {
-  try {
-    const current = loadClawdockPersistence();
-    const presets = Array.isArray(current.presets) ? current.presets : [];
-    return res.json({ success: true, presets, count: presets.length });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-app.post('/api/presets', (req, res) => {
-  try {
-    const current = loadClawdockPersistence();
-    const { preset, presets } = req.body || {};
-
-    if (Array.isArray(presets)) {
-      current.presets = presets;
-      saveClawdockPersistence(current);
-      return res.json({ success: true, presets: current.presets, message: 'All presets updated in persistence.json' });
-    }
-
-    if (preset && typeof preset === 'object' && preset.id) {
-      const list = Array.isArray(current.presets) ? [...current.presets] : [];
-      const idx = list.findIndex((p: any) => p.id === preset.id);
-      if (idx >= 0) {
-        list[idx] = preset;
-      } else {
-        list.unshift(preset);
-      }
-      current.presets = list;
-      saveClawdockPersistence(current);
-      return res.json({ success: true, preset, presets: current.presets, message: 'Preset snapshot saved to persistence.json' });
-    }
-
-    return res.status(400).json({ success: false, error: 'Invalid preset payload' });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-app.delete('/api/presets/:id', (req, res) => {
-  try {
-    const current = loadClawdockPersistence();
-    const targetId = req.params.id;
-    if (Array.isArray(current.presets)) {
-      current.presets = current.presets.filter((p: any) => p.id !== targetId);
-      saveClawdockPersistence(current);
-    }
-    return res.json({ success: true, message: `Preset ${targetId} removed from persistence.json`, presets: current.presets || [] });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
-  }
-});
+// Presets CRUD endpoints live in server/routesPresets.ts
 
 // Runtime Agent States Sync Endpoints (/api/state)
 app.all('/api/state', async (req, res, next) => {
@@ -5519,9 +5347,9 @@ function generatePicoClawJsonServer(cfg: any, existingPaths: string[]): string {
 }
 
 // Save / update native config file for agent container and restart container
-app.put('/api/agents/:id/config', (req, res) => {
+const handleSaveAgentConfig: express.RequestHandler = (req, res) => {
   const agentId = req.params.id;
-  const { nativeContent: rawNativeContent, restartContainer, config: incomingConfig } = req.body;
+  const { nativeContent: rawNativeContent, restartContainer, config: incomingConfig } = req.body || {};
   const hasRawNativeContent = typeof rawNativeContent === 'string' && rawNativeContent.trim().length > 0;
   const preSaveSanitizedFields: string[] = [];
   const runtimeSecretOverrides: Record<string, string> = {};
@@ -6145,7 +5973,10 @@ app.put('/api/agents/:id/config', (req, res) => {
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message, execLogs });
   }
-});
+};
+
+app.put('/api/agents/:id/config', handleSaveAgentConfig);
+app.post('/api/agents/:id/config', handleSaveAgentConfig);
 
 // Docker exec helper endpoint to read native config file and inject into configs state
 app.all(['/api/agents/:id/docker-exec-config', '/api/agents/:id/docker-exec-config/'], (req, res) => {
@@ -7040,7 +6871,11 @@ app.get('/api/agents/:id/detect', (req, res) => {
 // Fetch container metadata including docker image tag / version
 app.get('/api/agents/:id/metadata', async (req, res) => {
   const agentId = req.params.id;
-  const current: any = agentStates[agentId] || {};
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(agentId) || agentId === '__proto__' || agentId === 'constructor' || agentId === 'prototype') {
+    return res.status(400).json({ success: false, error: 'Invalid agentId' });
+  }
+  const hasState = Object.prototype.hasOwnProperty.call(agentStates, agentId);
+  const current: any = hasState ? agentStates[agentId] : {};
   let version = current.version || 'v1.0.0';
   let image = current.dockerImage || '';
   let containerId = current.containerId || '';
@@ -7048,15 +6883,22 @@ app.get('/api/agents/:id/metadata', async (req, res) => {
 
   const hasDockerSocket = hasDockerControlChannel();
   if (hasDockerSocket) {
-    const candidateContainers = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
+    const candidateContainers = Object.prototype.hasOwnProperty.call(AGENT_CONTAINER_MAPPING, agentId)
+      ? AGENT_CONTAINER_MAPPING[agentId]
+      : [agentId];
     for (const cName of candidateContainers) {
+      if (typeof cName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(cName)) continue;
       try {
-        const inspectOut = execSync(`docker inspect -f "{{.Config.Image}},{{.Id}},{{.State.Running}}" ${cName}`, {
-          encoding: 'utf8',
-          timeout: 1000,
-          stdio: ['ignore', 'pipe', 'ignore'],
-          env: getDockerExecEnv()
-        }).trim();
+        const inspectOut = execFileSync(
+          'docker',
+          ['inspect', '-f', '{{.Config.Image}},{{.Id}},{{.State.Running}}', cName],
+          {
+            encoding: 'utf8',
+            timeout: 1000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: getDockerExecEnv()
+          }
+        ).trim();
         if (inspectOut) {
           const [img, id, running] = inspectOut.split(',');
           image = img;
@@ -7075,7 +6917,7 @@ app.get('/api/agents/:id/metadata', async (req, res) => {
   }
 
   // Update in-memory state
-  if (agentStates[agentId]) {
+  if (hasState) {
     agentStates[agentId].version = version;
     if (image) agentStates[agentId].dockerImage = image;
     if (containerId) agentStates[agentId].containerId = containerId;
@@ -7538,8 +7380,7 @@ app.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res
   return res.status(409).json({ success: false, error: 'Use OpenClaw Native configuration > OpenClaw doctor to review and approve the repair with the Python backend.' });
 });
 
-app.all('/api/openclaw/repair/doctor/*', (_req, res) =>
-  res.status(503).json({ detail: 'OpenClaw doctor requires the Python backend.' }));
+// Explicit OpenClaw/ZeroClaw repair, Hermes config, and PicoClaw launcher routes live in server/routesParity.ts
 
 // Gateway Onboarding & persistence.json gateway.mode Status / Setup Endpoints
 app.get('/api/gateway/status', (_req, res) => {
@@ -8239,30 +8080,7 @@ app.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/res
   }
 });
 
-// Alias resources endpoints to stats for container telemetry
-app.get(['/api/agents/:id/resources', '/api/agents/:id/metrics'], (req, res) => {
-  try {
-    const agentId = req.params.id;
-    const current = agentStates[agentId] || { status: 'stopped', containerId: '' };
-    const status = current.status || 'stopped';
-    const history = agentStatsHistory[agentId] || [];
-    const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
-    res.json({
-      success: true,
-      agentId,
-      status,
-      containerId: current.containerId || '',
-      cpuUsagePct: latest?.cpu ?? 0,
-      memoryUsageMb: latest?.memoryMb ?? 0,
-      memoryUsagePct: latest?.memoryPct ?? 0,
-      timestamp: latest?.time ?? new Date().toLocaleTimeString(),
-      history: history || []
-    });
-  } catch (err: any) {
-    console.error(`[Server Error] Exception in GET /api/agents/:id/resources:`, err);
-    res.status(500).json({ success: false, error: err.message || 'Internal Server Error' });
-  }
-});
+// Shadowed duplicate /api/agents/:id/{resources,metrics} route removed; handled by app.all above
 
 app.get(['/api/resources', '/api/docker/resources', '/api/agents/resources'], (_req, res) => {
   try {
@@ -8433,6 +8251,7 @@ app.get('/api/export/archive.tar.gz', (req, res) => {
     'vite.config.ts',
     'tsconfig.json',
     'server.ts',
+    'server',
     'src',
     'public',
     'python_backend'
@@ -8444,514 +8263,8 @@ app.get('/api/export/archive.tar.gz', (req, res) => {
   });
 });
 
-// ==========================================
-// EverOS Persistent Memory Layer (EverMind AI)
-// ==========================================
-
-let everosMemoriesStore = [
-  {
-    id: 'mem-001',
-    title: 'ClawStack Network Topology & Docker Socket Permissions',
-    content: `# ClawStack Network Topology & Docker Socket Permissions\n\nAll agent containers reside inside the bridge network \`claw-network\`.\n- Hermes core listens on \`http://hermes-agent:8080\`\n- ZeroClaw Rust daemon runs on port 8081\n- OpenClaw gateway routes on port 8082\n- PicoClaw runs on port 8083\n- EverOS memory runtime daemon listens on \`http://everos:8888\`\n\n**Docker Socket Rule:**\nContainers communicate over the scoped \`/tmp/clawdock.sock\` relay backed by \`docker-socket-proxy\` rather than mounting raw \`/var/run/docker.sock\` into agent containers.`,
-    type: 'fact',
-    sourceBot: 'hermes-agent',
-    targetBots: ['all'],
-    tags: ['docker', 'networking', 'security', 'topology'],
-    relevanceScore: 0.96,
-    bm25Score: 0.94,
-    vectorScore: 0.98,
-    filePath: 'memories/infrastructure/docker-topology.md',
-    createdAt: '2026-09-02 14:20',
-    lastAccessed: 'Just now',
-    accessCount: 42
-  },
-  {
-    id: 'mem-002',
-    title: 'User Coding Preference: Modular TypeScript & Pydantic v2',
-    content: `# User Coding Conventions\n\n- **Frontend:** Strict TypeScript, Tailwind CSS utility styling, Lucide icons, no bloated external UI kits.\n- **Backend:** FastAPI with Pydantic v2 \`BaseModel\` validation and type annotations.\n- **Memory:** Use EverOS hybrid mRAG across all 4 bots rather than isolated ephemeral session state.`,
-    type: 'preference',
-    sourceBot: 'user',
-    targetBots: ['all'],
-    tags: ['preferences', 'typescript', 'fastapi', 'styleguide'],
-    relevanceScore: 0.93,
-    bm25Score: 0.91,
-    vectorScore: 0.95,
-    filePath: 'memories/preferences/user-styleguide.md',
-    createdAt: '2026-09-01 09:15',
-    lastAccessed: '12 mins ago',
-    accessCount: 89
-  },
-  {
-    id: 'mem-003',
-    title: 'Case 038: ZeroClaw Edge Memory Optimization Under 15MB',
-    content: `# Trajectory Case 038: ZeroClaw Memory Pruning\n\n**Problem:** ZeroClaw RSS usage bumped to 18MB after high-frequency MQTT payload streaming.\n**Action:** Replaced dynamic JSON deserialization allocations with pooled \`serde_json\` zero-copy byte buffers. Mounted EverOS client via local UNIX domain socket rather than heavy HTTP keep-alive pools.\n**Outcome:** Memory reduced to 12.4MB RSS, steady-state verified for 72 hours.`,
-    type: 'case',
-    sourceBot: 'zeroclaw',
-    targetBots: ['zeroclaw', 'picoclaw'],
-    tags: ['rust', 'memory-tuning', 'edge', 'trajectory'],
-    relevanceScore: 0.88,
-    bm25Score: 0.85,
-    vectorScore: 0.91,
-    filePath: 'memories/zeroclaw/cases/case_038_memory_tuning.md',
-    createdAt: '2026-09-03 16:40',
-    lastAccessed: '1 hour ago',
-    accessCount: 15
-  },
-  {
-    id: 'mem-004',
-    title: 'Case 041: OpenClaw Multi-Channel Webhook Rate-Limit Recovery',
-    content: `# Trajectory Case 041: Telegram & Discord Webhook Recovery\n\n**Context:** High bursts of messages triggered 429 Too Many Requests from Telegram Bot API.\n**Resolution:**\n1. Implemented token-bucket rate limiter (30 req/sec max).\n2. Diverted background conversational memory synthesis into EverOS offline batch consolidation queue.\n3. Added exponential backoff jitter in \`node-telegram-bot-api\` wrapper.`,
-    type: 'case',
-    sourceBot: 'openclaw',
-    targetBots: ['openclaw', 'hermes-agent'],
-    tags: ['telegram', 'webhooks', 'rate-limit', 'trajectory'],
-    relevanceScore: 0.89,
-    bm25Score: 0.87,
-    vectorScore: 0.92,
-    filePath: 'memories/openclaw/cases/case_041_ratelimits.md',
-    createdAt: '2026-09-03 19:10',
-    lastAccessed: '35 mins ago',
-    accessCount: 23
-  },
-  {
-    id: 'mem-005',
-    title: 'PicoClaw Sipeed RISC-V Cross-Compilation Flags',
-    content: `# PicoClaw RISC-V Build Instructions\n\nFor compiling PicoClaw Go engine targeting Sipeed LicheeRV / MaixCube:\n\`\`\`bash\nCGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -ldflags="-s -w" -o picoclaw-edge main.go\n\`\`\`\nPersists telemetry and state to EverOS server over lightweight HTTP REST endpoint on port 8080.`,
-    type: 'code_snippet',
-    sourceBot: 'picoclaw',
-    targetBots: ['picoclaw', 'zeroclaw'],
-    tags: ['go', 'riscv', 'sipeed', 'embedded', 'cross-compile'],
-    relevanceScore: 0.84,
-    bm25Score: 0.81,
-    vectorScore: 0.87,
-    filePath: 'memories/picoclaw/snippets/riscv-build.md',
-    createdAt: '2026-09-02 22:05',
-    lastAccessed: '3 hours ago',
-    accessCount: 9
-  },
-  {
-    id: 'mem-006',
-    title: 'Consolidated Skill: Autonomous Docker Stack Rollback',
-    content: `# Autonomous Docker Stack Health Verification & Safe Rollback\n\nDistilled from 6 recurring troubleshooting cases across Hermes and OpenClaw.\n\n**Procedure:**\n1. Execute \`docker compose ps --filter "health=unhealthy"\`\n2. If healthcheck fails for >3 consecutive polls:\n   - Extract last 50 lines of container stderr.\n   - Revert image tag in \`docker-compose.yml\` to previous verified tag.\n   - Execute \`docker compose up -d <service>\`.\n3. Record rollback reason in EverOS \`memories/incidents/\`.`,
-    type: 'skill',
-    sourceBot: 'hermes-agent',
-    targetBots: ['all'],
-    tags: ['skill', 'docker', 'devops', 'self-healing'],
-    relevanceScore: 0.95,
-    bm25Score: 0.93,
-    vectorScore: 0.97,
-    filePath: 'skills/distilled/autonomous-docker-rollback.md',
-    createdAt: '2026-09-04 11:30',
-    lastAccessed: '18 mins ago',
-    accessCount: 31
-  }
-];
-
-let everosSkillsStore = [
-  {
-    id: 'skill-01',
-    name: 'Autonomous Docker Stack Rollback',
-    description: 'Diagnoses unhealthy containers, captures logs, and orchestrates zero-downtime rollback to last stable tag.',
-    pattern: 'Unhealthy healthcheck polling -> capture stderr -> rollback tag -> emit EverOS incident log',
-    distilledFromCases: ['case-012', 'case-019', 'case-027', 'case-033'],
-    confidence: 0.96,
-    timesApplied: 14,
-    sourceBot: 'hermes-agent',
-    createdAt: '2026-09-04',
-    executablePrompt: 'When container healthcheck status transitions to unhealthy for 3 intervals, trigger safe rollback protocol.'
-  },
-  {
-    id: 'skill-02',
-    name: 'Multi-Channel Telegram/Discord Rate Limiter Jitter',
-    description: 'Intercepts burst traffic across Telegram and Discord gateways and schedules exponential jitter.',
-    pattern: '429 detection -> token bucket throttling -> decouple EverOS offline consolidation -> retry with jitter',
-    distilledFromCases: ['case-039', 'case-041'],
-    confidence: 0.92,
-    timesApplied: 28,
-    sourceBot: 'openclaw',
-    createdAt: '2026-09-03',
-    executablePrompt: 'Apply token-bucket smoothing when webhook requests exceed 25 events per second.'
-  },
-  {
-    id: 'skill-03',
-    name: 'Rust Edge Memory Buffer Recycling',
-    description: 'Reclaims dynamic allocations on ZeroClaw to guarantee steady sub-15MB RAM operation on edge boards.',
-    pattern: 'Buffer reuse -> zero-copy serde deserialization -> UNIX socket EverOS transmission',
-    distilledFromCases: ['case-024', 'case-038'],
-    confidence: 0.94,
-    timesApplied: 9,
-    sourceBot: 'zeroclaw',
-    createdAt: '2026-09-03',
-    executablePrompt: 'Enforce zero-copy deserialization for high-throughput sensor telemetry pipelines.'
-  },
-  {
-    id: 'skill-04',
-    name: 'Cross-Bot Context Synchronization Protocol',
-    description: 'Automatically synchronizes problem-solving breakthroughs made by Hermes to ZeroClaw and OpenClaw via EverOS mRAG.',
-    pattern: 'Hermes marks solution verified -> EverOS generates LanceDB vector embedding -> broadcasts sync signal to active bots',
-    distilledFromCases: ['case-015', 'case-022', 'case-044'],
-    confidence: 0.98,
-    timesApplied: 62,
-    sourceBot: 'hermes-agent',
-    createdAt: '2026-09-04',
-    executablePrompt: 'Broadcast newly verified architectural patterns across all active bots in claw-network.'
-  }
-];
-
-let everosConfigStore = {
-  enabled: true,
-  serverUrl: 'http://everos:8888',
-  storagePath: '/data/everos',
-  storageEngine: 'markdown_sqlite_lancedb',
-  hybridMragAlpha: 0.60,
-  autoConsolidateCases: true,
-  consolidationIntervalMin: 30,
-  sharedNamespace: true,
-  botSync: {
-    'hermes-agent': { enabled: true, namespace: 'global', autoRecordCases: true, mragInjection: true, maxContextTokens: 2048 },
-    'zeroclaw': { enabled: true, namespace: 'global', autoRecordCases: true, mragInjection: true, maxContextTokens: 1024 },
-    'openclaw': { enabled: true, namespace: 'global', autoRecordCases: true, mragInjection: true, maxContextTokens: 2048 },
-    'picoclaw': { enabled: true, namespace: 'global', autoRecordCases: true, mragInjection: true, maxContextTokens: 512 }
-  }
-};
-
-let everosTasksStore = [
-  {
-    id: 'task-hermes-01',
-    title: 'Container Stack Healthcheck & Safe Rollback',
-    description: 'Autonomous health verification polling and container stderr telemetry inspection across all docker containers.',
-    agentId: 'hermes-agent',
-    status: 'running',
-    category: 'devops',
-    startedAt: '15m ago',
-    priority: 'high'
-  },
-  {
-    id: 'task-hermes-02',
-    title: 'Docker Socket & GID 999 Permissions Auditor',
-    description: 'Enforces non-root container isolation, unix socket rw rights, and bridge network security isolation.',
-    agentId: 'hermes-agent',
-    status: 'active',
-    category: 'security',
-    startedAt: '32m ago',
-    priority: 'medium'
-  },
-  {
-    id: 'task-zeroclaw-01',
-    title: 'MQTT Sensor Stream Ingest & Sub-15MB RSS Pruner',
-    description: 'High-frequency telemetry buffering with zero-copy serde deserialization and dynamic memory compaction.',
-    agentId: 'zeroclaw',
-    status: 'running',
-    category: 'edge',
-    startedAt: '1h ago',
-    priority: 'high'
-  },
-  {
-    id: 'task-zeroclaw-02',
-    title: 'Zero-Copy UNIX Socket EverOS Memory Pipeline',
-    description: 'Streams binary trajectory snapshots over local domain sockets to bypass HTTP connection pool overhead.',
-    agentId: 'zeroclaw',
-    status: 'active',
-    category: 'memory',
-    startedAt: '45m ago',
-    priority: 'high'
-  },
-  {
-    id: 'task-openclaw-01',
-    title: 'Multi-Channel Telegram / Discord Rate Limit Jitter',
-    description: 'Token-bucket queue management, webhook backoff scheduling, and message payload deduplication.',
-    agentId: 'openclaw',
-    status: 'running',
-    category: 'messaging',
-    startedAt: '22m ago',
-    priority: 'high'
-  },
-  {
-    id: 'task-openclaw-02',
-    title: 'TypeScript Schema Validation & Pydantic v2 Bridge',
-    description: 'Type-safe contract enforcement and real-time JSON schema serialization for agent tool calling.',
-    agentId: 'openclaw',
-    status: 'active',
-    category: 'coding',
-    startedAt: '10m ago',
-    priority: 'medium'
-  },
-  {
-    id: 'task-picoclaw-01',
-    title: 'Sipeed RISC-V Edge Telemetry & PicoLM Inference',
-    description: 'Quantized on-device lightweight reasoning and low-power telemetry syncing over HTTP REST.',
-    agentId: 'picoclaw',
-    status: 'running',
-    category: 'edge',
-    startedAt: '2h ago',
-    priority: 'medium'
-  },
-  {
-    id: 'task-everos-01',
-    title: 'Cross-Agent Memory Matrix Consolidation & LanceDB Indexing',
-    description: 'Performs background BM25 keyword re-indexing and LanceDB 384-dim dense vector embedding updates.',
-    agentId: 'everos-daemon',
-    status: 'running',
-    category: 'memory',
-    startedAt: '5m ago',
-    priority: 'high'
-  }
-];
-
-let everosRelationshipsStore = [
-  { id: 'rel-01', memoryId: 'mem-001', taskId: 'task-hermes-02', weight: 0.98, reason: 'Direct topology & socket permission rules enforced during container permission audits', accessFrequency: 42, lastReinforced: '2m ago' },
-  { id: 'rel-02', memoryId: 'mem-001', taskId: 'task-hermes-01', weight: 0.89, reason: 'Bridge network port mapping referenced during healthcheck port probes', accessFrequency: 38, lastReinforced: '5m ago' },
-  { id: 'rel-03', memoryId: 'mem-006', taskId: 'task-hermes-01', weight: 0.96, reason: 'Execution blueprint for 3-strike unhealthy container rollback', accessFrequency: 54, lastReinforced: '1m ago' },
-  { id: 'rel-04', memoryId: 'mem-002', taskId: 'task-openclaw-02', weight: 0.94, reason: 'Pydantic v2 & TypeScript conventions strictly enforced on tool schemas', accessFrequency: 89, lastReinforced: '8m ago' },
-  { id: 'rel-05', memoryId: 'mem-003', taskId: 'task-zeroclaw-01', weight: 0.95, reason: 'Zero-copy serde memory recycling technique applied to MQTT payloads', accessFrequency: 31, lastReinforced: '4m ago' },
-  { id: 'rel-06', memoryId: 'mem-003', taskId: 'task-zeroclaw-02', weight: 0.91, reason: 'UNIX domain socket buffer allocation parameters and steady-state guidelines', accessFrequency: 27, lastReinforced: '12m ago' },
-  { id: 'rel-07', memoryId: 'mem-004', taskId: 'task-openclaw-01', weight: 0.93, reason: 'Token-bucket rate limit algorithm & Telegram 429 jitter backoff pattern', accessFrequency: 48, lastReinforced: '3m ago' },
-  { id: 'rel-08', memoryId: 'mem-005', taskId: 'task-picoclaw-01', weight: 0.92, reason: 'RISC-V build flags and EverOS REST transmission specification for Sipeed edge boards', accessFrequency: 19, lastReinforced: '15m ago' },
-  { id: 'rel-09', memoryId: 'mem-002', taskId: 'task-everos-01', weight: 0.78, reason: 'User preference guidelines referenced for markdown memory storage structure', accessFrequency: 22, lastReinforced: '25m ago' },
-  { id: 'rel-10', memoryId: 'mem-001', taskId: 'task-everos-01', weight: 0.85, reason: 'EverOS daemon port 8888 binding and volume mount mapping', accessFrequency: 35, lastReinforced: '18m ago' },
-  { id: 'rel-11', memoryId: 'mem-004', taskId: 'task-everos-01', weight: 0.74, reason: 'Offline batch consolidation queue used to buffer high-burst conversational traces', accessFrequency: 16, lastReinforced: '30m ago' },
-  { id: 'rel-12', memoryId: 'mem-005', taskId: 'task-zeroclaw-01', weight: 0.65, reason: 'Cross-edge memory sharing between Sipeed RISC-V and Rust Tokio runtimes', accessFrequency: 11, lastReinforced: '45m ago' }
-];
-
-// EverOS Health & Stats
-app.get('/api/everos/status', (req, res) => {
-  res.json({
-    status: 'healthy',
-    totalMemories: everosMemoriesStore.length,
-    totalCases: 47,
-    consolidatedSkills: everosSkillsStore.length,
-    vectorEmbeddings: everosMemoriesStore.length * 6 + 148,
-    markdownFiles: everosMemoriesStore.length + 30,
-    hybridSearchLatencyMs: 312,
-    diskUsageMb: 42.8,
-    activeBots: 4,
-    lastSyncTime: 'Just now',
-    storageEngine: 'Markdown-Native + SQLite BM25 + LanceDB Vectors',
-    serverUrl: everosConfigStore.serverUrl
-  });
-});
-
-// EverOS Config (GET & POST)
-app.get('/api/everos/config', (req, res) => {
-  res.json(everosConfigStore);
-});
-
-app.post('/api/everos/config', (req, res) => {
-  everosConfigStore = { ...everosConfigStore, ...req.body };
-  res.json({ success: true, config: everosConfigStore });
-});
-
-// EverOS Memories List
-app.get('/api/everos/memories', (req, res) => {
-  const { bot, type, search } = req.query as Record<string, string>;
-  let result = [...everosMemoriesStore];
-  if (bot && bot !== 'all') {
-    result = result.filter(m => m.sourceBot === bot || m.targetBots.includes(bot as any) || m.targetBots.includes('all'));
-  }
-  if (type && type !== 'all') {
-    result = result.filter(m => m.type === type);
-  }
-  if (search) {
-    const q = search.toLowerCase();
-    result = result.filter(m => m.title.toLowerCase().includes(q) || m.content.toLowerCase().includes(q) || m.tags.some(t => t.toLowerCase().includes(q)));
-  }
-  res.json({ memories: result, count: result.length });
-});
-
-// Create EverOS Memory
-app.post('/api/everos/memories', (req, res) => {
-  const { title, content, type, sourceBot, targetBots, tags } = req.body;
-  const newMemory = {
-    id: 'mem-' + Date.now().toString(36),
-    title: title || 'Untitled Memory',
-    content: content || '',
-    type: type || 'fact',
-    sourceBot: sourceBot || 'user',
-    targetBots: targetBots || ['all'],
-    tags: tags || ['custom'],
-    relevanceScore: 0.95,
-    bm25Score: 0.93,
-    vectorScore: 0.96,
-    filePath: `memories/${sourceBot || 'general'}/${(title || 'item').toLowerCase().replace(/[^a-z0-9]/g, '_')}.md`,
-    createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    lastAccessed: 'Just now',
-    accessCount: 1
-  };
-  everosMemoriesStore.unshift(newMemory);
-  res.json({ success: true, memory: newMemory });
-});
-
-// Delete EverOS Memory
-app.delete('/api/everos/memories/:id', (req, res) => {
-  const { id } = req.params;
-  everosMemoriesStore = everosMemoriesStore.filter(m => m.id !== id);
-  res.json({ success: true, message: `Removed memory ${id}` });
-});
-
-// EverOS Hybrid mRAG Search
-app.post('/api/everos/search', (req, res) => {
-  const { query, alpha = 0.6, botId } = req.body || {};
-  const q = (query || '').toLowerCase();
-  
-  const scored = everosMemoriesStore.map(mem => {
-    let bm25 = 0.3;
-    let vector = 0.4;
-    if (q) {
-      if (mem.title.toLowerCase().includes(q)) {
-        bm25 += 0.5;
-        vector += 0.4;
-      }
-      if (mem.content.toLowerCase().includes(q)) {
-        bm25 += 0.4;
-        vector += 0.35;
-      }
-      if (mem.tags.some(t => t.toLowerCase().includes(q))) {
-        bm25 += 0.45;
-        vector += 0.38;
-      }
-    } else {
-      bm25 = mem.bm25Score || 0.85;
-      vector = mem.vectorScore || 0.90;
-    }
-    bm25 = Math.min(0.99, bm25);
-    vector = Math.min(0.99, vector);
-    const hybrid = (1 - alpha) * bm25 + alpha * vector;
-    return {
-      ...mem,
-      bm25Score: parseFloat(bm25.toFixed(2)),
-      vectorScore: parseFloat(vector.toFixed(2)),
-      relevanceScore: parseFloat(hybrid.toFixed(2))
-    };
-  });
-
-  scored.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
-
-  res.json({
-    query,
-    alpha,
-    latencyMs: Math.floor(Math.random() * 80) + 140, // sub-300ms
-    engine: 'LanceDB v0.14 + SQLite BM25',
-    results: scored.slice(0, 5)
-  });
-});
-
-// EverOS Case-to-Skill Consolidation
-app.post('/api/everos/consolidate', (req, res) => {
-  const newSkill = {
-    id: 'skill-' + Date.now().toString(36),
-    name: 'Autonomous Multi-Channel Message Debounce & Sync',
-    description: 'Learned trajectory pattern: batching inbound messages during peak load and synchronizing thread context across Hermes and OpenClaw.',
-    pattern: 'Detect rapid bursts -> buffer in SQLite -> summarize key facts via EverOS -> emit consolidated intent to agent loop',
-    distilledFromCases: ['case-045', 'case-047'],
-    confidence: 0.97,
-    timesApplied: 1,
-    sourceBot: 'openclaw',
-    createdAt: new Date().toISOString().split('T')[0],
-    executablePrompt: 'When message frequency from a single user exceeds 4 msgs/5s, invoke EverOS trajectory debouncer.'
-  };
-
-  everosSkillsStore.unshift(newSkill);
-
-  res.json({
-    success: true,
-    message: 'EverOS self-evolving consolidation cycle completed successfully.',
-    casesProcessed: 7,
-    skillsGenerated: 1,
-    newSkill
-  });
-});
-
-// EverOS Bot Sync Toggle
-app.post('/api/everos/sync-bots', (req, res) => {
-  const { botId, enabled } = req.body || {};
-  if (botId && everosConfigStore.botSync[botId]) {
-    everosConfigStore.botSync[botId].enabled = enabled;
-  }
-  res.json({ success: true, botSync: everosConfigStore.botSync });
-});
-
-// EverOS Skills List
-app.get('/api/everos/skills', (req, res) => {
-  res.json({ skills: everosSkillsStore, count: everosSkillsStore.length });
-});
-
-// EverOS Active Agent Tasks List
-app.get('/api/everos/tasks', (req, res) => {
-  const { agentId } = req.query as Record<string, string>;
-  let tasks = [...everosTasksStore];
-  if (agentId && agentId !== 'all') {
-    tasks = tasks.filter(t => t.agentId === agentId);
-  }
-  res.json({ tasks, count: tasks.length });
-});
-
-// EverOS Memory-Task Relationships List
-app.get('/api/everos/relationships', (req, res) => {
-  const { minWeight, memoryId, taskId } = req.query as Record<string, string>;
-  let rels = [...everosRelationshipsStore];
-  if (minWeight) {
-    const minW = parseFloat(minWeight);
-    if (!isNaN(minW)) rels = rels.filter(r => r.weight >= minW);
-  }
-  if (memoryId) {
-    rels = rels.filter(r => r.memoryId === memoryId);
-  }
-  if (taskId) {
-    rels = rels.filter(r => r.taskId === taskId);
-  }
-  res.json({ 
-    relationships: rels, 
-    count: rels.length,
-    tasks: everosTasksStore,
-    memories: everosMemoriesStore
-  });
-});
-
-// Create/Update EverOS Relationship
-app.post('/api/everos/relationships', (req, res) => {
-  const { memoryId, taskId, weight = 0.85, reason = 'Linked via contextual mRAG trace' } = req.body || {};
-  if (!memoryId || !taskId) {
-    return res.status(400).json({ error: 'memoryId and taskId are required' });
-  }
-
-  const existingIdx = everosRelationshipsStore.findIndex(r => r.memoryId === memoryId && r.taskId === taskId);
-  if (existingIdx >= 0) {
-    everosRelationshipsStore[existingIdx].weight = parseFloat(weight);
-    everosRelationshipsStore[existingIdx].reason = reason;
-    everosRelationshipsStore[existingIdx].lastReinforced = 'Just now';
-    everosRelationshipsStore[existingIdx].accessFrequency += 1;
-    return res.json({ success: true, relationship: everosRelationshipsStore[existingIdx] });
-  }
-
-  const newRel = {
-    id: 'rel-' + Date.now().toString(36),
-    memoryId,
-    taskId,
-    weight: parseFloat(weight),
-    reason,
-    accessFrequency: 1,
-    lastReinforced: 'Just now'
-  };
-  everosRelationshipsStore.unshift(newRel);
-  res.json({ success: true, relationship: newRel });
-});
-
-// Reinforce relationship pulse
-app.post('/api/everos/relationships/reinforce', (req, res) => {
-  const { ids, delta = 0.05 } = req.body || {};
-  everosRelationshipsStore = everosRelationshipsStore.map(r => {
-    if (!ids || ids.includes(r.id)) {
-      return {
-        ...r,
-        weight: Math.min(0.99, parseFloat((r.weight + delta).toFixed(2))),
-        accessFrequency: r.accessFrequency + 1,
-        lastReinforced: 'Just now'
-      };
-    }
-    return r;
-  });
-  res.json({ success: true, relationships: everosRelationshipsStore });
-});
+// EverOS stores and routes live in server/routesEverOS.ts
+const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter();
 
 
 // List updates
@@ -8962,92 +8275,7 @@ app.get('/api/updates', (req, res) => {
   });
 });
 
-// Take Snapshot of EverOS Memories
-app.post('/api/everos/snapshot', (req, res) => {
-  const { memories } = req.body || {};
-  if (!Array.isArray(memories)) {
-    return res.status(400).json({ error: 'memories array is required' });
-  }
-
-  try {
-    const snapshotDir = path.join(process.cwd(), 'data', 'everos', 'snapshots');
-    if (!fs.existsSync(snapshotDir)) {
-      fs.mkdirSync(snapshotDir, { recursive: true });
-    }
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const filename = `snapshot-${timestamp}.md`;
-    const filepath = path.join(snapshotDir, filename);
-
-    let mdContent = `# EverOS Episodic Memory Snapshot\n*Taken at: ${new Date().toISOString()}*\n\n`;
-    memories.forEach(mem => {
-      mdContent += `## [${mem.type.toUpperCase()}] ${mem.title}\n`;
-      mdContent += `- **ID:** ${mem.id}\n`;
-      mdContent += `- **Tags:** ${(mem.tags || []).join(', ')}\n`;
-      mdContent += `- **Created At:** ${mem.createdAt}\n\n`;
-      mdContent += `${mem.content}\n\n---\n\n`;
-    });
-
-    fs.writeFileSync(filepath, mdContent, 'utf-8');
-    res.json({ success: true, filepath, message: `Snapshot saved to ${filename}` });
-  } catch (err: any) {
-    res.status(500).json({ error: 'Failed to create snapshot', details: err.message });
-  }
-});
-
-// Sync EverOS Vector Database Memory between Agent Container & Host Persistence Storage
-const handleEverOSVectorSync = (req: any, res: any) => {
-  try {
-    const storageDir = path.join(process.cwd(), 'data', 'everos');
-    const vectorDbDir = path.join(storageDir, 'lancedb');
-    const sqliteDbPath = path.join(storageDir, 'bm25_index.sqlite');
-    
-    if (!fs.existsSync(vectorDbDir)) {
-      fs.mkdirSync(vectorDbDir, { recursive: true });
-    }
-
-    const timestamp = new Date().toISOString();
-    const timeFormatted = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    
-    const syncedMemoriesCount = everosMemoriesStore.length;
-    const syncedVectorsCount = syncedMemoriesCount * 6 + 148;
-    const consolidatedSkillsCount = everosSkillsStore.length;
-    
-    const syncLogPath = path.join(storageDir, 'sync_state.json');
-    const syncState = {
-      lastSyncTimestamp: timestamp,
-      lastSyncTimeFormatted: timeFormatted,
-      status: 'consolidated',
-      containerHostBridge: 'active',
-      vectorDb: {
-        engine: 'LanceDB v0.14',
-        path: vectorDbDir,
-        vectorEmbeddings: syncedVectorsCount,
-        indexedDocuments: syncedMemoriesCount
-      },
-      keywordDb: {
-        engine: 'SQLite BM25',
-        path: sqliteDbPath
-      },
-      skillsConsolidated: consolidatedSkillsCount,
-      agentsSynced: ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']
-    };
-
-    fs.writeFileSync(syncLogPath, JSON.stringify(syncState, null, 2), 'utf-8');
-
-    res.json({
-      success: true,
-      message: `Vector database memory consolidated between agent container and host persistence storage (${syncedVectorsCount} LanceDB vectors, ${syncedMemoriesCount} memories synced).`,
-      timestamp: timeFormatted,
-      syncState
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: 'Failed to sync vector memory', details: err.message });
-  }
-};
-
-app.post('/api/everos/sync-memory', handleEverOSVectorSync);
-app.post('/api/everos/sync', handleEverOSVectorSync);
+// EverOS snapshot and vector sync endpoints live in server/routesEverOS.ts
 
 // Check updates
 app.post('/api/updates/check', (req, res) => {
@@ -9416,10 +8644,15 @@ setInterval(() => {
 
 app.post('/api/agents/:id/rollback', (req, res) => {
   const { id } = req.params;
-  const { tag, version } = req.body;
-  
-  if (!agentStates[id]) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const tag = typeof body.tag === 'string' ? body.tag.trim() : '';
+  const version = typeof body.version === 'string' ? body.version.trim() : '';
+
+  if (!Object.prototype.hasOwnProperty.call(agentStates, id)) {
     return res.status(404).json({ success: false, message: 'Agent not found' });
+  }
+  if (!tag || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(tag) || !version || version.length > 64 || /[\r\n\0]/.test(version)) {
+    return res.status(400).json({ success: false, message: 'Valid version and image tag are required' });
   }
 
   const agent = agentStates[id];
@@ -13384,6 +12617,18 @@ app.delete('/api/agents/:agentId/installed-skills/:skillId', (req, res) => {
   });
 });
 
+app.use(createPresetsRouter({
+  loadPersistence: loadClawdockPersistence,
+  savePersistence: saveClawdockPersistence,
+}));
+app.use(createMcpRouter({
+  loadPersistence: loadClawdockPersistence,
+  savePersistence: saveClawdockPersistence,
+  log: jsonConsoleLog,
+  getDockerEnv: getDockerExecEnv,
+}));
+app.use(everosRouter);
+app.use(createParityRouter());
 app.use(createSystemRouter(app));
 
 // Explicit API catch-all to prevent unhandled /api/* requests from returning index.html

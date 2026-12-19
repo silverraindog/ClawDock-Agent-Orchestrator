@@ -496,7 +496,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
     if (vizMode !== 'treemap' || !treemapContainerRef.current) return;
 
     const container = treemapContainerRef.current;
-    container.innerHTML = ''; // clear
+    container.replaceChildren(); // clear
 
     const width = container.clientWidth || 800;
     const height = 550;
@@ -645,12 +645,15 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
 
     // If empty or no links
     if (!rootData.children || rootData.children.length === 0) {
-      container.innerHTML = `
-        <div class="flex flex-col items-center justify-center h-[450px] text-slate-500 text-xs">
-          <p>No matching memory-task relationships found for the current threshold (${Math.round(minWeight * 100)}%).</p>
-          <p class="mt-1">Try lowering the relationship weight slider above.</p>
-        </div>
-      `;
+      const empty = document.createElement('div');
+      empty.className = 'flex flex-col items-center justify-center h-[450px] text-slate-500 text-xs';
+      const line1 = document.createElement('p');
+      line1.textContent = `No matching memory-task relationships found for the current threshold (${Math.round(minWeight * 100)}%).`;
+      const line2 = document.createElement('p');
+      line2.className = 'mt-1';
+      line2.textContent = 'Try lowering the relationship weight slider above.';
+      empty.append(line1, line2);
+      container.replaceChildren(empty);
       return;
     }
 

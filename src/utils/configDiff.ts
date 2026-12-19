@@ -20,7 +20,7 @@ export interface ConfigSnapshotRecord {
 }
 
 const SNAPSHOT_STORAGE_PREFIX = 'clawdock_config_snapshots_v1_';
-const MAX_SNAPSHOTS_PER_AGENT = 6;
+export const MAX_SNAPSHOTS_PER_AGENT = 6;
 
 const SENSITIVE_KEY_RE = /(token|secret|apikey|api_key|password|authorization|auth_token)/i;
 
@@ -181,6 +181,21 @@ export function saveConfigSnapshot(
 export function getLatestConfigSnapshot(agentId: AgentId): ConfigSnapshotRecord | null {
   const snaps = loadConfigSnapshots(agentId);
   return snaps.length > 0 ? snaps[0] : null;
+}
+
+export function deleteConfigSnapshot(
+  agentId: AgentId,
+  snapshotId: string
+): ConfigSnapshotRecord[] {
+  const next = loadConfigSnapshots(agentId).filter((snap) => snap.id !== snapshotId);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(getStorageKey(agentId), JSON.stringify(next));
+    } catch {
+      // Ignore quota errors cleanly
+    }
+  }
+  return next;
 }
 
 export function unwrapConfigSnapshot(

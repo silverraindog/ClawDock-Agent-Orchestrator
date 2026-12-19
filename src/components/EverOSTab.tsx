@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useCallback } from 'react';
+import { useModalEscape } from '../utils/useModalEscape';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Database, 
@@ -83,6 +84,9 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
 
   // New Memory Modal / Form
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const addModalTitleId = useId();
+  const closeAddModal = useCallback(() => setIsAddModalOpen(false), []);
+  useModalEscape(isAddModalOpen, closeAddModal);
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newType, setNewType] = useState<EverOSMemoryType>('fact');
@@ -1298,16 +1302,27 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       {/* 8. MODAL: STORE NEW MEMORY                                           */}
       {/* ==================================================================== */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-6 space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={addModalTitleId}
+          onClick={closeAddModal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-6 space-y-4"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <h3 id={addModalTitleId} className="text-sm font-bold text-white flex items-center gap-2">
                 <Brain className="w-4 h-4 text-indigo-400" />
                 Store New EverOS Memory
               </h3>
               <button
-                onClick={() => setIsAddModalOpen(false)}
-                className="text-slate-400 hover:text-white text-xs font-bold"
+                type="button"
+                aria-label="Close store memory modal"
+                onClick={closeAddModal}
+                className="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
               >
                 &times;
               </button>

@@ -43,6 +43,10 @@ import picoclaw_launcher
 import hermes_config
 import env_files
 import routes_preflight
+import routes_presets
+import routes_everos
+import routes_mcp
+import routes_parity
 import semver_utils
 import zeroclaw_v4
 from sqlite_migration import (
@@ -73,6 +77,10 @@ app.include_router(picoclaw_launcher.router)
 app.include_router(hermes_config.router)
 app.include_router(env_files.router)
 app.include_router(routes_preflight.router)
+app.include_router(routes_presets.router)
+app.include_router(routes_everos.router)
+app.include_router(routes_mcp.router)
+app.include_router(routes_parity.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -4072,46 +4080,7 @@ def apply_update(payload: Dict[str, Any] = Body(...)):
     except openclaw_doctor.PendingDoctorReviewError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-# ==============================================================================
-# EverOS Memory Layer API (EverMind AI)
-# ==============================================================================
-
-@app.get("/api/everos/status")
-def get_everos_status():
-    return {
-        "status": "healthy",
-        "totalMemories": 28,
-        "totalCases": 47,
-        "consolidatedSkills": 8,
-        "vectorEmbeddings": 184,
-        "markdownFiles": 36,
-        "hybridSearchLatencyMs": 312,
-        "diskUsageMb": 42.8,
-        "activeBots": 4,
-        "storageEngine": "Markdown-Native + SQLite BM25 + LanceDB Vectors",
-        "serverUrl": _resolve_default_everos_url_py()
-    }
-
-@app.post("/api/everos/search")
-def search_everos_mrag(payload: Dict[str, Any] = Body(...)):
-    query = payload.get("query", "")
-    alpha = payload.get("alpha", 0.6)
-    return {
-        "query": query,
-        "alpha": alpha,
-        "latencyMs": 210,
-        "engine": "LanceDB v0.14 + SQLite BM25",
-        "status": "success"
-    }
-
-@app.post("/api/everos/consolidate")
-def consolidate_everos_cases():
-    return {
-        "success": True,
-        "message": "EverOS self-evolving consolidation cycle executed.",
-        "casesProcessed": 7,
-        "skillsGenerated": 1
-    }
+# EverOS Memory Layer API routes live in python_backend/routes_everos.py
 
 
 @app.api_route("/api/test-connection", methods=["POST", "GET", "PUT", "OPTIONS"])
@@ -7027,6 +6996,11 @@ else:
   </script>
 </body>
 </html>""")
+
+app.state.agent_states = AGENT_STATES
+app.state.read_persistence = read_persistence_all
+app.state.write_persistence = write_persistence_all
+app.state.resolve_everos_url = _resolve_default_everos_url_py
 
 if __name__ == "__main__":
     import uvicorn
