@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
+import { ConfirmActionModal, useConfirmDialog } from './ConfirmActionModal';
 
 interface Preview {
   token: string | null;
@@ -36,6 +37,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
   const [error, setError] = useState('');
   const [doctor, setDoctor] = useState<DoctorPreview | null>(null);
   const [doctorOutput, setDoctorOutput] = useState('');
+  const { openConfirm, confirmProps } = useConfirmDialog(busy);
 
   useEffect(() => {
     if (agent !== 'openclaw') return;
@@ -105,8 +107,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
     }
   };
 
-  const applyPreview = async () => {
-    if (!preview?.token || !window.confirm(`Apply the reviewed preview? A private backup will be created. ${agentName} will not restart.`)) return;
+  const executeApplyPreview = async (token: string) => {
     setBusy(true);
     setError('');
     setMessage('');
@@ -114,7 +115,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
       const result = await repairRequest<{ backup: string; message: string }>(agent, 'apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: preview.token, confirmed: true }),
+        body: JSON.stringify({ token, confirmed: true }),
       });
       setPreview(null);
       setMessage(`${result.message} Backup: ${result.backup}`);
@@ -126,8 +127,19 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
     }
   };
 
-  const runDoctor = async () => {
-    if (!window.confirm('Stop the OpenClaw gateway, back up its home, and run a read-only doctor report in a temporary container? The gateway stays stopped while you review it. Stop other writers first.')) return;
+  const applyPreview = () => {
+    const token = preview?.token;
+    if (!token) return;
+    openConfirm({
+      title: `Apply ${agentName} repair`,
+      message: `Apply the reviewed preview? A private backup will be created. ${agentName} will not restart.`,
+      confirmLabel: 'Apply Preview',
+      tone: 'warning',
+      onConfirm: () => executeApplyPreview(token),
+    });
+  };
+
+  const executeRunDoctor = async () => {
     setBusy(true);
     setError('');
     setMessage('');
@@ -144,9 +156,17 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
     }
   };
 
-  const finishDoctor = async (apply: boolean) => {
-    if (!doctor) return;
-    if (apply && !window.confirm('Approve openclaw doctor --fix? It can change live configuration and state. A failed fix leaves the gateway stopped.')) return;
+  const runDoctor = () => {
+    openConfirm({
+      title: 'Run OpenClaw doctor',
+      message: 'Stop the OpenClaw gateway, back up its home, and run a read-only doctor report in a temporary container? The gateway stays stopped while you review it. Stop other writers first.',
+      confirmLabel: 'Back Up & Run Doctor',
+      tone: 'warning',
+      onConfirm: executeRunDoctor,
+    });
+  };
+
+  const executeFinishDoctor = async (apply: boolean, token: string) => {
     setBusy(true);
     setError('');
     setMessage('');
@@ -155,7 +175,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
         'openclaw', `doctor/${apply ? 'apply' : 'cancel'}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: doctor.token, confirmed: apply }),
+          body: JSON.stringify({ token, confirmed: apply }),
         },
       );
       setDoctor(null);
@@ -167,6 +187,22 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
     } finally {
       setBusy(false);
     }
+  };
+
+  const finishDoctor = (apply: boolean) => {
+    if (!doctor) return;
+    const token = doctor.token;
+    if (apply) {
+      openConfirm({
+        title: 'Approve openclaw doctor --fix',
+        message: 'Approve openclaw doctor --fix? It can change live configuration and state. A failed fix leaves the gateway stopped.',
+        confirmLabel: 'Run doctor --fix',
+        tone: 'danger',
+        onConfirm: () => executeFinishDoctor(true, token),
+      });
+      return;
+    }
+    void executeFinishDoctor(false, token);
   };
 
   return (
@@ -230,6 +266,7 @@ export const ZeroClawRepair: React.FC<{ agent?: 'zeroclaw' | 'openclaw' }> = ({ 
       )}
       {error && <p role="alert" className="text-xs text-rose-300 whitespace-pre-wrap">{error}</p>}
       {message && <p role="status" className="text-xs text-emerald-300">{message}</p>}
+      <ConfirmActionModal {...confirmProps} testId="repair-confirm-modal" />
     </section>
   );
 };

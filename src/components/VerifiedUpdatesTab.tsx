@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { applyAgentUpdate } from '../utils/agentUpdate';
 import { AgentId } from '../types';
+import { ConfirmActionModal, useConfirmDialog } from './ConfirmActionModal';
 
 export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: AgentId }) {
   const [updating, setUpdating] = useState<'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw' | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
+  const { openConfirm, confirmProps } = useConfirmDialog(updating !== null);
 
   const agentMap: Record<string, 'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw'> = {
     'hermes-agent': 'hermes',
@@ -22,20 +24,34 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
   };
   const name = nameMap[agent];
 
-  const updateAgent = async () => {
-    if (!window.confirm(`Pull the official ${name} latest image and recreate its container? This interrupts ${name} and will start it if stopped. Back up its data first; updates may migrate state.`)) return;
-    setUpdating(agent);
+  const executeUpdateAgent = async (
+    targetAgent: 'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw',
+    targetName: string
+  ) => {
+    setUpdating(targetAgent);
     setMessage('');
     setError(false);
     try {
-      const containerId = await applyAgentUpdate(agent);
-      setMessage(`${name} was recreated with the pulled latest image (container ${containerId}). Application health was not verified.`);
+      const containerId = await applyAgentUpdate(targetAgent);
+      setMessage(`${targetName} was recreated with the pulled latest image (container ${containerId}). Application health was not verified.`);
     } catch (e) {
       setError(true);
       setMessage(e instanceof Error ? e.message : 'Update failed.');
     } finally {
       setUpdating(null);
     }
+  };
+
+  const updateAgent = () => {
+    const targetAgent = agent;
+    const targetName = name;
+    openConfirm({
+      title: `Update ${targetName} to latest`,
+      message: `Pull the official ${targetName} latest image and recreate its container? This interrupts ${targetName} and will start it if stopped. Back up its data first; updates may migrate state.`,
+      confirmLabel: `Update ${targetName}`,
+      tone: 'warning',
+      onConfirm: () => executeUpdateAgent(targetAgent, targetName),
+    });
   };
 
   return (
@@ -51,6 +67,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
         {updating ? (updating === agent ? `Updating ${name}…` : 'Another update is running…') : `Update ${name} to latest`}
       </button>
       {message && <p role={error ? 'alert' : 'status'} className={error ? 'text-rose-400' : 'text-emerald-400'}>{message}</p>}
+      <ConfirmActionModal {...confirmProps} testId="verified-update-confirm-modal" />
     </section>
   );
 }

@@ -1,4 +1,5 @@
-import type { AgentFullConfig, AgentId } from '../types';
+import type { AgentFullConfig, AgentId, LastKnownGoodConfigSnapshot } from '../types';
+import { PreflightReport, runConfigPreflight } from './configPreflight';
 
 export type ConfigDiffKind = 'added' | 'removed' | 'changed';
 
@@ -148,14 +149,24 @@ export function saveConfigSnapshot(
   config: AgentFullConfig,
   label = 'Pre-save snapshot'
 ): ConfigSnapshotRecord[] {
+  const existing = loadConfigSnapshots(agentId);
+  const serialized = JSON.stringify(config);
+  if (existing.length > 0) {
+    try {
+      if (JSON.stringify(existing[0].config) === serialized) {
+        return existing;
+      }
+    } catch {
+      // Proceed to save a fresh snapshot if existing record cannot be serialized
+    }
+  }
   const snapshot: ConfigSnapshotRecord = {
     id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     agentId,
     createdAt: new Date().toISOString(),
     label,
-    config: JSON.parse(JSON.stringify(config)) as AgentFullConfig,
+    config: JSON.parse(serialized) as AgentFullConfig,
   };
-  const existing = loadConfigSnapshots(agentId);
   const next = [snapshot, ...existing].slice(0, MAX_SNAPSHOTS_PER_AGENT);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -170,6 +181,108 @@ export function saveConfigSnapshot(
 export function getLatestConfigSnapshot(agentId: AgentId): ConfigSnapshotRecord | null {
   const snaps = loadConfigSnapshots(agentId);
   return snaps.length > 0 ? snaps[0] : null;
+}
+
+export function unwrapConfigSnapshot(
+  candidate:
+    | LastKnownGoodConfigSnapshot
+    | ConfigSnapshotRecord
+    | Partial<AgentFullConfig>
+    | Record<string, unknown>
+    | null
+    | undefined
+): AgentFullConfig | null {
+  if (!candidate || typeof candidate !== 'object') return null;
+  const raw =
+    'config' in candidate && candidate.config && typeof candidate.config === 'object'
+      ? (candidate.config as AgentFullConfig)
+      : (candidate as AgentFullConfig);
+  if (!raw || typeof raw !== 'object') return null;
+  try {
+    return JSON.parse(JSON.stringify(raw)) as AgentFullConfig;
+  } catch {
+    return { ...raw };
+  }
+}
+
+export type SaveReviewReason =
+  | 'running-restart'
+  | 'preflight-blockers'
+  | 'preflight-warnings'
+  | 'config-changed'
+  | 'no-changes';
+
+export interface SaveReviewInput {
+  agentId: AgentId;
+  nextConfig: Partial<AgentFullConfig> | Record<string, unknown>;
+  baselineConfig?:
+    | LastKnownGoodConfigSnapshot
+    | ConfigSnapshotRecord
+    | Partial<AgentFullConfig>
+    | Record<string, unknown>
+    | null;
+  manualNativeContent?: string;
+  baselineNativeContent?: string;
+  isContainerRunning: boolean;
+  restartContainer: boolean;
+}
+
+export interface SaveReviewDecision {
+  shouldPrompt: boolean;
+  reason: SaveReviewReason;
+  preflightReport: PreflightReport;
+  configDiff: ConfigDiffEntry[];
+}
+
+export function evaluateSaveReview(input: SaveReviewInput): SaveReviewDecision {
+  const {
+    agentId,
+    nextConfig,
+    baselineConfig,
+    manualNativeContent,
+    baselineNativeContent,
+    isContainerRunning,
+    restartContainer,
+  } = input;
+
+  const unwrappedBaseline = unwrapConfigSnapshot(baselineConfig) || {};
+  const preflightReport = runConfigPreflight(agentId, nextConfig, {
+    manualNativeContent,
+    source: 'client',
+  });
+  const configDiff = computeConfigDiff(unwrappedBaseline, nextConfig);
+
+  const hasNativeChange =
+    typeof manualNativeContent === 'string' &&
+    manualNativeContent.trim().length > 0 &&
+    (baselineNativeContent === undefined || manualNativeContent !== baselineNativeContent);
+
+  if (hasNativeChange) {
+    configDiff.push({
+      path: 'nativeConfig (raw)',
+      kind: 'changed',
+      before:
+        baselineNativeContent !== undefined
+          ? `${baselineNativeContent.length} chars`
+          : 'Previous native file',
+      after: `${manualNativeContent.length} chars`,
+      sensitive: false,
+    });
+  }
+
+  if (isContainerRunning && restartContainer) {
+    return { shouldPrompt: true, reason: 'running-restart', preflightReport, configDiff };
+  }
+  if (preflightReport.blockers.length > 0) {
+    return { shouldPrompt: true, reason: 'preflight-blockers', preflightReport, configDiff };
+  }
+  if (preflightReport.warnings.length > 0) {
+    return { shouldPrompt: true, reason: 'preflight-warnings', preflightReport, configDiff };
+  }
+  if (configDiff.length > 0) {
+    return { shouldPrompt: true, reason: 'config-changed', preflightReport, configDiff };
+  }
+  return { shouldPrompt: false, reason: 'no-changes', preflightReport, configDiff };
 }
 
 export function formatConfigDiffSummary(entries: ConfigDiffEntry[]): string {

@@ -160,4 +160,25 @@ describe('Express and FastAPI route parity', () => {
     walk(path.join(rootDir, 'src'));
     expect(offenders).toEqual([]);
   });
+
+  it('avoids native browser confirm/alert/prompt dialogs in src/ runtime files', () => {
+    const offenders: string[] = [];
+    const dialogRe = /\bwindow\.(confirm|alert|prompt)\s*\(/;
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name === '__tests__') continue;
+          walk(full);
+        } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.(ts|tsx)$/.test(entry.name)) {
+          const content = fs.readFileSync(full, 'utf8');
+          if (dialogRe.test(content)) {
+            offenders.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+          }
+        }
+      }
+    };
+    walk(path.join(rootDir, 'src'));
+    expect(offenders).toEqual([]);
+  });
 });

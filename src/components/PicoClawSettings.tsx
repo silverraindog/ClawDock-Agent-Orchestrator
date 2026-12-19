@@ -5,6 +5,7 @@ import { fetchMemoryBackendState } from '../utils/apiBridge';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
+import { ConfirmActionModal, useConfirmDialog } from './ConfirmActionModal';
 import { loadNativeSchema, picoClawSchema } from '../utils/nativeSchema';
 
 const BASE = '/api/picoclaw/launcher';
@@ -91,6 +92,7 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
   const [standaloneStorage, setStandaloneStorage] = useState<StorageConfig>(
     () => config?.storage || DEFAULT_CONFIGS.picoclaw.storage
   );
+  const { openConfirm, confirmProps } = useConfirmDialog(busy);
 
   const status = async () => {
     const result = await request<{ authenticated: boolean; initialized: boolean }>('auth/status');
@@ -172,31 +174,52 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
       return false;
     } finally { setBusy(false); }
   };
-  const saveConfig = async () => {
+  const saveConfig = () => {
     if (!selected) return;
     try {
       const value: unknown = JSON.parse(draft);
       if (value === null) throw new Error('Deleting entire configuration sections is not supported.');
       if (JSON.stringify(data?.[selected]) === JSON.stringify(value)) throw new Error('No changes to save.');
-      if (!window.confirm(`Apply changes to the PicoClaw ${selected} section?`)) return;
-      setBusy(true);
-      const current = await request<JsonObject>('config');
-      if (JSON.stringify(current[selected]) !== JSON.stringify(data?.[selected])) {
-        throw new Error('This section changed since it was loaded. Refresh before editing again.');
-      }
-      await action('config', 'PATCH', { [selected]: configPatch(data?.[selected], value) });
+      const targetSection = selected;
+      const previousValue = data?.[targetSection];
+      openConfirm({
+        title: `Apply ${targetSection} section`,
+        message: `Apply changes to the PicoClaw ${targetSection} section?`,
+        confirmLabel: 'Apply Changes',
+        tone: 'warning',
+        onConfirm: async () => {
+          setBusy(true);
+          try {
+            const current = await request<JsonObject>('config');
+            if (JSON.stringify(current[targetSection]) !== JSON.stringify(previousValue)) {
+              throw new Error('This section changed since it was loaded. Refresh before editing again.');
+            }
+            await action('config', 'PATCH', { [targetSection]: configPatch(previousValue, value) });
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to save section.');
+          } finally {
+            setBusy(false);
+          }
+        },
+      });
     } catch (err) { setError(err instanceof Error ? err.message : 'Invalid JSON.'); }
-    finally { setBusy(false); }
   };
   const saveModel = () => {
     try {
       const model: unknown = JSON.parse(modelDraft);
       if (!object(model)) throw new Error('Model must be a JSON object.');
-      if (!window.confirm('Add this model?')) return;
-      void action('models', 'POST', model).then(saved => {
-        if (saved) {
-          setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
-        }
+      openConfirm({
+        title: 'Add PicoClaw model',
+        message: 'Add this model to PicoClaw?',
+        confirmLabel: 'Add Model',
+        tone: 'default',
+        onConfirm: () => {
+          void action('models', 'POST', model).then(saved => {
+            if (saved) {
+              setModelDraft('{\n  "model_name": "",\n  "model": "",\n  "api_base": "",\n  "api_key": ""\n}');
+            }
+          });
+        },
       });
     } catch (err) { setError(err instanceof Error ? err.message : 'Invalid model JSON.'); }
   };
@@ -337,7 +360,17 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
                 <span className="text-sm">{String(model.model_name)} ({String(model.model)}){model.is_default ? ' — default' : ''}</span>
                 <button className={button} disabled={busy || model.default_model_allowed === false} onClick={() => void action('models/default', 'POST', { model_name: model.model_name })}>Set default</button>
                 <button className={button} disabled={busy || model.is_virtual === true || typeof model.index !== 'number' || model.index < 0} onClick={() => {
-                  if (window.confirm(`Delete model ${String(model.model_name)}?`)) void action(`models/${Number(model.index)}`, 'DELETE');
+                  const modelName = String(model.model_name);
+                  const modelIndex = Number(model.index);
+                  openConfirm({
+                    title: 'Delete PicoClaw model',
+                    message: `Delete model ${modelName}?`,
+                    confirmLabel: 'Delete Model',
+                    tone: 'danger',
+                    onConfirm: () => {
+                      void action(`models/${modelIndex}`, 'DELETE');
+                    },
+                  });
                 }}>Delete</button>
               </div>)}
             <label className="block text-xs">Add model JSON
@@ -355,11 +388,21 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
             </div>)}
           {section === 'gateway' && <div className="flex gap-2">{(['start', 'stop', 'restart'] as const).map(command =>
             <button key={command} className={button} disabled={busy} onClick={() => {
-              if (window.confirm(`${command} the PicoClaw gateway?`)) void action(`gateway/${command}`, 'POST');
+              const label = command[0].toUpperCase() + command.slice(1);
+              openConfirm({
+                title: `${label} PicoClaw gateway`,
+                message: `${command} the PicoClaw gateway?`,
+                confirmLabel: label,
+                tone: command === 'stop' ? 'danger' : 'warning',
+                onConfirm: () => {
+                  void action(`gateway/${command}`, 'POST');
+                },
+              });
             }}>{command}</button>)}</div>}
           {section !== 'config' && section !== 'memory' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
         </>}
       </>
     )}
+    <ConfirmActionModal {...confirmProps} testId="picoclaw-confirm-modal" />
   </div>;
 };

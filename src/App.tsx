@@ -104,8 +104,12 @@ import {
 import { DashboardTab } from './components/DashboardTab';
 import { TabLoadingFallback } from './components/TabLoadingFallback';
 import { MainTab, isNavItemActive } from './config/navigation';
-import { runConfigPreflight } from './utils/configPreflight';
-import { computeConfigDiff, getLatestConfigSnapshot, saveConfigSnapshot } from './utils/configDiff';
+import {
+  evaluateSaveReview,
+  getLatestConfigSnapshot,
+  saveConfigSnapshot,
+  unwrapConfigSnapshot,
+} from './utils/configDiff';
 import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 
@@ -1862,36 +1866,48 @@ export default function App() {
     skipConfirm: boolean = false,
     webhookNotificationsOverride?: boolean
   ) => {
-    // If container restart/execution is requested on an active running container, prompt for confirmation first
-    if (restartContainer && !skipConfirm) {
+    const savedLkgc = lastKnownGoodConfigs[selectedAgentId];
+    const baselineConfig =
+      unwrapConfigSnapshot(savedLkgc) ||
+      getLatestConfigSnapshot(selectedAgentId)?.config ||
+      DEFAULT_CONFIGS[selectedAgentId];
+
+    // Run pre-flight and diff review before saving (always for running-container restarts,
+    // and for stopped/file-only saves whenever changes, warnings, or blockers exist)
+    if (!skipConfirm) {
       let isRunning = currentAgent.status === 'running';
       let containerId = currentAgent.containerId;
-      try {
-        const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
-        if (detectRes.ok) {
-          const detectData = await detectRes.json();
-          if (detectData && typeof detectData.status === 'string') {
-            isRunning = detectData.status === 'running';
-            containerId = detectData.containerId || containerId;
+      if (restartContainer) {
+        try {
+          const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
+          if (detectRes.ok) {
+            const detectData = await detectRes.json();
+            if (detectData && typeof detectData.status === 'string') {
+              isRunning = detectData.status === 'running';
+              containerId = detectData.containerId || containerId;
+            }
           }
+        } catch (err) {
+          console.warn('[handleSaveConfig] Detect check error:', err);
         }
-      } catch (err) {
-        console.warn('[handleSaveConfig] Detect check error:', err);
       }
 
-      if (isRunning) {
-        const preflightReport = runConfigPreflight(selectedAgentId, currentConfig, {
-          manualNativeContent,
-          source: 'client',
-        });
-        const baselineConfig =
-          lastKnownGoodConfigs[selectedAgentId] ||
-          getLatestConfigSnapshot(selectedAgentId)?.config ||
-          DEFAULT_CONFIGS[selectedAgentId];
-        const configDiff = computeConfigDiff(baselineConfig, currentConfig);
+      const review = evaluateSaveReview({
+        agentId: selectedAgentId,
+        nextConfig: currentConfig,
+        baselineConfig,
+        manualNativeContent,
+        baselineNativeContent: savedLkgc?.nativeContent,
+        isContainerRunning: isRunning,
+        restartContainer,
+      });
+
+      if (review.shouldPrompt) {
         setSaveConfirmationState({
           isOpen: true,
           restartContainer,
+          isContainerRunning: isRunning,
+          reviewReason: review.reason,
           manualNativeContent,
           agentId: selectedAgentId,
           agentName: currentAgent.name,
@@ -1899,15 +1915,15 @@ export default function App() {
           provider: currentConfig.model?.provider || 'default',
           containerId,
           webhookNotificationsEnabled: currentConfig.channels?.webhook?.enabled ?? true,
-          preflightReport,
-          configDiff,
+          preflightReport: review.preflightReport,
+          configDiff: review.configDiff,
         });
         return;
       }
     }
 
-    if (currentConfig) {
-      saveConfigSnapshot(selectedAgentId, currentConfig, 'Pre-save snapshot');
+    if (baselineConfig) {
+      saveConfigSnapshot(selectedAgentId, baselineConfig, 'Pre-save snapshot');
     }
 
     setIsSavingConfig(true);
@@ -4277,32 +4293,41 @@ export default function App() {
             const state = saveConfirmationState;
             setSaveConfirmationState(null);
             if (state) {
-              setAgents((prev) =>
-                prev.map((ag) =>
-                  ag.id === state.agentId
-                    ? { ...ag, status: 'restarting', uptimeSeconds: 0 }
-                    : ag
-                )
-              );
-              handleSaveConfig(true, state.manualNativeContent, true, state.webhookNotificationsEnabled);
+              const shouldRestart = Boolean(state.restartContainer && (state.isContainerRunning ?? true));
+              if (shouldRestart) {
+                setAgents((prev) =>
+                  prev.map((ag) =>
+                    ag.id === state.agentId
+                      ? { ...ag, status: 'restarting', uptimeSeconds: 0 }
+                      : ag
+                  )
+                );
+              }
+              handleSaveConfig(shouldRestart, state.manualNativeContent, true, state.webhookNotificationsEnabled);
             }
           }}
-          onRollbackConfig={() => {
-            const state = saveConfirmationState;
-            if (!state) return;
-            const snapshot =
-              getLatestConfigSnapshot(state.agentId)?.config ||
-              lastKnownGoodConfigs[state.agentId];
-            if (snapshot) {
-              setConfigs((prev) => {
-                const next = { ...prev, [state.agentId]: snapshot };
-                saveLocalPersistence('configs', next);
-                return next;
-              });
-              setSaveConfirmationState(null);
-              addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
-            }
-          }}
+          onRollbackConfig={
+            unwrapConfigSnapshot(lastKnownGoodConfigs[saveConfirmationState.agentId]) ||
+            getLatestConfigSnapshot(saveConfirmationState.agentId)?.config
+              ? () => {
+                  const state = saveConfirmationState;
+                  if (!state) return;
+                  const snapshot =
+                    unwrapConfigSnapshot(lastKnownGoodConfigs[state.agentId]) ||
+                    getLatestConfigSnapshot(state.agentId)?.config;
+                  if (snapshot) {
+                    const cloned = JSON.parse(JSON.stringify(snapshot));
+                    setConfigs((prev) => {
+                      const next = { ...prev, [state.agentId]: cloned };
+                      saveLocalPersistence('configs', next);
+                      return next;
+                    });
+                    setSaveConfirmationState(null);
+                    addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
+                  }
+                }
+              : undefined
+          }
         />
       )}
 
