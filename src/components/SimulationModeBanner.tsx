@@ -26,10 +26,10 @@ export const SimulationModeBanner: React.FC<SimulationModeBannerProps> = ({
     <div
       role="status"
       data-testid="simulation-mode-banner"
-      className="bg-amber-500/10 border-b border-amber-500/30 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-200"
+      className="bg-amber-500/10 border-b border-amber-500/30 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
         <p className="truncate">
           <span className="font-semibold text-amber-100">Preview mode:</span> Docker control socket
           {socketPath ? ` (${socketPath})` : ''} is not connected. Container start, restart, and cleanup actions are simulated; configuration edits still save locally.

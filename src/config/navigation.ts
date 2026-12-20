@@ -1,5 +1,6 @@
 export type MainTab =
   | 'dashboard'
+  | 'fleet'
   | 'gateway'
   | 'config'
   | 'presets'

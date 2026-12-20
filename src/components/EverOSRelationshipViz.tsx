@@ -840,35 +840,35 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       {/* ==================================================================== */}
       {/* 1. VISUALIZATION HEADER & CONTROL BAR                                */}
       {/* ==================================================================== */}
-      <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 backdrop-blur-sm space-y-4">
+      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+              <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">
                 <Network className="w-5 h-5" />
               </div>
-              <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
                 EverOS Memory &amp; Task Relationship Topology
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                   D3.js Live Physics
                 </span>
               </h3>
             </div>
-            <p className="text-xs text-slate-400 max-w-2xl">
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
               Interactive force-directed graph and hierarchical treemap visualizing real-time contextual affinity weights connecting stored EverOS Markdown memory chunks to active autonomous agent tasks.
             </p>
           </div>
 
           {/* Mode Switcher & Simulation Button */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex p-1 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="flex p-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
               <button
                 id="viz-mode-graph"
                 onClick={() => setVizMode('graph')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                   vizMode === 'graph'
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 <Network className="w-3.5 h-3.5" />
@@ -881,7 +881,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                   vizMode === 'treemap'
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -894,7 +894,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                   vizMode === 'matrix'
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 <Table className="w-3.5 h-3.5" />
@@ -906,53 +906,53 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
               id="simulate-reinforcement-btn"
               onClick={handleSimulateReinforcement}
               disabled={isSimulating}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50"
             >
-              <Zap className={`w-3.5 h-3.5 text-emerald-400 ${isSimulating ? 'animate-spin' : ''}`} />
+              <Zap className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${isSimulating ? 'animate-spin' : ''}`} />
               {isSimulating ? 'Reinforcing...' : 'Simulate Memory Pulse'}
             </button>
           </div>
         </div>
 
         {/* Real-time Ticker Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-800/80 text-xs">
-          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Network className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 text-xs">
+          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
+              <Network className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Active Linkages:
             </span>
-            <span className="font-mono font-bold text-white text-xs">{metrics.totalLinks}</span>
+            <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">{metrics.totalLinks}</span>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               Mean Weight Affinity:
             </span>
-            <span className="font-mono font-bold text-emerald-400 text-xs">{metrics.avgWeight}%</span>
+            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs">{metrics.avgWeight}%</span>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Brain className="w-3.5 h-3.5 text-purple-400" />
+          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
+              <Brain className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               Memory Chunks:
             </span>
-            <span className="font-mono font-bold text-purple-300 text-xs">{metrics.totalMemories}</span>
+            <span className="font-mono font-bold text-purple-700 dark:text-purple-300 text-xs">{metrics.totalMemories}</span>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-cyan-400" />
+          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
               Active Tasks:
             </span>
-            <span className="font-mono font-bold text-cyan-300 text-xs">{metrics.totalTasks}</span>
+            <span className="font-mono font-bold text-cyan-700 dark:text-cyan-300 text-xs">{metrics.totalTasks}</span>
           </div>
         </div>
 
         {/* Simulation Notification */}
         {simulationToast && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2 animate-fadeIn">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2 animate-fadeIn">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{simulationToast}</span>
           </div>
         )}
@@ -961,21 +961,21 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2">
           {/* Search bar */}
           <div className="md:col-span-4 relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               placeholder="Search memories or tasks..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-indigo-500 font-mono"
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500 font-mono"
             />
           </div>
 
           {/* Weight Threshold Slider */}
-          <div className="md:col-span-4 p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-3">
-            <span className="text-[11px] text-slate-400 whitespace-nowrap flex items-center gap-1">
-              <Sliders className="w-3 h-3 text-indigo-400" />
-              Min Weight: <strong className="text-indigo-300 font-mono">{Math.round(minWeight * 100)}%</strong>
+          <div className="md:col-span-4 p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-3">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap flex items-center gap-1">
+              <Sliders className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+              Min Weight: <strong className="text-indigo-700 dark:text-indigo-300 font-mono">{Math.round(minWeight * 100)}%</strong>
             </span>
             <input
               type="range"
@@ -993,7 +993,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             <select
               value={selectedAgentFilter}
               onChange={(e) => setSelectedAgentFilter(e.target.value)}
-              className="w-full py-1.5 px-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
+              className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
             >
               <option value="all">All Agents</option>
               <option value="hermes-agent">Hermes Agent</option>
@@ -1010,7 +1010,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
               <select
                 value={treemapGroupBy}
                 onChange={(e) => setTreemapGroupBy(e.target.value as any)}
-                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-950 border border-indigo-500/40 text-indigo-300 text-xs focus:outline-none font-mono"
+                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-xs focus:outline-none font-mono"
               >
                 <option value="agent">Group by Agent</option>
                 <option value="type">Group by Type</option>
@@ -1020,7 +1020,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
               <select
                 value={selectedTypeFilter}
                 onChange={(e) => setSelectedTypeFilter(e.target.value)}
-                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
+                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
               >
                 <option value="all">All Memory Types</option>
                 <option value="fact">Facts</option>
@@ -1041,7 +1041,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
         {/* Canvas / Chart Area */}
         <div className={`space-y-3 ${selectedNode ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
           {vizMode === 'graph' && (
-            <div className="relative rounded-2xl border border-slate-800 bg-slate-950 overflow-hidden shadow-2xl h-[560px]">
+            <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden shadow-2xl h-[560px]">
               {/* D3 SVG Canvas */}
               <svg
                 ref={svgRef}
@@ -1049,24 +1049,24 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
               />
 
               {/* Floating Graph Toolbar */}
-              <div className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 backdrop-blur-md p-1.5 rounded-xl shadow-lg">
+              <div className="absolute top-4 right-4 flex items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 backdrop-blur-md p-1.5 rounded-xl shadow-lg">
                 <button
                   onClick={handleZoomIn}
-                  className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition-colors"
+                  className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
                   title="Zoom In"
                 >
                   <ZoomIn className="w-4 h-4" />
                 </button>
                 <button
                   onClick={handleZoomOut}
-                  className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition-colors"
+                  className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
                   title="Zoom Out"
                 >
                   <ZoomOut className="w-4 h-4" />
                 </button>
                 <button
                   onClick={handleResetZoom}
-                  className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition-colors"
+                  className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
                   title="Reset Zoom & Pan"
                 >
                   <RotateCcw className="w-4 h-4" />
@@ -1074,9 +1074,9 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
               </div>
 
               {/* Floating Legend */}
-              <div className="absolute bottom-4 left-4 p-3 rounded-xl bg-slate-900/90 border border-slate-800 backdrop-blur-md text-[10px] space-y-2 max-w-sm hidden sm:block">
-                <div className="font-bold text-slate-300 font-mono">Legend &amp; Node Semantics:</div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-400 font-mono">
+              <div className="absolute bottom-4 left-4 p-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 backdrop-blur-md text-[10px] space-y-2 max-w-sm hidden sm:block">
+                <div className="font-bold text-slate-700 dark:text-slate-300 font-mono">Legend &amp; Node Semantics:</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-600 dark:text-slate-400 font-mono">
                   <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span> Fact Memory
                   </span>
@@ -1089,31 +1089,31 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                   <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-cyan-500"></span> Code Snippet
                   </span>
-                  <span className="flex items-center gap-1.5 col-span-2 pt-1 border-t border-slate-800 text-indigo-300">
-                    <span className="w-2.5 h-2.5 rounded-md border-2 border-indigo-400 bg-slate-900"></span> Active Task Node (Border color = Agent)
+                  <span className="flex items-center gap-1.5 col-span-2 pt-1 border-t border-slate-200 dark:border-slate-800 text-indigo-700 dark:text-indigo-300">
+                    <span className="w-2.5 h-2.5 rounded-md border-2 border-indigo-400 bg-white dark:bg-slate-900"></span> Active Task Node (Border color = Agent)
                   </span>
                 </div>
               </div>
 
               {/* Hover Tooltip Overlay */}
               {hoveredNode && (
-                <div className="absolute top-4 left-4 p-3 rounded-xl bg-slate-900/95 border border-indigo-500/40 backdrop-blur-md shadow-xl text-xs space-y-1 font-mono max-w-xs animate-fadeIn pointer-events-none">
-                  <div className="text-[10px] uppercase font-bold text-indigo-400">
+                <div className="absolute top-4 left-4 p-3 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-indigo-500/40 backdrop-blur-md shadow-xl text-xs space-y-1 font-mono max-w-xs animate-fadeIn pointer-events-none">
+                  <div className="text-[10px] uppercase font-bold text-indigo-600 dark:text-indigo-400">
                     {hoveredNode.type === 'task' ? `[Autonomous Task: ${hoveredNode.agentId}]` : `[Memory Chunk: ${hoveredNode.categoryOrType}]`}
                   </div>
-                  <div className="font-bold text-white text-xs">{hoveredNode.title}</div>
-                  <div className="text-[11px] text-slate-300">{hoveredNode.subtitle}</div>
+                  <div className="font-bold text-slate-900 dark:text-white text-xs">{hoveredNode.title}</div>
+                  <div className="text-[11px] text-slate-700 dark:text-slate-300">{hoveredNode.subtitle}</div>
                   
                   {hoveredNode.type === 'memory' && (
-                    <div className="pt-2 border-t border-slate-700/50 mt-2">
-                      <div className="text-[10px] text-slate-400 mb-1 font-bold">EPISODIC SNIPPET:</div>
-                      <div className="text-[11px] text-slate-300 line-clamp-3 italic mb-2 break-words">
+                    <div className="pt-2 border-t border-slate-300/50 dark:border-slate-700/50 mt-2">
+                      <div className="text-[10px] text-slate-600 dark:text-slate-400 mb-1 font-bold">EPISODIC SNIPPET:</div>
+                      <div className="text-[11px] text-slate-700 dark:text-slate-300 line-clamp-3 italic mb-2 break-words">
                         {(hoveredNode.data as any).content?.substring(0, 120)}...
                       </div>
-                      <div className="text-[10px] text-slate-400 mb-1 font-bold">RELATED SKILLS:</div>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-400 mb-1 font-bold">RELATED SKILLS:</div>
                       <div className="flex flex-wrap gap-1">
                         {((hoveredNode.data as any).tags || []).slice(0, 3).map((tag: string, i: number) => (
-                           <span key={i} className="px-1.5 py-0.5 bg-emerald-900/40 text-emerald-300 rounded text-[9px] border border-emerald-700/30">
+                           <span key={i} className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 rounded text-[9px] border border-emerald-700/30">
                              {tag}
                            </span>
                         ))}
@@ -1121,19 +1121,19 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                     </div>
                   )}
 
-                  <div className="text-[10px] text-emerald-400 pt-1">
+                  <div className="text-[10px] text-emerald-600 dark:text-emerald-400 pt-1">
                     Connected to {hoveredNode.linkCount} items • Click for full inspection
                   </div>
                 </div>
               )}
 
               {hoveredLink && (
-                <div className="absolute top-4 left-4 p-3 rounded-xl bg-slate-900/95 border border-emerald-500/40 backdrop-blur-md shadow-xl text-xs space-y-1 font-mono max-w-sm animate-fadeIn pointer-events-none">
-                  <div className="text-[10px] uppercase font-bold text-emerald-400">
+                <div className="absolute top-4 left-4 p-3 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-emerald-500/40 backdrop-blur-md shadow-xl text-xs space-y-1 font-mono max-w-sm animate-fadeIn pointer-events-none">
+                  <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400">
                     Relationship Affinity: {Math.round(hoveredLink.weight * 100)}%
                   </div>
-                  <div className="text-[11px] text-slate-200">{hoveredLink.reason}</div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-800 dark:text-slate-200">{hoveredLink.reason}</div>
+                  <div className="text-[10px] text-slate-600 dark:text-slate-400">
                     Access frequency: {hoveredLink.accessFrequency} calls
                   </div>
                 </div>
@@ -1151,21 +1151,21 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
           )}
 
           {vizMode === 'matrix' && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 overflow-hidden shadow-2xl p-5 space-y-4">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden shadow-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-white font-mono flex items-center gap-2">
-                  <Table className="w-4 h-4 text-indigo-400" />
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white font-mono flex items-center gap-2">
+                  <Table className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   Memory &harr; Task Relationship Affinity Matrix ({filteredData.links.length} Active Linkages)
                 </h4>
-                <span className="text-[11px] font-mono text-slate-400">
+                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
                   Sorted by weight coefficient
                 </span>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-slate-800/80">
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800/80">
                 <table className="w-full text-left text-xs font-mono">
                   <thead>
-                    <tr className="border-b border-slate-800 bg-slate-900/80 text-slate-400 text-[11px]">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 text-[11px]">
                       <th className="py-2.5 px-3">Memory Chunk</th>
                       <th className="py-2.5 px-3">Type</th>
                       <th className="py-2.5 px-3">Target Agent Task</th>
@@ -1174,7 +1174,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                       <th className="py-2.5 px-3">Reason / Context</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60">
+                  <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
                     {filteredData.links.map((link) => {
                       const mem = filteredData.mems.find(m => m.id === (typeof link.source === 'string' ? link.source : (link.source as any).id));
                       const task = filteredData.tsks.find(t => t.id === (typeof link.target === 'string' ? link.target : (link.target as any).id));
@@ -1200,32 +1200,32 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                               linkCount: 1
                             });
                           }}
-                          className="hover:bg-slate-900/50 cursor-pointer transition-colors"
+                          className="hover:bg-slate-100/50 dark:hover:bg-slate-900/50 cursor-pointer transition-colors"
                         >
-                          <td className="py-2.5 px-3 text-white font-semibold line-clamp-1 max-w-[200px]">{mem.title}</td>
+                          <td className="py-2.5 px-3 text-slate-900 dark:text-white font-semibold line-clamp-1 max-w-[200px]">{mem.title}</td>
                           <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-slate-800 text-indigo-300 border border-slate-700">
+                            <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-slate-100 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-300 dark:border-slate-700">
                               {mem.type}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-slate-300 line-clamp-1 max-w-[220px]">{task.title}</td>
+                          <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 line-clamp-1 max-w-[220px]">{task.title}</td>
                           <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
                               {task.agentId}
                             </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <div className="flex items-center gap-2">
-                              <div className="w-16 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                              <div className="w-16 bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
                                 <div 
                                   className="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full"
                                   style={{ width: `${weightPct}%` }}
                                 />
                               </div>
-                              <span className="font-bold text-emerald-400 text-[11px]">{weightPct}%</span>
+                              <span className="font-bold text-emerald-600 dark:text-emerald-400 text-[11px]">{weightPct}%</span>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-slate-400 text-[11px] max-w-[260px] truncate">{link.reason}</td>
+                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 text-[11px] max-w-[260px] truncate">{link.reason}</td>
                         </tr>
                       );
                     })}
@@ -1240,21 +1240,21 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
         {/* 3. SIDE NODE INSPECTOR DRAWER                                        */}
         {/* ==================================================================== */}
         {selectedNode && (
-          <div className="lg:col-span-4 p-5 rounded-2xl border border-indigo-500/40 bg-slate-900/95 backdrop-blur-md shadow-2xl space-y-4 animate-fadeIn">
-            <div className="flex items-start justify-between pb-3 border-b border-slate-800">
+          <div className="lg:col-span-4 p-5 rounded-2xl border border-indigo-500/40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl space-y-4 animate-fadeIn">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="space-y-1">
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 inline-block">
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold tracking-wider bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 inline-block">
                   {selectedNode.type === 'memory' ? `Memory Chunk (${selectedNode.categoryOrType})` : `Autonomous Agent Task`}
                 </span>
-                <h4 className="text-sm font-bold text-white">{selectedNode.title}</h4>
-                <div className="text-[11px] font-mono text-slate-400">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">{selectedNode.title}</h4>
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
                   {selectedNode.subtitle}
                 </div>
               </div>
 
               <button
                 onClick={() => setSelectedNode(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1263,22 +1263,22 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             {/* If Memory node selected */}
             {selectedNode.type === 'memory' && (
               <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs space-y-2">
-                  <div className="text-slate-400 text-[11px]">Storage File:</div>
-                  <div className="text-indigo-300 text-[11px] break-all">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs space-y-2">
+                  <div className="text-slate-600 dark:text-slate-400 text-[11px]">Storage File:</div>
+                  <div className="text-indigo-700 dark:text-indigo-300 text-[11px] break-all">
                     {(selectedNode.data as EverOSMemoryItem).filePath}
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-slate-200 whitespace-pre-wrap leading-relaxed max-h-[160px] overflow-y-auto">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-[160px] overflow-y-auto">
                   {(selectedNode.data as EverOSMemoryItem).content}
                 </div>
 
                 {/* Connected active tasks */}
                 <div className="space-y-2">
-                  <div className="text-xs font-bold text-slate-300 font-mono flex items-center justify-between">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300 font-mono flex items-center justify-between">
                     <span>Connected Agent Tasks:</span>
-                    <span className="text-indigo-400 text-[11px]">Relationship Weight</span>
+                    <span className="text-indigo-600 dark:text-indigo-400 text-[11px]">Relationship Weight</span>
                   </div>
 
                   {activeRelationships
@@ -1287,12 +1287,12 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                       const t = activeTasks.find(task => task.id === rel.taskId);
                       if (!t) return null;
                       return (
-                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1 font-mono text-xs">
+                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-xs">
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-white text-[11px]">{t.title}</span>
-                            <span className="text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
+                            <span className="font-bold text-slate-900 dark:text-white text-[11px]">{t.title}</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
                           </div>
-                          <p className="text-[10px] text-slate-400 leading-tight">{rel.reason}</p>
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-tight">{rel.reason}</p>
                         </div>
                       );
                     })}
@@ -1303,13 +1303,13 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             {/* If Task node selected */}
             {selectedNode.type === 'task' && (
               <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs space-y-2">
-                  <div className="text-slate-400 text-[11px]">Task Description:</div>
-                  <p className="text-slate-200 leading-relaxed text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs space-y-2">
+                  <div className="text-slate-600 dark:text-slate-400 text-[11px]">Task Description:</div>
+                  <p className="text-slate-800 dark:text-slate-200 leading-relaxed text-xs">
                     {(selectedNode.data as AgentTaskItem).description}
                   </p>
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80 text-[10px] text-slate-400">
-                    <span>Status: <strong className="text-emerald-400">{(selectedNode.data as AgentTaskItem).status}</strong></span>
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80 text-[10px] text-slate-600 dark:text-slate-400">
+                    <span>Status: <strong className="text-emerald-600 dark:text-emerald-400">{(selectedNode.data as AgentTaskItem).status}</strong></span>
                     <span>&bull;</span>
                     <span>Started: {(selectedNode.data as AgentTaskItem).startedAt}</span>
                   </div>
@@ -1317,9 +1317,9 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
 
                 {/* Connected memory chunks */}
                 <div className="space-y-2">
-                  <div className="text-xs font-bold text-slate-300 font-mono flex items-center justify-between">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300 font-mono flex items-center justify-between">
                     <span>Associated Memory Chunks:</span>
-                    <span className="text-indigo-400 text-[11px]">Affinity</span>
+                    <span className="text-indigo-600 dark:text-indigo-400 text-[11px]">Affinity</span>
                   </div>
 
                   {activeRelationships
@@ -1328,12 +1328,12 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                       const m = activeMemories.find(mem => mem.id === rel.memoryId);
                       if (!m) return null;
                       return (
-                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1 font-mono text-xs">
+                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-xs">
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-white text-[11px] line-clamp-1">{m.title}</span>
-                            <span className="text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
+                            <span className="font-bold text-slate-900 dark:text-white text-[11px] line-clamp-1">{m.title}</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
                           </div>
-                          <p className="text-[10px] text-slate-400 leading-tight">{rel.reason}</p>
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-tight">{rel.reason}</p>
                         </div>
                       );
                     })}

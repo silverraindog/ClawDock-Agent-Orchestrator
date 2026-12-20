@@ -284,29 +284,29 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
       aria-modal="true"
       aria-labelledby={titleId}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
     >
       <div 
         id="container-discovery-modal"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-800 bg-slate-950/60">
+        <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
               <Container className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 id={titleId} className="text-base font-bold text-white">
+                <h2 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
                   Find Existing Docker Containers &amp; Socket Diagnostics
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                   Wildcard Search &amp; Force Link
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Scan your Docker daemon for existing Hermes, ZeroClaw, OpenClaw, or PicoClaw containers and link them.
               </p>
             </div>
@@ -316,7 +316,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
             type="button"
             onClick={onClose}
             aria-label="Close container discovery modal"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-2 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -325,16 +325,16 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* Docker Socket Permission Diagnostics Accordion */}
-          <div className="p-4 rounded-xl border border-slate-800 bg-slate-950/60 space-y-3">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 space-y-3">
             <div className="flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => setShowDiagnostics(!showDiagnostics)}
-                className="flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
-                <ShieldAlert className="w-4 h-4 text-indigo-400" />
+                <ShieldAlert className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>Docker Socket Permission &amp; Visibility Diagnostics</span>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-mono">
                   {diagnosticData?.socketAccessible ? '🟢 Socket Healthy' : '⚠️ Socket Restricted'}
                 </span>
               </button>
@@ -343,47 +343,47 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                   type="button"
                   onClick={runSocketDiagnostics}
                   disabled={loadingDiagnostics}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-mono flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-mono flex items-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className={`w-3 h-3 ${loadingDiagnostics ? 'animate-spin' : ''}`} />
                   <span>Re-test Socket</span>
                 </button>
-                <span className="text-xs text-indigo-400 font-mono">
+                <span className="text-xs text-indigo-600 dark:text-indigo-400 font-mono">
                   {showDiagnostics ? 'Hide ▲' : 'Inspect ▼'}
                 </span>
               </div>
             </div>
 
             {showDiagnostics && diagnosticData && (
-              <div className="space-y-3 pt-3 border-t border-slate-800/80 animate-fadeIn text-xs">
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
+              <div className="space-y-3 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 animate-fadeIn text-xs">
+                <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="text-slate-400">Socket Path:</span>
-                    <span className="text-indigo-300">{diagnosticData.socketPath}</span>
+                    <span className="text-slate-600 dark:text-slate-400">Socket Path:</span>
+                    <span className="text-indigo-700 dark:text-indigo-300">{diagnosticData.socketPath}</span>
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="text-slate-400">Permission Status:</span>
-                    <span className={diagnosticData.socketAccessible ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    <span className="text-slate-600 dark:text-slate-400">Permission Status:</span>
+                    <span className={diagnosticData.socketAccessible ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-rose-600 dark:text-rose-400 font-bold'}>
                       {diagnosticData.permissionStatus}
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="text-slate-400">Hidden Reason / Status:</span>
-                    <span className="text-amber-300">{diagnosticData.hiddenReason}</span>
+                    <span className="text-slate-600 dark:text-slate-400">Hidden Reason / Status:</span>
+                    <span className="text-amber-700 dark:text-amber-300">{diagnosticData.hiddenReason}</span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {(diagnosticData.checks || []).map((chk: any, idx: number) => (
-                    <div key={idx} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 flex items-start gap-2">
+                    <div key={idx} className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-start gap-2">
                       {chk.status === 'pass' ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       ) : (
-                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                       )}
                       <div>
-                        <div className="font-semibold text-white text-[11px]">{chk.name}</div>
-                        <div className="text-[10px] text-slate-400">{chk.detail}</div>
+                        <div className="font-semibold text-slate-900 dark:text-white text-[11px]">{chk.name}</div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400">{chk.detail}</div>
                       </div>
                     </div>
                   ))}
@@ -393,7 +393,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
           </div>
 
           {/* Search Controls */}
-          <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
+          <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <div className="relative flex-1">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
@@ -404,7 +404,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                   value={pattern}
                   onChange={(e) => setPattern(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && searchContainers()}
-                  className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                  className="w-full pl-9 pr-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700/80 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
                 />
               </div>
 
@@ -424,7 +424,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 onClick={handleManualRescan}
                 disabled={loading || isManualRescanning}
                 title="Bypass cached container results, perform a fresh manual Docker socket re-scan, and log raw output to the browser console"
-                className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
+                className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-semibold transition-all disabled:opacity-50 cursor-pointer"
               >
                 <RotateCcw className={`w-3.5 h-3.5 ${isManualRescanning ? 'animate-spin' : ''}`} />
                 <span>{isManualRescanning ? 'Re-scanning...' : 'Manual Re-scan'}</span>
@@ -435,15 +435,15 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
               <div
                 className={`p-2.5 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                   manualRescanReport.cacheMatched
-                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
                 }`}
               >
                 <div className="flex items-center gap-2">
                   {manualRescanReport.cacheMatched ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   ) : (
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   )}
                   <span>
                     <strong>Manual Socket Re-scan ({manualRescanReport.timestamp}):</strong>{' '}
@@ -471,7 +471,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                     setPattern(preset.query);
                     searchContainers(preset.query);
                   }}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 hover:border-slate-700 transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -481,10 +481,10 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
           {/* Results Summary Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-slate-300">
-              <Layers className="w-4 h-4 text-indigo-400" />
+            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+              <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>
-                Found <strong className="text-white font-mono">{discoveredContainers.length}</strong> container{discoveredContainers.length === 1 ? '' : 's'} matching wildcard criteria
+                Found <strong className="text-slate-900 dark:text-white font-mono">{discoveredContainers.length}</strong> container{discoveredContainers.length === 1 ? '' : 's'} matching wildcard criteria
               </span>
             </div>
 
@@ -493,7 +493,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                 id="link-all-suggested-btn"
                 onClick={handleBindAllSuggested}
                 disabled={loading}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 font-medium transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-medium transition-all cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Confirm All Auto-Matches
@@ -504,14 +504,14 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
           {/* Container Cards List */}
           <div className="space-y-3">
             {discoveredContainers.length === 0 ? (
-              <div className="p-8 rounded-2xl border border-slate-800 bg-slate-950/40 text-center space-y-3">
-                <div className="w-12 h-12 rounded-xl bg-slate-800/80 flex items-center justify-center mx-auto text-slate-500">
+              <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/40 text-center space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 flex items-center justify-center mx-auto text-slate-500">
                   <Container className="w-6 h-6" />
                 </div>
                 <div className="max-w-md mx-auto space-y-1">
-                  <h4 className="text-sm font-semibold text-white">No Matching Containers Found</h4>
-                  <p className="text-xs text-slate-400">
-                    No containers matching &quot;{pattern}&quot; were detected on the Docker socket. Try searching with <code className="text-indigo-400 font-mono">*</code> or use the <strong className="text-indigo-300">Force Manual Link</strong> feature below.
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-white">No Matching Containers Found</h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    No containers matching &quot;{pattern}&quot; were detected on the Docker socket. Try searching with <code className="text-indigo-600 dark:text-indigo-400 font-mono">*</code> or use the <strong className="text-indigo-700 dark:text-indigo-300">Force Manual Link</strong> feature below.
                   </p>
                 </div>
               </div>
@@ -531,46 +531,46 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                     key={rowKey}
                     className={`p-4 rounded-xl border transition-all ${
                       isBound
-                        ? 'bg-slate-900 border-l-4 border-l-emerald-500 border-slate-800'
+                        ? 'bg-white dark:bg-slate-900 border-l-4 border-l-emerald-500 border-slate-200 dark:border-slate-800'
                         : container.confidence === 'high'
-                        ? 'bg-slate-900/90 border-l-4 border-l-indigo-500 border-slate-800 shadow-md'
-                        : 'bg-slate-900/60 border-slate-800'
+                        ? 'bg-white/90 dark:bg-slate-900/90 border-l-4 border-l-indigo-500 border-slate-200 dark:border-slate-800 shadow-md'
+                        : 'bg-white/80 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                       {/* Container Details */}
                       <div className="space-y-1.5 flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-white font-mono flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 dark:text-white font-mono flex items-center gap-2">
                             {container.name}
                           </span>
 
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
                             id: {container.id}
                           </span>
 
                           {container.status === 'running' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                               Running ({container.state})
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                               {container.state || 'Stopped'}
                             </span>
                           )}
 
                           {container.confidence === 'high' && !isBound && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center gap-1">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center gap-1">
                               <Sparkles className="w-2.5 h-2.5" />
                               Recommended Match
                             </span>
                           )}
                         </div>
 
-                        <div className="text-xs text-slate-400 font-mono truncate">
-                          Image: <span className="text-slate-300">{container.image}</span>
+                        <div className="text-xs text-slate-600 dark:text-slate-400 font-mono truncate">
+                          Image: <span className="text-slate-700 dark:text-slate-300">{container.image}</span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -580,7 +580,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                           {container.matchReason && (
                             <>
                               <span>•</span>
-                              <span className="text-indigo-400">{container.matchReason}</span>
+                              <span className="text-indigo-600 dark:text-indigo-400">{container.matchReason}</span>
                             </>
                           )}
                         </div>
@@ -590,8 +590,8 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 shrink-0">
                         {isBound ? (
                           <div className="flex items-center gap-2">
-                            <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
-                              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                               <span>Linked to {boundAgentInfo?.name || container.isBoundTo}</span>
                             </div>
 
@@ -599,7 +599,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                               onClick={() => handleUnbind(container.isBoundTo!, container.id)}
                               disabled={isBinding}
                               title="Unbind container from agent"
-                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             >
                               <Unlink className="w-4 h-4" />
                             </button>
@@ -607,7 +607,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                         ) : (
                           <div className="flex items-center gap-2 w-full sm:w-auto">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                              <span className="text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                                 Link to:
                               </span>
                               <select
@@ -618,7 +618,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                                   const nextAgentId = e.target.value as AgentId;
                                   setSelectedAgentMap(prev => ({ ...prev, [rowKey]: nextAgentId }));
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                               >
                                 {linkableAgents.map((ag) => (
                                   <option key={ag.id} value={ag.id}>
@@ -642,9 +642,9 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                                 onClick={() => handleConfirmBind(container, true)}
                                 disabled={isBinding}
                                 title="Link and immediately start container"
-                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors cursor-pointer"
+                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer"
                               >
-                                <Play className="w-3 h-3 text-emerald-400" />
+                                <Play className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                                 <span className="hidden sm:inline">Link &amp; Start</span>
                               </button>
                             )}
@@ -659,17 +659,17 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
           </div>
 
           {/* Force Manual Link Feature with Ping Validation */}
-          <div className="p-4 rounded-xl bg-slate-950/80 border border-indigo-500/30 space-y-3">
+          <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-slate-950/80 border border-indigo-500/30 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-white">
-                <Terminal className="w-4 h-4 text-indigo-400" />
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                <Terminal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>Force Manual Link &amp; Bridge Ping Validation</span>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
                 Direct Socket Exec Ping
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               If auto-discovery fails due to custom network prefixes or missing labels, enter the exact container ID or name. The orchestrator will ping and validate reachability via the docker exec bridge before binding.
             </p>
 
@@ -680,13 +680,13 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
                   placeholder="Container ID or exact name (e.g. zeroclaw-daemon or 4f2a1b)..."
                   value={manualContainerInput}
                   onChange={(e) => setManualContainerInput(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
                 />
 
                 <select
                   value={manualAgentSelect}
                   onChange={(e) => setManualAgentSelect(e.target.value as AgentId)}
-                  className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   {linkableAgents.map((ag) => (
                     <option key={ag.id} value={ag.id}>
@@ -706,11 +706,11 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
               </div>
 
               {pingResult && (
-                <div className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${pingResult.reachable ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'}`}>
+                <div className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${pingResult.reachable ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'}`}>
                   {pingResult.reachable ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                   )}
                   <div>
                     <div className="font-semibold">{pingResult.reachable ? 'Ping Validation Successful' : 'Ping Validation Failed'}</div>
@@ -723,15 +723,15 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between p-4 border-t border-slate-800 bg-slate-950/60">
+        <div className="flex items-center justify-between p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60">
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Bound containers sync telemetry, port bindings, and logs in real-time.</span>
           </div>
 
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             Done
           </button>

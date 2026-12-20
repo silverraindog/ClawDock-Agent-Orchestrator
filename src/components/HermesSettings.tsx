@@ -187,32 +187,32 @@ export const HermesSettings: React.FC = () => {
     } finally { setBusy(false); }
   };
 
-  return <section className="space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-4">
+  return <section className="space-y-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-bold text-white">Installed Hermes settings</h3>
+      <h3 className="text-sm font-bold text-slate-900 dark:text-white">Installed Hermes settings</h3>
       <div className="flex gap-2">
-        <button type="button" disabled={busy} onClick={() => void load()} className="rounded-lg bg-slate-700 px-3 py-2 text-xs text-white disabled:opacity-50">Reload</button>
+        <button type="button" disabled={busy} onClick={() => void load()} className="rounded-lg bg-slate-200 dark:bg-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50">Reload</button>
         <button type="button" disabled={busy || !snapshot} onClick={() => void save()} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">Save settings</button>
       </div>
     </div>
-    <p className="text-xs text-slate-400">Fields come from the installed Hermes version. Sensitive general settings are not displayed; manage credentials in Hermes. Stop other configuration writers before saving.</p>
+    <p className="text-xs text-slate-600 dark:text-slate-400">Fields come from the installed Hermes version. Sensitive general settings are not displayed; manage credentials in Hermes. Stop other configuration writers before saving.</p>
     {snapshot && <>
       <div className="flex flex-wrap gap-2">
         <select aria-label="Hermes settings category" className={inputClass + ' max-w-56'} value={category} onChange={event => setCategory(event.target.value)}>
           {categories.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
         <input aria-label="Search Hermes settings" className={inputClass + ' max-w-80'} placeholder="Search settings" value={search} onChange={event => setSearch(event.target.value)} />
-        <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={showAll} onChange={event => setShowAll(event.target.checked)} />Show all options</label>
+        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300"><input type="checkbox" checked={showAll} onChange={event => setShowAll(event.target.checked)} />Show all options</label>
       </div>
-      {category === 'memory' && <div className="space-y-3 rounded-lg border border-slate-700 p-3">
-        <label className="block space-y-1 text-xs text-slate-300">Memory provider
+      {category === 'memory' && <div className="space-y-3 rounded-lg border border-slate-300 dark:border-slate-700 p-3">
+        <label className="block space-y-1 text-xs text-slate-700 dark:text-slate-300">Memory provider
           <select aria-label="Memory provider" value={providerName} className={inputClass} onChange={event => { setError(''); setProviderName(event.target.value); }}>
             {(snapshot.fields['memory.provider']?.options ?? []).map(option => <option key={option} value={option}>{option || 'Built-in'}</option>)}
           </select>
         </label>
         {providerName && provider && <>
-          {!provider.fields.length && <p role="alert" className="text-xs text-amber-300">This installed provider did not expose settings. Check that the plugin and its dependencies are available in Hermes.</p>}
-          {provider.fields.filter(field => providerVisible(field, providerDraft)).map(field => <label key={field.key} className="block space-y-1 text-xs text-slate-300">
+          {!provider.fields.length && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">This installed provider did not expose settings. Check that the plugin and its dependencies are available in Hermes.</p>}
+          {provider.fields.filter(field => providerVisible(field, providerDraft)).map(field => <label key={field.key} className="block space-y-1 text-xs text-slate-700 dark:text-slate-300">
             <span>{field.label}{field.required ? ' *' : ''}</span>
             {field.kind === 'boolean'
               ? <input type="checkbox" checked={providerDraft[field.key] === true} onChange={event => setProviderDraft(prev => ({ ...prev, [field.key]: event.target.checked }))} />
@@ -227,10 +227,10 @@ export const HermesSettings: React.FC = () => {
           </label>)}
           <button type="button" disabled={busy || !provider.fields.length} onClick={() => void saveProvider()} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">Save and activate provider</button>
         </>}
-        {!providerName && <p className="text-xs text-slate-400">Use Save settings to switch to the built-in provider.</p>}
+        {!providerName && <p className="text-xs text-slate-600 dark:text-slate-400">Use Save settings to switch to the built-in provider.</p>}
       </div>}
       <div className="grid gap-3 md:grid-cols-2">
-        {fields.map(([path, field]) => <label key={path} className="block space-y-1 text-xs text-slate-300">
+        {fields.map(([path, field]) => <label key={path} className="block space-y-1 text-xs text-slate-700 dark:text-slate-300">
           <span className="font-mono">{path}</span>
           {field.type === 'boolean'
             ? <input type="checkbox" checked={draft[path] === true} onChange={event => setDraft(prev => ({ ...prev, [path]: event.target.checked }))} />
@@ -244,7 +244,7 @@ export const HermesSettings: React.FC = () => {
         </label>)}
       </div>
     </>}
-    {error && <p role="alert" className="whitespace-pre-wrap text-xs text-rose-300">{error}</p>}
-    {message && <p role="status" className="text-xs text-emerald-300">{message}</p>}
+    {error && <p role="alert" className="whitespace-pre-wrap text-xs text-rose-700 dark:text-rose-300">{error}</p>}
+    {message && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{message}</p>}
   </section>;
 };

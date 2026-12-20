@@ -462,19 +462,19 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
   return (
     <div className="space-y-6 animate-in fade-in duration-300" data-testid="memory-backend-tab">
       {!embedded && (
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <Database className="w-5 h-5 text-indigo-400 shrink-0" />
-                <h2 className="text-base font-semibold text-white tracking-tight">
+                <Database className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white tracking-tight">
                   Memory Backend Architecture
                 </h2>
-                <span className="text-xs font-mono text-slate-400">
+                <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
                   {activeMeta.label} · {currentAgent?.name || selectedAgentId}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Configure per-agent episodic &amp; vector storage engines, database mount paths, summarization cadence, and connection health.
               </p>
             </div>
@@ -485,7 +485,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 data-testid="auto-configure-everos-btn"
                 onClick={() => void handleAutoConfigureEveros(true)}
                 disabled={isAutoConfiguring}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 text-emerald-200 border border-emerald-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title={`Configure all 4 agents to use bundled EverOS at ${detectedEverosUrl} and sync .env files`}
               >
                 <Sparkles className={`w-3.5 h-3.5 ${isAutoConfiguring ? 'animate-spin' : ''}`} />
@@ -497,7 +497,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 data-testid="refresh-memory-backend-btn"
                 onClick={() => void syncFromBackend()}
                 disabled={isRefreshing}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -508,7 +508,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   type="button"
                   data-testid="open-everos-hub-btn"
                   onClick={onNavigateEverOS}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Brain className="w-3.5 h-3.5" />
                   <span>Open EverOS Hub</span>
@@ -518,7 +518,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
           </div>
 
           {onSelectAgent && (
-            <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-800/80">
+            <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
               {activeList.map((ag) => {
                 const isSelected = ag.id === selectedAgentId;
                 const agEngine = configs[ag.id]?.storage?.memoryBackend || 'everos';
@@ -531,7 +531,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isSelected
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                        : 'bg-slate-950/70 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
+                        : 'bg-slate-50/90 dark:bg-slate-950/70 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     <ContainerHealthDot status={ag.status} size="xs" />
@@ -550,11 +550,11 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
       {/* Main Editor Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Engine Selector */}
-        <div className="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+        <div className="lg:col-span-5 bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-white">Storage Engine</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Storage Engine</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 Select how {currentAgent?.name || selectedAgentId} persists long-term context.
               </p>
             </div>
@@ -562,7 +562,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               type="button"
               data-testid="reset-memory-preset-btn"
               onClick={handleResetEnginePreset}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
               title="Fill recommended path and endpoint defaults for the selected engine"
             >
               <RotateCcw className="w-3 h-3" />
@@ -592,20 +592,20 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   onClick={() => handleSelectEngine(engineId)}
                   className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
                     isSelected
-                      ? 'bg-indigo-600/15 border-indigo-500/60 text-white'
-                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
+                      ? 'bg-indigo-600/15 border-indigo-500/60 text-slate-900 dark:text-white'
+                      : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-indigo-400' : 'text-slate-400'}`} />
-                      <span className="text-xs font-semibold text-white truncate">{meta.label}</span>
+                      <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-400'}`} />
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">{meta.label}</span>
                     </div>
-                    <code className={`text-[10px] font-mono shrink-0 ${isSelected ? 'text-indigo-300' : 'text-slate-500'}`}>
+                    <code className={`text-[10px] font-mono shrink-0 ${isSelected ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500'}`}>
                       {engineId}
                     </code>
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">{meta.tagline}</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">{meta.tagline}</p>
                   <div className="text-[10px] text-slate-500 font-mono">
                     {meta.highlights.join(' · ')}
                   </div>
@@ -616,12 +616,12 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
         </div>
 
         {/* Right: Parameters & Verification */}
-        <div className="lg:col-span-7 bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <div className="lg:col-span-7 bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   <span>{activeMeta.label} Parameters</span>
                 </h3>
                 <MemoryConnectionStatusIndicator
@@ -633,7 +633,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   onPingNow={() => void handleTest()}
                 />
               </div>
-              <p className="text-xs text-slate-400 mt-1 font-mono truncate">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono truncate">
                 {selectedAgentId} · {rawStorage.dbPath}
               </p>
             </div>
@@ -643,7 +643,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 data-testid="test-memory-backend-btn"
                 onClick={() => void handleTest()}
                 disabled={isTesting}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 text-emerald-300 border border-emerald-500/30 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-50 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <Activity className={`w-3.5 h-3.5 ${isTesting ? 'animate-pulse' : ''}`} />
                 <span>{isTesting ? 'Testing...' : 'Test Connection'}</span>
@@ -665,9 +665,9 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
             <div className="sm:col-span-2">
               <label
                 htmlFor="memory-db-path"
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-1.5"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-slate-400" />
+                <FolderOpen className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                 <span>Database / Memory Directory Path</span>
               </label>
               <input
@@ -677,14 +677,14 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 value={rawStorage.dbPath}
                 onChange={(e) => updateField('dbPath', e.target.value)}
                 placeholder={`${activeMeta.defaultPathPrefix}/${selectedAgentId}`}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label
                 htmlFor="memory-vector-url"
-                className="block text-xs font-semibold text-slate-300 mb-1.5"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 {rawStorage.memoryBackend === 'redis'
                   ? 'Redis Connection URI'
@@ -705,19 +705,19 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     ? detectedEverosUrl
                     : activeMeta.defaultUrl || `${detectedEverosUrl} (optional for local-only)`
                 }
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               {rawStorage.memoryBackend === 'everos' && (
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
                   <span>
-                    Bundled Docker EverOS: <code className="font-mono text-slate-300">{detectedEverosUrl}</code>
+                    Bundled Docker EverOS: <code className="font-mono text-slate-700 dark:text-slate-300">{detectedEverosUrl}</code>
                   </span>
                   <button
                     type="button"
                     data-testid="use-bundled-everos-btn"
                     onClick={() => void handleAutoConfigureEveros(false)}
                     disabled={isAutoConfiguring}
-                    className="text-indigo-400 hover:text-indigo-300 disabled:opacity-50 font-medium cursor-pointer"
+                    className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 disabled:opacity-50 font-medium cursor-pointer"
                   >
                     {isAutoConfiguring ? 'Syncing...' : 'Use bundled URL & sync .env'}
                   </button>
@@ -728,7 +728,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
             <div>
               <label
                 htmlFor="memory-summarize-interval"
-                className="block text-xs font-semibold text-slate-300 mb-1.5"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 Auto-Summarize Interval (Turns)
               </label>
@@ -745,14 +745,14 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     Math.max(1, parseInt(e.target.value, 10) || 25)
                   )
                 }
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
             <div>
               <label
                 htmlFor="memory-max-turns"
-                className="block text-xs font-semibold text-slate-300 mb-1.5"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 Max Active History Turns
               </label>
@@ -766,21 +766,21 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 onChange={(e) =>
                   updateField('maxHistoryTurns', Math.max(1, parseInt(e.target.value, 10) || 100))
                 }
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
             {rawStorage.memoryBackend === 'everos' && (
-              <div className="sm:col-span-2 p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 space-y-3">
+              <div className="sm:col-span-2 p-4 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800/80 space-y-3">
                 <div className="flex items-center gap-2">
-                  <Server className="w-4 h-4 text-indigo-400" />
-                  <span className="text-xs font-bold text-white tracking-wide uppercase">
+                  <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <span className="text-xs font-bold text-slate-900 dark:text-white tracking-wide uppercase">
                     EverOS LLM &amp; Embedding Provider Configuration
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       Embedding Provider Base URL
                     </label>
                     <input
@@ -788,11 +788,11 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                       value={rawStorage.embeddingBaseUrl || ''}
                       onChange={(e) => updateField('embeddingBaseUrl', e.target.value)}
                       placeholder="http://192.168.1.49:11434/v1"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       Embedding Provider API Key
                     </label>
                     <input
@@ -800,7 +800,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                       value={rawStorage.embeddingApiKey || ''}
                       onChange={(e) => updateField('embeddingApiKey', e.target.value)}
                       placeholder="env:PICOCLAW_MODEL_API_KEY or secret"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                 </div>
@@ -811,13 +811,13 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               <div className="sm:col-span-2 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       Embedding Provider
                     </label>
                     <select
                       value={rawStorage.embeddingProvider || 'ollama'}
                       onChange={(e) => updateField('embeddingProvider', e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
                       <option value="ollama">Ollama (Local / Proxy)</option>
                       <option value="openai">OpenAI API</option>
@@ -827,14 +827,14 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="memory-embedding-model" className="block text-xs font-semibold text-slate-300">
+                      <label htmlFor="memory-embedding-model" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                         Embedding Model
                       </label>
                       <button
                         type="button"
                         onClick={handleProbeEmbeddingModels}
                         disabled={isProbingEmbeddings}
-                        className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-mono transition-colors disabled:opacity-50"
+                        className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 font-mono transition-colors disabled:opacity-50"
                         title="Probe provider for available embedding models"
                       >
                         <RefreshCw className={`w-3 h-3 ${isProbingEmbeddings ? 'animate-spin' : ''}`} />
@@ -848,14 +848,14 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                       value={rawStorage.embeddingModel || ''}
                       onChange={(e) => updateField('embeddingModel', e.target.value)}
                       placeholder={activeMeta.defaultEmbeddingModel}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                 </div>
                 {probedEmbeddingModels.length > 0 && (
-                  <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                  <div className="p-3 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-[11px] font-semibold text-slate-400">
+                      <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                         Search Probed Models ({probedEmbeddingModels.length} available)
                       </div>
                       <input
@@ -863,7 +863,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                         value={embeddingModelQuery}
                         onChange={(e) => setEmbeddingModelQuery(e.target.value)}
                         placeholder="Filter embedding models..."
-                        className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-48"
+                        className="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-48"
                       />
                     </div>
                     <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
@@ -880,13 +880,13 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                                 rawStorage.embeddingModel === m.value
                                   ? 'bg-indigo-600 text-white font-semibold'
                                   : isEmbed
-                                  ? 'bg-indigo-950/60 text-indigo-300 border border-indigo-800/60 hover:bg-indigo-900/60'
-                                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:bg-slate-800'
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 hover:bg-indigo-50 dark:hover:bg-indigo-900/60'
+                                  : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                               }`}
                             >
                               <span>{m.label || m.value}</span>
                               {isEmbed && (
-                                <span className="text-[9px] px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-200">
+                                <span className="text-[9px] px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-800 dark:text-indigo-200">
                                   Embedding
                                 </span>
                               )}
@@ -903,10 +903,10 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               <div>
                 <label
                   htmlFor="memory-hybrid-alpha"
-                  className="flex items-center justify-between text-xs font-semibold text-slate-300 mb-1.5"
+                  className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                 >
                   <span>Hybrid mRAG Weight (Alpha)</span>
-                  <span className="font-mono tabular-nums text-indigo-300">
+                  <span className="font-mono tabular-nums text-indigo-700 dark:text-indigo-300">
                     {(rawStorage.hybridAlpha ?? 0.6).toFixed(2)}
                   </span>
                 </label>
@@ -941,7 +941,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               <div>
                 <label
                   htmlFor="memory-collection-name"
-                  className="block text-xs font-semibold text-slate-300 mb-1.5"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                 >
                   Chroma Collection Name
                 </label>
@@ -952,7 +952,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   value={rawStorage.collectionName || ''}
                   onChange={(e) => updateField('collectionName', e.target.value)}
                   placeholder={`${selectedAgentId}_memory`}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
             )}
@@ -962,7 +962,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                 <div>
                   <label
                     htmlFor="memory-redis-prefix"
-                    className="block text-xs font-semibold text-slate-300 mb-1.5"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
                     Redis Key Namespace Prefix
                   </label>
@@ -973,13 +973,13 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     value={rawStorage.redisPrefix || ''}
                     onChange={(e) => updateField('redisPrefix', e.target.value)}
                     placeholder={`clawdock:${selectedAgentId}:`}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="memory-ttl-seconds"
-                    className="block text-xs font-semibold text-slate-300 mb-1.5"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
                     Key TTL (Seconds, 0 = Permanent)
                   </label>
@@ -992,18 +992,18 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     onChange={(e) =>
                       updateField('ttlSeconds', Math.max(0, parseInt(e.target.value, 10) || 0))
                     }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
-            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 cursor-pointer">
               <div>
-                <div className="text-xs font-medium text-white">Sync Memories to EverOS Hub</div>
-                <div className="text-[11px] text-slate-400">Mirror episodic summaries into shared graph</div>
+                <div className="text-xs font-medium text-slate-900 dark:text-white">Sync Memories to EverOS Hub</div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">Mirror episodic summaries into shared graph</div>
               </div>
               <input
                 type="checkbox"
@@ -1013,10 +1013,10 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               />
             </label>
 
-            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+            <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 cursor-pointer">
               <div>
-                <div className="text-xs font-medium text-white">Auto-Prune Expired Context</div>
-                <div className="text-[11px] text-slate-400">Compact history beyond max turns limit</div>
+                <div className="text-xs font-medium text-slate-900 dark:text-white">Auto-Prune Expired Context</div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">Compact history beyond max turns limit</div>
               </div>
               <input
                 type="checkbox"
@@ -1035,10 +1035,10 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   data-testid="memory-backend-test-result"
                   className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
                     testResult.success && testResult.reachable
-                      ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-700/50 text-emerald-800 dark:text-emerald-200'
                       : testResult.success
-                      ? 'bg-amber-950/35 border-amber-700/50 text-amber-200'
-                      : 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+                      ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-700/50 text-amber-800 dark:text-amber-200'
+                      : 'bg-rose-50 dark:bg-rose-950/40 border-rose-700/50 text-rose-800 dark:text-rose-200'
                   }`}
                 >
                   <div className="flex items-start gap-2 min-w-0">
@@ -1071,8 +1071,8 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   data-testid="memory-backend-save-notice"
                   className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
                     saveNotice.ok
-                      ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
-                      : 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-700/50 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-50 dark:bg-rose-950/40 border-rose-700/50 text-rose-800 dark:text-rose-200'
                   }`}
                 >
                   {saveNotice.ok ? (
@@ -1086,8 +1086,8 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800 text-xs">
-            <span className="text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
+            <span className="text-slate-600 dark:text-slate-400">
               {selectedAgentId === 'picoclaw'
                 ? 'Syncs summarize_message_threshold cleanly into picoclaw.json.'
                 : selectedAgentId === 'zeroclaw'
@@ -1100,9 +1100,9 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
               data-testid="apply-memory-all-btn"
               onClick={() => void handleSave(true)}
               disabled={isSaving || isApplyingAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              <Layers className="w-3.5 h-3.5 text-indigo-400" />
+              <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>{isApplyingAll ? 'Applying to Fleet...' : 'Apply Engine to All 4 Agents'}</span>
             </button>
           </div>
@@ -1111,11 +1111,11 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
 
       {/* Fleet Memory Overview Table (Standalone Mode) */}
       {!embedded && (
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-semibold text-white">Fleet Memory Matrix</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Fleet Memory Matrix</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 Live memory backend configuration across every orchestrated agent container.
               </p>
             </div>
@@ -1124,7 +1124,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
                   <th className="px-5 py-3 font-medium">Agent</th>
                   <th className="px-4 py-3 font-medium">Backend Engine</th>
                   <th className="px-4 py-3 font-medium">Storage Path</th>
@@ -1135,7 +1135,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                   <th className="px-5 py-3 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                 {activeList.map((ag) => {
                   const st = configs[ag.id]?.storage || DEFAULT_CONFIGS[ag.id]?.storage;
                   const meta = MEMORY_BACKEND_META[st?.memoryBackend || 'everos'] || MEMORY_BACKEND_META.everos;
@@ -1144,27 +1144,27 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                     <tr
                       key={ag.id}
                       className={`transition-colors ${
-                        isCurrent ? 'bg-indigo-600/10' : 'hover:bg-slate-900/80'
+                        isCurrent ? 'bg-indigo-600/10' : 'hover:bg-slate-100/80 dark:hover:bg-slate-900/80'
                       }`}
                     >
-                      <td className="px-5 py-3 font-medium text-white whitespace-nowrap">
+                      <td className="px-5 py-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
                         <span className="inline-flex items-center gap-2">
                           <ContainerHealthDot status={ag.status} size="xs" />
                           <span>{ag.name}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-indigo-300 font-medium whitespace-nowrap">
+                      <td className="px-4 py-3 text-indigo-700 dark:text-indigo-300 font-medium whitespace-nowrap">
                         {meta.label}
                       </td>
-                      <td className="px-4 py-3 font-mono text-slate-300">{st?.dbPath || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-slate-400">{st?.vectorDbUrl || 'local'}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-indigo-300 text-right">
+                      <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">{st?.dbPath || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-400">{st?.vectorDbUrl || 'local'}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums text-indigo-700 dark:text-indigo-300 text-right">
                         {st?.embeddingCacheSizeMb ?? getRecommendedEmbeddingCacheMb(ag.id, st?.memoryBackend || 'everos')} MB
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-300 text-right">
+                      <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
                         {st?.autoSummarizeInterval ?? 25}
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-300 text-right">
+                      <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
                         {st?.maxHistoryTurns ?? 100}
                       </td>
                       <td className="px-5 py-3 text-right whitespace-nowrap">
@@ -1175,7 +1175,7 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
                             className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
                               isCurrent
                                 ? 'bg-indigo-600 text-white'
-                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                                : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
                             }`}
                           >
                             {isCurrent ? 'Editing' : 'Configure'}

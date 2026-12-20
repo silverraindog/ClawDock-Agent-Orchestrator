@@ -1,4 +1,74 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    color-scheme: light;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    background-color: #020617;
+    color: #e2e8f0;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark body {
+    background-color: #020617;
+    color: #e2e8f0;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+  }
+
+  html.dark * {
+    scrollbar-color: rgba(71, 85, 105, 0.55) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.45);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  html.dark ::-webkit-scrollbar-thumb {
+    background-color: rgba(71, 85, 105, 0.55);
+  }
+}
+
+html[data-density="compact"] {
+  --spacing: 0.215rem;
+}
+
+html[data-density="compact"] .clawdock-main-viewport {
+  padding: 1rem 1.25rem;
+}
+
+html[data-density="compact"] table th,
+html[data-density="compact"] table td {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
 
 @keyframes healthPulseRing {
   0% {

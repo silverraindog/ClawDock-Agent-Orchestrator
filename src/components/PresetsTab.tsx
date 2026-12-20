@@ -381,46 +381,46 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
   const getCategoryIcon = (cat: string) => {
     switch (cat) {
       case 'coding':
-        return <Code2 className="w-4 h-4 text-emerald-400" />;
+        return <Code2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
       case 'reasoning':
-        return <Brain className="w-4 h-4 text-purple-400" />;
+        return <Brain className="w-4 h-4 text-purple-600 dark:text-purple-400" />;
       case 'speed':
-        return <Zap className="w-4 h-4 text-amber-400" />;
+        return <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
       case 'moa':
-        return <Layers className="w-4 h-4 text-indigo-400" />;
+        return <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />;
       default:
-        return <Sliders className="w-4 h-4 text-cyan-400" />;
+        return <Sliders className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />;
     }
   };
 
   return (
     <div className="space-y-6 pb-12">
       {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-6 shadow-xl">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-6 shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="p-2.5 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
+              <div className="p-2.5 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400">
                 <BookmarkCheck className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
                   Model Configuration Presets &amp; Snapshots
                 </h2>
-                <p className="text-xs text-slate-400">
-                  Save, version, and instantly load model architectures (e.g., <strong className="text-slate-200">Fast Coding</strong>, <strong className="text-slate-200">Deep Reasoning</strong>, <strong className="text-slate-200">MoA Swarm</strong>) as persistent snapshots in <code className="text-indigo-300 font-mono text-[11px]">persistence.json</code>.
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Save, version, and instantly load model architectures (e.g., <strong className="text-slate-800 dark:text-slate-200">Fast Coding</strong>, <strong className="text-slate-800 dark:text-slate-200">Deep Reasoning</strong>, <strong className="text-slate-800 dark:text-slate-200">MoA Swarm</strong>) as persistent snapshots in <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">persistence.json</code>.
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-400">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-medium">
-                Active Agent: <strong className="text-white">{currentAgent.name}</strong>
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-600 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-medium">
+                Active Agent: <strong className="text-slate-900 dark:text-white">{currentAgent.name}</strong>
               </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-medium font-mono text-indigo-300">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-medium font-mono text-indigo-700 dark:text-indigo-300">
                 Current Model: {currentConfig.model.model} ({currentConfig.model.provider})
               </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-medium text-emerald-400">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-medium text-emerald-600 dark:text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 {presets.length} Presets Available
               </span>
@@ -441,7 +441,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
             <button
               id="export-presets-btn"
               onClick={handleExportJson}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-medium border border-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-medium border border-slate-300 dark:border-slate-700 transition-colors"
               title="Export all presets as JSON"
             >
               <Download className="w-3.5 h-3.5" />
@@ -451,7 +451,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
             <button
               id="import-presets-btn"
               onClick={() => setIsImporting(!isImporting)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-medium border border-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-medium border border-slate-300 dark:border-slate-700 transition-colors"
               title="Import presets from JSON"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -461,7 +461,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
             <button
               id="reset-presets-defaults-btn"
               onClick={handleResetDefaults}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-xs font-medium border border-slate-700/60 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 text-xs font-medium border border-slate-300/60 dark:border-slate-700/60 transition-colors"
               title="Reset to default built-in presets"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -472,15 +472,15 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
 
         {/* JSON Import Drawer (If toggled) */}
         {isImporting && (
-          <div className="mt-4 p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 animate-in fade-in">
+          <div className="mt-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3 animate-in fade-in">
             <div className="flex items-center justify-between">
-              <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                <FileJson className="w-4 h-4 text-indigo-400" />
+              <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <FileJson className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>Import Presets JSON Payload</span>
               </div>
               <button
                 onClick={() => setIsImporting(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 Cancel
               </button>
@@ -490,7 +490,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
               onChange={(e) => setJsonImportText(e.target.value)}
               placeholder="Paste JSON array of ModelPresetSnapshot objects here..."
               rows={4}
-              className="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-xs font-mono text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -515,7 +515,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search presets by name, model, tag, or description..."
-            className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+            className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
           />
         </div>
 
@@ -535,7 +535,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
               className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                 selectedCategory === cat.id
                   ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/20'
-                  : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
               }`}
             >
               {cat.label}
@@ -546,15 +546,15 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
 
       {/* Presets Grid */}
       {filteredPresets.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl border border-slate-800 bg-slate-900/40 space-y-3">
+        <div className="p-12 text-center rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/75 dark:bg-slate-900/40 space-y-3">
           <BookmarkCheck className="w-10 h-10 text-slate-600 mx-auto" />
-          <h3 className="text-sm font-bold text-slate-300">No Presets Matched</h3>
+          <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No Presets Matched</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
             No configuration snapshots found matching &quot;{searchQuery}&quot;. Clear search or snapshot your current model settings.
           </p>
           <button
             onClick={() => { setSearchQuery(''); setSelectedCategory('all'); }}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs hover:bg-slate-700 transition-colors"
+            className="px-3.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
           >
             Clear Filters
           </button>
@@ -569,24 +569,24 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
               <div
                 key={preset.id}
                 id={`preset-card-${preset.id}`}
-                className={`flex flex-col justify-between rounded-2xl border bg-slate-900/90 p-5 transition-all relative group hover:border-slate-700 ${
-                  isMatchingActive ? 'border-indigo-500/50 shadow-md shadow-indigo-500/10' : 'border-slate-800'
+                className={`flex flex-col justify-between rounded-2xl border bg-white/90 dark:bg-slate-900/90 p-5 transition-all relative group hover:border-slate-300 dark:hover:border-slate-700 ${
+                  isMatchingActive ? 'border-indigo-500/50 shadow-md shadow-indigo-500/10' : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div className="space-y-3.5">
                   {/* Card Header */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-xl bg-slate-950 border border-slate-800 shrink-0">
+                      <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shrink-0">
                         {getCategoryIcon(preset.category)}
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-bold text-white">
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                             {preset.name}
                           </h3>
                           {preset.isBuiltIn && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                               Built-in
                             </span>
                           )}
@@ -601,14 +601,14 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                     <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={() => handleDuplicatePreset(preset)}
-                        className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+                        className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
                         title="Duplicate Preset"
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => handleEditPreset(preset)}
-                        className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+                        className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
                         title="Edit Snapshot"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -616,7 +616,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                       {!preset.isBuiltIn && (
                         <button
                           onClick={() => handleDeletePreset(preset.id, preset.name)}
-                          className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors"
+                          className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                           title="Delete Preset"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -626,38 +626,38 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   </div>
 
                   {/* Description */}
-                  <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
                     {preset.description}
                   </p>
 
                   {/* Model Architecture Specs */}
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400 font-medium">Model</span>
-                      <span className="font-mono font-bold text-white text-[11px] truncate max-w-[160px]" title={preset.model.model}>
+                      <span className="text-slate-600 dark:text-slate-400 font-medium">Model</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white text-[11px] truncate max-w-[160px]" title={preset.model.model}>
                         {preset.model.model}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400 font-medium">Provider</span>
-                      <span className="font-mono uppercase text-[10px] font-bold text-indigo-400 px-1.5 py-0.2 rounded bg-indigo-500/10 border border-indigo-500/20">
+                      <span className="text-slate-600 dark:text-slate-400 font-medium">Provider</span>
+                      <span className="font-mono uppercase text-[10px] font-bold text-indigo-600 dark:text-indigo-400 px-1.5 py-0.2 rounded bg-indigo-500/10 border border-indigo-500/20">
                         {preset.model.provider}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono text-slate-400 border-t border-slate-900">
+                    <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono text-slate-600 dark:text-slate-400 border-t border-slate-200 dark:border-slate-900">
                       <div>
                         <span className="text-slate-500 block">Temp</span>
-                        <span className="text-slate-200 font-semibold">{preset.model.temperature}</span>
+                        <span className="text-slate-800 dark:text-slate-200 font-semibold">{preset.model.temperature}</span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">Reasoning</span>
-                        <span className="text-purple-300 font-semibold uppercase">{preset.model.reasoningEffort || 'None'}</span>
+                        <span className="text-purple-700 dark:text-purple-300 font-semibold uppercase">{preset.model.reasoningEffort || 'None'}</span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">Max Tok</span>
-                        <span className="text-slate-200 font-semibold">{preset.model.maxTokens}</span>
+                        <span className="text-slate-800 dark:text-slate-200 font-semibold">{preset.model.maxTokens}</span>
                       </div>
                     </div>
                   </div>
@@ -665,19 +665,19 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   {/* MoA & Fallback Badges */}
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                     {preset.moa?.enabled ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-medium font-mono">
-                        <Layers className="w-3 h-3 text-indigo-400" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 font-medium font-mono">
+                        <Layers className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
                         MoA ({preset.moa.proposerModels.length} proposers, {Math.round(preset.moa.consensusThreshold * 100)}% consensus)
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 text-slate-500 border border-slate-700/60 font-medium">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300/60 dark:border-slate-700/60 font-medium">
                         Single Model
                       </span>
                     )}
 
                     {preset.fallback?.enabled && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium font-mono">
-                        <ShieldAlert className="w-3 h-3 text-emerald-400" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-medium font-mono">
+                        <ShieldAlert className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                         Fallback: {preset.fallback.fallbackModel || preset.fallback.model}
                       </span>
                     )}
@@ -687,7 +687,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   {preset.tags && preset.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {preset.tags.map(t => (
-                        <span key={t} className="px-1.5 py-0.5 rounded text-[9px] bg-slate-950 text-slate-400 border border-slate-800 font-mono">
+                        <span key={t} className="px-1.5 py-0.5 rounded text-[9px] bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 font-mono">
                           #{t}
                         </span>
                       ))}
@@ -696,7 +696,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                 </div>
 
                 {/* Footer Apply Controls */}
-                <div className="pt-4 mt-4 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                <div className="pt-4 mt-4 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-1">
                     <button
                       id={`apply-preset-${preset.id}-btn`}
@@ -726,7 +726,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   {/* Apply to All Dropdown Button */}
                   <button
                     onClick={() => handleApplyAll(preset)}
-                    className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium border border-slate-700 transition-colors"
+                    className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-[11px] font-medium border border-slate-300 dark:border-slate-700 transition-colors"
                     title="Apply this preset across all bot agents"
                   >
                     All Agents
@@ -749,25 +749,25 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
+                <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400">
                   <BookmarkCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 id={createModalTitleId} className="text-base font-bold text-white">
+                  <h3 id={createModalTitleId} className="text-base font-bold text-slate-900 dark:text-white">
                     {editingPresetId ? 'Edit Configuration Snapshot' : 'Save Configuration Snapshot'}
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    Saves named snapshot directly into <code className="text-indigo-300 font-mono">persistence.json</code>.
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Saves named snapshot directly into <code className="text-indigo-700 dark:text-indigo-300 font-mono">persistence.json</code>.
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsCreateModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg"
+                className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white p-1 rounded-lg"
               >
                 ✕
               </button>
@@ -777,23 +777,23 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
               {/* Name & Category */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-semibold text-slate-300">Preset Name *</label>
+                  <label className="font-semibold text-slate-700 dark:text-slate-300">Preset Name *</label>
                   <input
                     type="text"
                     required
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     placeholder="e.g. Fast Coding or Deep Reasoning"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="font-semibold text-slate-300">Category</label>
+                  <label className="font-semibold text-slate-700 dark:text-slate-300">Category</label>
                   <select
                     value={formData.category}
                     onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   >
                     <option value="coding">Fast Coding</option>
                     <option value="reasoning">Deep Reasoning</option>
@@ -806,38 +806,38 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
 
               {/* Description */}
               <div className="space-y-1">
-                <label className="font-semibold text-slate-300">Description</label>
+                <label className="font-semibold text-slate-700 dark:text-slate-300">Description</label>
                 <input
                   type="text"
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   placeholder="Describe optimal use cases and characteristics..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
               {/* Tags */}
               <div className="space-y-1">
-                <label className="font-semibold text-slate-300">Tags (comma-separated)</label>
+                <label className="font-semibold text-slate-700 dark:text-slate-300">Tags (comma-separated)</label>
                 <input
                   type="text"
                   value={formData.tags}
                   onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
                   placeholder="coding, low-latency, deepseek, ollama"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
               {/* Model Architecture Settings */}
-              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                <h4 className="font-bold text-white flex items-center gap-1.5">
-                  <Zap className="w-4 h-4 text-indigo-400" />
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   <span>Model Architecture &amp; Hyperparameters</span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Provider</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Provider</label>
                     <select
                       value={formData.provider}
                       onChange={(e) => {
@@ -845,7 +845,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                         const defaultM = DEFAULT_PROVIDER_MODELS[newProv]?.[0]?.value || 'custom-model';
                         setFormData({ ...formData, provider: newProv, model: defaultM });
                       }}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200"
                     >
                       <option value="ollama">Ollama (Local Edge)</option>
                       <option value="deepseek">DeepSeek AI</option>
@@ -860,20 +860,20 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Model Name / Identifier</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Model Name / Identifier</label>
                     <input
                       type="text"
                       required
                       value={formData.model}
                       onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 font-mono"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 font-mono"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Temperature ({formData.temperature})</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Temperature ({formData.temperature})</label>
                     <input
                       type="range"
                       min="0"
@@ -886,11 +886,11 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Reasoning Effort</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Reasoning Effort</label>
                     <select
                       value={formData.reasoningEffort}
                       onChange={(e) => setFormData({ ...formData, reasoningEffort: e.target.value as any })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 uppercase text-[11px]"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 uppercase text-[11px]"
                     >
                       <option value="none">None</option>
                       <option value="low">Low</option>
@@ -901,32 +901,32 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Max Tokens</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Max Tokens</label>
                     <input
                       type="number"
                       value={formData.maxTokens}
                       onChange={(e) => setFormData({ ...formData, maxTokens: parseInt(e.target.value) || 4096 })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 font-mono"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 font-mono"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-medium text-slate-400">Context Window</label>
+                    <label className="font-medium text-slate-600 dark:text-slate-400">Context Window</label>
                     <input
                       type="number"
                       value={formData.contextWindow}
                       onChange={(e) => setFormData({ ...formData, contextWindow: parseInt(e.target.value) || 32000 })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 font-mono"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 font-mono"
                     />
                   </div>
                 </div>
               </div>
 
               {/* MoA Settings Toggle */}
-              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-indigo-400" />
+                  <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                     <span>Mixture of Agents (MoA) Swarm Consensus</span>
                   </h4>
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -936,14 +936,14 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                       onChange={(e) => setFormData({ ...formData, moaEnabled: e.target.checked })}
                       className="accent-indigo-500 rounded"
                     />
-                    <span className="text-slate-300 font-medium">Enable MoA</span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">Enable MoA</span>
                   </label>
                 </div>
 
                 {formData.moaEnabled && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                     <div className="space-y-1">
-                      <label className="text-slate-400">Consensus Threshold ({Math.round(formData.consensusThreshold * 100)}%)</label>
+                      <label className="text-slate-600 dark:text-slate-400">Consensus Threshold ({Math.round(formData.consensusThreshold * 100)}%)</label>
                       <input
                         type="range"
                         min="0.5"
@@ -955,23 +955,23 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-slate-400">Aggregation Rounds</label>
+                      <label className="text-slate-600 dark:text-slate-400">Aggregation Rounds</label>
                       <input
                         type="number"
                         min="1"
                         max="5"
                         value={formData.rounds}
                         onChange={(e) => setFormData({ ...formData, rounds: parseInt(e.target.value) || 2 })}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 font-mono"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 font-mono"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-slate-400">Aggregator Model</label>
+                      <label className="text-slate-600 dark:text-slate-400">Aggregator Model</label>
                       <input
                         type="text"
                         value={formData.aggregatorModel}
                         onChange={(e) => setFormData({ ...formData, aggregatorModel: e.target.value })}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200 font-mono"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 font-mono"
                       />
                     </div>
                   </div>
@@ -979,11 +979,11 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
               </div>
 
               {/* Submit Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors"
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium transition-colors"
                 >
                   Cancel
                 </button>

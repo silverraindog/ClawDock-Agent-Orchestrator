@@ -241,18 +241,18 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
   return (
     <div
       data-testid={`${agentId}-discord-gateway-card`}
-      className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4"
+      className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <Bot className="w-4 h-4 text-indigo-400 shrink-0" />
-          <h4 className="text-sm font-bold text-white">Discord Gateway</h4>
+          <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white">Discord Gateway</h4>
           {status && (
             <span
               data-testid={`${agentId}-discord-readiness`}
               className={`text-[11px] font-mono ${
-                status.ready ? 'text-emerald-400' : 'text-amber-300'
+                status.ready ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'
               }`}
             >
               · {status.ready ? 'Gateway Ready' : 'Needs Bot Setup'}
@@ -274,7 +274,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
               void persistEnvSync(dc);
             }}
             disabled={syncingEnv}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-cyan-700 dark:text-cyan-300 border border-slate-300 dark:border-slate-700 cursor-pointer disabled:opacity-50"
             title="Sync Discord variables to .env and environment map"
           >
             <KeyRound className={`w-3 h-3 ${syncingEnv ? 'animate-pulse' : ''}`} />
@@ -284,12 +284,12 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
             type="button"
             onClick={() => void refreshStatus()}
             disabled={loadingStatus}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 cursor-pointer"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 cursor-pointer"
             title="Refresh Discord connection readiness"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
           </button>
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <span>Enabled</span>
             <input
               type="checkbox"
@@ -307,10 +307,10 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
         <div
           role="status"
           data-testid={`${agentId}-discord-webhook-vs-bot-notice`}
-          className="p-3 rounded-xl bg-amber-950/35 border border-amber-700/50 text-xs text-amber-200 space-y-1.5"
+          className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-700/50 text-xs text-amber-800 dark:text-amber-200 space-y-1.5"
         >
           <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="font-semibold text-amber-100">
                 Webhook notifications are one-way only — Bot Token required for live Discord chat
@@ -330,29 +330,29 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
       {(trackedDiscordEnvKeys.length > 0 || envSyncNote) && (
         <div
           data-testid={`${agentId}-discord-synced-env`}
-          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800/90 text-[11px]"
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/90 dark:border-slate-800/90 text-[11px]"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-slate-400 font-medium">Auto-synced Env:</span>
+            <span className="text-slate-600 dark:text-slate-400 font-medium">Auto-synced Env:</span>
             {trackedDiscordEnvKeys.map((envKey) => (
               <code
                 key={envKey}
-                className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-cyan-300"
+                className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-[10px] text-cyan-700 dark:text-cyan-300"
               >
                 {envKey}
               </code>
             ))}
           </div>
-          {envSyncNote && <span className="text-emerald-400 font-mono text-[10px]">{envSyncNote}</span>}
+          {envSyncNote && <span className="text-emerald-600 dark:text-emerald-400 font-mono text-[10px]">{envSyncNote}</span>}
         </div>
       )}
 
       {/* Compact Connection Readiness Row */}
       {status && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5">
           <div>
             <span className="text-slate-500 block">Bot Token</span>
-            <span className={hasBotToken ? 'text-emerald-400' : 'text-rose-400'}>
+            <span className={hasBotToken ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
               {hasBotToken
                 ? status.tokenSource === 'env'
                   ? 'Saved in .env'
@@ -362,7 +362,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
           </div>
           <div>
             <span className="text-slate-500 block">Gateway</span>
-            <span className={dc.enabled ? 'text-emerald-400' : 'text-slate-400'}>
+            <span className={dc.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'}>
               {dc.enabled ? 'Enabled' : 'Disabled'}
             </span>
           </div>
@@ -371,8 +371,8 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
             <span
               className={
                 status.configHasDiscordChannel && status.runtimeTokenMatchesEnv !== false
-                  ? 'text-emerald-400'
-                  : 'text-amber-300'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-300'
               }
             >
               {status.configHasDiscordChannel ? nativeDiscordSectionLabel : 'Not written'}
@@ -380,7 +380,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
           </div>
           <div>
             <span className="text-slate-500 block">Webhook</span>
-            <span className={status.webhookConfigured ? 'text-sky-400' : 'text-slate-500'}>
+            <span className={status.webhookConfigured ? 'text-sky-600 dark:text-sky-400' : 'text-slate-500'}>
               {status.webhookConfigured ? 'Active (outbound)' : 'Optional'}
             </span>
           </div>
@@ -392,10 +392,10 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
         <div
           role="alert"
           data-testid={`${agentId}-discord-status-issues`}
-          className="p-3 rounded-xl bg-rose-950/35 border border-rose-700/50 text-xs text-rose-100 space-y-2"
+          className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-700/50 text-xs text-rose-100 space-y-2"
         >
           <div className="flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
             <ul className="space-y-1 list-disc list-inside text-[11px] leading-relaxed">
               {status.issues.map((issue, idx) => (
                 <li key={idx}>{issue}</li>
@@ -421,11 +421,11 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
       <div className="space-y-3">
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="text-xs font-medium text-slate-300">
-              Bot Token <code className="text-[10px] font-mono text-indigo-300">DISCORD_BOT_TOKEN</code>
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Bot Token <code className="text-[10px] font-mono text-indigo-700 dark:text-indigo-300">DISCORD_BOT_TOKEN</code>
             </label>
             {status?.botTokenPresent && isEnvRef && (
-              <span className="text-[10px] font-mono text-emerald-400">Token resolved from .env</span>
+              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">Token resolved from .env</span>
             )}
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
@@ -441,12 +441,12 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
                   }
                 }}
                 placeholder="Discord Bot Token"
-                className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <button
                 type="button"
                 onClick={() => setShowBotToken((v) => !v)}
-                className="absolute right-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="absolute right-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                 title={showBotToken ? 'Hide Bot Token' : 'Show Bot Token'}
               >
                 {showBotToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -457,7 +457,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
               data-testid={`${agentId}-verify-discord-bot-btn`}
               onClick={() => void handleVerifyBotToken()}
               disabled={verifyingBot}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600/20 hover:bg-indigo-600/30 disabled:opacity-50 text-indigo-200 border border-indigo-500/40 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600/20 hover:bg-indigo-600/30 disabled:opacity-50 text-indigo-800 dark:text-indigo-200 border border-indigo-500/40 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               <ShieldCheck className={`w-3.5 h-3.5 ${verifyingBot ? 'animate-pulse' : ''}`} />
               <span>{verifyingBot ? 'Verifying...' : 'Verify Bot Token'}</span>
@@ -467,31 +467,31 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Guild / Server IDs</label>
+            <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Guild / Server IDs</label>
             <input
               type="text"
               data-testid={`${agentId}-discord-guild-ids`}
               value={dc.guildIds || ''}
               onChange={(e) => updateDiscordField({ guildIds: e.target.value })}
               placeholder="Guild IDs"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Allowed User / Channel IDs</label>
+            <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Allowed User / Channel IDs</label>
             <input
               type="text"
               data-testid={`${agentId}-discord-allowed-users`}
               value={dc.allowedUsers || ''}
               onChange={(e) => updateDiscordField({ allowedUsers: e.target.value })}
               placeholder="Comma-separated user or channel IDs"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(dc.requireMention)}
@@ -514,7 +514,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
         </div>
 
         {agentId === 'openclaw' && (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Numeric IDs form an allowlist. New guild entries allow all their channels, subject to OpenClaw&apos;s mention
             and sender policies.
           </p>
@@ -526,18 +526,18 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
             data-testid={`${agentId}-discord-bot-test-feedback`}
             className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
               !botTestResult.success
-                ? 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-700/50 text-rose-800 dark:text-rose-200'
                 : botTestResult.liveConfigSynced === false
-                ? 'bg-amber-950/40 border-amber-700/50 text-amber-200'
-                : 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
+                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-700/50 text-amber-800 dark:text-amber-200'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-700/50 text-emerald-800 dark:text-emerald-200'
             }`}
           >
             {!botTestResult.success ? (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             ) : botTestResult.liveConfigSynced === false ? (
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             )}
             <span>{botTestResult.message || botTestResult.error}</span>
           </div>
@@ -545,7 +545,7 @@ export const DiscordGatewayCard: React.FC<DiscordGatewayCardProps> = ({
       </div>
 
       {/* Outbound Notification Webhook */}
-      <div className="pt-2 border-t border-slate-800/80">
+      <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
         <DiscordWebhookTestCard
           agentId={agentId}
           agentLabel={agentLabel}

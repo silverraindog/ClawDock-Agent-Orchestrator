@@ -71,8 +71,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
             onClick={onCloseMobileMenu}
           />
-          <div className="relative w-72 max-w-[85vw] bg-slate-900 border-r border-slate-800 shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-left duration-200">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+          <div className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-left duration-200">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
                   <svg
@@ -90,29 +90,29 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   </svg>
                 </div>
                 <div>
-                  <h2 className="text-sm font-bold text-white">ClawDock Manager</h2>
-                  <p className="text-[10px] text-slate-400 font-mono">Mobile Navigation</p>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">ClawDock Manager</h2>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">Mobile Navigation</p>
                 </div>
               </div>
               <button
                 type="button"
                 aria-label="Close mobile navigation"
                 onClick={onCloseMobileMenu}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-3 m-3 rounded-xl bg-slate-800/60 border border-slate-700/60 flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold text-xs">
+            <div className="p-3 m-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-300/60 dark:border-slate-700/60 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400 font-bold text-xs">
                 {currentAgent?.name?.slice(0, 2).toUpperCase() || 'AG'}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-bold text-white truncate">
+                <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                   {currentAgent?.name || selectedAgentId}
                 </div>
-                <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-1">
+                <div className="text-[10px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 mt-1">
                   <ContainerHealthBadge
                     status={currentAgent?.status || 'stopped'}
                     uptimeSeconds={currentAgent?.uptimeSeconds}
@@ -134,7 +134,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
             <div className="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-6">
               <div>
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                <div className="px-2 py-1 text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1">
                   Workspace &amp; Intelligence
                 </div>
                 <div className="flex flex-col gap-1">
@@ -152,7 +152,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
                           isActive
                             ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                            : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -162,7 +162,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         {item.badge !== undefined && item.badge > 0 && (
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                              isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-300'
+                              isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
                             }`}
                           >
                             {item.badge}
@@ -175,7 +175,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </div>
 
               <div>
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                <div className="px-2 py-1 text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1">
                   System Engine &amp; Diagnostics
                 </div>
                 <div className="flex flex-col gap-1">
@@ -193,7 +193,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
                           isActive
                             ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                            : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -203,7 +203,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         {item.badge !== undefined && item.badge > 0 && (
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                              isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-300'
+                              isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
                             }`}
                           >
                             {item.badge}
@@ -216,8 +216,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </div>
             </div>
 
-            <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 bg-slate-900/80">
-              <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded-full border transition-all duration-300 ease-out text-[11px] font-medium bg-emerald-500/10 text-emerald-300 border-emerald-500/25">
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 bg-white/90 dark:bg-slate-900/80">
+              <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded-full border transition-all duration-300 ease-out text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25">
                 <ContainerHealthDot
                   status={dockerInfo.runningContainers > 0 || dockerInfo.dockerAvailable ? 'running' : 'stopped'}
                   size="sm"
@@ -229,7 +229,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <button
                 type="button"
                 onClick={onToggleMenuLayout}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 text-[11px] font-medium"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 text-[11px] font-medium"
               >
                 {menuLayout === 'stacked' ? 'Dock Footer' : 'Stack Top'}
               </button>
@@ -239,7 +239,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
 
       {/* Sleek Left Sidebar Rail */}
-      <aside className="w-16 border-r border-slate-800 flex flex-col items-center py-5 gap-6 bg-slate-950 shrink-0 hidden md:flex">
+      <aside className="w-16 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-5 gap-6 bg-slate-50 dark:bg-slate-950 shrink-0 hidden md:flex">
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
@@ -276,7 +276,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 className={`p-2.5 rounded-xl transition-all relative group flex items-center justify-center ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/80'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -296,7 +296,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         <div
           data-testid="sidebar-health-panel"
-          className="pt-3 border-t border-slate-800/80 flex flex-col items-center gap-2 w-full px-1.5"
+          className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col items-center gap-2 w-full px-1.5"
         >
           <div className="flex flex-col items-center gap-1.5 w-full" title="Agent Container Health (Keys 1–4)">
             {agentList.map((ag, index) => {
@@ -330,14 +330,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   className={`relative w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
                     isSelected
                       ? `${getHealthBadgeClasses(ag.status, isAgentTransitioning)} ring-1 ring-indigo-400/50`
-                      : `bg-slate-900/80 ${unselectedStatusBorder} ${isAgentTransitioning ? 'animate-health-badge-pulse ring-1 ring-current/35' : ''} hover:border-slate-700 hover:bg-slate-800/80`
+                      : `bg-white/90 dark:bg-slate-900/80 ${unselectedStatusBorder} ${isAgentTransitioning ? 'animate-health-badge-pulse ring-1 ring-current/35' : ''} hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-200/70 dark:hover:bg-slate-800/80`
                   }`}
                 >
                   {isDirty && (
                     <span
                       data-testid={`sidebar-agent-dirty-${ag.id}`}
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950"
+                      className="pointer-events-none absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-50 dark:ring-slate-950"
                     />
                   )}
                   {isAgentTransitioning && (

@@ -9,7 +9,7 @@ interface YamlEditorProps {
 
 export const YamlEditor: React.FC<YamlEditorProps> = ({ initialYaml, onChange, height = '400px' }) => {
   return (
-    <div className="rounded-lg overflow-hidden border border-slate-700">
+    <div className="rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700">
       <Editor
         height={height}
         defaultLanguage="yaml"

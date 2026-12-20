@@ -100,19 +100,19 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
-        <strong key={key++} className="font-semibold text-white">
+        <strong key={key++} className="font-semibold text-slate-900 dark:text-white">
           {token.slice(2, -2)}
         </strong>
       );
     } else if (token.startsWith('`') && token.endsWith('`')) {
       tokens.push(
-        <code key={key++} className="px-1 py-0.5 rounded bg-slate-900 text-indigo-300 font-mono text-[11px]">
+        <code key={key++} className="px-1 py-0.5 rounded bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">
           {token.slice(1, -1)}
         </code>
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       tokens.push(
-        <em key={key++} className="italic text-slate-200">
+        <em key={key++} className="italic text-slate-800 dark:text-slate-200">
           {token.slice(1, -1)}
         </em>
       );
@@ -136,7 +136,7 @@ export function renderDiscordMarkdownPreview(markdown: string): React.ReactNode 
     if (line.trim().startsWith('```')) {
       if (inCodeBlock) {
         nodes.push(
-          <pre key={`code-${i}`} className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto my-1">
+          <pre key={`code-${i}`} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 overflow-x-auto my-1">
             {codeLines.join('\n')}
           </pre>
         );
@@ -155,20 +155,20 @@ export function renderDiscordMarkdownPreview(markdown: string): React.ReactNode 
 
     if (/^#{1,3}\s+/.test(line)) {
       nodes.push(
-        <div key={i} className="text-xs font-bold text-white mt-0.5">
+        <div key={i} className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">
           {renderInlineMarkdown(line.replace(/^#{1,3}\s+/, ''))}
         </div>
       );
     } else if (/^>\s?/.test(line)) {
       nodes.push(
-        <div key={i} className="pl-2.5 py-0.5 bg-slate-900/80 border border-slate-800/80 rounded-md text-xs text-slate-300">
+        <div key={i} className="pl-2.5 py-0.5 bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 rounded-md text-xs text-slate-700 dark:text-slate-300">
           {renderInlineMarkdown(line.replace(/^>\s?/, ''))}
         </div>
       );
     } else if (/^[-*]\s+/.test(line)) {
       nodes.push(
-        <div key={i} className="flex items-start gap-2 text-xs text-slate-300 pl-1">
-          <span className="text-indigo-400 select-none">•</span>
+        <div key={i} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 pl-1">
+          <span className="text-indigo-600 dark:text-indigo-400 select-none">•</span>
           <span>{renderInlineMarkdown(line.replace(/^[-*]\s+/, ''))}</span>
         </div>
       );
@@ -176,7 +176,7 @@ export function renderDiscordMarkdownPreview(markdown: string): React.ReactNode 
       nodes.push(<div key={i} className="h-1.5" />);
     } else {
       nodes.push(
-        <div key={i} className="text-xs text-slate-200 leading-relaxed">
+        <div key={i} className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
           {renderInlineMarkdown(line)}
         </div>
       );
@@ -185,7 +185,7 @@ export function renderDiscordMarkdownPreview(markdown: string): React.ReactNode 
 
   if (inCodeBlock && codeLines.length > 0) {
     nodes.push(
-      <pre key="code-tail" className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300 overflow-x-auto my-1">
+      <pre key="code-tail" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 overflow-x-auto my-1">
         {codeLines.join('\n')}
       </pre>
     );
@@ -399,21 +399,21 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
   return (
     <div
       data-testid={`${prefix}-webhook-card`}
-      className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 space-y-3"
+      className="bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 rounded-xl p-4 space-y-3"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h5 className="text-xs font-bold text-slate-200 flex items-center gap-2">
+          <h5 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
             <span>Channel Webhook &amp; Markdown Test Notification</span>
-            <code className="text-[10px] font-mono text-indigo-300">DISCORD_WEBHOOK_URL</code>
+            <code className="text-[10px] font-mono text-indigo-700 dark:text-indigo-300">DISCORD_WEBHOOK_URL</code>
           </h5>
-          <p className="text-[11px] text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Compose or pick a formatted Markdown notification and send a test ping to {agentLabel}&apos;s connected Discord channel.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {savedInEnvMasked && !webhookUrl && (
-            <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
+            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">Saved in .env</span>
           )}
           <DiscordWebhookStatusBadge
             state={handshake.state}
@@ -432,12 +432,12 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
           data-testid={`${prefix}-webhook-handshake-detail`}
           className={`flex flex-wrap items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg border ${
             handshake.state === 'live'
-              ? 'bg-emerald-950/25 border-emerald-800/40 text-emerald-200/90'
+              ? 'bg-emerald-50 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800/40 text-emerald-200/90'
               : handshake.state === 'checking'
-              ? 'bg-indigo-950/25 border-indigo-800/40 text-indigo-200/90'
+              ? 'bg-indigo-50 dark:bg-indigo-950/25 border-indigo-200 dark:border-indigo-800/40 text-indigo-200/90'
               : handshake.state === 'invalid' || handshake.state === 'degraded'
-              ? 'bg-amber-950/25 border-amber-800/40 text-amber-200/90'
-              : 'bg-rose-950/25 border-rose-800/40 text-rose-200/90'
+              ? 'bg-amber-50 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800/40 text-amber-200/90'
+              : 'bg-rose-50 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/40 text-rose-200/90'
           }`}
         >
           <span className="truncate">
@@ -465,12 +465,12 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                 ? 'Already saved in .env (enter new webhook URL to override)'
                 : 'https://discord.com/api/webhooks/<id>/<token>'
             }
-            className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <button
             type="button"
             onClick={() => setShowWebhookUrl((v) => !v)}
-            className="absolute right-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+            className="absolute right-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
             title={showWebhookUrl ? 'Hide webhook URL' : 'Show webhook URL'}
           >
             {showWebhookUrl ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -478,7 +478,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
             {DISCORD_MARKDOWN_TEMPLATES.map((tpl) => {
               const isSelected = activeTemplateId === tpl.id;
               return (
@@ -490,7 +490,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                   className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                   }`}
                 >
                   {tpl.label}
@@ -499,15 +499,15 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
             })}
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
             <button
               type="button"
               data-testid={`${prefix}-mode-edit`}
               onClick={() => setPreviewMarkdown(false)}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 !previewMarkdown
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <FileText className="w-3 h-3" />
@@ -519,8 +519,8 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
               onClick={() => setPreviewMarkdown(true)}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 previewMarkdown
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <Eye className="w-3 h-3" />
@@ -534,7 +534,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
         {previewMarkdown ? (
           <div
             data-testid={`${prefix}-markdown-preview`}
-            className="w-full min-h-[84px] px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1"
+            className="w-full min-h-[84px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1"
           >
             {renderDiscordMarkdownPreview(testMessage)}
           </div>
@@ -550,7 +550,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
               setTestMessage(e.target.value);
             }}
             placeholder="Write a formatted Discord Markdown message (**bold**, *italic*, `code`, > quote)..."
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500 resize-y min-h-[84px] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 resize-y min-h-[84px] focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         )}
 
@@ -563,7 +563,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                 setPreviewMarkdown(false);
                 setTestMessage((prev) => (prev ? `${prev} **bold**` : '**Bold Heading**'));
               }}
-              className="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
+              className="px-2 py-1 rounded-md text-[11px] font-mono bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 cursor-pointer transition-colors"
               title="Insert bold Markdown syntax"
             >
               **Bold**
@@ -575,7 +575,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                 setPreviewMarkdown(false);
                 setTestMessage((prev) => (prev ? `${prev} *italic*` : '*Italic emphasis*'));
               }}
-              className="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
+              className="px-2 py-1 rounded-md text-[11px] font-mono bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 cursor-pointer transition-colors"
               title="Insert italic Markdown syntax"
             >
               *Italic*
@@ -587,7 +587,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                 setPreviewMarkdown(false);
                 setTestMessage((prev) => (prev ? `${prev}\n> Status note` : '> Status note'));
               }}
-              className="px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
+              className="px-2 py-1 rounded-md text-[11px] font-mono bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 cursor-pointer transition-colors"
               title="Insert blockquote syntax"
             >
               &gt; Quote
@@ -599,7 +599,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
                 setPreviewMarkdown(false);
                 setTestMessage((prev) => (prev ? `${prev} \`inline-code\`` : '`inline-code`'));
               }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 cursor-pointer transition-colors"
               title="Insert inline code syntax"
             >
               <Code2 className="w-3 h-3" />
@@ -616,9 +616,9 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
               data-testid={`${prefix}-check-handshake-btn`}
               onClick={() => void runHandshakeCheck()}
               disabled={disabled || isCheckingHandshake}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-slate-700/80 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
             >
-              <Activity className={`w-3.5 h-3.5 text-indigo-400 ${isCheckingHandshake ? 'animate-pulse' : ''}`} />
+              <Activity className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 ${isCheckingHandshake ? 'animate-pulse' : ''}`} />
               <span>{isCheckingHandshake ? 'Checking...' : 'Check Handshake'}</span>
             </button>
 
@@ -642,15 +642,15 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
           data-testid={`${prefix}-test-feedback`}
           className={`flex items-center justify-between gap-2 text-xs p-2.5 rounded-lg border ${
             feedback.ok
-              ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-200'
-              : 'bg-rose-950/40 border-rose-700/50 text-rose-200'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-700/50 text-emerald-800 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-700/50 text-rose-800 dark:text-rose-200'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             {feedback.ok ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             ) : (
-              <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
             )}
             <span className="truncate">{feedback.text}</span>
           </div>

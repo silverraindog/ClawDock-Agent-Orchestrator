@@ -64,30 +64,30 @@ export const EmbeddingCacheSlider: React.FC<EmbeddingCacheSliderProps> = ({
   return (
     <div
       data-testid="embedding-cache-slider-card"
-      className="sm:col-span-2 p-4 rounded-xl bg-slate-950/75 border border-slate-800 space-y-3"
+      className="sm:col-span-2 p-4 rounded-xl bg-slate-50/90 dark:bg-slate-950/75 border border-slate-200 dark:border-slate-800 space-y-3"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <Cpu className="w-4 h-4 text-indigo-400 shrink-0" />
+          <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
           <label
             htmlFor="memory-embedding-cache-slider"
-            className="text-xs font-semibold text-white truncate"
+            className="text-xs font-semibold text-slate-900 dark:text-white truncate"
           >
             Vector Embedding Cache Size (MB)
           </label>
-          <span className="text-[10px] font-mono text-slate-400 hidden sm:inline">
+          <span className="text-[10px] font-mono text-slate-600 dark:text-slate-400 hidden sm:inline">
             · {contextScopeLabel}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[11px] font-medium text-indigo-300">
+          <span className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
             {tierLabel}
           </span>
           <output
             htmlFor="memory-embedding-cache-slider"
             data-testid="embedding-cache-size-value"
-            className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-xs font-mono font-semibold tabular-nums text-indigo-200"
+            className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-xs font-mono font-semibold tabular-nums text-indigo-800 dark:text-indigo-200"
           >
             {clampedValue} MB
           </output>
@@ -112,7 +112,7 @@ export const EmbeddingCacheSlider: React.FC<EmbeddingCacheSliderProps> = ({
                 onChange(Math.max(min, Math.min(max, parsed)));
               }
             }}
-            className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-indigo-500 bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
+            className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-indigo-500 bg-slate-100 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
           />
         </div>
 
@@ -125,7 +125,7 @@ export const EmbeddingCacheSlider: React.FC<EmbeddingCacheSliderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800/80">
+      <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
         <div className="flex items-center gap-1.5 flex-wrap">
           {CACHE_PRESETS_MB.map((presetMb) => {
             const active = clampedValue === presetMb;
@@ -138,7 +138,7 @@ export const EmbeddingCacheSlider: React.FC<EmbeddingCacheSliderProps> = ({
                 className={`px-2 py-1 rounded-md text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
                   active
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800'
+                    : 'bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
                 }`}
               >
                 {presetMb >= 1024 ? '1 GB' : `${presetMb} MB`}
@@ -151,7 +151,7 @@ export const EmbeddingCacheSlider: React.FC<EmbeddingCacheSliderProps> = ({
           type="button"
           data-testid="embedding-cache-recommended-btn"
           onClick={() => onChange(recommended)}
-          className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer whitespace-nowrap"
+          className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:text-indigo-800 dark:hover:text-indigo-200 transition-colors cursor-pointer whitespace-nowrap"
         >
           Recommended ({recommended} MB)
         </button>

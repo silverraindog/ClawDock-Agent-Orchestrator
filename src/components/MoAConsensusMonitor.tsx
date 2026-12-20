@@ -186,46 +186,46 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
   const isConsensusSatisfied = latestPoint.consensusScore >= thresholdPct;
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-5 shadow-xl">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-5 shadow-xl">
       {/* Header with status */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex items-start gap-3.5">
-          <div className="p-2.5 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
+          <div className="p-2.5 rounded-xl bg-indigo-600/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
             <Layers className="w-5 h-5 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
                 MoA Consensus Monitor
               </h3>
               {moaConfig.enabled ? (
                 <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
                   isConsensusSatisfied
-                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                    : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                    : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20'
                 }`}>
                   <span className={`w-1.5 h-1.5 rounded-full ${isConsensusSatisfied ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`} />
                   {isConsensusSatisfied ? 'Consensus Achieved' : 'Converging Proposers'}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700">
                   MoA Standby (Single Model Mode)
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Proposer model weight distribution, token agreement affinity, and consensus synthesis trajectory for <strong className="text-slate-200">{agent.name}</strong>.
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Proposer model weight distribution, token agreement affinity, and consensus synthesis trajectory for <strong className="text-slate-800 dark:text-slate-200">{agent.name}</strong>.
             </p>
           </div>
         </div>
 
         {/* View Mode Controls & Simulate Probe Button */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">
+          <div className="flex rounded-lg bg-slate-50 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 text-xs">
             <button
               onClick={() => setViewMode('trends')}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                viewMode === 'trends' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                viewMode === 'trends' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               Consensus Trend
@@ -233,7 +233,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
             <button
               onClick={() => setViewMode('weights')}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                viewMode === 'weights' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                viewMode === 'weights' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               Weight Distribution
@@ -241,7 +241,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
             <button
               onClick={() => setViewMode('agreement')}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
-                viewMode === 'agreement' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                viewMode === 'agreement' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               Agreement Matrix
@@ -251,7 +251,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
           <button
             onClick={handleSimulateTurn}
             disabled={isSimulating}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-semibold transition-colors disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white border border-indigo-500/30 text-xs font-semibold transition-colors disabled:opacity-50"
             title="Simulate MoA inference turn"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSimulating ? 'animate-spin' : ''}`} />
@@ -263,27 +263,27 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
       {/* Top Stat Overview Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {/* Consensus Score */}
-        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
             Consensus Score
           </span>
-          <div className="text-xl font-bold font-mono text-white flex items-baseline gap-1.5">
-            <span className={latestPoint.consensusScore >= thresholdPct ? 'text-emerald-400' : 'text-amber-400'}>
+          <div className="text-xl font-bold font-mono text-slate-900 dark:text-white flex items-baseline gap-1.5">
+            <span className={latestPoint.consensusScore >= thresholdPct ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
               {latestPoint.consensusScore.toFixed(1)}%
             </span>
             <span className="text-[10px] text-slate-500">/ 100%</span>
           </div>
           <p className="text-[10px] text-slate-500">
-            Target: ≥ <strong className="text-slate-400">{thresholdPct}%</strong> threshold
+            Target: ≥ <strong className="text-slate-600 dark:text-slate-400">{thresholdPct}%</strong> threshold
           </p>
         </div>
 
         {/* Proposer Count */}
-        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
             Active Proposers
           </span>
-          <div className="text-xl font-bold font-mono text-indigo-400">
+          <div className="text-xl font-bold font-mono text-indigo-600 dark:text-indigo-400">
             {proposers.length} Models
           </div>
           <p className="text-[10px] text-slate-500 truncate" title={proposers.join(', ')}>
@@ -292,24 +292,24 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
         </div>
 
         {/* Aggregator Model */}
-        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
             Synthesizer
           </span>
-          <div className="text-sm font-bold font-mono text-white truncate" title={moaConfig.aggregatorModel || config.model.model}>
+          <div className="text-sm font-bold font-mono text-slate-900 dark:text-white truncate" title={moaConfig.aggregatorModel || config.model.model}>
             {moaConfig.aggregatorModel || config.model.model}
           </div>
           <p className="text-[10px] text-slate-500">
-            Rounds: <strong className="text-slate-300 font-mono">{moaConfig.rounds || 2}</strong> | Spread: <strong className="text-slate-300 font-mono">{moaConfig.temperatureSpread || 0.3}</strong>
+            Rounds: <strong className="text-slate-700 dark:text-slate-300 font-mono">{moaConfig.rounds || 2}</strong> | Spread: <strong className="text-slate-700 dark:text-slate-300 font-mono">{moaConfig.temperatureSpread || 0.3}</strong>
           </p>
         </div>
 
         {/* Fanout Strategy */}
-        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
             Degraded Policy
           </span>
-          <div className="text-sm font-bold text-emerald-400 font-mono">
+          <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 font-mono">
             Loud &amp; Fallback
           </div>
           <p className="text-[10px] text-slate-500">
@@ -319,9 +319,9 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
       </div>
 
       {/* Main Visualization Area */}
-      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-slate-300">
+          <span className="font-semibold text-slate-700 dark:text-slate-300">
             {viewMode === 'trends' && 'Consensus Convergence Score & Proposer Weights Over Time'}
             {viewMode === 'weights' && 'Proposer Contribution & Effective Weight Distribution (%)'}
             {viewMode === 'agreement' && 'Model Agreement & Affinity with Aggregator Output (%)'}
@@ -361,7 +361,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
                 />
                 <Legend
                   wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }}
-                  formatter={(value) => <span className="text-slate-300 font-medium">{value}</span>}
+                  formatter={(value) => <span className="text-slate-700 dark:text-slate-300 font-medium">{value}</span>}
                 />
                 <ReferenceLine y={thresholdPct} label={{ value: `Threshold (${thresholdPct}%)`, fill: '#f59e0b', fontSize: 10, position: 'insideTopRight' }} stroke="#f59e0b" strokeDasharray="4 4" />
 
@@ -442,12 +442,12 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
 
       {/* Proposer Breakdown Cards */}
       <div className="space-y-3">
-        <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+        <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
           <span>Proposer Ensemble Models ({proposers.length})</span>
           {onNavigateTab && (
             <button
               onClick={() => onNavigateTab('config')}
-              className="text-indigo-400 hover:text-indigo-300 text-[11px] flex items-center gap-1 font-semibold"
+              className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 text-[11px] flex items-center gap-1 font-semibold"
             >
               Configure Proposers in Config Tab
               <ArrowRight className="w-3 h-3" />
@@ -459,27 +459,27 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
           {proposerMetrics.map((p, idx) => (
             <div
               key={p.id}
-              className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2 hover:border-slate-700 transition-colors"
+              className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: p.color }} />
-                  <span className="font-mono text-xs font-bold text-white truncate max-w-[130px]" title={p.name}>
+                  <span className="font-mono text-xs font-bold text-slate-900 dark:text-white truncate max-w-[130px]" title={p.name}>
                     {p.name}
                   </span>
                 </div>
-                <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800">
+                <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
                   {p.provider}
                 </span>
               </div>
 
               {/* Progress bar for weight */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] text-slate-400 font-mono">
+                <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                   <span>Weight Contribution</span>
-                  <span className="text-white font-bold">{p.weightPct}%</span>
+                  <span className="text-slate-900 dark:text-white font-bold">{p.weightPct}%</span>
                 </div>
-                <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
+                <div className="w-full bg-white dark:bg-slate-900 rounded-full h-1.5 overflow-hidden">
                   <div
                     className="h-1.5 rounded-full transition-all"
                     style={{ width: `${p.weightPct}%`, backgroundColor: p.color }}
@@ -488,8 +488,8 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
               </div>
 
               {/* Agreement & latency stats */}
-              <div className="flex justify-between items-center text-[10px] text-slate-500 pt-1 border-t border-slate-900 font-mono">
-                <span>Agreement: <strong className="text-emerald-400">{p.agreementScore}%</strong></span>
+              <div className="flex justify-between items-center text-[10px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-900 font-mono">
+                <span>Agreement: <strong className="text-emerald-600 dark:text-emerald-400">{p.agreementScore}%</strong></span>
                 <span>{p.latencyMs}ms</span>
               </div>
             </div>

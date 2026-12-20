@@ -1,0 +1,302 @@
+import {
+  AgentId,
+  AgentFullConfig,
+  AgentInstalledSkill,
+  SkillItem,
+  DockerSystemInfo,
+  LLMHealthReport,
+  ModelPresetSnapshot,
+  SystemUpdateItem,
+  LastKnownGoodConfigSnapshot
+} from '../../types';
+import { MODEL_OPTIONS } from '../../data/defaults';
+import { DEFAULT_AGENT_INSTALLED_SKILLS } from '../../data/agentDefaultSkills';
+import { INITIAL_PRESETS } from '../../data/presetsData';
+import { INITIAL_UPDATES } from '../../data/updatesData';
+import { sanitizeConfigString } from '../configParser';
+
+export { sanitizeConfigString };
+
+const PERSISTENCE_KEY = 'clawdock_persistence_v2';
+const AGENT_STATES_KEY = 'clawdock_agent_states_v2';
+const UPDATES_KEY = 'clawdock_updates_v2';
+const PRESETS_KEY = 'clawdock_presets_v2';
+
+export interface ModelOptionItem {
+  value: string;
+  label: string;
+  tag?: string;
+  memoryUsage?: string;
+  contextWindow?: number;
+}
+
+export const DEFAULT_PROVIDER_MODELS: Record<string, ModelOptionItem[]> = {
+  openai: MODEL_OPTIONS.openai || [],
+  anthropic: MODEL_OPTIONS.anthropic || [],
+  gemini: MODEL_OPTIONS.gemini || [],
+  deepseek: MODEL_OPTIONS.deepseek || [],
+  groq: MODEL_OPTIONS.groq || [],
+  mistral: MODEL_OPTIONS.mistral || [],
+  ollama: MODEL_OPTIONS.ollama || [],
+  openrouter: MODEL_OPTIONS.openrouter || [],
+  custom: [
+    ...(MODEL_OPTIONS.ollama || []).slice(0, 6),
+    ...(MODEL_OPTIONS.custom || [])
+  ]
+};
+
+export const DEFAULT_LOCAL_MODELS: ModelOptionItem[] = DEFAULT_PROVIDER_MODELS.ollama;
+export const DEFAULT_GENERIC_MODELS: ModelOptionItem[] = [
+  ...DEFAULT_PROVIDER_MODELS.openai,
+  ...DEFAULT_PROVIDER_MODELS.anthropic,
+  ...DEFAULT_PROVIDER_MODELS.deepseek
+];
+
+export interface AgentExecResult {
+  success: boolean;
+  agentId: AgentId | string;
+  command: string;
+  container?: string;
+  output: string;
+  error?: string;
+  exitCode?: number;
+  timestamp: string;
+  isSimulated?: boolean;
+}
+
+export interface ApiHealthStatus {
+  status: 'healthy' | 'unhealthy' | 'checking';
+  latencyMs: number | null;
+  statusCode: number | null;
+  uptime: number | null;
+  timestamp?: string;
+  errorMessage?: string;
+}
+
+let lastKnownHealth: ApiHealthStatus = {
+  status: 'checking',
+  latencyMs: null,
+  statusCode: null,
+  uptime: null,
+  timestamp: new Date().toISOString()
+};
+
+export function getLastKnownApiHealth(): ApiHealthStatus {
+  return lastKnownHealth;
+}
+
+let inFlightHealthProbe: Promise<ApiHealthStatus> | null = null;
+let consecutiveHealthFailures = 0;
+
+function formatHealthProbeError(err: any, timedOut: boolean, timeoutMs: number): string {
+  if (timedOut || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+    const secs = Math.max(1, Math.round(timeoutMs / 1000));
+    return `Health check timed out (${secs}s)`;
+  }
+  const msg = typeof err?.message === 'string' ? err.message.trim() : '';
+  if (!msg || /aborted without reason/i.test(msg)) {
+    return 'Health check timed out';
+  }
+  return msg;
+}
+
+export async function probeApiHealth(options?: {
+  manual?: boolean;
+  timeoutMs?: number;
+}): Promise<ApiHealthStatus> {
+  if (inFlightHealthProbe && !options?.manual) {
+    return inFlightHealthProbe;
+  }
+
+  const manual = Boolean(options?.manual);
+  const timeoutMs = Math.max(1000, options?.timeoutMs ?? 8000);
+
+  const run = (async (): Promise<ApiHealthStatus> => {
+    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      const res = await fetch('/api/health?ping=1', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal
+      });
+
+      const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const latencyMs = Math.max(1, Math.round(end - start));
+
+      if (!res.ok) {
+        consecutiveHealthFailures += 1;
+        if (manual || lastKnownHealth.status !== 'healthy' || consecutiveHealthFailures >= 2) {
+          lastKnownHealth = {
+            status: 'unhealthy',
+            latencyMs,
+            statusCode: res.status,
+            uptime: null,
+            timestamp: new Date().toISOString(),
+            errorMessage: `HTTP ${res.status} ${res.statusText}`
+          };
+        }
+      } else {
+        const data = await res.json().catch(() => ({}));
+        const ok = data?.status === 'ok' || res.ok;
+        consecutiveHealthFailures = ok ? 0 : consecutiveHealthFailures + 1;
+        lastKnownHealth = {
+          status: ok ? 'healthy' : 'unhealthy',
+          latencyMs,
+          statusCode: res.status,
+          uptime: typeof data?.uptime === 'number' ? data.uptime : null,
+          timestamp: data?.timestamp || new Date().toISOString()
+        };
+      }
+    } catch (err: any) {
+      consecutiveHealthFailures += 1;
+      if (manual || lastKnownHealth.status !== 'healthy' || consecutiveHealthFailures >= 2) {
+        lastKnownHealth = {
+          status: 'unhealthy',
+          latencyMs: null,
+          statusCode: 0,
+          uptime: null,
+          timestamp: new Date().toISOString(),
+          errorMessage: formatHealthProbeError(err, timedOut, timeoutMs)
+        };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('clawdock:api-health', { detail: lastKnownHealth }));
+    }
+    return lastKnownHealth;
+  })();
+
+  inFlightHealthProbe = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightHealthProbe === run) {
+      inFlightHealthProbe = null;
+    }
+  }
+}
+
+export function logApiFailure(details: {
+  endpoint: string;
+  status?: number;
+  context?: string;
+  fallbackAction?: string;
+  error?: any;
+}): void {
+  console.warn(
+    `[ClawDock API] ${details.endpoint} (${details.status || 'network'}) in ${details.context || 'unknown'}: ${details.fallbackAction || ''}`,
+    details.error?.message || details.error || ''
+  );
+}
+
+// ==========================================
+// Local Storage Persistence Helpers
+// ==========================================
+
+function safeStorageGet<T>(key: string, fallback: T): T {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key: string, value: any): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+export function getLocalPersistence(): Record<string, any> {
+  return safeStorageGet<Record<string, any>>(PERSISTENCE_KEY, {});
+}
+
+export function saveLocalPersistence(key: string, value: any): void {
+  const current = getLocalPersistence();
+  current[key] = value;
+  safeStorageSet(PERSISTENCE_KEY, current);
+}
+
+export function getLocalAgentStates(): Record<string, any> {
+  return safeStorageGet<Record<string, any>>(AGENT_STATES_KEY, {});
+}
+
+export function saveLocalAgentStates(states: Record<string, any>): void {
+  safeStorageSet(AGENT_STATES_KEY, states);
+}
+
+export function getLocalUpdates(): SystemUpdateItem[] {
+  const saved = safeStorageGet<SystemUpdateItem[] | null>(UPDATES_KEY, null);
+  return Array.isArray(saved) && saved.length > 0 ? saved : INITIAL_UPDATES;
+}
+
+export function saveLocalUpdates(updates: SystemUpdateItem[]): void {
+  safeStorageSet(UPDATES_KEY, updates);
+}
+
+export function getLocalPresets(): ModelPresetSnapshot[] {
+  const saved = safeStorageGet<ModelPresetSnapshot[] | null>(PRESETS_KEY, null);
+  if (Array.isArray(saved) && saved.length > 0) return saved;
+  const p = getLocalPersistence();
+  if (Array.isArray(p.presets) && p.presets.length > 0) return p.presets;
+  return INITIAL_PRESETS;
+}
+
+export function saveLocalPresets(presets: ModelPresetSnapshot[]): void {
+  safeStorageSet(PRESETS_KEY, presets);
+  saveLocalPersistence('presets', presets);
+}
+
+export function getLocalLastKnownGoodConfigs(): Record<AgentId, LastKnownGoodConfigSnapshot> {
+  const p = getLocalPersistence();
+  return (p.lastKnownGoodConfigs || {}) as Record<AgentId, LastKnownGoodConfigSnapshot>;
+}
+
+export function saveLocalLastKnownGoodConfig(snapshot: LastKnownGoodConfigSnapshot): void {
+  const p = getLocalPersistence();
+  const lkgc = p.lastKnownGoodConfigs || {};
+  lkgc[snapshot.agentId] = snapshot;
+  p.lastKnownGoodConfigs = lkgc;
+  safeStorageSet(PERSISTENCE_KEY, p);
+}
+
+export function getLocalCheckpointHistory(): Record<string, LastKnownGoodConfigSnapshot[]> {
+  const p = getLocalPersistence();
+  return (p.checkpointHistory || {}) as Record<string, LastKnownGoodConfigSnapshot[]>;
+}
+
+export function deleteLocalCheckpointSnapshot(agentId: AgentId, checkpointId: string): void {
+  const p = getLocalPersistence();
+  const history = p.checkpointHistory || {};
+  const list: LastKnownGoodConfigSnapshot[] = Array.isArray(history[agentId]) ? history[agentId] : [];
+  history[agentId] = list.filter(s => s.id !== checkpointId);
+  p.checkpointHistory = history;
+  if (p.lastKnownGoodConfigs?.[agentId]?.id === checkpointId) {
+    if (history[agentId][0]) {
+      p.lastKnownGoodConfigs[agentId] = history[agentId][0];
+    } else {
+      delete p.lastKnownGoodConfigs[agentId];
+    }
+  }
+  safeStorageSet(PERSISTENCE_KEY, p);
+}
+
+// ==========================================
+// Backend API Operations
+// ==========================================
+

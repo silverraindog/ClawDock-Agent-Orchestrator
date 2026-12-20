@@ -176,6 +176,7 @@ describe('Express and FastAPI route parity', () => {
     'GET /api/presets',
     'POST /api/mcp/run',
     'GET /api/env-files',
+    'GET /api/diagnostics/bundle',
   ];
 
   it('registers all critical shared endpoints in both Express and FastAPI', () => {
@@ -246,6 +247,36 @@ describe('Express and FastAPI route parity', () => {
     expect(serverSource).toContain('app.use(createDockerRouter(');
     expect(serverSource).toContain('app.use(createUpdatesRouter(');
     expect(serverSource).toContain('app.use(createParityRouter())');
+
+    const extractedExpressRouters = [
+      { symbol: 'createDiagnosticsRouter', modulePath: './server/routesDiagnostics' },
+      { symbol: 'createExportRouter', modulePath: './server/routesExport' },
+      { symbol: 'createProxyRouter', modulePath: './server/routesProxy' },
+      { symbol: 'createEnvFilesRouter', modulePath: './server/routesEnvFiles' },
+      { symbol: 'createAgentGatewayRouter', modulePath: './server/routesAgentGateway' },
+      { symbol: 'createInstalledSkillsRouter', modulePath: './server/routesInstalledSkills' },
+      { symbol: 'createMemoryBackendRouter', modulePath: './server/routesMemoryBackend' },
+      { symbol: 'createDiscordRouter', modulePath: './server/routesDiscord' },
+      { symbol: 'createStateRouter', modulePath: './server/routesState' },
+      { symbol: 'createAgentsRouter', modulePath: './server/routesAgents' },
+    ];
+    for (const { symbol, modulePath } of extractedExpressRouters) {
+      expect(serverSource, `Missing import symbol ${symbol}`).toContain(symbol);
+      expect(serverSource, `Missing import module ${modulePath}`).toContain(modulePath);
+      expect(serverSource, `Missing mount app.use(${symbol}(`).toContain(`app.use(${symbol}(`);
+    }
+  });
+
+  it('keeps zero inline API business routes in server.ts outside wildcard fallbacks', () => {
+    const inlineRouteRe = /\bapp\.(get|post|put|delete|patch|all)\(\s*['"`]([^'"`]+)['"`]/g;
+    const leftover: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = inlineRouteRe.exec(serverSource)) !== null) {
+      const routePath = match[2];
+      if (routePath === '/api/*' || routePath === '*') continue;
+      leftover.push(`${match[1].toUpperCase()} ${routePath}`);
+    }
+    expect(leftover).toEqual([]);
   });
 
   it('uses shell-free subprocess wrappers across server.ts and server/*', () => {

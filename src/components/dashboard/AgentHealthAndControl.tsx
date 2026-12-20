@@ -93,9 +93,9 @@ export const AgentHealthWidget: React.FC<{
 
   if (runningAgents.length === 0) {
     return (
-      <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 text-center space-y-2">
+      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60 text-center space-y-2">
         <Activity className="w-8 h-8 text-slate-500 mx-auto animate-pulse" />
-        <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Agent Health Monitors</h4>
+        <h4 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Agent Health Monitors</h4>
         <p className="text-xs text-slate-500 max-w-md mx-auto">
           No containers are currently running. Deploy or start an agent container to activate real-time latency ping widgets.
         </p>
@@ -104,18 +104,18 @@ export const AgentHealthWidget: React.FC<{
   }
 
   return (
-    <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
+    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 space-y-4">
       <div className="flex items-center justify-between">
         <div className="space-y-0.5">
-          <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-            <Activity className="w-4 h-4 text-emerald-400" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+            <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             Agent Health: Real-time Latency Ping (ms)
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
             Reactive heartbeats and network roundtrip ping for all running container instances.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           Realtime Polling (3s)
         </span>
@@ -127,11 +127,11 @@ export const AgentHealthWidget: React.FC<{
           const currentLatency = points.length > 0 ? points[points.length - 1].val : (agent.avgLatencyMs || 120);
           
           return (
-            <div key={agent.id} className="p-4 rounded-xl border border-slate-800 bg-slate-950 flex flex-col justify-between gap-3 hover:border-slate-700 transition-colors">
+            <div key={agent.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col justify-between gap-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
               <div className="flex items-center justify-between">
                 <div>
                   <div className="flex items-center gap-2">
-                    <div className="text-xs font-bold text-slate-200 truncate max-w-[120px]" title={agent.name}>
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate max-w-[120px]" title={agent.name}>
                       {agent.name}
                     </div>
                   </div>
@@ -140,7 +140,7 @@ export const AgentHealthWidget: React.FC<{
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-sm font-bold font-mono text-emerald-400">{currentLatency}ms</span>
+                  <span className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">{currentLatency}ms</span>
                   <div className="text-[9px] text-slate-500 font-medium">Ping</div>
                 </div>
               </div>
@@ -153,7 +153,7 @@ export const AgentHealthWidget: React.FC<{
                       content={({ active, payload }) => {
                         if (active && payload && payload.length) {
                           return (
-                            <div className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-[9px] font-mono text-slate-200">
+                            <div className="px-2 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-[9px] font-mono text-slate-800 dark:text-slate-200">
                               {payload[0].value}ms
                             </div>
                           );
@@ -173,7 +173,7 @@ export const AgentHealthWidget: React.FC<{
                 </ResponsiveContainer>
               </div>
 
-              <div className="flex flex-col gap-2 pt-2 border-t border-slate-900">
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-200 dark:border-slate-900">
                 <div className="flex items-center justify-between text-[9px] text-slate-500">
                   <span className="flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -188,7 +188,7 @@ export const AgentHealthWidget: React.FC<{
                       onRestartAgent(agent.id);
                     }}
                     disabled={agent.status === 'restarting'}
-                    className="w-full py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white font-bold text-[10px] text-center transition-all flex items-center justify-center gap-1 cursor-pointer shadow-sm shadow-indigo-500/10"
+                    className="w-full py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-100 dark:disabled:bg-slate-800 text-white font-bold text-[10px] text-center transition-all flex items-center justify-center gap-1 cursor-pointer shadow-sm shadow-indigo-500/10"
                     title="Quick restart container"
                   >
                     <RefreshCw className={`w-2.5 h-2.5 ${agent.status === 'restarting' ? 'animate-spin' : ''}`} />
@@ -258,14 +258,14 @@ export const AgentControlHub: React.FC<{
   }, [agents]);
 
   return (
-    <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
+    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 space-y-4">
       <div className="flex items-center justify-between">
         <div className="space-y-0.5">
-          <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-            <Server className="w-4 h-4 text-indigo-400" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+            <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             Agent Swarm Orchestration Control Hub
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">
             Quick status control, container heartbeat action, and live service status across all swarm agents.
           </p>
         </div>
@@ -284,13 +284,13 @@ export const AgentControlHub: React.FC<{
                   ? 'bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10 ring-1 ring-amber-500/30'
                   : isSelected 
                     ? 'bg-indigo-500/5 border-indigo-500/40 shadow-md shadow-indigo-500/5' 
-                    : 'bg-slate-950 border-slate-800/80 hover:border-slate-700/85'
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300/85 dark:hover:border-slate-700/85'
               }`}
             >
               <div className="space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <h4 className="text-xs font-bold text-white truncate flex items-center gap-1.5" title={ag.name}>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5" title={ag.name}>
                       {ag.name}
                       {isSelected && (
                         <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0 animate-pulse" title="Active Focus Agent" />
@@ -309,20 +309,20 @@ export const AgentControlHub: React.FC<{
                   />
                 </div>
                 
-                <p className="text-[11px] text-slate-400 line-clamp-2 h-8 leading-normal font-sans">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 h-8 leading-normal font-sans">
                   {ag.description || 'Lightweight Docker containerized orchestrator agent node.'}
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-slate-900 flex items-center justify-between text-[10px] text-slate-500 font-mono tabular-nums">
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-900 flex items-center justify-between text-[10px] text-slate-500 font-mono tabular-nums">
                 <span>Port: {ag.defaultPort}</span>
-                <span className={ag.status === 'running' ? 'text-emerald-400' : 'capitalize'}>
+                <span className={ag.status === 'running' ? 'text-emerald-600 dark:text-emerald-400' : 'capitalize'}>
                   {ag.status === 'running' ? `Up ${formatContainerUptime(ag.uptimeSeconds)}` : ag.status}
                 </span>
               </div>
 
               {/* Recharts Sparkline Graph & 15m Performance Trend Arrows */}
-              <div className="pt-2 border-t border-slate-900 space-y-1.5">
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-900 space-y-1.5">
                 {(() => {
                   const latList = ag.latencyHistory && ag.latencyHistory.length > 0 ? ag.latencyHistory : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126];
                   const recentLat = latList[latList.length - 1] || ag.avgLatencyMs || 120;
@@ -338,21 +338,21 @@ export const AgentControlHub: React.FC<{
                   return (
                     <div className="flex items-center justify-between text-[10px] font-mono">
                       <div className="flex items-center gap-2">
-                        <span className="flex items-center gap-1 text-emerald-400 font-bold" title="Uptime reliability over last 15m">
+                        <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold" title="Uptime reliability over last 15m">
                           {uptPct}%
                           {uptImproving ? (
-                            <TrendingUp className="w-3 h-3 text-emerald-400 inline" title="Uptime improving/stable (last 15m)" />
+                            <TrendingUp className="w-3 h-3 text-emerald-600 dark:text-emerald-400 inline" title="Uptime improving/stable (last 15m)" />
                           ) : (
-                            <TrendingDown className="w-3 h-3 text-amber-400 inline" title="Uptime dipping (last 15m)" />
+                            <TrendingDown className="w-3 h-3 text-amber-600 dark:text-amber-400 inline" title="Uptime dipping (last 15m)" />
                           )}
                         </span>
                         <span className="text-slate-700">|</span>
-                        <span className={`flex items-center gap-0.5 font-bold ${latImproving ? 'text-emerald-400' : 'text-amber-400'}`} title="Latency trend over last 15m">
+                        <span className={`flex items-center gap-0.5 font-bold ${latImproving ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`} title="Latency trend over last 15m">
                           {recentLat}ms
                           {latImproving ? (
-                            <TrendingDown className="w-3 h-3 text-emerald-400 inline" title="Latency decreasing / improving (last 15m)" />
+                            <TrendingDown className="w-3 h-3 text-emerald-600 dark:text-emerald-400 inline" title="Latency decreasing / improving (last 15m)" />
                           ) : (
-                            <TrendingUp className="w-3 h-3 text-amber-400 inline" title="Latency increasing / degrading (last 15m)" />
+                            <TrendingUp className="w-3 h-3 text-amber-600 dark:text-amber-400 inline" title="Latency increasing / degrading (last 15m)" />
                           )}
                         </span>
                       </div>
@@ -361,7 +361,7 @@ export const AgentControlHub: React.FC<{
                   );
                 })()}
 
-                <div className="h-10 w-full bg-slate-950/60 rounded p-1 border border-slate-800/50">
+                <div className="h-10 w-full bg-slate-50/80 dark:bg-slate-950/60 rounded p-1 border border-slate-200/50 dark:border-slate-800/50">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={sparklineDataByAgent[ag.id] || []}>
                       <Line 
@@ -379,10 +379,10 @@ export const AgentControlHub: React.FC<{
 
               {/* Quick Apply Preset Dropdown */}
               {presets && presets.length > 0 && onApplyPresetToAgent && (
-                <div className="pt-2 border-t border-slate-900/60 space-y-1">
+                <div className="pt-2 border-t border-slate-200/60 dark:border-slate-900/60 space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[9px] text-slate-500 font-bold uppercase tracking-tight flex items-center gap-1">
-                      <Sparkles className="w-2.5 h-2.5 text-indigo-400" />
+                      <Sparkles className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400" />
                       Quick Apply Preset
                     </span>
                   </div>
@@ -399,7 +399,7 @@ export const AgentControlHub: React.FC<{
                       }
                     }}
                     defaultValue=""
-                    className="w-full bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[10px] text-slate-300 rounded px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 font-medium cursor-pointer transition-colors"
+                    className="w-full bg-white dark:bg-slate-900 hover:bg-slate-850 border border-slate-200 dark:border-slate-800 text-[10px] text-slate-700 dark:text-slate-300 rounded px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 font-medium cursor-pointer transition-colors"
                   >
                     <option value="" disabled>-- Select Preset --</option>
                     {presets
@@ -420,8 +420,8 @@ export const AgentControlHub: React.FC<{
                     onClick={() => onSelectAgent(ag.id)}
                     className={`flex-1 py-1 px-2 rounded text-[10px] font-semibold text-center transition-all cursor-pointer ${
                       isSelected 
-                        ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/20'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/50'
+                        ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-300/50 dark:border-slate-700/50'
                     }`}
                   >
                     Focus

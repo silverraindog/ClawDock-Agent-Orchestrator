@@ -88,6 +88,8 @@ import {
   ModelKeyStatus
 } from '../utils/moaSuggestions';
 import { YamlEditor } from './YamlEditor';
+import { ConfigHeaderToolbar } from './config/ConfigHeaderToolbar';
+import { ConfigNativeSubTab } from './config/ConfigNativeSubTab';
 
 export {
   suggestModelCombinations,
@@ -110,28 +112,28 @@ export const useFailoverVisualStatus = (
       case 'connected':
         return {
           label: 'Connected',
-          className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+          className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
           dotColor: 'bg-emerald-400',
           icon: 'Check'
         };
       case 'failed':
         return {
           label: 'Disconnected',
-          className: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+          className: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35',
           dotColor: 'bg-rose-400',
           icon: 'AlertCircle'
         };
       case 'testing':
         return {
           label: 'Verifying...',
-          className: 'bg-amber-500/15 text-amber-300 border-amber-500/35 animate-pulse',
+          className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 animate-pulse',
           dotColor: 'bg-amber-400',
           icon: 'RefreshCw'
         };
       default:
         return {
           label: 'Disconnected',
-          className: 'bg-slate-800 text-slate-400 border-slate-700/85',
+          className: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300/85 dark:border-slate-700/85',
           dotColor: 'bg-slate-500',
           icon: 'AlertCircle'
         };
@@ -164,6 +166,15 @@ export interface ConfigTabProps {
   onTestConnection?: (provider?: string, apiKey?: string, baseUrl?: string) => Promise<any>;
   handleTestConnection?: (provider?: string, apiKey?: string, baseUrl?: string) => Promise<any>;
   connectionStatus?: { status: string; message: string } | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoCount?: number;
+  redoCount?: number;
+  isDirty?: boolean;
+  dirtyCount?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onResetToSaved?: () => void;
 }
 
 type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'memory-backend' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
@@ -192,7 +203,16 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   onDeleteCheckpoint,
   onTestConnection,
   handleTestConnection,
-  connectionStatus = null
+  connectionStatus = null,
+  canUndo = false,
+  canRedo = false,
+  undoCount = 0,
+  redoCount = 0,
+  isDirty = false,
+  dirtyCount = 0,
+  onUndo,
+  onRedo,
+  onResetToSaved
 }) => {
   const safeConfig: AgentFullConfig = config || DEFAULT_CONFIGS[agentId] || DEFAULT_CONFIGS['hermes-agent'];
   const activeAgent = allAgents.find(a => a.id === agentId);
@@ -387,76 +407,27 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-4 sm:p-5">
-        <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Sliders className="w-5 h-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-white">
-              {activeAgent?.name || agentId} Configuration
-            </h2>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-800 text-indigo-300 border border-slate-700">
-              {nativeMeta?.fileName || 'config.yaml'}
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Configure LLM provider, Mixture-of-Agents routing, chat channels, sandbox security, and native files.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {onInjectConfig && (
-            <button
-              type="button"
-              onClick={() => onInjectConfig(agentId)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Inject from Container</span>
-            </button>
-          )}
-
-          {onSaveLastKnownGoodCheckpoint && (
-            <button
-              type="button"
-              onClick={() => onSaveLastKnownGoodCheckpoint(agentId, 'Pinned from ConfigTab')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-750 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer"
-            >
-              <BookmarkCheck className="w-3.5 h-3.5" />
-              <span>Pin Checkpoint</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onResetDefaults}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Defaults</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onSaveConfig(false, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-            disabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-indigo-500/40 disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Save File</span>
-          </button>
-
-          <button
-            type="button"
-            id="save-and-apply-config-btn"
-            onClick={() => onSaveConfig(true, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-            disabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 disabled:opacity-50 transition-all cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>{isSaving ? 'Saving...' : 'Save & Apply to Agent'}</span>
-          </button>
-        </div>
-      </div>
+      <ConfigHeaderToolbar
+        agentId={agentId}
+        agentName={activeAgent?.name || agentId}
+        fileName={nativeMeta?.fileName || 'config.yaml'}
+        isSaving={isSaving}
+        saveDisabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        undoCount={undoCount}
+        redoCount={redoCount}
+        isDirty={isDirty}
+        dirtyCount={dirtyCount}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onResetToSaved={onResetToSaved}
+        onInjectConfig={onInjectConfig}
+        onSaveLastKnownGoodCheckpoint={onSaveLastKnownGoodCheckpoint}
+        onResetDefaults={onResetDefaults}
+        onSaveFile={() => onSaveConfig(false, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+        onSaveAndApply={() => onSaveConfig(true, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+      />
 
       {/* Injection Alert & Optional Verbose Log Toggle */}
       {injectionStatus && onDismissInjectionStatus && (
@@ -474,7 +445,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               <button
                 type="button"
                 onClick={() => setShowVerboseLog(v => !v)}
-                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 underline cursor-pointer"
               >
                 {showVerboseLog ? 'Hide Verbose Execution Log' : 'Inspect Verbose Execution Log'}
               </button>
@@ -490,7 +461,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       )}
 
       {/* Sub-Tabs */}
-      <div className="flex items-center gap-1.5 flex-wrap border-b border-slate-800 pb-3">
+      <div className="flex items-center gap-1.5 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3">
         {subTabs.map(tab => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -502,7 +473,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                 active
                   ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-                  : 'bg-slate-900/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
+                  : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -510,7 +481,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               {tab.badge !== undefined && (
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                    active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                    active ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   {tab.badge}
@@ -595,10 +566,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       {/* 1. MODEL & PROVIDERS */}
       {subTab === 'model' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-5">
+          <div className="lg:col-span-2 bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Zap className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 Primary Model & Provider Endpoint
               </h3>
               <div className="flex items-center gap-2">
@@ -606,7 +577,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   type="button"
                   onClick={handleProbeLiveModels}
                   disabled={isProbingModels}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isProbingModels ? 'animate-spin' : ''}`} />
                   <span>Probe Models</span>
@@ -621,7 +592,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                         safeConfig.model.baseUrl
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 cursor-pointer"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Test Connection</span>
@@ -634,10 +605,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               <div
                 className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
                   connectionStatus.status === 'connected'
-                    ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                     : connectionStatus.status === 'testing'
-                    ? 'bg-amber-950/30 border-amber-500/30 text-amber-300'
-                    : 'bg-rose-950/30 border-rose-500/30 text-rose-300'
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    : 'bg-rose-50 dark:bg-rose-950/30 border-rose-500/30 text-rose-700 dark:text-rose-300'
                 }`}
               >
                 {connectionStatus.status === 'connected' ? (
@@ -651,7 +622,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   LLM Provider
                 </label>
                 <select
@@ -670,7 +641,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     });
                     setProbedModels([]);
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 >
                   {VALID_PROVIDERS.map(p => (
                     <option key={p} value={p}>
@@ -681,7 +652,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Model Preset
                 </label>
                 <select
@@ -695,7 +666,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       updateModelField('model', e.target.value);
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 >
                   {availableModels.map(m => (
                     <option key={m.value} value={m.value}>
@@ -707,7 +678,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Active Model Identifier
                 </label>
                 <input
@@ -715,15 +686,15 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   value={safeConfig.model.model}
                   onChange={e => updateModelField('model', e.target.value)}
                   placeholder="e.g. gemma4-soul:latest or claude-3-7-sonnet"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 />
                 {modelAdvisory && (
-                  <p className="text-[11px] text-slate-400 mt-1">{modelAdvisory}</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">{modelAdvisory}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Base URL / Endpoint
                 </label>
                 <input
@@ -731,12 +702,12 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   value={safeConfig.model.baseUrl || ''}
                   onChange={e => updateModelField('baseUrl', e.target.value)}
                   placeholder="http://192.168.1.49:11434"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   API Key
                 </label>
                 <div className="relative">
@@ -746,12 +717,12 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     value={safeConfig.model.apiKey || ''}
                     onChange={e => updateModelField('apiKey', e.target.value)}
                     placeholder="ollama or env:API_KEY"
-                    className="w-full pl-8 pr-9 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full pl-8 pr-9 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   />
                   <button
                     type="button"
                     onClick={() => setShowApiKey(s => !s)}
-                    className="absolute right-2.5 top-2 text-slate-400 hover:text-white cursor-pointer"
+                    className="absolute right-2.5 top-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                   >
                     {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -761,13 +732,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           </div>
 
           {/* Sampling & Inference Parameters */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <h3 className="text-sm font-bold text-white">Inference Hyperparameters</h3>
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Inference Hyperparameters</h3>
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-400">Temperature</span>
-                <span className="font-mono text-indigo-300">{safeConfig.model.temperature}</span>
+                <span className="text-slate-600 dark:text-slate-400">Temperature</span>
+                <span className="font-mono text-indigo-700 dark:text-indigo-300">{safeConfig.model.temperature}</span>
               </div>
               <input
                 type="range"
@@ -782,8 +753,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-400">Top P</span>
-                <span className="font-mono text-indigo-300">{safeConfig.model.topP}</span>
+                <span className="text-slate-600 dark:text-slate-400">Top P</span>
+                <span className="font-mono text-indigo-700 dark:text-indigo-300">{safeConfig.model.topP}</span>
               </div>
               <input
                 type="range"
@@ -797,13 +768,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Reasoning Effort
               </label>
               <select
                 value={safeConfig.model.reasoningEffort}
                 onChange={e => updateModelField('reasoningEffort', e.target.value as ReasoningEffort)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
               >
                 {(['none', 'low', 'medium', 'high', 'extended'] as ReasoningEffort[]).map(r => (
                   <option key={r} value={r}>
@@ -815,29 +786,29 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Max Tokens</label>
+                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Max Tokens</label>
                 <input
                   type="number"
                   value={safeConfig.model.maxTokens}
                   onChange={e => updateModelField('maxTokens', parseInt(e.target.value, 10) || 4096)}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Context Window</label>
+                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Context Window</label>
                 <input
                   type="number"
                   value={safeConfig.model.contextWindow}
                   onChange={e => updateModelField('contextWindow', parseInt(e.target.value, 10) || 128000)}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                 />
               </div>
             </div>
 
             {onExecuteCommand && (
-              <div className="pt-3 border-t border-slate-800 space-y-2">
-                <label className="block text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Quick Container CLI Exec</span>
                 </label>
                 <div className="flex gap-2">
@@ -846,7 +817,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     value={cliCommandInput}
                     onChange={e => setCliCommandInput(e.target.value)}
                     placeholder={agentId === 'zeroclaw' ? 'e.g. zeroclaw status' : agentId === 'openclaw' ? 'e.g. openclaw status' : agentId === 'picoclaw' ? 'e.g. picoclaw status' : 'e.g. hermes config'}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                   />
                   <button
                     type="button"
@@ -871,10 +842,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       {subTab === 'moa' && (
         <div className="space-y-6">
           {!fallbackValidation.isValid || fallbackValidation.warnings.length > 0 ? (
-            <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 space-y-1">
               {[...fallbackValidation.errors, ...fallbackValidation.warnings].map((msg, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>{msg}</span>
                 </div>
               ))}
@@ -882,10 +853,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           ) : null}
 
           {/* Quick Purpose MoA Combination Suggestions */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 Recommended Mixture-of-Agents Presets
               </h3>
             </div>
@@ -906,16 +877,16 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       }
                     });
                   }}
-                  className="text-left p-3.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition-all cursor-pointer space-y-1.5"
+                  className="text-left p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition-all cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white">{preset.name}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">{preset.name}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-mono">
                       {preset.rounds}R
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 line-clamp-2">{preset.description}</p>
-                  <div className="text-[10px] font-mono text-emerald-400 truncate">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">{preset.description}</p>
+                  <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 truncate">
                     Agg: {preset.aggregator}
                   </div>
                 </button>
@@ -935,9 +906,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       {subTab === 'channels' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Telegram */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white">Telegram Bot</h4>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Telegram Bot</h4>
               <input
                 type="checkbox"
                 checked={safeConfig.channels.telegram.enabled}
@@ -966,7 +937,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 })
               }
               placeholder="Bot Token (e.g. env:TELEGRAM_BOT_TOKEN)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
             />
             <input
               type="text"
@@ -981,7 +952,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 })
               }
               placeholder="Allowed users (@admin, @dev)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
             />
           </div>
 
@@ -1003,9 +974,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           )}
 
           {/* Slack */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white">Slack App</h4>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Slack App</h4>
               <input
                 type="checkbox"
                 checked={safeConfig.channels.slack.enabled}
@@ -1034,7 +1005,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 })
               }
               placeholder="Slack Bot Token"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
             />
             <input
               type="text"
@@ -1049,14 +1020,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 })
               }
               placeholder="Slack App Token"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
             />
           </div>
 
           {/* Webhook */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-white">HTTP Webhook Server</h4>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">HTTP Webhook Server</h4>
               <input
                 type="checkbox"
                 checked={safeConfig.channels.webhook.enabled}
@@ -1086,7 +1057,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   })
                 }
                 placeholder="Port"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
               />
               <input
                 type="text"
@@ -1101,7 +1072,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   })
                 }
                 placeholder="Bearer Auth Token"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -1111,11 +1082,11 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       {/* 4. SYSTEM, SECURITY, STORAGE & ENV */}
       {subTab === 'system' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <h3 className="text-sm font-bold text-white">Persona & System Prompt</h3>
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Persona & System Prompt</h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Agent Name</label>
+                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Agent Name</label>
                 <input
                   type="text"
                   value={safeConfig.system.agentName}
@@ -1125,11 +1096,11 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       system: { ...safeConfig.system, agentName: e.target.value }
                     })
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Persona Preset</label>
+                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Persona Preset</label>
                 <select
                   value={safeConfig.system.preset}
                   onChange={e =>
@@ -1138,7 +1109,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       system: { ...safeConfig.system, preset: e.target.value as any }
                     })
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                 >
                   <option value="engineer">Engineer</option>
                   <option value="researcher">Researcher</option>
@@ -1149,7 +1120,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </div>
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">System Instructions</label>
+              <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">System Instructions</label>
               <textarea
                 rows={5}
                 value={safeConfig.system.systemPrompt}
@@ -1159,19 +1130,19 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     system: { ...safeConfig.system, systemPrompt: e.target.value }
                   })
                 }
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
           </div>
 
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Database className="w-4 h-4 text-indigo-400" />
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               Sandbox Security & Memory Storage
             </h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Sandbox Mode</label>
+                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">Sandbox Mode</label>
                 <select
                   value={safeConfig.security.sandboxMode}
                   onChange={e =>
@@ -1180,7 +1151,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       security: { ...safeConfig.security, sandboxMode: e.target.value as SandboxMode }
                     })
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                 >
                   {VALID_SANDBOX_MODES.map(m => (
                     <option key={m} value={m}>
@@ -1191,11 +1162,11 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs text-slate-400">Memory Backend</label>
+                  <label className="block text-xs text-slate-600 dark:text-slate-400">Memory Backend</label>
                   <button
                     type="button"
                     onClick={() => setSubTab('memory-backend')}
-                    className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                    className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 underline cursor-pointer"
                   >
                     Open Memory Backend
                   </button>
@@ -1208,7 +1179,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       storage: { ...safeConfig.storage, memoryBackend: e.target.value as MemoryBackend }
                     })
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                 >
                   {VALID_MEMORY_BACKENDS.map(b => (
                     <option key={b} value={b}>
@@ -1216,10 +1187,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-slate-600 dark:text-slate-400">
                   <span className="truncate">{safeConfig.storage.dbPath || `/data/everos/memories/${agentId}`}</span>
                   {safeConfig.storage.embeddingCacheSizeMb !== undefined && (
-                    <span className="text-indigo-300 shrink-0 ml-2">
+                    <span className="text-indigo-700 dark:text-indigo-300 shrink-0 ml-2">
                       {safeConfig.storage.embeddingCacheSizeMb} MB cache
                     </span>
                   )}
@@ -1227,12 +1198,12 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-800 space-y-2">
-              <label className="block text-xs font-semibold text-slate-300">Environment Variables</label>
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">Environment Variables</label>
               <div className="space-y-1.5 max-h-36 overflow-y-auto">
                 {Object.entries(safeConfig.customEnv || {}).map(([k, v]) => (
                   <div key={k} className="flex items-center gap-2 text-xs font-mono">
-                    <span className="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-indigo-300 flex-1 truncate">
+                    <span className="px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-indigo-700 dark:text-indigo-300 flex-1 truncate">
                       {k}={v}
                     </span>
                     <button
@@ -1242,7 +1213,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                         delete nextEnv[k];
                         onChangeConfig({ ...safeConfig, customEnv: nextEnv });
                       }}
-                      className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                      className="p-1 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1255,14 +1226,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                   value={customEnvKey}
                   onChange={e => setCustomEnvKey(e.target.value)}
                   placeholder="VAR_NAME"
-                  className="w-1/3 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                  className="w-1/3 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                 />
                 <input
                   type="text"
                   value={customEnvVal}
                   onChange={e => setCustomEnvVal(e.target.value)}
                   placeholder="value"
-                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                 />
                 <button
                   type="button"
@@ -1276,7 +1247,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                       setCustomEnvVal('');
                     }
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -1288,120 +1259,41 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
       {/* 5. NATIVE CONFIG & DIAGNOSTICS */}
       {subTab === 'native' && (
-        <div className="space-y-4">
-          {(agentId === 'zeroclaw' || agentId === 'openclaw') && <ZeroClawRepair key={agentId} agent={agentId} />}
-          {agentId === 'zeroclaw' && (
-            <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="text-xs text-slate-300 font-semibold">
-                  Generated <code className="text-indigo-300 font-mono">config.toml</code> Preview from UI Settings
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNativeContent(buildNativeText(safeConfig))}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-indigo-300 border border-slate-700 cursor-pointer"
-                >
-                  Refresh TOML Preview
-                </button>
-              </div>
-              <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-80">
-                {nativeContent}
-              </pre>
-            </div>
-          )}
-          {agentId !== 'zeroclaw' && <>
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="text-xs text-slate-400">
-              Live editing <code className="text-indigo-300 font-mono">{nativeMeta?.fileName}</code> ({nativeFormat.toUpperCase()})
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSyncFromLiveFile}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 cursor-pointer"
-              >
-                Pull From Disk
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  hasManualNativeEditRef.current = false;
-                  setNativeContent(prev => buildNativeText(safeConfig, prev));
-                }}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-indigo-300 border border-slate-700 cursor-pointer"
-              >
-                Regenerate from UI
-              </button>
-            </div>
-          </div>
-
-          {nativeFormat === 'yaml' && (
-            <YamlEditor
-              initialYaml={nativeContent}
-              onChange={val => {
-                hasManualNativeEditRef.current = true;
-                setNativeContent(val);
-              }}
-              height="320px"
-            />
-          )}
-
-          <InlineDiagnosticsEditor
-            content={nativeContent}
-            onChangeContent={val => {
-              hasManualNativeEditRef.current = true;
-              setNativeContent(val);
-            }}
-            format={nativeFormat}
-            rawMode="native"
-            fileName={nativeMeta?.fileName || 'config'}
-            issues={diagnostics.issues}
-            lineIssuesMap={diagnostics.lineIssuesMap}
-            schemaConfig={safeConfig}
-            syntaxDetail={diagnostics.syntaxDetail}
-            onApplyFix={issue => {
-              const fixed = applySingleFix(nativeContent, issue, safeConfig, nativeFormat);
-              hasManualNativeEditRef.current = true;
-              setNativeContent(fixed);
-            }}
-            onAutoFixSyntax={() => {
-              hasManualNativeEditRef.current = false;
-              setNativeContent(prev => buildNativeText(safeConfig, prev));
-            }}
-            onSyncNativeToSchema={() => {
-              const parsed = parseNativeConfigToSchema(agentId, nativeContent, nativeFormat);
-              if (parsed.model) {
-                onChangeConfig({
-                  ...safeConfig,
-                  model: {
-                    ...safeConfig.model,
-                    ...Object.fromEntries(
-                      Object.entries(parsed.model).filter(([, v]) => v !== undefined && v !== '')
-                    )
-                  }
-                });
-              }
-            }}
-            rawError={diagnostics.syntaxDetail?.primaryError || null}
-            lastKnownGoodSnapshot={lastKnownGoodSnapshot}
-            onRestoreLastKnownGood={() => onRestoreLastKnownGood?.(agentId)}
-          />
-          </>}
-        </div>
+        <ConfigNativeSubTab
+          agentId={agentId}
+          safeConfig={safeConfig}
+          fileName={nativeMeta?.fileName || 'config'}
+          nativeFormat={nativeFormat}
+          nativeContent={nativeContent}
+          diagnostics={diagnostics}
+          lastKnownGoodSnapshot={lastKnownGoodSnapshot}
+          onManualContentChange={(val) => {
+            hasManualNativeEditRef.current = true;
+            setNativeContent(val);
+          }}
+          onSyncFromLiveFile={handleSyncFromLiveFile}
+          onRefreshTomlPreview={() => setNativeContent(buildNativeText(safeConfig))}
+          onRegenerateFromUi={() => {
+            hasManualNativeEditRef.current = false;
+            setNativeContent((prev) => buildNativeText(safeConfig, prev));
+          }}
+          onChangeConfig={onChangeConfig}
+          onRestoreLastKnownGood={onRestoreLastKnownGood}
+        />
       )}
 
       {/* 6. CHECKPOINTS & LAST KNOWN GOOD */}
       {subTab === 'checkpoints' && (
         <div className="space-y-4">
           {lastKnownGoodSnapshot && (
-            <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-between gap-4 flex-wrap">
+            <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-between gap-4 flex-wrap">
               <div>
-                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                   <Check className="w-4 h-4" />
                   Last Known Good Configuration Baseline
                 </div>
-                <div className="text-xs text-slate-300 mt-1">
-                  Model: <code className="font-mono text-white">{lastKnownGoodSnapshot.model}</code> ({lastKnownGoodSnapshot.provider}) • {lastKnownGoodSnapshot.displayTime}
+                <div className="text-xs text-slate-700 dark:text-slate-300 mt-1">
+                  Model: <code className="font-mono text-slate-900 dark:text-white">{lastKnownGoodSnapshot.model}</code> ({lastKnownGoodSnapshot.provider}) • {lastKnownGoodSnapshot.displayTime}
                 </div>
               </div>
               {onRestoreLastKnownGood && (
@@ -1416,10 +1308,10 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             </div>
           )}
 
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-white">Saved Configuration Checkpoints ({checkpointHistory.length})</h3>
+          <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Saved Configuration Checkpoints ({checkpointHistory.length})</h3>
             {checkpointHistory.length === 0 ? (
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 No checkpoints captured yet. Save a configuration or click "Pin Checkpoint" above.
               </p>
             ) : (
@@ -1427,13 +1319,13 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                 {checkpointHistory.map((ckpt, idx) => (
                   <div
                     key={ckpt.id || idx}
-                    className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 flex-wrap"
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap"
                   >
                     <div>
-                      <div className="text-xs font-semibold text-white">
-                        {ckpt.model} <span className="text-slate-400 font-mono">({ckpt.provider})</span>
+                      <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {ckpt.model} <span className="text-slate-600 dark:text-slate-400 font-mono">({ckpt.provider})</span>
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400">
                         {ckpt.displayTime} • {ckpt.note || 'Checkpoint snapshot'}
                       </div>
                     </div>
@@ -1442,7 +1334,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                         <button
                           type="button"
                           onClick={() => onRestoreSpecificCheckpoint(ckpt)}
-                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-medium cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs font-medium cursor-pointer"
                         >
                           Restore
                         </button>
@@ -1451,7 +1343,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
                         <button
                           type="button"
                           onClick={() => onDeleteCheckpoint(ckpt.id!)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-900 cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-900 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -63,15 +63,15 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
   const statusLabel = healthScore >= 85 ? 'SYSTEM OPTIMAL' : healthScore >= 60 ? 'STABLE OPERATION' : 'PERFORMANCE DEGRADED';
 
   return (
-    <div id="system-health-status-indicator-widget" className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-4 shadow-xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <div id="system-health-status-indicator-widget" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4 shadow-xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
+          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
             <Activity className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
                 System-Health Status Indicator ({agent.name})
               </h3>
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono border ${statusColor}`}>
@@ -79,25 +79,25 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
                 {statusLabel}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Real-time telemetry probing <code className="text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/stats</code> computing dynamic health score (0-100%).
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Real-time telemetry probing <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/stats</code> computing dynamic health score (0-100%).
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="text-right">
-            <div className="text-2xl font-extrabold font-mono text-white">
+            <div className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
               {healthScore}%
             </div>
-            <div className="text-[10px] uppercase font-mono text-slate-400">Health Index</div>
+            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Health Index</div>
           </div>
-          <div className="w-16 h-16 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center relative overflow-hidden">
+          <div className="w-16 h-16 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center relative overflow-hidden">
             <div 
               className={`absolute bottom-0 left-0 right-0 transition-all duration-500 ${healthScore >= 85 ? 'bg-emerald-500/20' : healthScore >= 60 ? 'bg-amber-500/20' : 'bg-rose-500/20'}`}
               style={{ height: `${healthScore}%` }}
             />
-            <span className={`text-xs font-bold font-mono relative z-10 ${healthScore >= 85 ? 'text-emerald-400' : healthScore >= 60 ? 'text-amber-400' : 'text-rose-400'}`}>
+            <span className={`text-xs font-bold font-mono relative z-10 ${healthScore >= 85 ? 'text-emerald-600 dark:text-emerald-400' : healthScore >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`}>
               {healthScore}%
             </span>
           </div>
@@ -105,24 +105,24 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
-            <div className="text-[10px] uppercase font-mono text-slate-400">CPU Usage Trend</div>
-            <div className="text-sm font-bold font-mono text-white mt-0.5">{cpu}%</div>
+            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">CPU Usage Trend</div>
+            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">{cpu}%</div>
           </div>
           <div className={`w-2.5 h-2.5 rounded-full ${cpu > 80 ? 'bg-rose-500 animate-ping' : 'bg-emerald-500'}`} />
         </div>
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
-            <div className="text-[10px] uppercase font-mono text-slate-400">Memory Pressure</div>
-            <div className="text-sm font-bold font-mono text-white mt-0.5">{memMb} MB ({memPct.toFixed(1)}%)</div>
+            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Memory Pressure</div>
+            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">{memMb} MB ({memPct.toFixed(1)}%)</div>
           </div>
           <div className={`w-2.5 h-2.5 rounded-full ${memPct > 80 ? 'bg-rose-500 animate-ping' : 'bg-indigo-500'}`} />
         </div>
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
-            <div className="text-[10px] uppercase font-mono text-slate-400">Polling Status</div>
-            <div className="text-sm font-bold font-mono text-emerald-400 mt-0.5">Active (/api/agents/{agent.id}/stats)</div>
+            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Polling Status</div>
+            <div className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">Active (/api/agents/{agent.id}/stats)</div>
           </div>
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
         </div>
@@ -195,10 +195,10 @@ export const LLMHealthMonitorWidget: React.FC<{
 
   if (error && !healthReport) {
     return (
-      <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3">
-        <h3 className="text-sm font-bold text-white">LLM Health &amp; Provider Availability</h3>
-        <p role="alert" className="text-xs text-amber-300">{error}</p>
-        <button type="button" onClick={() => loadHealthData(true)} disabled={refreshing} className="text-xs text-indigo-300">
+      <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">LLM Health &amp; Provider Availability</h3>
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{error}</p>
+        <button type="button" onClick={() => loadHealthData(true)} disabled={refreshing} className="text-xs text-indigo-700 dark:text-indigo-300">
           {refreshing ? 'Refreshing...' : 'Retry'}
         </button>
       </div>
@@ -206,24 +206,24 @@ export const LLMHealthMonitorWidget: React.FC<{
   }
 
   return (
-    <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-5 shadow-xl">
+    <div id="llm-health-monitor-widget" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-5 shadow-xl">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
-            <Brain className="w-5 h-5 text-indigo-400" />
+          <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
+            <Brain className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 LLM Health &amp; Provider Availability
               </h3>
               <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono ${
                 overallStatus === 'healthy'
-                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                   : overallStatus === 'degraded'
-                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                    : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                    : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
               }`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${
                   overallStatus === 'healthy' ? 'bg-emerald-400 animate-pulse' : overallStatus === 'degraded' ? 'bg-amber-400' : 'bg-rose-400'
@@ -232,14 +232,14 @@ export const LLMHealthMonitorWidget: React.FC<{
               </span>
 
               {hasFallbackActive && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono animate-pulse">
-                  <ShieldAlert className="w-3 h-3 text-amber-400" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 font-mono animate-pulse">
+                  <ShieldAlert className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                   FALLBACK ROUTING ACTIVE ({activeFallbackAgents.length})
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Live endpoint probing, API validation status, and automatic fallback failover monitoring via <code className="text-indigo-300 font-mono text-[11px]">/api/health</code>.
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Live endpoint probing, API validation status, and automatic fallback failover monitoring via <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/health</code>.
             </p>
           </div>
         </div>
@@ -247,7 +247,7 @@ export const LLMHealthMonitorWidget: React.FC<{
         {/* Controls */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {/* Filter Pills */}
-          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px]">
+          <div className="flex bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-[11px]">
             {(['all', 'configured', 'online', 'issues', 'fallbacks'] as const).map(mode => (
               <button
                 key={mode}
@@ -255,7 +255,7 @@ export const LLMHealthMonitorWidget: React.FC<{
                 className={`px-2.5 py-1 rounded-lg capitalize font-medium transition-all ${
                   filter === mode
                     ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 {mode === 'issues' ? 'Issues' : mode === 'fallbacks' ? 'Fallbacks' : mode}
@@ -267,10 +267,10 @@ export const LLMHealthMonitorWidget: React.FC<{
             id="refresh-llm-health-btn"
             onClick={() => loadHealthData(true)}
             disabled={refreshing || loading}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium border border-slate-300 dark:border-slate-700 transition-colors disabled:opacity-50 cursor-pointer"
             title="Force refresh /api/health connectivity and API key validation"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-indigo-400 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 ${refreshing ? 'animate-spin' : ''}`} />
             <span>{refreshing ? 'Probing /api/health...' : 'Refresh'}</span>
           </button>
         </div>
@@ -280,24 +280,24 @@ export const LLMHealthMonitorWidget: React.FC<{
       {fallbackAgents.some(a => a.isRunningOnFallback && (a.fallbackProvider?.toLowerCase() === 'openrouter' || a.reason?.toLowerCase().includes('openrouter'))) && (
         <div 
           id="dashboard-openrouter-fallback-alert"
-          className="p-4 rounded-xl border-2 border-rose-500/70 bg-gradient-to-r from-rose-950/60 via-slate-900/90 to-amber-950/40 shadow-xl space-y-3"
+          className="p-4 rounded-xl border-2 border-rose-500/70 bg-gradient-to-r from-rose-50 dark:from-rose-950/60 via-white/90 dark:via-slate-900/90 to-amber-50 dark:to-amber-950/40 shadow-xl space-y-3"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-lg bg-rose-500/20 border border-rose-500/50 text-rose-400 shrink-0">
-                <AlertTriangle className="w-5 h-5 animate-pulse text-rose-400" />
+              <div className="p-2 rounded-lg bg-rose-500/20 border border-rose-500/50 text-rose-600 dark:text-rose-400 shrink-0">
+                <AlertTriangle className="w-5 h-5 animate-pulse text-rose-600 dark:text-rose-400" />
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="text-xs sm:text-sm font-bold text-rose-200">
+                  <h4 className="text-xs sm:text-sm font-bold text-rose-800 dark:text-rose-200">
                     Local Network Alert: Fallback to OpenRouter Active
                   </h4>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/30 text-rose-300 border border-rose-500/50">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/50">
                     192.168.1.49 UNREACHABLE
                   </span>
                 </div>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  The local Ollama server at <code className="text-rose-300 font-mono text-[11px]">http://192.168.1.49:11434</code> is offline or unreachable over the network. Agent requests have fallen back to OpenRouter.
+                <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                  The local Ollama server at <code className="text-rose-700 dark:text-rose-300 font-mono text-[11px]">http://192.168.1.49:11434</code> is offline or unreachable over the network. Agent requests have fallen back to OpenRouter.
                 </p>
               </div>
             </div>
@@ -319,18 +319,18 @@ export const LLMHealthMonitorWidget: React.FC<{
       {hasFallbackActive && (
         <div 
           id="dashboard-active-fallback-alert"
-          className="p-4 rounded-xl border-2 border-amber-500/50 bg-gradient-to-r from-amber-950/40 via-slate-900/90 to-amber-950/20 shadow-lg space-y-3"
+          className="p-4 rounded-xl border-2 border-amber-500/50 bg-gradient-to-r from-amber-50 dark:from-amber-950/40 via-white/90 dark:via-slate-900/90 to-amber-50 dark:to-amber-950/20 shadow-lg space-y-3"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
+              <div className="p-2 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-400 shrink-0">
                 <ShieldAlert className="w-5 h-5 animate-pulse" />
               </div>
               <div>
-                <h4 className="text-xs sm:text-sm font-bold text-amber-200 flex items-center gap-2">
+                <h4 className="text-xs sm:text-sm font-bold text-amber-800 dark:text-amber-200 flex items-center gap-2">
                   <span>Agent Failover Active: Running on Fallback Configuration</span>
                 </h4>
-                <p className="text-xs text-slate-300 mt-0.5">
+                <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
                   The following agent(s) encountered primary LLM errors and are automatically executing on configured fallback redundancy:
                 </p>
               </div>
@@ -352,29 +352,29 @@ export const LLMHealthMonitorWidget: React.FC<{
             {activeFallbackAgents.map(fb => (
               <div 
                 key={fb.agentId} 
-                className="p-3 rounded-lg bg-slate-950/80 border border-amber-500/30 text-xs space-y-1.5"
+                className="p-3 rounded-lg bg-slate-50/90 dark:bg-slate-950/80 border border-amber-500/30 text-xs space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-100 flex items-center gap-1.5">
+                  <span className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
                     {fb.agentName}
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                     FALLBACK ACTIVE
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-300 pt-0.5 flex-wrap">
-                  <span className="text-rose-300 bg-rose-950/50 px-2 py-0.5 rounded border border-rose-500/30">
+                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300 pt-0.5 flex-wrap">
+                  <span className="text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 px-2 py-0.5 rounded border border-rose-500/30">
                     Primary: {fb.primaryProvider.toUpperCase()} ({fb.primaryStatus.replace('_', ' ')})
                   </span>
                   <span className="text-slate-500">➔</span>
-                  <span className="text-emerald-300 bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-500/30 font-bold">
+                  <span className="text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-500/30 font-bold">
                     Fallback: {fb.fallbackProvider.toUpperCase()} ({fb.fallbackStatus})
                   </span>
                 </div>
 
-                <p className="text-[10px] text-slate-400 font-sans leading-relaxed">
+                <p className="text-[10px] text-slate-600 dark:text-slate-400 font-sans leading-relaxed">
                   {fb.reason}
                 </p>
               </div>
@@ -384,47 +384,47 @@ export const LLMHealthMonitorWidget: React.FC<{
       )}
 
       {/* MOA Architecture Endpoint Validation & Local Static IP Mapping */}
-      <div className="p-4 rounded-xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/30 via-slate-900/90 to-slate-950/80 shadow-md space-y-3">
+      <div className="p-4 rounded-xl border border-indigo-500/30 bg-gradient-to-r from-indigo-50 dark:from-indigo-950/30 via-white/90 dark:via-slate-900/90 to-slate-50/80 dark:to-slate-950/80 shadow-md space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-500/20 pb-3">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-              <Layers className="w-4 h-4 text-indigo-400" />
+            <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">
+              <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-white">MOA Local Server Endpoint Resolution</span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                <span className="text-xs font-bold text-slate-900 dark:text-white">MOA Local Server Endpoint Resolution</span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                   Target: 192.168.1.49:11434
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Enforcing local Ollama endpoint resolution instead of defaulting to <code className="text-rose-300 font-mono text-[10px]">moa://local</code> or <code className="text-amber-300 font-mono text-[10px]">openrouter</code>.
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                Enforcing local Ollama endpoint resolution instead of defaulting to <code className="text-rose-700 dark:text-rose-300 font-mono text-[10px]">moa://local</code> or <code className="text-amber-700 dark:text-amber-300 font-mono text-[10px]">openrouter</code>.
               </p>
             </div>
           </div>
-          <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30 self-start sm:self-center">
+          <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30 self-start sm:self-center">
             Provider: custom:ollama
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5">
+          <div className="p-3 rounded-lg bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Aggregator Model</span>
-              <span className="text-[10px] font-mono text-emerald-400">custom:ollama</span>
+              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Aggregator Model</span>
+              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">custom:ollama</span>
             </div>
-            <div className="font-mono text-emerald-300 text-xs font-semibold flex items-center justify-between">
+            <div className="font-mono text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between">
               <span>{config?.moa?.aggregatorModel || 'gemma4-soul:latest'}</span>
               <span className="text-[10px] text-slate-500 font-normal">→ http://192.168.1.49:11434</span>
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5">
+          <div className="p-3 rounded-lg bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Proposers / Reference Models</span>
-              <span className="text-[10px] font-mono text-indigo-400">3 Models Active</span>
+              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Proposers / Reference Models</span>
+              <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">3 Models Active</span>
             </div>
-            <div className="font-mono text-slate-200 text-[11px] truncate" title={(config?.moa?.proposerModels || ['gemma4-soul:latest', 'deepseek-coder-v2:16b', 'qwen2-5-coder-7b-32k:latest']).join(', ')}>
+            <div className="font-mono text-slate-800 dark:text-slate-200 text-[11px] truncate" title={(config?.moa?.proposerModels || ['gemma4-soul:latest', 'deepseek-coder-v2:16b', 'qwen2-5-coder-7b-32k:latest']).join(', ')}>
               {(config?.moa?.proposerModels || ['gemma4-soul:latest', 'deepseek-coder-v2:16b', 'qwen2-5-coder-7b-32k:latest']).join(' • ')}
             </div>
           </div>
@@ -433,49 +433,49 @@ export const LLMHealthMonitorWidget: React.FC<{
 
       {/* KPI Summary Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+        <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
           <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-            <Globe className="w-3 h-3 text-indigo-400" />
+            <Globe className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
             Total Providers
           </div>
-          <div className="text-lg font-bold font-mono text-white">
+          <div className="text-lg font-bold font-mono text-slate-900 dark:text-white">
             {providers.length || 8}
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-          <div className="text-[10px] uppercase font-bold tracking-wider text-emerald-400 flex items-center gap-1">
-            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+        <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
+          <div className="text-[10px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+            <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
             Ready &amp; Online
           </div>
-          <div className="text-lg font-bold font-mono text-emerald-400">
+          <div className="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400">
             {onlineCount} <span className="text-xs text-slate-500 font-normal">available</span>
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-          <div className="text-[10px] uppercase font-bold tracking-wider text-amber-400 flex items-center gap-1">
-            <Key className="w-3 h-3 text-amber-400" />
+        <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
+          <div className="text-[10px] uppercase font-bold tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1">
+            <Key className="w-3 h-3 text-amber-600 dark:text-amber-400" />
             Missing Keys
           </div>
-          <div className="text-lg font-bold font-mono text-amber-300">
+          <div className="text-lg font-bold font-mono text-amber-700 dark:text-amber-300">
             {missingKeyCount} <span className="text-xs text-slate-500 font-normal">unconfigured</span>
           </div>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-          <div className="text-[10px] uppercase font-bold tracking-wider text-indigo-400 flex items-center gap-1">
-            <ShieldAlert className="w-3 h-3 text-indigo-400" />
+        <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
+          <div className="text-[10px] uppercase font-bold tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+            <ShieldAlert className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
             Active Failovers
           </div>
-          <div className="text-lg font-bold font-mono text-slate-200">
+          <div className="text-lg font-bold font-mono text-slate-800 dark:text-slate-200">
             {activeFallbackAgents.length > 0 ? (
-              <span className="text-amber-400 flex items-center gap-1">
+              <span className="text-amber-600 dark:text-amber-400 flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                 {activeFallbackAgents.length} Running
               </span>
             ) : (
-              <span className="text-emerald-400 text-xs font-sans">
+              <span className="text-emerald-600 dark:text-emerald-400 text-xs font-sans">
                 0 (All Direct)
               </span>
             )}
@@ -485,8 +485,8 @@ export const LLMHealthMonitorWidget: React.FC<{
 
       {/* Provider Cards Grid */}
       {loading && !healthReport ? (
-        <div className="p-8 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
-          <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
+        <div className="p-8 text-center text-slate-600 dark:text-slate-400 text-xs flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
           <span>Probing /api/health and validating LLM provider API credentials...</span>
         </div>
       ) : filteredProviders.length === 0 ? (
@@ -506,20 +506,20 @@ export const LLMHealthMonitorWidget: React.FC<{
                 key={prov.id}
                 className={`p-4 rounded-xl border flex flex-col justify-between gap-3 transition-all ${
                   isOnline
-                    ? 'bg-slate-950/60 border-emerald-500/20 hover:border-emerald-500/40'
+                    ? 'bg-slate-50/80 dark:bg-slate-950/60 border-emerald-500/20 hover:border-emerald-500/40'
                     : isMissingKey
-                      ? 'bg-slate-950/40 border-amber-500/20 hover:border-amber-500/30'
+                      ? 'bg-slate-50/75 dark:bg-slate-950/40 border-amber-500/20 hover:border-amber-500/30'
                       : isInvalidKey
-                        ? 'bg-rose-950/20 border-rose-500/30 hover:border-rose-500/50'
-                        : 'bg-slate-950/40 border-slate-800'
+                        ? 'bg-rose-50 dark:bg-rose-950/20 border-rose-500/30 hover:border-rose-500/50'
+                        : 'bg-slate-50/75 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-xs text-white">{prov.name}</span>
-                        <span className="px-1.5 py-0.2 rounded text-[9px] uppercase font-mono text-slate-400 bg-slate-900 border border-slate-800">
+                        <span className="font-bold text-xs text-slate-900 dark:text-white">{prov.name}</span>
+                        <span className="px-1.5 py-0.2 rounded text-[9px] uppercase font-mono text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                           {prov.providerType}
                         </span>
                       </div>
@@ -531,12 +531,12 @@ export const LLMHealthMonitorWidget: React.FC<{
                     {/* Status Badge */}
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-mono shrink-0 ${
                       isOnline
-                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
                         : isMissingKey
-                          ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                          ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30'
                           : isInvalidKey
-                            ? 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                            ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700'
                     }`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${
                         isOnline ? 'bg-emerald-400 animate-pulse' : isMissingKey ? 'bg-amber-400' : isInvalidKey ? 'bg-rose-400' : 'bg-slate-500'
@@ -549,19 +549,19 @@ export const LLMHealthMonitorWidget: React.FC<{
 
                   {/* API Key Validation Status Indicator */}
                   <div className="flex items-center justify-between text-[11px] pt-1">
-                    <span className="text-slate-400 text-[10px]">API Key Validation:</span>
+                    <span className="text-slate-600 dark:text-slate-400 text-[10px]">API Key Validation:</span>
                     {isOllama ? (
-                      <span className="text-emerald-400 font-mono text-[10px] flex items-center gap-1">
+                      <span className="text-emerald-600 dark:text-emerald-400 font-mono text-[10px] flex items-center gap-1">
                         <Zap className="w-2.5 h-2.5" />
                         Zero Key (Local)
                       </span>
                     ) : prov.hasKey ? (
-                      <span className={`font-mono text-[10px] flex items-center gap-1 ${isInvalidKey ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      <span className={`font-mono text-[10px] flex items-center gap-1 ${isInvalidKey ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                         <Key className="w-2.5 h-2.5" />
                         {isInvalidKey ? 'Invalid / Unauthorized' : 'Validated Active'}
                       </span>
                     ) : (
-                      <span className="text-amber-400 font-mono text-[10px] flex items-center gap-1">
+                      <span className="text-amber-600 dark:text-amber-400 font-mono text-[10px] flex items-center gap-1">
                         <AlertTriangle className="w-2.5 h-2.5" />
                         Unset / Missing
                       </span>
@@ -579,10 +579,10 @@ export const LLMHealthMonitorWidget: React.FC<{
                             key={a}
                             className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
                               isPrim
-                                ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/20'
+                                ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20'
                                 : isFb
-                                  ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
-                                  : 'bg-slate-800 text-slate-400'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                             }`}
                           >
                             {a} {isPrim ? '(Primary)' : isFb ? '(Fallback)' : ''}
@@ -593,20 +593,20 @@ export const LLMHealthMonitorWidget: React.FC<{
                   )}
 
                   {/* Diagnostic Message */}
-                  <p className="text-[10px] text-slate-400 leading-relaxed line-clamp-2">
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
                     {prov.message}
                   </p>
                 </div>
 
                 {/* Footer action */}
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
                   <span className="text-[10px] text-slate-500 font-mono">
                     {prov.modelsCount > 0 ? `${prov.modelsCount} models` : 'Gateway API'}
                   </span>
                   {onNavigateTab && (
                     <button
                       onClick={() => onNavigateTab('config')}
-                      className="text-[10px] font-medium text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5 hover:underline cursor-pointer"
+                      className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5 hover:underline cursor-pointer"
                     >
                       <span>Configure</span>
                       <ArrowRight className="w-2.5 h-2.5" />

@@ -1,0 +1,996 @@
+/**
+ * Per-agent configuration read/write, detection, metadata, version, command exec,
+ * lifecycle (install/start/stop/restart/restart-all/rollback), doctor fix, logs, and stats routes.
+ */
+
+import { execFileSync, spawn } from 'node:child_process';
+import express, { type Router } from 'express';
+import { isSafeContainerRef, runDockerFileSync } from './dockerExec';
+
+export interface AgentsRouterDeps {
+  AGENT_CONTAINER_MAPPING: Record<string, string[]>;
+  ALLOWED_LOG_AGENT_IDS: Set<string>;
+  SAFE_CONTAINER_REF_RE: RegExp;
+  getAgentStates: () => Record<string, any>;
+  agentStatsHistory: Record<string, any>;
+  cachedContainerTargets: Map<string, any>;
+  clampLogTail: (...args: any[]) => number;
+  clearedLogAgents: Set<string>;
+  computeAgentUptimeSeconds: (...args: any[]) => number;
+  execDockerLogsAsync: (...args: any[]) => Promise<any>;
+  generateAgentPoint: (...args: any[]) => any;
+  getAgentConfigData: (agentId: string, formatVersion?: string) => any;
+  getAgentImageForVersion: (...args: any[]) => any;
+  getDockerExecEnv: () => NodeJS.ProcessEnv;
+  handleSaveAgentConfig: express.RequestHandler;
+  hasDockerControlChannel: () => boolean;
+  loadClawdockPersistence: () => any;
+  mergeDockerLogStreams: (...args: any[]) => any;
+  resolveAgentContainerTarget: (...args: any[]) => any;
+  resolveDockerSocketPath: () => string;
+  sanitizePicoClawRuntimeFilesBeforeStartServer: () => void;
+  savePersistentState: () => void;
+  syncOpenClawGatewayConfig: (...args: any[]) => any;
+  getSystemUpdatesStore: () => any[];
+}
+
+export function createAgentsRouter(deps: AgentsRouterDeps): Router {
+  const {
+    AGENT_CONTAINER_MAPPING,
+    ALLOWED_LOG_AGENT_IDS,
+    SAFE_CONTAINER_REF_RE,
+    agentStatsHistory,
+    cachedContainerTargets,
+    clampLogTail,
+    clearedLogAgents,
+    computeAgentUptimeSeconds,
+    execDockerLogsAsync,
+    generateAgentPoint,
+    getAgentConfigData,
+    getAgentImageForVersion,
+    getDockerExecEnv,
+    handleSaveAgentConfig,
+    hasDockerControlChannel,
+    loadClawdockPersistence,
+    mergeDockerLogStreams,
+    resolveAgentContainerTarget,
+    resolveDockerSocketPath,
+    sanitizePicoClawRuntimeFilesBeforeStartServer,
+    savePersistentState,
+    syncOpenClawGatewayConfig,
+  } = deps;
+  const router = express.Router();
+
+router.get('/api/agents/all/configs', (req, res) => {
+  const ids = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  const allConfigs: Record<string, any> = {};
+  for (const id of ids) {
+    try {
+      allConfigs[id] = getAgentConfigData(id);
+    } catch {}
+  }
+  res.json({ success: true, configs: allConfigs });
+});
+
+router.get('/api/agents/all/config', (req, res) => {
+  const ids = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  const allConfigs: Record<string, any> = {};
+  for (const id of ids) {
+    try {
+      allConfigs[id] = getAgentConfigData(id);
+    } catch {}
+  }
+  res.json({ success: true, configs: allConfigs });
+});
+
+// Fetch live configuration and native config file from agent container volume/filesystem
+router.get('/api/agents/:id/config', (req, res) => {
+  try {
+    const agentId = req.params.id;
+    const formatVersion = (req.query.formatVersion || req.query.version) as string;
+    if (agentId === 'all') {
+      const ids = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+      const allConfigs: Record<string, any> = {};
+      for (const id of ids) {
+        try {
+          allConfigs[id] = getAgentConfigData(id, formatVersion);
+        } catch {}
+      }
+      return res.json({ success: true, configs: allConfigs });
+    }
+    const result = getAgentConfigData(agentId, formatVersion);
+    res.json(result);
+  } catch (e: any) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+router.put('/api/agents/:id/config', handleSaveAgentConfig);
+router.post('/api/agents/:id/config', handleSaveAgentConfig);
+
+// Docker exec helper endpoint to read native config file and inject into configs state
+router.all(['/api/agents/:id/docker-exec-config', '/api/agents/:id/docker-exec-config/'], (req, res) => {
+  try {
+    const result = getAgentConfigData(req.params.id);
+    res.json(result);
+  } catch (e: any) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+router.get('/api/agents/:id/detect', (req, res) => {
+  const agentId = req.params.id;
+  const current = deps.getAgentStates()[agentId] || { status: 'stopped', containerId: '', logs: [] };
+  let status = current.status;
+  let runningContainer = current.containerId;
+  const hasDockerSocket = hasDockerControlChannel();
+  if (hasDockerSocket) {
+    let candidateContainers = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
+
+    for (const cName of candidateContainers) {
+      try {
+        if (!isSafeContainerRef(cName)) continue;
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}}', cName], { timeout: 800, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }).trim();
+        if (inspectOut === 'true') {
+          status = 'running';
+          runningContainer = cName;
+          break;
+        } else if (inspectOut === 'false') {
+          status = 'stopped';
+          runningContainer = cName;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  const uptimeSeconds = computeAgentUptimeSeconds({
+    status,
+    startedAt: status === 'running' ? ((current as any).startedAt || new Date().toISOString()) : undefined,
+    uptimeSeconds: (current as any).uptimeSeconds
+  });
+
+  res.json({
+    agentId,
+    status,
+    containerId: runningContainer || current.containerId,
+    uptimeSeconds,
+    startedAt: status === 'running' ? ((current as any).startedAt || new Date().toISOString()) : undefined,
+    detectedInDocker: status === 'running' || status === 'stopped',
+    detectedLocally: true,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Fetch container metadata including docker image tag / version
+router.get('/api/agents/:id/metadata', async (req, res) => {
+  const agentId = req.params.id;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(agentId) || agentId === '__proto__' || agentId === 'constructor' || agentId === 'prototype') {
+    return res.status(400).json({ success: false, error: 'Invalid agentId' });
+  }
+  const hasState = Object.prototype.hasOwnProperty.call(deps.getAgentStates(), agentId);
+  const current: any = hasState ? deps.getAgentStates()[agentId] : {};
+  let version = current.version || 'v1.0.0';
+  let image = current.dockerImage || '';
+  let containerId = current.containerId || '';
+  let status = current.status || 'stopped';
+
+  const hasDockerSocket = hasDockerControlChannel();
+  if (hasDockerSocket) {
+    const candidateContainers = Object.prototype.hasOwnProperty.call(AGENT_CONTAINER_MAPPING, agentId)
+      ? AGENT_CONTAINER_MAPPING[agentId]
+      : [agentId];
+    for (const cName of candidateContainers) {
+      if (typeof cName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(cName)) continue;
+      try {
+        const inspectOut = execFileSync(
+          'docker',
+          ['inspect', '-f', '{{.Config.Image}},{{.Id}},{{.State.Running}}', cName],
+          {
+            encoding: 'utf8',
+            timeout: 1000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: getDockerExecEnv()
+          }
+        ).trim();
+        if (inspectOut) {
+          const [img, id, running] = inspectOut.split(',');
+          image = img;
+          containerId = id.slice(0, 12);
+          status = running === 'true' ? 'running' : 'stopped';
+          if (img.includes(':')) {
+            const tag = img.split(':').pop();
+            if (tag) {
+              version = tag.startsWith('v') || tag.includes('.') ? (tag.startsWith('v') ? tag : `v${tag}`) : 'v1.0.0';
+            }
+          }
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  // Update in-memory state
+  if (hasState) {
+    deps.getAgentStates()[agentId].version = version;
+    if (image) deps.getAgentStates()[agentId].dockerImage = image;
+    if (containerId) deps.getAgentStates()[agentId].containerId = containerId;
+    deps.getAgentStates()[agentId].status = status;
+  } else {
+    deps.getAgentStates()[agentId] = {
+      status,
+      containerId,
+      dockerImage: image || `clawdock/${agentId}:${version}`,
+      version,
+      logs: [`[Discovery] Created metadata state for ${agentId}`]
+    };
+  }
+
+  // Also sync with deps.getSystemUpdatesStore()
+  const matchingUpdate = deps.getSystemUpdatesStore().find(u => u.targetId === agentId);
+  if (matchingUpdate) {
+    matchingUpdate.currentVersion = version;
+    if (matchingUpdate.latestVersion && matchingUpdate.latestVersion !== version) {
+      matchingUpdate.status = 'update_available';
+    } else {
+      matchingUpdate.status = 'up_to_date';
+    }
+    savePersistentState();
+  }
+
+  res.json({
+    success: true,
+    agentId,
+    version,
+    image,
+    containerId,
+    status,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Fetch agent version and docker status
+router.all(['/api/agents/:id/version', '/api/agents/:id/version/'], (req, res) => {
+  const agentId = req.params.id;
+  const current: any = deps.getAgentStates()[agentId] || { status: 'running', version: 'v1.0.0', dockerImage: `clawdock-${agentId}:latest` };
+  return res.json({
+    success: true,
+    agentId,
+    version: current.version || 'v1.0.0',
+    dockerImage: current.dockerImage || `clawdock-${agentId}:latest`,
+    status: current.status || 'running',
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Execute CLI command inside agent Docker container
+router.all('/api/agents/:id/exec', (req, res) => {
+  const agentId = req.params.id;
+  const { command } = req.body || {};
+
+  if (!command || typeof command !== 'string' || !command.trim()) {
+    return res.status(400).json({
+      success: false,
+      agentId,
+      error: 'A non-empty command string is required in request body.'
+    });
+  }
+
+  const trimmedCmd = command.trim();
+  const hasDockerSocket = hasDockerControlChannel();
+  let candidateContainers = [agentId];
+  if (agentId === 'openclaw') candidateContainers = ['openclaw-hub', 'openclaw'];
+  else if (agentId === 'zeroclaw') candidateContainers = ['zeroclaw-daemon', 'zeroclaw'];
+  else if (agentId === 'picoclaw') candidateContainers = ['picoclaw-edge', 'picoclaw'];
+  else candidateContainers = ['hermes-agent-core', 'hermes-agent', agentId];
+
+  let targetContainer = '';
+  let containerRunning = false;
+
+  if (hasDockerSocket) {
+    for (const cName of candidateContainers) {
+      try {
+        if (!isSafeContainerRef(cName)) continue;
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}}', cName], {
+          timeout: 1000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
+        }).trim();
+        if (inspectOut === 'true') {
+          targetContainer = cName;
+          containerRunning = true;
+          break;
+        } else if (inspectOut === 'false') {
+          targetContainer = cName;
+          containerRunning = false;
+        }
+      } catch {}
+    }
+  }
+
+  // Fallback to in-memory state tracking
+  if (!targetContainer && deps.getAgentStates()[agentId]) {
+    targetContainer = deps.getAgentStates()[agentId].containerId || agentId;
+    containerRunning = deps.getAgentStates()[agentId].status === 'running';
+  }
+
+  // If container is not running, reject with helpful warning
+  if (!containerRunning) {
+    const errorMsg = `Container for agent '${agentId}' is currently stopped. Please start the container before executing CLI commands.`;
+    return res.status(409).json({
+      success: false,
+      agentId,
+      command: trimmedCmd,
+      container: targetContainer || agentId,
+      error: errorMsg,
+      output: `[Docker Engine Error] Container ${agentId} is stopped. Cannot execute: ${trimmedCmd}`,
+      exitCode: 1,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  // Execute in real Docker container if socket is available and container is running
+  if (hasDockerSocket && targetContainer && containerRunning && SAFE_CONTAINER_REF_RE.test(targetContainer)) {
+    try {
+      const stdout = execFileSync('docker', ['exec', targetContainer, 'sh', '-c', trimmedCmd], {
+        encoding: 'utf8',
+        timeout: 15000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getDockerExecEnv()
+      });
+
+      const cleanOutput = stdout.trim() || `Command executed successfully: ${trimmedCmd}`;
+      if (deps.getAgentStates()[agentId]) {
+        deps.getAgentStates()[agentId].logs.push(`[docker exec ${targetContainer}] $ ${trimmedCmd}\n${cleanOutput}`);
+        savePersistentState();
+      }
+
+      return res.json({
+        success: true,
+        agentId,
+        command: trimmedCmd,
+        container: targetContainer,
+        output: cleanOutput,
+        exitCode: 0,
+        timestamp: new Date().toISOString()
+      });
+    } catch (e: any) {
+      const errorOutput = (e.stdout || e.stderr || e.message || '').toString().trim();
+      if (deps.getAgentStates()[agentId]) {
+        deps.getAgentStates()[agentId].logs.push(`[docker exec ${targetContainer}] $ ${trimmedCmd} [FAILED]\n${errorOutput}`);
+        savePersistentState();
+      }
+
+      return res.status(500).json({
+        success: false,
+        agentId,
+        command: trimmedCmd,
+        container: targetContainer,
+        output: errorOutput || e.message,
+        error: e.message,
+        exitCode: e.status || 1,
+        timestamp: new Date().toISOString()
+      });
+    }
+  }
+
+  // Simulated fallback execution when container is marked running in sandbox mode
+  let simulatedOutput = '';
+  if (trimmedCmd === 'hermes setup' || trimmedCmd.startsWith('hermes setup')) {
+    simulatedOutput = `[hermes CLI] Initializing Hermes Agent setup wizard...\n[hermes CLI] Verifying LLM provider configurations and MoA aggregator...\n[hermes CLI] Provider 'openrouter' credentials synchronized to /root/.hermes/config.yaml.\n[hermes CLI] Setup completed successfully. Ready for inference.`;
+  } else if (trimmedCmd.startsWith('hermes config set model')) {
+    const parts = trimmedCmd.split(' ');
+    const model = parts[parts.length - 1].replace(/['"]/g, '');
+    simulatedOutput = `[hermes CLI] Model configured: ${model}\n[hermes CLI] Configuration written to /root/.hermes/config.yaml`;
+  } else if (trimmedCmd.startsWith('hermes config set provider')) {
+    const parts = trimmedCmd.split(' ');
+    const provider = parts[parts.length - 1].replace(/['"]/g, '');
+    simulatedOutput = `[hermes CLI] Provider configured: ${provider}\n[hermes CLI] Configuration written to /root/.hermes/config.yaml`;
+  } else if (trimmedCmd.startsWith('hermes config set')) {
+    simulatedOutput = `[hermes CLI] Configuration key updated: ${trimmedCmd}\n[hermes CLI] Successfully written to agent config.`;
+  } else if (trimmedCmd.startsWith('hermes config')) {
+    simulatedOutput = `[hermes CLI] active model: claude-3-7-sonnet\n[hermes CLI] active provider: anthropic`;
+  } else {
+    simulatedOutput = `[${agentId} container] $ ${trimmedCmd}\nExecution completed with exit code 0.`;
+  }
+
+  if (deps.getAgentStates()[agentId]) {
+    deps.getAgentStates()[agentId].logs.push(`[docker exec ${agentId}] $ ${trimmedCmd}\n${simulatedOutput}`);
+    savePersistentState();
+  }
+
+  return res.json({
+    success: true,
+    agentId,
+    command: trimmedCmd,
+    container: targetContainer || agentId,
+    output: simulatedOutput,
+    exitCode: 0,
+    timestamp: new Date().toISOString(),
+    isSimulated: true
+  });
+});
+
+// Install agent in Docker
+router.post('/api/agents/:id/install', (req, res) => {
+  const agentId = req.params.id;
+  const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
+  const currentVersion = (deps.getAgentStates()[agentId] as any)?.version || 'v1.0.0';
+  const currentImage = (deps.getAgentStates()[agentId] as any)?.dockerImage || getAgentImageForVersion(agentId, currentVersion);
+  
+  const installedAt = new Date().toISOString();
+  deps.getAgentStates()[agentId] = {
+    status: 'running',
+    containerId: newContainerId,
+    version: currentVersion,
+    dockerImage: currentImage,
+    startedAt: installedAt,
+    uptimeSeconds: 0,
+    logs: [
+      `[Docker Engine] Pulling image ${currentImage}...`,
+      `[Docker Engine] Layer sha256:8f01b verified (100%)`,
+      `[Docker Engine] Created container ${newContainerId} (${agentId})`,
+      `[Docker Engine] Mounted ${resolveDockerSocketPath()} and /workspace volumes`,
+      `[${agentId}] Daemon initialized and listening for incoming RPC connections.`
+    ]
+  };
+  savePersistentState();
+
+  res.json({
+    success: true,
+    message: `Installed and started ${agentId} inside Docker container ${newContainerId} (${currentImage})`,
+    containerId: newContainerId,
+    dockerImage: currentImage,
+    version: currentVersion,
+    status: 'running',
+    startedAt: installedAt,
+    uptimeSeconds: 0
+  });
+});
+
+router.post('/api/agents/:id/start', (req, res) => {
+  const agentId = req.params.id;
+  if (!deps.getAgentStates()[agentId]) {
+    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+  }
+  if (agentId === 'openclaw') {
+    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+    syncOpenClawGatewayConfig({
+      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+      port: Number(persistGw?.port) || 8082,
+      bind: persistGw?.bind || 'lan',
+      auth: persistGw?.auth,
+      restartIfNeeded: false
+    });
+  } else if (agentId === 'picoclaw') {
+    sanitizePicoClawRuntimeFilesBeforeStartServer();
+  }
+  if (hasDockerControlChannel()) {
+    const candidates = [deps.getAgentStates()[agentId].containerName, deps.getAgentStates()[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
+    for (const target of candidates) {
+      if (!isSafeContainerRef(target)) continue;
+      try {
+        runDockerFileSync(['start', target], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        deps.getAgentStates()[agentId].containerId = target;
+        break;
+      } catch {}
+    }
+  }
+  const wasRunning = deps.getAgentStates()[agentId].status === 'running';
+  if (!wasRunning || !deps.getAgentStates()[agentId].startedAt) {
+    deps.getAgentStates()[agentId].startedAt = new Date().toISOString();
+  }
+  deps.getAgentStates()[agentId].status = 'running';
+  deps.getAgentStates()[agentId].uptimeSeconds = computeAgentUptimeSeconds(deps.getAgentStates()[agentId]);
+  deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Docker container started successfully via ${resolveDockerSocketPath()}.`);
+  savePersistentState();
+  res.json({
+    success: true,
+    status: 'running',
+    action: 'started',
+    startedAt: deps.getAgentStates()[agentId].startedAt,
+    uptimeSeconds: deps.getAgentStates()[agentId].uptimeSeconds
+  });
+});
+
+// Restart agent container (or start if stopped)
+router.post('/api/agents/:id/restart', (req, res) => {
+  const agentId = req.params.id;
+  if (!deps.getAgentStates()[agentId]) {
+    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+  }
+  if (agentId === 'openclaw') {
+    const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
+    syncOpenClawGatewayConfig({
+      mode: (typeof persistGw?.mode === 'string' && persistGw.mode.trim()) ? persistGw.mode.trim() : 'local',
+      port: Number(persistGw?.port) || 8082,
+      bind: persistGw?.bind || 'lan',
+      auth: persistGw?.auth,
+      restartIfNeeded: false
+    });
+  } else if (agentId === 'picoclaw') {
+    sanitizePicoClawRuntimeFilesBeforeStartServer();
+  }
+  let wasStopped = deps.getAgentStates()[agentId].status === 'stopped';
+  deps.getAgentStates()[agentId].status = 'restarting';
+  deps.getAgentStates()[agentId].startedAt = undefined;
+  deps.getAgentStates()[agentId].uptimeSeconds = 0;
+  deps.getAgentStates()[agentId].logs.push(
+    wasStopped
+      ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${deps.getAgentStates()[agentId].containerName || deps.getAgentStates()[agentId].containerId || agentId}...`
+      : `[${new Date().toLocaleTimeString()}] [Docker Engine] Received restart command. Executing docker restart on container ${deps.getAgentStates()[agentId].containerName || deps.getAgentStates()[agentId].containerId || agentId}...`
+  );
+
+  let containerRestarted = false;
+  let restartedContainerName = '';
+  const hasControl = hasDockerControlChannel();
+
+  if (hasControl) {
+    const rawId = deps.getAgentStates()[agentId].containerId;
+    const validId = rawId && !rawId.startsWith('c_') ? rawId : undefined;
+    const candidateSet = new Set<string>(
+      [
+        deps.getAgentStates()[agentId].containerName,
+        validId,
+        ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId]),
+        agentId
+      ].filter((v): v is string => Boolean(v && v.trim()))
+    );
+
+    try {
+      const keyword = agentId.replace('-agent', '').toLowerCase();
+      const psNames = runDockerFileSync(['ps', '-a', '--format', '{{.Names}}'], {
+        timeout: 2500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: getDockerExecEnv()
+      })
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      for (const n of psNames) {
+        const low = n.toLowerCase();
+        if (low.includes(keyword) && !low.includes('clawdock')) {
+          candidateSet.add(n);
+        }
+      }
+    } catch {}
+
+    for (const target of Array.from(candidateSet)) {
+      if (!isSafeContainerRef(target)) continue;
+      try {
+        const inspectOut = runDockerFileSync(['inspect', '-f', '{{.State.Running}},{{.Id}},{{.Name}}', target], {
+          timeout: 2000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv()
+        }).trim();
+        if (!inspectOut) continue;
+        const [runningStr, fullId, rawName] = inspectOut.split(',');
+        const targetRunning = runningStr === 'true';
+        wasStopped = !targetRunning;
+        const resolvedName = (rawName || target).replace(/^\//, '') || target;
+        if (!isSafeContainerRef(resolvedName)) continue;
+        const args = targetRunning ? ['restart', '-t', '5', resolvedName] : ['start', resolvedName];
+        runDockerFileSync(args, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
+        deps.getAgentStates()[agentId].containerId = (fullId || target).slice(0, 12);
+        deps.getAgentStates()[agentId].containerName = resolvedName;
+        deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${args.join(' ')} via ${resolveDockerSocketPath()}.`);
+        containerRestarted = true;
+        restartedContainerName = resolvedName;
+        break;
+      } catch {}
+    }
+  }
+
+  setTimeout(() => {
+    if (deps.getAgentStates()[agentId]) {
+      deps.getAgentStates()[agentId].status = 'running';
+      deps.getAgentStates()[agentId].startedAt = new Date().toISOString();
+      deps.getAgentStates()[agentId].uptimeSeconds = 0;
+      deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${restartedContainerName || agentId} restarted successfully and listening for requests.`);
+      savePersistentState();
+    }
+  }, 700);
+
+  savePersistentState();
+  res.json({
+    success: true,
+    status: 'running',
+    action: wasStopped ? 'started' : 'restarted',
+    containerRestarted,
+    simulated: !hasControl,
+    containerName: restartedContainerName || deps.getAgentStates()[agentId].containerName,
+    message: containerRestarted
+      ? (wasStopped ? `Started container ${restartedContainerName}` : `Restarted container ${restartedContainerName}`)
+      : (hasControl ? `No matching container restarted for ${agentId}` : (wasStopped ? `Started container for ${agentId} (simulated)` : `Restarted container for ${agentId} (simulated)`)),
+    containerId: deps.getAgentStates()[agentId].containerId
+  });
+});
+
+// Run doctor fix for agent (e.g. OpenClaw state database schema migration and gateway restart)
+router.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, res) => {
+  if (req.params.id !== 'openclaw') {
+    return res.status(400).json({ success: false, error: 'Doctor fix is only supported for OpenClaw.' });
+  }
+  return res.status(409).json({ success: false, error: 'Use OpenClaw Native configuration > OpenClaw doctor to review and approve the repair with the Python backend.' });
+});
+
+// Bulk restart all agent containers
+router.post('/api/containers/restart-all', (req, res) => {
+  const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  const results = agentIds.map(id => {
+    if (!hasDockerControlChannel()) {
+      return { agentId: id, success: false, error: 'Docker is unavailable.' };
+    }
+    const candidates = [deps.getAgentStates()[id]?.containerName, deps.getAgentStates()[id]?.containerId, ...AGENT_CONTAINER_MAPPING[id]]
+      .filter((value): value is string => Boolean(value && !value.startsWith('c_')));
+    let lastError = 'Container not found.';
+    for (const target of candidates) {
+      if (!isSafeContainerRef(target)) continue;
+      try {
+        execFileSync('docker', ['restart', '-t', '5', target],
+          { timeout: 15000, env: getDockerExecEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+        if (deps.getAgentStates()[id]) {
+          deps.getAgentStates()[id].status = 'running';
+          deps.getAgentStates()[id].containerId = target;
+          deps.getAgentStates()[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container restarted.`);
+        }
+        return { agentId: id, success: true, status: 'running', action: 'restarted' };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Docker restart failed.';
+      }
+    }
+    return { agentId: id, success: false, error: lastError };
+  });
+  savePersistentState();
+  const success = results.every(result => result.success);
+  res.json({ success, count: results.length, results,
+    message: success ? 'All containers restarted.' : 'One or more containers could not be restarted.' });
+});
+
+// Stop agent
+router.post('/api/agents/:id/stop', (req, res) => {
+  const agentId = req.params.id;
+  if (deps.getAgentStates()[agentId]) {
+    if (hasDockerControlChannel()) {
+      const candidates = [deps.getAgentStates()[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
+      for (const target of candidates) {
+        if (!isSafeContainerRef(target)) continue;
+        try {
+          runDockerFileSync(['stop', target], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+          break;
+        } catch {}
+      }
+    }
+    deps.getAgentStates()[agentId].status = 'stopped';
+    deps.getAgentStates()[agentId].startedAt = undefined;
+    deps.getAgentStates()[agentId].uptimeSeconds = 0;
+    deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Received SIGTERM. Container stopped gracefully.`);
+    savePersistentState();
+  }
+  res.json({ success: true, status: 'stopped', uptimeSeconds: 0 });
+});
+
+router.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  const requestedId = typeof req.params.id === 'string'
+    ? req.params.id
+    : typeof req.query.agentId === 'string'
+    ? req.query.agentId
+    : '';
+  const agentId = requestedId || 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
+  }
+
+  const tail = clampLogTail(req.query.tail, 200, 1000);
+  const current = deps.getAgentStates()[agentId];
+  const cachedTarget = cachedContainerTargets.get(agentId);
+  const nowMs = Date.now();
+  const resolved = cachedTarget && cachedTarget.expiresAt > nowMs
+    ? cachedTarget.value
+    : (() => {
+        const fresh = resolveAgentContainerTarget(agentId);
+        cachedContainerTargets.set(agentId, { expiresAt: nowMs + 10000, value: fresh });
+        return fresh;
+      })();
+  const commandDisplay = `docker logs -f -t ${resolved.target || resolved.containerId || resolved.containerName || agentId}`;
+
+  if (resolved.isRealDocker && resolved.target && SAFE_CONTAINER_REF_RE.test(resolved.target)) {
+    const dockerRun = await execDockerLogsAsync(resolved.target, tail, 4000);
+    if (dockerRun.ok) {
+      const dockerLines = mergeDockerLogStreams(dockerRun.stdout, dockerRun.stderr, tail);
+      return res.json({
+        success: true,
+        agentId,
+        containerId: resolved.containerId,
+        containerName: resolved.containerName,
+        command: commandDisplay,
+        source: 'docker_logs',
+        logs: dockerLines,
+      });
+    }
+    cachedContainerTargets.delete(agentId);
+  }
+
+  let logs: string[] = current && Array.isArray(current.logs) ? [...current.logs] : [];
+  if (logs.length === 0 && !clearedLogAgents.has(agentId)) {
+    const isoNow = new Date().toISOString();
+    if (agentId === 'hermes-agent') {
+      logs = [
+        `${isoNow} [Hermes Core] Initializing Nous Hermes 3.11 Runtime in Docker...`,
+        `${isoNow} [Hermes Core] Mounting workspace volume at /workspace`,
+        `${isoNow} [Hermes Core] SKILL.md specification engine loaded (9 skills active)`,
+        `${isoNow} [Hermes Core] Channel listener: Telegram polling active [@developer, @admin]`,
+        `${isoNow} [Hermes Core] Ready for autonomous tasks on port 8080`,
+      ];
+    } else if (agentId === 'zeroclaw') {
+      logs = [
+        `${isoNow} [ZeroClaw Daemon] Tokio runtime initialized (<15MB footprint)`,
+        `${isoNow} [ZeroClaw Daemon] Local state loaded at /var/zeroclaw/config.toml`,
+        `${isoNow} [ZeroClaw Daemon] Ready on port 8081`,
+      ];
+    } else if (agentId === 'openclaw') {
+      logs = [
+        `${isoNow} [OpenClaw Hub] Gateway server listening on 0.0.0.0:8082`,
+        `${isoNow} [OpenClaw Hub] SQLite database connected at /home/openclaw/state/openclaw.sqlite`,
+      ];
+    } else if (agentId === 'picoclaw') {
+      logs = [
+        `${isoNow} [PicoClaw Edge] Sipeed Go engine initialized (Memory: 9.4MB)`,
+        `${isoNow} [PicoClaw Edge] WebUI Gateway listening on 0.0.0.0:8083`,
+      ];
+    }
+    if (deps.getAgentStates()[agentId]) {
+      deps.getAgentStates()[agentId].logs = [...logs];
+    }
+  }
+
+  return res.json({
+    success: true,
+    agentId,
+    containerId: resolved.containerId,
+    containerName: resolved.containerName,
+    command: commandDisplay,
+    source: 'buffer',
+    logs: logs.slice(-tail),
+  });
+});
+
+// Live SSE Docker logs stream (`docker logs -f -t --tail <N> <container-id>`)
+router.get(['/api/agents/:id/logs/stream', '/api/agents/:id/logs/stream/'], (req, res) => {
+  const agentId = typeof req.params.id === 'string' ? req.params.id : 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
+  }
+
+  const tail = clampLogTail(req.query.tail, 100, 500);
+  const resolved = resolveAgentContainerTarget(agentId);
+  const commandDisplay = `docker logs -f -t ${resolved.target || resolved.containerId || resolved.containerName || agentId}`;
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let closed = false;
+  let child: ReturnType<typeof spawn> | null = null;
+  let killTimeout: NodeJS.Timeout | null = null;
+  let pollInterval: NodeJS.Timeout | null = null;
+
+  const sendSse = (event: string, data: Record<string, any>) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {}
+  };
+
+  const heartbeat = setInterval(() => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(': keepalive\n\n');
+    } catch {}
+  }, 15000);
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    if (killTimeout) {
+      clearTimeout(killTimeout);
+      killTimeout = null;
+    }
+    if (child && !child.killed) {
+      try {
+        child.kill('SIGTERM');
+      } catch {}
+      killTimeout = setTimeout(() => {
+        if (child && !child.killed) {
+          try {
+            child.kill('SIGKILL');
+          } catch {}
+        }
+      }, 1000);
+    }
+  };
+
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+
+  sendSse('meta', {
+    agentId,
+    containerId: resolved.containerId,
+    containerName: resolved.containerName,
+    command: commandDisplay,
+    source: resolved.isRealDocker ? 'docker_logs' : 'buffer',
+  });
+
+  if (resolved.isRealDocker && resolved.target && SAFE_CONTAINER_REF_RE.test(resolved.target)) {
+    try {
+      child = spawn(
+        'docker',
+        ['logs', '-f', '-t', '--tail', String(tail), resolved.target],
+        { stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() }
+      );
+
+      const attachLineStream = (streamObj: NodeJS.ReadableStream | null, streamName: 'stdout' | 'stderr') => {
+        if (!streamObj) return;
+        let remainder = '';
+        streamObj.on('data', (chunk: Buffer | string) => {
+          if (closed) return;
+          remainder += chunk.toString('utf8');
+          const parts = remainder.split(/\r?\n/);
+          remainder = parts.pop() || '';
+          for (const line of parts) {
+            if (line.length > 0) {
+              sendSse('log', { line, stream: streamName });
+            }
+          }
+        });
+        streamObj.on('end', () => {
+          if (!closed && remainder.length > 0) {
+            sendSse('log', { line: remainder, stream: streamName });
+            remainder = '';
+          }
+        });
+      };
+
+      attachLineStream(child.stdout, 'stdout');
+      attachLineStream(child.stderr, 'stderr');
+
+      child.on('error', (err) => {
+        sendSse('stream_error', { error: err?.message || 'Docker log stream error' });
+        cleanup();
+        if (!res.writableEnded) res.end();
+      });
+
+      child.on('close', (code) => {
+        sendSse('end', { code: code ?? 0 });
+        cleanup();
+        if (!res.writableEnded) res.end();
+      });
+      return;
+    } catch (err: any) {
+      sendSse('stream_error', { error: err?.message || 'Unable to start docker logs -f -t' });
+    }
+  }
+
+  // Fallback buffer SSE mode when Docker control socket isn't attached in sandbox
+  const initialLogs = (deps.getAgentStates()[agentId]?.logs || []).slice(-tail);
+  for (const line of initialLogs) {
+    sendSse('log', { line, stream: 'buffer' });
+  }
+  let seenLength = deps.getAgentStates()[agentId]?.logs?.length || 0;
+  let lastTailLine = initialLogs[initialLogs.length - 1] || '';
+
+  pollInterval = setInterval(() => {
+    if (closed) return;
+    const currentLogs = deps.getAgentStates()[agentId]?.logs || [];
+    if (currentLogs.length < seenLength) {
+      seenLength = 0;
+      lastTailLine = '';
+    }
+    if (currentLogs.length > seenLength) {
+      const fresh = currentLogs.slice(seenLength);
+      for (const line of fresh) {
+        sendSse('log', { line, stream: 'buffer' });
+        lastTailLine = line;
+      }
+      seenLength = currentLogs.length;
+    } else if (currentLogs.length > 0 && currentLogs[currentLogs.length - 1] !== lastTailLine) {
+      lastTailLine = currentLogs[currentLogs.length - 1];
+      sendSse('log', { line: lastTailLine, stream: 'buffer' });
+    }
+  }, 2000);
+});
+
+// Clear agent container logs
+router.delete(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  const agentId = req.params.id || (req.query.agentId as string) || 'hermes-agent';
+  if (!ALLOWED_LOG_AGENT_IDS.has(agentId)) {
+    return res.status(400).json({ success: false, error: 'Unsupported agentId' });
+  }
+  clearedLogAgents.add(agentId);
+  if (deps.getAgentStates()[agentId]) {
+    deps.getAgentStates()[agentId].logs = [];
+  }
+  res.json({ success: true, message: `Logs cleared for agent ${agentId}`, logs: [] });
+});
+
+router.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/resources', '/api/agents/:id/resources/', '/api/agents/:id/metrics', '/api/agents/:id/metrics/'], (req, res) => {
+  try {
+    const agentId = req.params.id;
+    const current = deps.getAgentStates()[agentId] || { status: 'stopped', containerId: '' };
+    const status = current.status || 'stopped';
+
+    if (!agentStatsHistory[agentId] || agentStatsHistory[agentId].length === 0) {
+      const points: { time: string; cpu: number; memoryMb: number; memoryPct: number }[] = [];
+      const now = Date.now();
+      for (let i = 11; i >= 0; i--) {
+        const t = new Date(now - i * 5000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        points.push(generateAgentPoint(agentId, status, t));
+      }
+      agentStatsHistory[agentId] = points;
+    } else {
+      const newPoint = generateAgentPoint(agentId, status);
+      agentStatsHistory[agentId].push(newPoint);
+      if (agentStatsHistory[agentId].length > 20) {
+        agentStatsHistory[agentId].shift();
+      }
+    }
+
+    const history = agentStatsHistory[agentId];
+    const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
+
+    res.json({
+      success: true,
+      agentId,
+      status,
+      containerId: current.containerId || '',
+      cpuUsagePct: latest?.cpu ?? 0,
+      memoryUsageMb: latest?.memoryMb ?? 0,
+      memoryUsagePct: latest?.memoryPct ?? 0,
+      timestamp: latest?.time ?? new Date().toLocaleTimeString(),
+      history: history || []
+    });
+  } catch (err: any) {
+    console.error(`[Server Error] Exception in GET /api/agents/:id/stats:`, err);
+    res.status(500).json({ success: false, error: err.message || 'Internal Server Error' });
+  }
+});
+
+router.post('/api/agents/:id/rollback', (req, res) => {
+  const { id } = req.params;
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const tag = typeof body.tag === 'string' ? body.tag.trim() : '';
+  const version = typeof body.version === 'string' ? body.version.trim() : '';
+
+  if (!Object.prototype.hasOwnProperty.call(deps.getAgentStates(), id)) {
+    return res.status(404).json({ success: false, message: 'Agent not found' });
+  }
+  if (!tag || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(tag) || !version || version.length > 64 || /[\r\n\0]/.test(version)) {
+    return res.status(400).json({ success: false, message: 'Valid version and image tag are required' });
+  }
+
+  const agent = deps.getAgentStates()[id];
+  agent.status = 'restarting';
+  agent.logs.push(`[Rollback] Initiating rollback to version ${version} (Tag: ${tag})...`);
+  agent.logs.push(`[Docker] Pulling image ${agent.dockerImage.split(':')[0]}:${tag}...`);
+
+  setTimeout(() => {
+    agent.status = 'running';
+    agent.version = version;
+    agent.dockerImage = `${agent.dockerImage.split(':')[0]}:${tag}`;
+    agent.logs.push(`[Rollback] Successfully rolled back to ${version}. Container restarted.`);
+  }, 2000);
+
+  res.json({ success: true, message: `Rollback to ${version} initiated` });
+});
+
+  return router;
+}

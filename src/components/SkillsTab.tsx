@@ -106,11 +106,11 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Sleek Marketplace Container */}
-      <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+      <div className="bg-white/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
         {/* Header matching Sleek Interface specification */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
               Skills &amp; MCP Marketplace
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -123,15 +123,15 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenAgentSkills}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <span>Manage {selectedAgentName || 'Agent'} Skills →</span>
               </button>
             )}
-            <span className="px-3 py-1 bg-slate-800 rounded-full text-[10px] font-bold text-slate-400">
+            <span className="px-3 py-1 bg-slate-100 dark:bg-slate-800 rounded-full text-[10px] font-bold text-slate-600 dark:text-slate-400">
               {skills.length} Total
             </span>
-            <span className="px-3 py-1 bg-emerald-500/10 text-emerald-400 rounded-full text-[10px] font-bold">
+            <span className="px-3 py-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-full text-[10px] font-bold">
               {installedCount} Installed
             </span>
             <button
@@ -146,27 +146,27 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
         </div>
 
         {/* OpenClaw VPS Remote Registry Bar */}
-        <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-950/40 via-indigo-950/30 to-slate-900 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-50 dark:from-cyan-950/40 via-indigo-50 dark:via-indigo-950/30 to-white dark:to-slate-900 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs">
+            <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-bold text-xs">
               VPS
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-white">OpenClaw VPS Remote Registry</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-mono border border-cyan-500/30">
+                <span className="text-xs font-bold text-slate-900 dark:text-white">OpenClaw VPS Remote Registry</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-mono border border-cyan-500/30">
                   Active Sync
                 </span>
               </div>
-              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 font-mono">
+              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                 <a 
                   href="https://openclawvps.io/skills" 
                   target="_blank" 
                   rel="noreferrer" 
-                  className="hover:text-cyan-300 transition-colors flex items-center gap-1"
+                  className="hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors flex items-center gap-1"
                 >
                   https://openclawvps.io/skills
-                  <ExternalLink className="w-3 h-3 text-cyan-400" />
+                  <ExternalLink className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
                 </a>
               </div>
             </div>
@@ -191,7 +191,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
             placeholder="Search skills, connectors, servers..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-10 py-3 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all"
+            className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-10 py-3 text-sm text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all"
           />
           <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
         </div>
@@ -204,8 +204,8 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
               onClick={() => setSelectedCategory(cat.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                 selectedCategory === cat.id
-                  ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
-                  : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+                  ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border border-slate-200 dark:border-slate-800'
               }`}
             >
               {cat.label}
@@ -215,15 +215,15 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
 
         {/* Custom Skill Modal */}
         {isAddingSkill && (
-          <div className="p-5 rounded-2xl border border-indigo-500/30 bg-slate-900 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
+          <div className="p-5 rounded-2xl border border-indigo-500/30 bg-white dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 Register New Custom Skill
               </h3>
               <button
                 onClick={() => setIsAddingSkill(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 Cancel
               </button>
@@ -232,7 +232,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
             <form onSubmit={handleCreateSkill} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
+                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">
                     Skill Name
                   </label>
                   <input
@@ -241,17 +241,17 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                     placeholder="e.g. PDF Invoice Extractor"
                     value={newSkillName}
                     onChange={(e) => setNewSkillName(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
+                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">
                     Category
                   </label>
                   <select
                     value={newSkillCat}
                     onChange={(e) => setNewSkillCat(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   >
                     <option value="coding">Coding &amp; Files</option>
                     <option value="web">Web &amp; Search</option>
@@ -265,7 +265,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">
                   Description
                 </label>
                 <input
@@ -273,12 +273,12 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                   placeholder="Brief summary of what this skill does"
                   value={newSkillDesc}
                   onChange={(e) => setNewSkillDesc(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">
                   SKILL.md Source Definition
                 </label>
                 <textarea
@@ -286,7 +286,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                   placeholder="Paste Markdown / YAML instructions..."
                   value={newSkillMd}
                   onChange={(e) => setNewSkillMd(e.target.value)}
-                  className="w-full p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-indigo-300 font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-indigo-700 dark:text-indigo-300 font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
@@ -294,7 +294,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddingSkill(false)}
-                  className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                  className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                 >
                   Cancel
                 </button>
@@ -311,10 +311,10 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
 
         {/* Bulk Actions Toolbar */}
         {selectedSkillIds.length > 0 && (
-          <div className="p-4 rounded-xl bg-indigo-950/40 border border-indigo-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in duration-200">
+          <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in duration-200">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse" />
-              <span className="text-xs font-bold text-white font-mono">
+              <span className="text-xs font-bold text-slate-900 dark:text-white font-mono">
                 {selectedSkillIds.length} skills selected for batch operation
               </span>
             </div>
@@ -335,13 +335,13 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                   if (onBatchToggleSkills) onBatchToggleSkills(selectedSkillIds, false);
                   setSelectedSkillIds([]);
                 }}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition-colors"
               >
                 Uninstall Selected ({selectedSkillIds.length})
               </button>
               <button
                 onClick={() => setSelectedSkillIds([])}
-                className="px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                className="px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 Clear
               </button>
@@ -351,8 +351,8 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
 
         {/* Select All Bar */}
         {filteredSkills.length > 0 && (
-          <div className="flex items-center justify-between px-1 text-xs text-slate-400">
-            <label className="flex items-center gap-2 cursor-pointer hover:text-white transition-colors">
+          <div className="flex items-center justify-between px-1 text-xs text-slate-600 dark:text-slate-400">
+            <label className="flex items-center gap-2 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors">
               <input
                 type="checkbox"
                 checked={selectedSkillIds.length === filteredSkills.length && filteredSkills.length > 0}
@@ -363,7 +363,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                     setSelectedSkillIds(filteredSkills.map(s => s.id));
                   }
                 }}
-                className="rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                className="rounded border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
               />
               <span className="font-medium">Select All Filtered Skills ({filteredSkills.length})</span>
             </label>
@@ -378,8 +378,8 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
             return (
               <div
                 key={skill.id}
-                className={`bg-slate-950 border rounded-xl p-4 flex items-start gap-3.5 transition-all ${
-                  isSelected ? 'border-indigo-500/80 bg-indigo-950/10' : 'border-slate-800'
+                className={`bg-slate-50 dark:bg-slate-950 border rounded-xl p-4 flex items-start gap-3.5 transition-all ${
+                  isSelected ? 'border-indigo-500/80 bg-indigo-50 dark:bg-indigo-950/10' : 'border-slate-200 dark:border-slate-800'
                 } ${skill.installed ? 'border-l-2 border-l-indigo-500' : 'opacity-85 hover:opacity-100'}`}
               >
                 {/* Checkbox for batch select */}
@@ -391,15 +391,15 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                       prev.includes(skill.id) ? prev.filter(i => i !== skill.id) : [...prev, skill.id]
                     );
                   }}
-                  className="rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-1 shrink-0 cursor-pointer"
+                  className="rounded border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-indigo-600 focus:ring-indigo-500 w-4 h-4 mt-1 shrink-0 cursor-pointer"
                   title="Select for batch operation"
                 />
 
                 {/* Icon Container matching Sleek Interface */}
                 <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
                   skill.installed 
-                    ? 'bg-indigo-500/20 text-indigo-400' 
-                    : 'bg-slate-800 text-slate-500'
+                    ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-400' 
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                 }`}>
                   <Boxes className="w-5 h-5" />
                 </div>
@@ -407,21 +407,21 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                 {/* Body */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-bold text-white truncate">
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                       {skill.name}
                     </h3>
-                    <span className="text-[10px] uppercase font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800">
+                    <span className="text-[10px] uppercase font-mono px-1.5 py-0.2 rounded bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
                       {skill.category}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 line-clamp-2 mt-1 mb-2 leading-relaxed">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 mt-1 mb-2 leading-relaxed">
                     {skill.description}
                   </p>
 
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => setActiveModalSkill(skill)}
-                      className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors"
+                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
                     >
                       Configure
                     </button>
@@ -433,8 +433,8 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                       onClick={() => onToggleSkill(skill.id)}
                       className={`text-[11px] font-bold transition-colors ${
                         skill.installed
-                          ? 'text-slate-400 hover:text-rose-400'
-                          : 'text-indigo-400 hover:text-indigo-300'
+                          ? 'text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400'
+                          : 'text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300'
                       }`}
                     >
                       {skill.installed ? 'Uninstall' : 'Install Skill'}
@@ -456,7 +456,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
         </div>
 
         {filteredSkills.length === 0 && (
-          <div className="p-8 text-center rounded-xl border border-slate-800 bg-slate-950 text-slate-400 text-xs">
+          <div className="p-8 text-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 text-xs">
             No skills match your search query &quot;{searchQuery}&quot;.
           </div>
         )}

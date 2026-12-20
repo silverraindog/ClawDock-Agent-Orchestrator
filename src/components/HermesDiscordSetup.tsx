@@ -363,21 +363,21 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
   const busy = loadingEnv || savingEnv || recreating;
 
   return (
-    <div className="md:col-span-2 bg-slate-900/70 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+    <div className="md:col-span-2 bg-white/90 dark:bg-slate-900/70 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div>
           <div className="flex items-center gap-2">
-            <h4 className="text-sm font-bold text-white">Hermes Discord Gateway Setup</h4>
-            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Hermes Discord Gateway Setup</h4>
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
               ~/.hermes/.env + config.yaml
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             Configure Discord Bot credentials, allowed users/channels, mention/auto-thread behavior, and sync directly to Hermes .env.
           </p>
         </div>
 
-        <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
           <input
             type="checkbox"
             checked={discord.enabled}
@@ -389,14 +389,14 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       </div>
 
       {statusMessage && (
-        <div role="status" className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-950/50 border border-emerald-800/60 p-3 rounded-xl">
+        <div role="status" className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 p-3 rounded-xl">
           <Check className="w-4 h-4 shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
       {errorMessage && (
-        <div role="alert" className="flex items-center gap-2 text-xs text-rose-300 bg-rose-950/50 border border-rose-800/60 p-3 rounded-xl">
+        <div role="alert" className="flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 p-3 rounded-xl">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMessage}</span>
         </div>
@@ -406,11 +406,11 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-300">
-              Bot Token <code className="text-indigo-300">DISCORD_BOT_TOKEN</code>
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Bot Token <code className="text-indigo-700 dark:text-indigo-300">DISCORD_BOT_TOKEN</code>
             </label>
             {tokenInEnvMasked && !discord.botToken && (
-              <span className="text-[10px] text-emerald-400 font-mono">Saved in .env</span>
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">Saved in .env</span>
             )}
           </div>
           <div className="relative flex items-center">
@@ -420,12 +420,12 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
               onChange={(e) => updateDiscord({ botToken: e.target.value })}
               placeholder={tokenInEnvMasked ? 'Already saved in .env (enter new token to rotate)' : 'Paste Discord Bot Token'}
               aria-label="Discord Bot Token"
-              className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+              className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
             />
             <button
               type="button"
               onClick={() => setShowToken((v) => !v)}
-              className="absolute right-2.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+              className="absolute right-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
               title={showToken ? 'Hide token' : 'Show token'}
             >
               {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -434,7 +434,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">Target Hermes .env File</label>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Target Hermes .env File</label>
           <select
             value={targetEnv}
             onChange={(e) => {
@@ -443,7 +443,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
               updateDiscord({ targetEnvFile: next });
             }}
             aria-label="Target Hermes env file"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
           >
             {HERMES_DISCORD_ENV_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -457,17 +457,17 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       {/* Access Control */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Allowed User IDs <code className="text-indigo-300">DISCORD_ALLOWED_USERS</code>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Allowed User IDs <code className="text-indigo-700 dark:text-indigo-300">DISCORD_ALLOWED_USERS</code>
           </label>
           <input
             type="text"
             value={discord.allowedUsers || ''}
             onChange={(e) => updateDiscord({ allowedUsers: e.target.value })}
             placeholder="123456789012345678, 987654321098765432"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
-          <label className="flex items-center gap-2 text-[11px] text-slate-400 pt-0.5 cursor-pointer">
+          <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-0.5 cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(discord.allowAllUsers)}
@@ -479,74 +479,74 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Allowed Channel IDs <code className="text-indigo-300">DISCORD_ALLOWED_CHANNELS</code>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Allowed Channel IDs <code className="text-indigo-700 dark:text-indigo-300">DISCORD_ALLOWED_CHANNELS</code>
           </label>
           <input
             type="text"
             value={discord.allowedChannels || ''}
             onChange={(e) => updateDiscord({ allowedChannels: e.target.value })}
             placeholder="Optional comma-separated channel IDs (blank = all)"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Free-Response Channels <code className="text-indigo-300">DISCORD_FREE_RESPONSE_CHANNELS</code>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Free-Response Channels <code className="text-indigo-700 dark:text-indigo-300">DISCORD_FREE_RESPONSE_CHANNELS</code>
           </label>
           <input
             type="text"
             value={discord.freeResponseChannels || ''}
             onChange={(e) => updateDiscord({ freeResponseChannels: e.target.value })}
             placeholder="Channel IDs that reply without @mention"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Home Channel ID <code className="text-indigo-300">DISCORD_HOME_CHANNEL</code>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Home Channel ID <code className="text-indigo-700 dark:text-indigo-300">DISCORD_HOME_CHANNEL</code>
           </label>
           <input
             type="text"
             value={discord.homeChannel || ''}
             onChange={(e) => updateDiscord({ homeChannel: e.target.value })}
             placeholder="Primary channel ID (e.g. 222222222222222222)"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">
-            Allowed Role IDs <code className="text-indigo-300">DISCORD_ALLOWED_ROLES</code>
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Allowed Role IDs <code className="text-indigo-700 dark:text-indigo-300">DISCORD_ALLOWED_ROLES</code>
           </label>
           <input
             type="text"
             value={discord.allowedRoles || ''}
             onChange={(e) => updateDiscord({ allowedRoles: e.target.value })}
             placeholder="Optional comma-separated role IDs"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-300">Application / Client ID</label>
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Application / Client ID</label>
             <input
               type="text"
               value={discord.clientId || ''}
               onChange={(e) => updateDiscord({ clientId: e.target.value })}
               placeholder="For invite URL"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-300">Command Sync Policy</label>
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Command Sync Policy</label>
             <select
               value={discord.commandSyncPolicy || 'safe'}
               onChange={(e) => updateDiscord({ commandSyncPolicy: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
             >
               <option value="safe">safe (recommended)</option>
               <option value="all">all</option>
@@ -557,8 +557,8 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       </div>
 
       {/* Behavior Toggles */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 rounded-xl p-3">
+        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={discord.requireMention !== false}
@@ -567,7 +567,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
           />
           <span>Require `@mention`</span>
         </label>
-        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={discord.autoThread !== false}
@@ -576,7 +576,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
           />
           <span>Auto-thread on `@mention`</span>
         </label>
-        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
           <input
             type="checkbox"
             checked={discord.ignoreNoMention !== false}
@@ -590,15 +590,15 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       {/* Optional Proxy */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
         <div className="space-y-1">
-          <label className="text-xs font-semibold text-slate-300">
-            HTTP Proxy <code className="text-indigo-300">DISCORD_PROXY</code> (optional)
+          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            HTTP Proxy <code className="text-indigo-700 dark:text-indigo-300">DISCORD_PROXY</code> (optional)
           </label>
           <input
             type="text"
             value={discord.proxy || ''}
             onChange={(e) => updateDiscord({ proxy: e.target.value })}
             placeholder="http://proxy-host:8080"
-            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white placeholder-slate-500"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
           />
         </div>
 
@@ -607,7 +607,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
             type="button"
             onClick={() => void loadFromEnv()}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingEnv ? 'animate-spin' : ''}`} />
             <span>Load from .env</span>
@@ -654,12 +654,12 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       />
 
       {/* Invite URL & Setup Guide */}
-      <div className="border-t border-slate-800 pt-3 space-y-2">
+      <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setShowGuide((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-300 hover:text-indigo-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:text-indigo-800 dark:hover:text-indigo-200 cursor-pointer"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>{showGuide ? 'Hide Discord Portal Checklist' : 'Show Discord Portal Checklist & CLI'}</span>
@@ -670,16 +670,16 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyInvite()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer"
               >
-                {copiedInvite ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                {copiedInvite ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
                 <span>{copiedInvite ? 'Invite URL Copied' : 'Copy OAuth2 Invite URL'}</span>
               </button>
               <a
                 href={inviteUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+                className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300"
               >
                 <span>Open</span>
                 <ExternalLink className="w-3 h-3" />
@@ -689,39 +689,39 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
         </div>
 
         {showGuide && (
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 text-xs text-slate-300 space-y-2">
-            <ol className="list-decimal list-inside space-y-1 text-slate-400">
+          <div className="bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs text-slate-700 dark:text-slate-300 space-y-2">
+            <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-400">
               <li>
-                In the Discord Developer Portal under <strong className="text-slate-200">Bot &rarr; Privileged Gateway Intents</strong>, enable{' '}
-                <strong className="text-slate-200">Server Members Intent</strong> and <strong className="text-slate-200">Message Content Intent</strong>.
+                In the Discord Developer Portal under <strong className="text-slate-800 dark:text-slate-200">Bot &rarr; Privileged Gateway Intents</strong>, enable{' '}
+                <strong className="text-slate-800 dark:text-slate-200">Server Members Intent</strong> and <strong className="text-slate-800 dark:text-slate-200">Message Content Intent</strong>.
               </li>
               <li>
-                Enter your <strong className="text-slate-200">Application / Client ID</strong> above to generate an OAuth2 invite link with{' '}
+                Enter your <strong className="text-slate-800 dark:text-slate-200">Application / Client ID</strong> above to generate an OAuth2 invite link with{' '}
                 <code>bot</code> + <code>applications.commands</code> scopes (View Channels, Send Messages, Threads, Read History, Embed Links).
               </li>
               <li>
-                Set <code className="text-indigo-300">DISCORD_BOT_TOKEN</code> and at least one numeric Discord User ID in{' '}
-                <code className="text-indigo-300">DISCORD_ALLOWED_USERS</code> (or check Allow All Users), then click{' '}
-                <strong className="text-slate-200">Apply &amp; Recreate Hermes</strong>.
+                Set <code className="text-indigo-700 dark:text-indigo-300">DISCORD_BOT_TOKEN</code> and at least one numeric Discord User ID in{' '}
+                <code className="text-indigo-700 dark:text-indigo-300">DISCORD_ALLOWED_USERS</code> (or check Allow All Users), then click{' '}
+                <strong className="text-slate-800 dark:text-slate-200">Apply &amp; Recreate Hermes</strong>.
               </li>
             </ol>
-            <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-slate-400">
-              <Terminal className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              <Terminal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
               <span>CLI fallback inside container: hermes gateway setup &amp;&amp; hermes gateway restart</span>
             </div>
-            <div className="mt-2 pt-2 border-t border-slate-800 space-y-1 text-[11px] text-slate-400">
-              <p className="font-semibold text-amber-300">
+            <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+              <p className="font-semibold text-amber-700 dark:text-amber-300">
                 Troubleshooting &ldquo;WARNING gateway.run: No adapter available for discord&rdquo;:
               </p>
               <p>
-                1. Verify <code className="text-indigo-300">discord.py</code> and{' '}
-                <code className="text-indigo-300">plugins/platforms/discord/plugin.yaml</code> exist in the container (affected v0.15.x builds omit the manifest or messaging extra).
+                1. Verify <code className="text-indigo-700 dark:text-indigo-300">discord.py</code> and{' '}
+                <code className="text-indigo-700 dark:text-indigo-300">plugins/platforms/discord/plugin.yaml</code> exist in the container (affected v0.15.x builds omit the manifest or messaging extra).
               </p>
               <p>
-                2. Confirm <code className="text-indigo-300">DISCORD_BOT_TOKEN</code> is present in{' '}
-                <code className="text-indigo-300">/home/hermes-agent/.env</code> (container <code>HERMES_HOME</code>) or{' '}
-                <code className="text-indigo-300">.env.hermes</code>, and that <code className="text-indigo-300">config.yaml</code> has no restrictive{' '}
-                <code className="text-indigo-300">plugins.enabled</code> whitelist excluding <code>discord</code>.
+                2. Confirm <code className="text-indigo-700 dark:text-indigo-300">DISCORD_BOT_TOKEN</code> is present in{' '}
+                <code className="text-indigo-700 dark:text-indigo-300">/home/hermes-agent/.env</code> (container <code>HERMES_HOME</code>) or{' '}
+                <code className="text-indigo-700 dark:text-indigo-300">.env.hermes</code>, and that <code className="text-indigo-700 dark:text-indigo-300">config.yaml</code> has no restrictive{' '}
+                <code className="text-indigo-700 dark:text-indigo-300">plugins.enabled</code> whitelist excluding <code>discord</code>.
               </p>
             </div>
           </div>

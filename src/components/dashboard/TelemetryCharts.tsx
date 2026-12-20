@@ -147,13 +147,13 @@ export const ResourceMonitorWidget: React.FC<{
   if (runningAgents.length === 0) return null;
 
   return (
-    <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
+    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-          <Cpu className="w-4 h-4 text-indigo-400" />
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+          <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Container Resource Utilization
         </h3>
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
           <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
           Realtime Polling (2s)
         </span>
@@ -164,8 +164,8 @@ export const ResourceMonitorWidget: React.FC<{
           const data = resourceData[agent.id] || [];
           const latest = data[data.length - 1] || { cpu: 0, mem: 0 };
           return (
-            <div key={agent.id} className="p-4 rounded-xl border border-slate-800 bg-slate-950 flex flex-col gap-3">
-              <div className="flex justify-between items-center text-xs font-bold text-slate-200">
+            <div key={agent.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col gap-3">
+              <div className="flex justify-between items-center text-xs font-bold text-slate-800 dark:text-slate-200">
                 <div className="flex items-center gap-2">
                   <span>{agent.name}</span>
                 </div>
@@ -173,18 +173,18 @@ export const ResourceMonitorWidget: React.FC<{
               </div>
               <div className="flex gap-4">
                 <div className="flex-1 space-y-1">
-                  <div className="flex justify-between text-[10px] text-slate-400 uppercase">
+                  <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
                     <span>CPU</span>
-                    <span className={`font-mono ${latest.cpu > 85 ? 'text-rose-400' : 'text-indigo-400'}`}>{latest.cpu.toFixed(1)}%</span>
+                    <span className={`font-mono ${latest.cpu > 85 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`}>{latest.cpu.toFixed(1)}%</span>
                   </div>
                   <div className="h-8">
                     <D3Sparkline data={data.map(d => d.cpu)} color={latest.cpu > 85 ? '#f43f5e' : '#6366f1'} domain={[0, 100]} />
                   </div>
                 </div>
                 <div className="flex-1 space-y-1">
-                  <div className="flex justify-between text-[10px] text-slate-400 uppercase">
+                  <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
                     <span>Mem</span>
-                    <span className={`font-mono ${latest.mem > 850 ? 'text-rose-400' : 'text-emerald-400'}`}>{latest.mem.toFixed(0)}MB</span>
+                    <span className={`font-mono ${latest.mem > 850 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{latest.mem.toFixed(0)}MB</span>
                   </div>
                   <div className="h-8">
                     <D3Sparkline data={data.map(d => d.mem)} color={latest.mem > 850 ? '#f43f5e' : '#10b981'} domain={[0, 1000]} />
@@ -192,17 +192,17 @@ export const ResourceMonitorWidget: React.FC<{
                 </div>
               </div>
               {onRestartAgent && (
-                <div className="pt-2 border-t border-slate-900/60 flex justify-end">
+                <div className="pt-2 border-t border-slate-200/60 dark:border-slate-900/60 flex justify-end">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onRestartAgent(agent.id);
                     }}
                     disabled={agent.status === 'restarting'}
-                    className="py-1 px-3 rounded bg-slate-800 hover:bg-slate-700 hover:text-white border border-slate-700 text-slate-300 font-bold text-[10px] flex items-center gap-1.5 transition-all cursor-pointer"
+                    className="py-1 px-3 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] flex items-center gap-1.5 transition-all cursor-pointer"
                     title="Quick restart container"
                   >
-                    <RefreshCw className={`w-2.5 h-2.5 text-indigo-400 ${agent.status === 'restarting' ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ${agent.status === 'restarting' ? 'animate-spin' : ''}`} />
                     <span>Quick Restart</span>
                   </button>
                 </div>
@@ -294,43 +294,43 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
   }, [agentId, fetchStats]);
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
+          <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
             <Activity className="w-5 h-5 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Real-Time Resource Usage Trends ({agentName || agentId})
               </h3>
               <span className={`w-2 h-2 rounded-full ${status === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
             </div>
-            <p className="text-xs text-slate-400">
-              Live CPU &amp; Memory telemetry polled real-time from <code className="text-indigo-300 font-mono">/api/agents/{agentId}/stats</code>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Live CPU &amp; Memory telemetry polled real-time from <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/agents/{agentId}/stats</code>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           {/* Mode Selector */}
-          <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">
+          <div className="flex rounded-lg bg-slate-50 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 text-xs">
             <button
               onClick={() => setMetricMode('combined')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'combined' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'combined' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               Combined
             </button>
             <button
               onClick={() => setMetricMode('cpu')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'cpu' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'cpu' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               CPU (%)
             </button>
             <button
               onClick={() => setMetricMode('memory')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'memory' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${metricMode === 'memory' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               Memory (MB)
             </button>
@@ -338,7 +338,7 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
 
           <button
             onClick={() => fetchStats()}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 transition-colors"
             title="Refresh statistics now"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -348,13 +348,13 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
 
       {/* Badges / Stat Summaries */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400 flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
               CPU Usage
             </div>
-            <div className="text-lg font-bold text-cyan-300 font-mono mt-0.5">
+            <div className="text-lg font-bold text-cyan-700 dark:text-cyan-300 font-mono mt-0.5">
               {currentCpu.toFixed(1)}%
             </div>
           </div>
@@ -365,13 +365,13 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400 flex items-center gap-1.5">
-              <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+              <HardDrive className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               Memory (RAM)
             </div>
-            <div className="text-lg font-bold text-emerald-300 font-mono mt-0.5">
+            <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 font-mono mt-0.5">
               {currentMemMb.toFixed(1)} MB
             </div>
           </div>
@@ -382,18 +382,18 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Polling Stream
             </div>
-            <div className="text-xs font-bold text-indigo-300 font-mono mt-1">
+            <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300 font-mono mt-1">
               Every 3.0s
             </div>
           </div>
           <div className="text-right">
-            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-bold">
+            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               Live
             </span>
@@ -405,11 +405,11 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
       <div className="h-64 w-full pt-2">
         {loading && statsHistory.length === 0 ? (
           <div className="h-full flex items-center justify-center text-slate-500 text-xs gap-2">
-            <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
+            <RefreshCw className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
             Loading agent telemetry trends...
           </div>
         ) : error && statsHistory.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-rose-400 text-xs">
+          <div className="h-full flex items-center justify-center text-rose-600 dark:text-rose-400 text-xs">
             {error}
           </div>
         ) : (
@@ -533,42 +533,42 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
   }, [agent.id]);
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
+          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
             <TrendingUp className="w-5 h-5 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Uptime History &amp; Latency Trends ({agent.name})
               </h3>
               <span className={`w-2 h-2 rounded-full ${agent.status === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Real-time Recharts telemetry visualizing roundtrip latency (ms) and uptime reliability history.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">
+          <div className="flex rounded-lg bg-slate-50 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 text-xs">
             <button
               onClick={() => setViewMode('combined')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'combined' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'combined' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               Combined
             </button>
             <button
               onClick={() => setViewMode('latency')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'latency' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'latency' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               Latency (ms)
             </button>
             <button
               onClick={() => setViewMode('uptime')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'uptime' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${viewMode === 'uptime' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
             >
               Uptime (%)
             </button>
@@ -577,32 +577,32 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400">Uptime Reliability</div>
-            <div className="text-lg font-bold text-emerald-400 font-mono mt-0.5">{agent.uptimePct}%</div>
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400">Uptime Reliability</div>
+            <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">{agent.uptimePct}%</div>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
             Stable
           </span>
         </div>
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400">Average Latency</div>
-            <div className="text-lg font-bold text-indigo-400 font-mono mt-0.5">{Math.round(agent.avgLatencyMs || 120)}ms</div>
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400">Average Latency</div>
+            <div className="text-lg font-bold text-indigo-600 dark:text-indigo-400 font-mono mt-0.5">{Math.round(agent.avgLatencyMs || 120)}ms</div>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
             Realtime
           </span>
         </div>
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
           <div>
-            <div className="text-[11px] uppercase font-semibold text-slate-400">Total Uptime</div>
-            <div className="text-lg font-bold text-cyan-400 font-mono tabular-nums mt-0.5">
+            <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400">Total Uptime</div>
+            <div className="text-lg font-bold text-cyan-600 dark:text-cyan-400 font-mono tabular-nums mt-0.5">
               {agent.status === 'running' ? formatContainerUptime(agent.uptimeSeconds) : '—'}
             </div>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
             Active
           </span>
         </div>

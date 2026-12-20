@@ -138,14 +138,14 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
   const renderStatusBadge = (item: RegistryCheckItem | undefined) => {
     if (!item) {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-800 text-slate-400 border border-slate-700/60">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700/60">
           Unchecked
         </span>
       );
     }
     if (item.status === 'up-to-date') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
           <CheckCircle2 className="w-3 h-3" />
           Up to date
         </span>
@@ -153,7 +153,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
     }
     if (item.status === 'update-available') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/15 text-amber-200 border border-amber-500/35">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
           <ArrowUpCircle className="w-3 h-3" />
           Update available
         </span>
@@ -161,7 +161,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
     }
     if (item.status === 'not-pulled') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
           <CloudDownload className="w-3 h-3" />
           Local digest unavailable
         </span>
@@ -170,7 +170,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
     return (
       <span
         title={item.error || 'Registry lookup failed'}
-        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/30"
       >
         <AlertCircle className="w-3 h-3" />
         Check failed
@@ -180,11 +180,11 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
 
   return (
     <div className="space-y-6">
-      <section className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+      <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
-            <h2 className="text-xl font-bold text-white">System Updates</h2>
-            <p className="text-sm text-slate-300">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">System Updates</h2>
+            <p className="text-sm text-slate-700 dark:text-slate-300">
               Update {name} after migration to this Compose project. This pulls the official latest image
               and recreates the container, starting it if stopped.
               Back up data first; application health and rollback are not automatic.
@@ -196,7 +196,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
               data-testid="check-registry-updates-btn"
               onClick={handleCheckRegistryUpdates}
               disabled={checkingRegistry || updating !== null}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-sm font-semibold disabled:opacity-50 transition-colors cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${checkingRegistry ? 'animate-spin' : ''}`} />
               <span>{checkingRegistry ? 'Checking registries…' : 'Check for Updates'}</span>
@@ -216,27 +216,27 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
           </div>
         </div>
         {message && (
-          <p role={error ? 'alert' : 'status'} className={`text-sm ${error ? 'text-rose-400' : 'text-emerald-400'}`}>
+          <p role={error ? 'alert' : 'status'} className={`text-sm ${error ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
             {message}
           </p>
         )}
       </section>
 
-      <section className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-white">Official Agent Image Digests</h3>
-            <p className="text-xs text-slate-400">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Official Agent Image Digests</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               Compares local Docker image digests against Docker Hub and GitHub Container Registry manifests.
             </p>
           </div>
-          <span className="text-xs font-mono text-slate-400 tabular-nums">
+          <span className="text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
             Last checked: {formatCheckedTime(lastCheckedAt)}
           </span>
         </div>
 
         {registryError && (
-          <div role="alert" className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
+          <div role="alert" className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{registryError}</span>
           </div>
@@ -244,7 +244,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-950/60 border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+            <thead className="bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
               <tr>
                 <th className="px-6 py-3 font-semibold">Agent</th>
                 <th className="px-4 py-3 font-semibold">Official Image</th>
@@ -254,34 +254,34 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
                 <th className="px-6 py-3 font-semibold text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
               {DEFAULT_AGENT_ROWS.map((row) => {
                 const item = registryResults[row.agentId];
                 const isSelected = row.agentId === selectedAgentId;
                 return (
                   <tr
                     key={row.agentId}
-                    className={isSelected ? 'bg-indigo-500/5' : 'hover:bg-slate-800/30 transition-colors'}
+                    className={isSelected ? 'bg-indigo-500/5' : 'hover:bg-slate-200/70 dark:hover:bg-slate-800/30 transition-colors'}
                   >
-                    <td className="px-6 py-3.5 font-semibold text-white whitespace-nowrap">
+                    <td className="px-6 py-3.5 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <span>{row.name}</span>
                         {isSelected && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
                             Active
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-slate-300 whitespace-nowrap">{row.image}</td>
+                    <td className="px-4 py-3.5 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{row.image}</td>
                     <td
-                      className="px-4 py-3.5 font-mono text-slate-400 tabular-nums whitespace-nowrap"
+                      className="px-4 py-3.5 font-mono text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap"
                       title={item?.localDigest || undefined}
                     >
                       {shortDigest(item?.localDigest)}
                     </td>
                     <td
-                      className="px-4 py-3.5 font-mono text-slate-300 tabular-nums whitespace-nowrap"
+                      className="px-4 py-3.5 font-mono text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap"
                       title={item?.remoteDigest || undefined}
                     >
                       {shortDigest(item?.remoteDigest)}
@@ -304,7 +304,7 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
                         className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
                           item?.updateAvailable
                             ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                            : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
                         }`}
                       >
                         {updating === row.key ? 'Updating…' : 'Update'}

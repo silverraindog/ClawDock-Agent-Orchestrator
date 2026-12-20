@@ -35,17 +35,17 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
 }) => {
   return (
     <div data-testid="memory-hub-tab" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 px-4 py-3">
         <div>
-          <h2 className="text-sm font-bold text-white">Memory</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Memory</h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Configure fleet memory backends, embeddings, and EverOS knowledge services in one place.
           </p>
         </div>
         <div
           role="tablist"
           aria-label="Memory sections"
-          className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 gap-1"
+          className="inline-flex items-center rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 gap-1"
         >
           <button
             type="button"
@@ -56,7 +56,7 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'memory-backend'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
             }`}
           >
             <Database className="w-3.5 h-3.5" />
@@ -71,7 +71,7 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'everos'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
             }`}
           >
             <Brain className="w-3.5 h-3.5" />

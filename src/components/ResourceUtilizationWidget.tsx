@@ -40,10 +40,10 @@ export const ResourceUtilizationWidget: React.FC<{ runningAgents: AgentInfo[] }>
   }, [runningKey]);
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-          <Cpu className="w-4 h-4 text-indigo-400" />
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+          <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Resource Utilization (CPU/Memory)
         </h3>
       </div>

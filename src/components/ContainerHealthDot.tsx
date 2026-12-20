@@ -54,14 +54,14 @@ export const getHealthBadgeClasses = (
     : '';
   switch (status) {
     case 'running':
-      return `${baseTransition} bg-emerald-500/15 text-emerald-300 border-emerald-500/35 shadow-[0_0_10px_rgba(16,185,129,0.16)]${pulseBoost}`;
+      return `${baseTransition} bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 shadow-[0_0_10px_rgba(16,185,129,0.16)]${pulseBoost}`;
     case 'restarting':
     case 'warning':
-      return `${baseTransition} bg-amber-500/15 text-amber-300 border-amber-500/35 shadow-[0_0_12px_rgba(245,158,11,0.2)] animate-health-badge-pulse${pulseBoost}`;
+      return `${baseTransition} bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 shadow-[0_0_12px_rgba(245,158,11,0.2)] animate-health-badge-pulse${pulseBoost}`;
     case 'error':
-      return `${baseTransition} bg-rose-500/15 text-rose-300 border-rose-500/35 shadow-[0_0_12px_rgba(244,63,94,0.22)]${pulseBoost}`;
+      return `${baseTransition} bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 shadow-[0_0_12px_rgba(244,63,94,0.22)]${pulseBoost}`;
     default:
-      return `${baseTransition} bg-slate-800/80 text-slate-400 border-slate-700/70${pulseBoost}`;
+      return `${baseTransition} bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700/70${pulseBoost}`;
   }
 };
 

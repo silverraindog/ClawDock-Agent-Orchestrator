@@ -459,14 +459,14 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
   const isBusy = isLoadingCatalog || isLoadingFile || isSaving || isRecreating;
 
   return (
-    <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
+    <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <FileText className="w-4 h-4 text-indigo-400" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <span>Environment Files</span>
           </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             Inspect and update agent `.env` variables without editing host files manually.
           </p>
         </div>
@@ -475,7 +475,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
             type="button"
             onClick={() => void (selectedFileId ? fetchFile(selectedFileId, reveal) : fetchCatalog())}
             disabled={isBusy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCatalog || isLoadingFile ? "animate-spin" : ""}`} />
             <span>Refresh</span>
@@ -484,7 +484,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
             type="button"
             onClick={() => setShowAddForm((prev) => !prev)}
             disabled={isBusy || !fileData}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Variable</span>
@@ -501,7 +501,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
               type="button"
               onClick={handleStageDiscordVars}
               disabled={isBusy || !fileData}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-cyan-700 dark:text-cyan-300 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Stage Discord Vars</span>
@@ -541,13 +541,13 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                     onClick={() => setSelectedFileId(entry.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                       active
-                        ? "bg-indigo-600/25 border-indigo-500/50 text-indigo-200"
-                        : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
+                        ? "bg-indigo-600/25 border-indigo-500/50 text-indigo-800 dark:text-indigo-200"
+                        : "bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
                     }`}
                   >
                     <span>{entry.label}</span>
                     {!entry.exists && (
-                      <span className="ml-1.5 text-[10px] text-amber-400">(new)</span>
+                      <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400">(new)</span>
                     )}
                   </button>
                 );
@@ -556,35 +556,35 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
             <button
               type="button"
               onClick={() => setShowAllAgents((v) => !v)}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-950 border border-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             >
               {showAllAgents ? "Current Agent Only" : "Show All Agents (.env)"}
             </button>
           </div>
           {selectedEntry && (
-            <div className="text-[11px] font-mono text-slate-400">
-              Path: <span className="text-slate-300">{selectedEntry.path}</span>
+            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              Path: <span className="text-slate-700 dark:text-slate-300">{selectedEntry.path}</span>
             </div>
           )}
         </div>
       )}
 
       {statusMessage && (
-        <div className="flex items-center gap-2 text-emerald-300 bg-emerald-950/50 border border-emerald-800/60 p-3 rounded-xl text-xs">
+        <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 p-3 rounded-xl text-xs">
           <Check className="w-4 h-4 shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
       {(loadError || saveError || recreateError) && (
-        <div className="flex items-center gap-2 text-rose-300 bg-rose-950/50 border border-rose-800/60 p-3 rounded-xl text-xs">
+        <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 p-3 rounded-xl text-xs">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{loadError || saveError || recreateError}</span>
         </div>
       )}
 
       {showAddForm && (
-        <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2">
+        <div className="bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="text"
@@ -592,7 +592,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
               onChange={(e) => setNewKey(e.target.value)}
               placeholder="VARIABLE_NAME"
               aria-label="New variable key"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500"
             />
             <input
               type="text"
@@ -600,10 +600,10 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
               onChange={(e) => setNewValue(e.target.value)}
               placeholder="Value"
               aria-label="New variable value"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 sm:col-span-2"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 sm:col-span-2"
             />
           </div>
-          {addFormError && <p className="text-xs text-rose-400">{addFormError}</p>}
+          {addFormError && <p className="text-xs text-rose-600 dark:text-rose-400">{addFormError}</p>}
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -611,7 +611,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                 setShowAddForm(false);
                 setAddFormError(null);
               }}
-              className="px-2.5 py-1 rounded-lg text-xs text-slate-400 hover:text-white bg-slate-800 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 cursor-pointer"
             >
               Cancel
             </button>
@@ -627,18 +627,18 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
       )}
 
       {(isLoadingCatalog || isLoadingFile) && !fileData ? (
-        <div className="p-6 text-center text-xs text-slate-400">Loading environment variables...</div>
+        <div className="p-6 text-center text-xs text-slate-600 dark:text-slate-400">Loading environment variables...</div>
       ) : fileData ? (
-        <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/40">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/75 dark:bg-slate-950/40">
           <table className="w-full text-xs">
-            <thead className="bg-slate-900/90 border-b border-slate-800 text-slate-400">
+            <thead className="bg-white/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-2.5 text-left font-semibold">Key</th>
                 <th className="px-4 py-2.5 text-left font-semibold">Value</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
               {fileData.lines.map((line) => {
                 if (line.kind === "raw") {
                   return (
@@ -660,19 +660,19 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                 return (
                   <tr
                     key={`var-${line.line}`}
-                    className={`${isDeleted ? "opacity-45 bg-rose-950/20" : "hover:bg-slate-900/50"}`}
+                    className={`${isDeleted ? "opacity-45 bg-rose-50 dark:bg-rose-950/20" : "hover:bg-slate-100/50 dark:hover:bg-slate-900/50"}`}
                   >
-                    <td className="px-4 py-2.5 font-mono text-slate-200">
+                    <td className="px-4 py-2.5 font-mono text-slate-800 dark:text-slate-200">
                       <div className="flex items-center gap-2">
                         <span className={isDeleted ? "line-through" : ""}>{line.key}</span>
                         {!effectiveEnabled && !isDeleted && (
-                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-amber-700 dark:text-amber-300 text-[10px]">
                             disabled
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-slate-300">
+                    <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
                       {isEditing ? (
                         <div className="flex items-center gap-2">
                           <input
@@ -684,13 +684,13 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                               else if (e.key === "Escape") handleCancelEdit();
                             }}
                             aria-label={`Edit value for ${line.key}`}
-                            className="w-full max-w-xs border border-slate-700 bg-slate-900 rounded px-2 py-1 text-xs text-white"
+                            className="w-full max-w-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded px-2 py-1 text-xs text-slate-900 dark:text-white"
                             autoFocus
                           />
                           <button
                             type="button"
                             onClick={handleCommitEdit}
-                            className="text-emerald-400 hover:bg-emerald-950/60 p-1 rounded cursor-pointer"
+                            className="text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 p-1 rounded cursor-pointer"
                             title="Apply edit"
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -698,7 +698,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                           <button
                             type="button"
                             onClick={handleCancelEdit}
-                            className="text-slate-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                            className="text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 p-1 rounded cursor-pointer"
                             title="Cancel edit"
                           >
                             <X className="w-3.5 h-3.5" />
@@ -716,7 +716,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                           <button
                             type="button"
                             onClick={() => handleRestoreLine(line.line)}
-                            className="text-amber-300 hover:bg-slate-800 px-2 py-1 rounded text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            className="text-amber-700 dark:text-amber-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 px-2 py-1 rounded text-[11px] inline-flex items-center gap-1 cursor-pointer"
                             title="Restore line"
                           >
                             <RotateCcw className="w-3 h-3" />
@@ -727,14 +727,14 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                             <button
                               type="button"
                               onClick={() => handleToggleEnabled(line)}
-                              className="text-slate-300 hover:bg-slate-800 px-2 py-1 rounded text-[11px] cursor-pointer"
+                              className="text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 px-2 py-1 rounded text-[11px] cursor-pointer"
                             >
                               {effectiveEnabled ? "Disable" : "Enable"}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleStartEdit(line)}
-                              className="text-indigo-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                              className="text-indigo-600 dark:text-indigo-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 p-1 rounded cursor-pointer"
                               title={`Edit ${line.key}`}
                             >
                               <Pencil className="w-3.5 h-3.5" />
@@ -742,7 +742,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
                             <button
                               type="button"
                               onClick={() => handleDeleteLine(line.line)}
-                              className="text-rose-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                              className="text-rose-600 dark:text-rose-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 p-1 rounded cursor-pointer"
                               title={`Delete ${line.key}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -756,21 +756,21 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
               })}
 
               {additions.map((item) => (
-                <tr key={item.tempId} className="bg-emerald-950/20">
-                  <td className="px-4 py-2.5 font-mono text-emerald-300">
+                <tr key={item.tempId} className="bg-emerald-50 dark:bg-emerald-950/20">
+                  <td className="px-4 py-2.5 font-mono text-emerald-700 dark:text-emerald-300">
                     {item.key}
-                    <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-200 text-[10px]">
+                    <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px]">
                       staged
                     </span>
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-slate-200">
+                  <td className="px-4 py-2.5 font-mono text-slate-800 dark:text-slate-200">
                     {item.value === "" ? "(empty)" : item.value}
                   </td>
                   <td className="px-4 py-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => handleRemoveAddition(item.tempId)}
-                      className="text-rose-400 hover:bg-slate-800 p-1 rounded cursor-pointer"
+                      className="text-rose-600 dark:text-rose-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 p-1 rounded cursor-pointer"
                       title={`Remove staged ${item.key}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -795,7 +795,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
         <button
           type="button"
           onClick={() => setReveal((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
         >
           {reveal ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           <span>{reveal ? "Hide secrets" : "Show secrets"}</span>

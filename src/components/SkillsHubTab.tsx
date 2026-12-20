@@ -61,17 +61,17 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
 }) => {
   return (
     <div data-testid="skills-hub-tab" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 px-4 py-3">
         <div>
-          <h2 className="text-sm font-bold text-white">Skills</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Skills</h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Browse the shared skills catalog or manage installed skills per agent container.
           </p>
         </div>
         <div
           role="tablist"
           aria-label="Skills sections"
-          className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 gap-1"
+          className="inline-flex items-center rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 gap-1"
         >
           <button
             type="button"
@@ -82,12 +82,12 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'skills'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
             }`}
           >
             <Boxes className="w-3.5 h-3.5" />
             <span>Catalog</span>
-            <span className="ml-0.5 rounded-md bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-mono tabular-nums">
+            <span className="ml-0.5 rounded-md bg-white/90 dark:bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-mono tabular-nums">
               {catalogSkills.filter((s) => s.installed).length}
             </span>
           </button>
@@ -100,12 +100,12 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'agent-skills'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/70'
             }`}
           >
             <PackageCheck className="w-3.5 h-3.5" />
             <span>Installed ({selectedAgentName})</span>
-            <span className="ml-0.5 rounded-md bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-mono tabular-nums">
+            <span className="ml-0.5 rounded-md bg-white/90 dark:bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-mono tabular-nums">
               {installedSkills.length}
             </span>
           </button>

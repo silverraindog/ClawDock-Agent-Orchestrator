@@ -514,17 +514,17 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   return (
     <div 
       id="live-logs-widget-container"
-      className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 shadow-xl flex flex-col"
+      className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-xl flex flex-col"
     >
       {/* Widget Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-800 bg-slate-900/50">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shadow-sm shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shadow-sm shrink-0">
             <Terminal className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
                 Live Docker Logs
               </h3>
 
@@ -538,11 +538,11 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                   title={isLive ? 'Stream active - click to reset filter' : 'Stream paused - click to reset filter'}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
                     isLive && currentHealthState !== 'Critical'
-                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
-                      : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-slate-300'
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
+                      : 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 border-slate-300/60 dark:border-slate-700/60 hover:text-slate-700 dark:hover:text-slate-300'
                   }`}
                 >
-                  <Radio className={`w-2.5 h-2.5 ${isLive ? 'animate-pulse text-emerald-400' : 'text-slate-400'}`} />
+                  <Radio className={`w-2.5 h-2.5 ${isLive ? 'animate-pulse text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'}`} />
                   <span>Live</span>
                 </button>
 
@@ -554,14 +554,14 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                   title={`${warningCount} Warning log entries - click to toggle filter`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
                     warningCount > 0 || currentHealthState === 'Warning'
-                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
-                      : 'bg-slate-800/40 text-slate-500 border-slate-800 hover:text-slate-400'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
+                      : 'bg-slate-100/75 dark:bg-slate-800/40 text-slate-500 border-slate-200 dark:border-slate-800 hover:text-slate-600 dark:hover:text-slate-400'
                   }`}
                 >
-                  <AlertTriangle className={`w-2.5 h-2.5 ${warningCount > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
+                  <AlertTriangle className={`w-2.5 h-2.5 ${warningCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'}`} />
                   <span>Warning</span>
                   <span className={`px-1 py-0.2 rounded text-[9px] font-mono ${
-                    warningCount > 0 ? 'bg-amber-500/25 text-amber-200' : 'bg-slate-800 text-slate-500'
+                    warningCount > 0 ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                   }`}>
                     {warningCount}
                   </span>
@@ -575,23 +575,23 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                   title={`${criticalCount} Critical error entries - click to toggle filter`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
                     criticalCount > 0 || currentHealthState === 'Critical'
-                      ? 'bg-red-500/15 text-red-400 border-red-500/30 animate-pulse hover:bg-red-500/25'
-                      : 'bg-slate-800/40 text-slate-500 border-slate-800 hover:text-slate-400'
+                      ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 animate-pulse hover:bg-red-500/25'
+                      : 'bg-slate-100/75 dark:bg-slate-800/40 text-slate-500 border-slate-200 dark:border-slate-800 hover:text-slate-600 dark:hover:text-slate-400'
                   }`}
                 >
-                  <ShieldAlert className={`w-2.5 h-2.5 ${criticalCount > 0 ? 'text-red-400' : 'text-slate-500'}`} />
+                  <ShieldAlert className={`w-2.5 h-2.5 ${criticalCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-500'}`} />
                   <span>Critical</span>
                   <span className={`px-1 py-0.2 rounded text-[9px] font-mono ${
-                    criticalCount > 0 ? 'bg-red-500/25 text-red-200' : 'bg-slate-800 text-slate-500'
+                    criticalCount > 0 ? 'bg-red-500/25 text-red-800 dark:text-red-200' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                   }`}>
                     {criticalCount}
                   </span>
                 </button>
               </div>
             </div>
-            <p className="text-[11px] text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>
-                Container: <span className="text-slate-200">{dockerMeta.containerName || agent.containerName || agent.id}</span>
+                Container: <span className="text-slate-800 dark:text-slate-200">{dockerMeta.containerName || agent.containerName || agent.id}</span>
                 {dockerMeta.containerId && <span className="text-slate-500"> ({dockerMeta.containerId.slice(0, 12)})</span>}
               </span>
               <span className="text-emerald-300/90">$ {dockerMeta.command}</span>
@@ -613,10 +613,10 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Filter logs with regex"
-              className={`bg-slate-950 border rounded-lg pl-8 pr-16 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none font-mono w-40 sm:w-56 transition-colors ${
+              className={`bg-slate-50 dark:bg-slate-950 border rounded-lg pl-8 pr-16 py-1.5 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none font-mono w-40 sm:w-56 transition-colors ${
                 compiledSearch.isInvalidRegex
-                  ? 'border-amber-500/70 focus:border-amber-400 text-amber-200'
-                  : 'border-slate-800 focus:border-indigo-500'
+                  ? 'border-amber-500/70 focus:border-amber-400 text-amber-800 dark:text-amber-200'
+                  : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500'
               }`}
             />
             {/* Action buttons inside the search input: Regex Toggle & Clear Search */}
@@ -629,8 +629,8 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                 title={isRegex ? "Regular Expression active (Click to toggle)" : "Literal search active (Click to enable Regex)"}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${
                   isRegex
-                    ? 'bg-indigo-600/40 text-indigo-300 border border-indigo-500/50 hover:bg-indigo-600/60'
-                    : 'bg-slate-800 text-slate-500 hover:text-slate-300'
+                    ? 'bg-indigo-600/40 text-indigo-700 dark:text-indigo-300 border border-indigo-500/50 hover:bg-indigo-600/60'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
                 }`}
               >
                 .*
@@ -641,7 +641,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                   id="live-logs-search-clear-btn"
                   onClick={() => setSearchQuery('')}
                   title="Clear search query"
-                  className="p-1 rounded text-slate-500 hover:text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="p-1 rounded text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -665,7 +665,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
                 else if (val === 'error') setLogLevel('Error');
                 else setLogLevel('All');
               }}
-              className="bg-slate-950 border border-slate-800 rounded-lg pl-7 pr-7 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono appearance-none cursor-pointer hover:border-slate-700 transition-colors"
+              className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg pl-7 pr-7 py-1.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 font-mono appearance-none cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
               title="Filter by log level"
             >
               <option value="All">All</option>
@@ -686,11 +686,11 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             aria-label="Toggle auto-refresh"
             className={`p-2 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
               autoRefresh
-                ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30'
-                : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-300 hover:bg-slate-800'
+                ? 'bg-emerald-600/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/30'
+                : 'bg-slate-100/90 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
             }`}
           >
-            {autoRefresh ? <Pause className="w-3.5 h-3.5 text-emerald-400" /> : <Play className="w-3.5 h-3.5 text-slate-400" />}
+            {autoRefresh ? <Pause className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Play className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />}
             <span className="hidden sm:inline font-mono">{autoRefresh ? 'Pause' : 'Resume'}</span>
           </button>
 
@@ -705,9 +705,9 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
               value={refreshInterval}
               onChange={(e) => setRefreshInterval(Number(e.target.value))}
               disabled={!autoRefresh}
-              className={`bg-slate-950 border border-slate-800 rounded-lg pl-7 pr-7 py-1.5 text-xs font-mono appearance-none transition-colors cursor-pointer ${
+              className={`bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg pl-7 pr-7 py-1.5 text-xs font-mono appearance-none transition-colors cursor-pointer ${
                 autoRefresh
-                  ? 'text-slate-200 hover:border-slate-700 focus:outline-none focus:border-indigo-500'
+                  ? 'text-slate-800 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 focus:outline-none focus:border-indigo-500'
                   : 'text-slate-600 opacity-60 cursor-not-allowed'
               }`}
             >
@@ -726,7 +726,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
           <button
             onClick={() => fetchLogs(true)}
             title="Refresh Logs (Fetch all latest)"
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-slate-300 transition-colors"
+            className="p-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -737,9 +737,9 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             id="live-logs-clear-btn"
             onClick={handleClearLogs}
             title="Clear display buffer to start a fresh log monitoring session"
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-800 hover:text-rose-400 border border-slate-700 text-slate-300 transition-colors flex items-center gap-1.5 text-xs group cursor-pointer"
+            className="p-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5 text-xs group cursor-pointer"
           >
-            <Trash2 className="w-3.5 h-3.5 text-slate-400 group-hover:text-rose-400 transition-colors" />
+            <Trash2 className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors" />
             <span className="hidden sm:inline font-mono">{clearedFeedback ? 'Cleared' : 'Clear'}</span>
           </button>
 
@@ -747,9 +747,9 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
           <button
             onClick={handleCopyLogs}
             title="Copy Logs"
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-slate-300 transition-colors flex items-center gap-1.5 text-xs"
+            className="p-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5 text-xs"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
           </button>
 
@@ -761,12 +761,12 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             onClick={handleExportLogs}
             title="Export Logs (Download as text file)"
             aria-label="Export Logs"
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-800 hover:text-indigo-300 border border-slate-700 text-slate-300 transition-colors flex items-center gap-1.5 text-xs cursor-pointer group"
+            className="p-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-indigo-700 dark:hover:text-indigo-300 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 transition-colors flex items-center gap-1.5 text-xs cursor-pointer group"
           >
             {exported ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <Download className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-300 transition-colors" />
+              <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors" />
             )}
             <span className="hidden sm:inline font-mono">{exported ? 'Exported' : 'Export Logs'}</span>
           </button>
@@ -781,11 +781,11 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             aria-label="Toggle word-wrap for long log lines"
             className={`p-2 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
               wordWrap
-                ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30'
-                : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600/30'
+                : 'bg-slate-100/90 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
             }`}
           >
-            <WrapText className={`w-3.5 h-3.5 ${wordWrap ? 'text-indigo-400' : 'text-slate-400'}`} />
+            <WrapText className={`w-3.5 h-3.5 ${wordWrap ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-400'}`} />
             <span className="hidden sm:inline font-mono">
               {wordWrap ? 'Wrap: ON' : 'Wrap: OFF'}
             </span>
@@ -805,15 +805,15 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
       {/* Terminal Viewport */}
       <div 
         ref={terminalContainerRef}
-        className="p-4 bg-slate-950 font-mono text-xs overflow-y-auto overflow-x-auto max-h-72 sm:max-h-80 space-y-1.5 select-text"
+        className="p-4 bg-slate-50 dark:bg-slate-950 font-mono text-xs overflow-y-auto overflow-x-auto max-h-72 sm:max-h-80 space-y-1.5 select-text"
       >
         {filteredLogs.length === 0 ? (
           <div className="py-8 text-center text-slate-500 flex flex-col items-center justify-center gap-2">
             <Terminal className="w-8 h-8 text-slate-700 animate-pulse" />
             {logs.length === 0 ? (
               <>
-                <p className="text-slate-300 font-medium">
-                  Display buffer cleared for <strong className="text-indigo-400">{agent.containerName || agent.id}</strong>.
+                <p className="text-slate-700 dark:text-slate-300 font-medium">
+                  Display buffer cleared for <strong className="text-indigo-600 dark:text-indigo-400">{agent.containerName || agent.id}</strong>.
                 </p>
                 <p className="text-[11px] text-slate-500">
                   {isLive
@@ -825,7 +825,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
               <>
                 <p>
                   No {logLevel !== 'All' ? `[${logLevel.toUpperCase()}]` : ''} log entries match{' '}
-                  {searchQuery ? `"${searchQuery}"` : 'current filters'} for <strong className="text-slate-400">{agent.id}</strong>.
+                  {searchQuery ? `"${searchQuery}"` : 'current filters'} for <strong className="text-slate-600 dark:text-slate-400">{agent.id}</strong>.
                 </p>
                 <p className="text-[11px] text-slate-600">Try adjusting your log level filter or search term.</p>
               </>
@@ -855,12 +855,12 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
       </div>
 
       {/* Widget Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-900 border-t border-slate-800 text-[11px] text-slate-400 font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 font-mono">
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
           <span>
-            Endpoint: <code className="text-indigo-300">/api/agents/{agent.id}/logs</code>{' '}
-            <span className={autoRefresh ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
+            Endpoint: <code className="text-indigo-700 dark:text-indigo-300">/api/agents/{agent.id}/logs</code>{' '}
+            <span className={autoRefresh ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-500'}>
               ({autoRefresh ? `Auto-refresh: ${refreshInterval}s` : 'Auto-refresh: Paused'})
             </span>
           </span>
@@ -873,7 +873,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
               id="live-logs-footer-auto-refresh-switch"
               onClick={() => setAutoRefresh(!autoRefresh)}
               title={autoRefresh ? 'Pause auto-refresh' : 'Enable auto-refresh'}
-              className={`w-8 h-4 rounded-full transition-colors relative p-0.5 cursor-pointer ${autoRefresh ? 'bg-emerald-600' : 'bg-slate-700'}`}
+              className={`w-8 h-4 rounded-full transition-colors relative p-0.5 cursor-pointer ${autoRefresh ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-700'}`}
             >
               <div className={`w-3 h-3 rounded-full bg-white transition-transform ${autoRefresh ? 'translate-x-4' : 'translate-x-0'}`} />
             </button>
@@ -882,7 +882,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
             <span>Auto-scroll</span>
             <button
               onClick={() => setAutoScroll(!autoScroll)}
-              className={`w-8 h-4 rounded-full transition-colors relative p-0.5 cursor-pointer ${autoScroll ? 'bg-indigo-600' : 'bg-slate-700'}`}
+              className={`w-8 h-4 rounded-full transition-colors relative p-0.5 cursor-pointer ${autoScroll ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-700'}`}
             >
               <div className={`w-3 h-3 rounded-full bg-white transition-transform ${autoScroll ? 'translate-x-4' : 'translate-x-0'}`} />
             </button>

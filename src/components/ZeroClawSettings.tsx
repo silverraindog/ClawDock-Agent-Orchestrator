@@ -188,10 +188,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     <div className="space-y-4">
       {!embedded && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-4 sm:p-5">
             <div>
-              <h2 className="text-lg font-bold text-white">ZeroClaw Configuration</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">ZeroClaw Configuration</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 Live TOML profile fields and environment settings for ZeroClaw
               </p>
             </div>
@@ -200,9 +200,9 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                 type="button"
                 disabled={busy || !form || activeView !== 'config'}
                 onClick={() => void save(false)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Save className="w-3.5 h-3.5 text-indigo-400" />
+                <Save className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>Save File</span>
               </button>
               <button
@@ -216,11 +216,11 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
               </button>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-            <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'config' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Configuration</button>
-            <button type="button" onClick={() => setView('memory')} aria-pressed={view === 'memory'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'memory' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Memory Backend</button>
-            <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'native' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Native (config.toml)</button>
-            <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'env' ? 'bg-indigo-600 text-white' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'}`}>Environment Files</button>
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'config' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Configuration</button>
+            <button type="button" onClick={() => setView('memory')} aria-pressed={view === 'memory'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'memory' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Memory Backend</button>
+            <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'native' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Native (config.toml)</button>
+            <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'env' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Environment Files</button>
           </div>
         </>
       )}
@@ -232,10 +232,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
       ) : activeView === 'memory' ? (
         <div className="space-y-4">
           {embedded && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-4">
               <div>
-                <h3 className="text-sm font-bold text-white">ZeroClaw Runtime Profile Fields</h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">ZeroClaw Runtime Profile Fields</h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   Configure ZeroClaw&apos;s storage engine, vector embedding cache size, and live ping checks.
                 </p>
               </div>
@@ -244,7 +244,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   type="button"
                   onClick={() => setView('config')}
                   aria-pressed={false}
-                  className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-white cursor-pointer"
+                  className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white cursor-pointer"
                 >
                   Runtime Profile
                 </button>
@@ -261,7 +261,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   <button
                     type="button"
                     onClick={onOpenMemoryBackendTab}
-                    className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-900/50 cursor-pointer"
+                    className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 cursor-pointer"
                   >
                     Full Memory Tab
                   </button>
@@ -272,11 +272,11 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
           {renderEmbeddedMemoryBackend()}
         </div>
       ) : (
-        <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+        <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-white">ZeroClaw Runtime Profile Fields</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">ZeroClaw Runtime Profile Fields</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 Inspect and save live ZeroClaw TOML profile settings; secrets and unshown sections remain untouched.
               </p>
             </div>
@@ -296,7 +296,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     data-testid="zeroclaw-settings-memory-backend-btn"
                     onClick={() => setView('memory')}
                     aria-pressed={false}
-                    className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-white cursor-pointer"
+                    className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white cursor-pointer"
                   >
                     Memory Backend ({resolvedStorage.memoryBackend})
                   </button>
@@ -304,7 +304,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     <button
                       type="button"
                       onClick={onOpenMemoryBackendTab}
-                      className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-900/50 cursor-pointer"
+                      className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 cursor-pointer"
                     >
                       Full Memory Tab
                     </button>
@@ -315,7 +315,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => void load()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
                 <span>Reload Live Form</span>
@@ -326,9 +326,9 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     type="button"
                     disabled={busy || !form}
                     onClick={() => void save(false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Save className="w-3.5 h-3.5 text-indigo-400" />
+                    <Save className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>Save Runtime Form</span>
                   </button>
                   <button
@@ -346,12 +346,12 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
           </div>
 
           {confirmRestartPending && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-950/25 p-3 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-200">
+            <div className="rounded-xl border border-amber-500/35 bg-amber-50 dark:bg-amber-950/25 p-3 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-800 dark:text-amber-200">
               <span>Click the restart button again to save these profile changes and restart ZeroClaw.</span>
               <button
                 type="button"
                 onClick={() => setConfirmRestartPending(false)}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer"
               >
                 Cancel
               </button>
@@ -360,25 +360,25 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
 
           {form && (
             <>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                <span>Agent: <strong className="text-slate-200 font-mono">{form.agent}</strong></span>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
+                <span>Agent: <strong className="text-slate-800 dark:text-slate-200 font-mono">{form.agent}</strong></span>
                 <span aria-hidden="true">·</span>
-                <span>Revision: <code className="font-mono text-slate-300 tabular-nums">{form.revision.slice(0, 12)}</code></span>
+                <span>Revision: <code className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">{form.revision.slice(0, 12)}</code></span>
               </div>
-              <label className="block space-y-1.5 text-xs text-slate-300 max-w-sm">
+              <label className="block space-y-1.5 text-xs text-slate-700 dark:text-slate-300 max-w-sm">
                 <span className="block font-semibold">Provider Profile</span>
                 <select
                   value={provider}
                   disabled={busy}
                   onChange={event => selectProvider(event.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                 >
                   {Object.keys(form.profiles).map(name => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 {Object.entries<Field>({ ...form.profiles[provider], ...form.fields }).map(([key, field]) => (
-                  <label key={key} className="space-y-1.5 text-xs text-slate-300">
+                  <label key={key} className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
                     <span className="block font-medium">{field.label}</span>
                     {field.type === 'boolean' ? (
                       <span className="inline-flex items-center gap-2 pt-1">
@@ -389,7 +389,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                           disabled={busy}
                           className="h-4 w-4 accent-indigo-500"
                         />
-                        <span className="text-slate-400">{draft[key] === true ? 'Enabled' : 'Disabled'}</span>
+                        <span className="text-slate-600 dark:text-slate-400">{draft[key] === true ? 'Enabled' : 'Disabled'}</span>
                       </span>
                     ) : (
                       <input
@@ -398,7 +398,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                         value={String(draft[key] ?? '')}
                         onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
                         disabled={busy}
-                        className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                       />
                     )}
                     {field.type === 'strings' && <span className="block text-[11px] text-slate-500">Comma-separated IDs</span>}
@@ -410,12 +410,12 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
         </div>
       )}
       {error && (
-        <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3 whitespace-pre-wrap text-xs text-rose-300">
+        <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-50 dark:bg-rose-950/20 p-3 whitespace-pre-wrap text-xs text-rose-700 dark:text-rose-300">
           {error}
         </p>
       )}
       {message && (
-        <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-300">
+        <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20 p-3 text-xs text-emerald-700 dark:text-emerald-300">
           {message}
         </p>
       )}

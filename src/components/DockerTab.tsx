@@ -75,15 +75,15 @@ export const ContainerStatsChart: React.FC<ContainerStatsChartProps> = ({ agent 
   const latestMem = history.length > 0 ? history[history.length - 1].memory : 0;
 
   return (
-    <div className="mt-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2">
-      <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+    <div className="mt-3 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 space-y-2">
+      <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 dark:text-slate-400">
         <span className="flex items-center gap-1">
           <span className={`w-1.5 h-1.5 rounded-full ${agent.status === 'running' ? 'bg-indigo-500 animate-pulse' : 'bg-slate-600'}`} />
           {agent.status === 'running' ? 'Live Resource Metrics' : 'Container Offline'}
         </span>
         <div className="flex items-center gap-2.5">
-          <span className="text-indigo-400">CPU: {latestCpu.toFixed(1)}%</span>
-          <span className="text-emerald-400">MEM: {latestMem.toFixed(1)} MB</span>
+          <span className="text-indigo-600 dark:text-indigo-400">CPU: {latestCpu.toFixed(1)}%</span>
+          <span className="text-emerald-600 dark:text-emerald-400">MEM: {latestMem.toFixed(1)} MB</span>
         </div>
       </div>
       
@@ -386,21 +386,21 @@ volumes:
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Docker System Status Overview */}
-      <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/80 backdrop-blur-sm space-y-4">
+      <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 backdrop-blur-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
               <Container className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white">Docker Engine Runtime</h2>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-indigo-400 border border-emerald-500/20">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">Docker Engine Runtime</h2>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-indigo-600 dark:text-indigo-400 border border-emerald-500/20">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   {dockerInfo.environment}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Daemon: {dockerInfo.daemonVersion} • Socket: {dockerInfo.socketPath}
               </p>
             </div>
@@ -411,10 +411,10 @@ volumes:
               <button
                 id="docker-tab-restart-all-btn"
                 onClick={onRestartAllContainers}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
                 title="Restart all running/stopped agent containers"
               >
-                <RotateCw className="w-3.5 h-3.5 text-indigo-400" />
+                <RotateCw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>Restart All Containers</span>
               </button>
             )}
@@ -423,34 +423,34 @@ volumes:
               onClick={handleDockerCleanup}
               disabled={isCleaningUp}
               title="Execute 'docker system prune -f' to reclaim space from unused containers, networks, and dangling images"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
-              <Trash2 className={`w-3.5 h-3.5 text-rose-400 ${isCleaningUp ? 'animate-pulse' : ''}`} />
+              <Trash2 className={`w-3.5 h-3.5 text-rose-600 dark:text-rose-400 ${isCleaningUp ? 'animate-pulse' : ''}`} />
               <span>{isCleaningUp ? 'Pruning...' : 'Cleanup'}</span>
             </button>
             <button
               id="docker-tab-health-btn"
               onClick={handleHealthCheck}
               disabled={isCheckingHealth}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
             >
-              <Activity className={`w-3.5 h-3.5 text-emerald-400 ${isCheckingHealth ? 'animate-spin' : ''}`} />
+              <Activity className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${isCheckingHealth ? 'animate-spin' : ''}`} />
               {isCheckingHealth ? 'Checking...' : 'Health Check'}
             </button>
             <button
               id="docker-tab-discovery-btn"
               onClick={onOpenDiscovery}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-indigo-400" />
+              <Search className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Find Containers (Wildcard)
             </button>
             <button
               id="docker-tab-detect-btn"
               onClick={onRefreshDetect}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+              <RefreshCw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Re-scan Containers
             </button>
           </div>
@@ -458,56 +458,56 @@ volumes:
 
         {/* Telemetry chips */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-            <div className="text-[11px] text-slate-400">Running Containers</div>
-            <div className="text-lg font-bold text-indigo-400 font-mono">
+          <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">Running Containers</div>
+            <div className="text-lg font-bold text-indigo-600 dark:text-indigo-400 font-mono">
               {agents.filter(a => a.status === 'running').length} / {agents.length}
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-            <div className="text-[11px] text-slate-400">Operating System</div>
-            <div className="text-xs font-semibold text-slate-200 truncate mt-1">
+          <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">Operating System</div>
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate mt-1">
               {dockerInfo.operatingSystem}
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-            <div className="text-[11px] text-slate-400">Container Network</div>
-            <div className="text-xs font-semibold text-indigo-400 font-mono mt-1">
+          <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">Container Network</div>
+            <div className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 font-mono mt-1">
               bridge (claw-network)
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-            <div className="text-[11px] text-slate-400">Mounted Volume</div>
-            <div className="text-xs font-semibold text-slate-200 font-mono mt-1">
+          <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">Mounted Volume</div>
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 font-mono mt-1">
               /workspace (rw)
             </div>
           </div>
         </div>
 
         {cleanupResult && (
-          <div className={`p-3.5 rounded-xl border text-xs font-mono space-y-2 ${cleanupResult.success ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200' : 'bg-rose-950/20 border-rose-500/30 text-rose-200'}`}>
+          <div className={`p-3.5 rounded-xl border text-xs font-mono space-y-2 ${cleanupResult.success ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/30 text-emerald-800 dark:text-emerald-200' : 'bg-rose-50 dark:bg-rose-950/20 border-rose-500/30 text-rose-800 dark:text-rose-200'}`}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold">
-                <Trash2 className={`w-3.5 h-3.5 ${cleanupResult.success ? 'text-emerald-400' : 'text-rose-400'}`} />
+                <Trash2 className={`w-3.5 h-3.5 ${cleanupResult.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`} />
                 <span>docker system prune -f ({cleanupResult.timestamp})</span>
                 {cleanupResult.reclaimedSpace && (
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px]">
                     Reclaimed: {cleanupResult.reclaimedSpace}
                   </span>
                 )}
               </div>
               <button
                 onClick={() => setCleanupResult(null)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 title="Dismiss cleanup output"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <pre className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[11px] text-slate-300 overflow-x-auto whitespace-pre-wrap">
+            <pre className="p-2.5 rounded-lg bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800/80 text-[11px] text-slate-700 dark:text-slate-300 overflow-x-auto whitespace-pre-wrap">
               {cleanupResult.output}
             </pre>
           </div>
@@ -515,13 +515,13 @@ volumes:
       </div>
 
       {/* OpenClaw Schema Migration Doctor Fix Banner */}
-      <div className="p-5 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-950/40 to-slate-900 border-l-4 border-l-amber-500 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">
+      <div className="p-5 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-50 dark:from-amber-950/40 to-white dark:to-slate-900 border-l-4 border-l-amber-500 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
+          <div className="flex items-center gap-2 text-sm font-bold text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             OpenClaw doctor
           </div>
-          <p className="text-xs text-slate-300 max-w-xl">
+          <p className="text-xs text-slate-700 dark:text-slate-300 max-w-xl">
             Review the doctor report and approve fixes in OpenClaw&apos;s Native configuration tab.
           </p>
         </div>
@@ -536,14 +536,14 @@ volumes:
       </div>
 
       {/* Wildcard Container Discovery Banner */}
-      <div className="p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/40 to-slate-900 border-l-4 border-l-indigo-500 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-50 dark:from-indigo-950/40 to-white dark:to-slate-900 border-l-4 border-l-indigo-500 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <Search className="w-4 h-4 text-indigo-400" />
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+            <Search className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             Wildcard Host Container Discovery
           </div>
-          <p className="text-xs text-slate-300 max-w-xl">
-            Already have existing <span className="text-indigo-300 font-mono">hermes-agent</span>, <span className="text-indigo-300 font-mono">zeroclaw</span>, <span className="text-indigo-300 font-mono">openclaw</span>, or <span className="text-indigo-300 font-mono">picoclaw</span> containers running on your Docker daemon? Run a wildcard search to detect and ask you to confirm and link them.
+          <p className="text-xs text-slate-700 dark:text-slate-300 max-w-xl">
+            Already have existing <span className="text-indigo-700 dark:text-indigo-300 font-mono">hermes-agent</span>, <span className="text-indigo-700 dark:text-indigo-300 font-mono">zeroclaw</span>, <span className="text-indigo-700 dark:text-indigo-300 font-mono">openclaw</span>, or <span className="text-indigo-700 dark:text-indigo-300 font-mono">picoclaw</span> containers running on your Docker daemon? Run a wildcard search to detect and ask you to confirm and link them.
           </p>
         </div>
         <button
@@ -556,21 +556,21 @@ volumes:
       </div>
 
       {/* Periodic Container Discovery Background Scan Status Banner */}
-      <div className="p-4 rounded-2xl border border-indigo-500/30 bg-slate-900/90 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="p-4 rounded-2xl border border-indigo-500/30 bg-white/90 dark:bg-slate-900/90 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
             <Search className={`w-4 h-4 ${isDiscoveryScanning ? 'animate-spin' : ''}`} />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h4 className="text-xs font-bold text-white">Periodic Container Discovery Scanner</h4>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white">Periodic Container Discovery Scanner</h4>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
                 Active (12s interval)
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Automatically detecting Hermes-Agent, ZeroClaw, and OpenClaw containers on host. Last scan: <span className="text-slate-200 font-mono">{lastDiscoveryScan}</span> ({discoveredContainersCount} managed containers)
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+              Automatically detecting Hermes-Agent, ZeroClaw, and OpenClaw containers on host. Last scan: <span className="text-slate-800 dark:text-slate-200 font-mono">{lastDiscoveryScan}</span> ({discoveredContainersCount} managed containers)
             </p>
           </div>
         </div>
@@ -578,7 +578,7 @@ volumes:
         <button
           onClick={runDiscoveryScan}
           disabled={isDiscoveryScanning}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-100 dark:disabled:bg-slate-800 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer shrink-0"
         >
           <RotateCw className={`w-3.5 h-3.5 ${isDiscoveryScanning ? 'animate-spin' : ''}`} />
           <span>{isDiscoveryScanning ? 'Scanning Host...' : 'Run Discovery Scan Now'}</span>
@@ -587,8 +587,8 @@ volumes:
 
       {/* Agents Container Grid */}
       <div>
-        <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
-          <Layers className="w-4 h-4 text-indigo-400" />
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3 flex items-center gap-2">
+          <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Managed Bot Agent Containers
         </h3>
 
@@ -600,21 +600,21 @@ volumes:
                 key={agent.id}
                 className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
                   isCurrent
-                    ? 'bg-slate-900/90 border-l-2 border-l-indigo-500 bg-slate-900'
-                    : 'bg-slate-900/50 border-slate-800/80 hover:border-slate-700'
+                    ? 'bg-white/90 dark:bg-slate-900/90 border-l-2 border-l-indigo-500 bg-slate-900'
+                    : 'bg-white/80 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-white">{agent?.name || agent?.id || 'Agent'}</h4>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">{agent?.name || agent?.id || 'Agent'}</h4>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                           {agent.language}
                         </span>
                       </div>
-                      <div className="text-[11px] text-indigo-300 font-mono mt-1 truncate flex items-center gap-1.5">
-                        <Container className="w-3 h-3 text-indigo-400 shrink-0" />
+                      <div className="text-[11px] text-indigo-700 dark:text-indigo-300 font-mono mt-1 truncate flex items-center gap-1.5">
+                        <Container className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
                         <span className="truncate">{agent.dockerImage}</span>
                       </div>
                     </div>
@@ -631,7 +631,7 @@ volumes:
                         />
 
                         {agent.status === 'running' && agent.avgLatencyMs > 500 && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30 animate-pulse">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 animate-pulse">
                             <AlertTriangle className="w-3 h-3" />
                             HIGH LATENCY ({Math.round(agent.avgLatencyMs)}ms)
                           </span>
@@ -641,22 +641,22 @@ volumes:
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                    <div className="p-2 rounded-lg bg-slate-950 border border-slate-800/80">
+                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80">
                       <span className="text-slate-500 block text-[10px]">Port Mapping</span>
-                      <span className="text-indigo-400 tabular-nums">{agent.defaultPort}:{agent.defaultPort}</span>
+                      <span className="text-indigo-600 dark:text-indigo-400 tabular-nums">{agent.defaultPort}:{agent.defaultPort}</span>
                     </div>
-                    <div className="p-2 rounded-lg bg-slate-950 border border-slate-800/80">
+                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80">
                       <span className="text-slate-500 block text-[10px]">Container ID</span>
-                      <span className="text-slate-300 truncate block font-mono">{agent.containerId || 'None'}</span>
+                      <span className="text-slate-700 dark:text-slate-300 truncate block font-mono">{agent.containerId || 'None'}</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-4 mt-3 border-t border-slate-800">
-                  <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
+                <div className="flex items-center justify-between gap-2 pt-4 mt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
                     <span>RAM: {agent.memoryUsageMb.toFixed(1)} MB</span>
                     {agent.status === 'running' && (
-                      <span className="text-emerald-400">Up {formatContainerUptime(agent.uptimeSeconds)}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400">Up {formatContainerUptime(agent.uptimeSeconds)}</span>
                     )}
                   </div>
 
@@ -666,7 +666,7 @@ volumes:
                       <button
                         id={`docker-agent-stop-btn-${agent.id}`}
                         onClick={() => onStopAgent(agent.id)}
-                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition-colors"
+                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition-colors"
                       >
                         <Square className="w-3 h-3 fill-current" />
                         Stop
@@ -675,7 +675,7 @@ volumes:
                       <button
                         id={`docker-agent-start-btn-${agent.id}`}
                         onClick={() => onStartAgent(agent.id)}
-                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/30 transition-colors"
+                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/30 transition-colors"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         Start
@@ -687,16 +687,16 @@ volumes:
                       id={`docker-agent-restart-btn-${agent.id}`}
                       onClick={() => onRestartAgent(agent.id)}
                       disabled={agent.status === 'restarting'}
-                      className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-indigo-300 hover:text-white hover:bg-indigo-500/20 border border-indigo-500/30 transition-colors disabled:opacity-50"
+                      className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white hover:bg-indigo-500/20 border border-indigo-500/30 transition-colors disabled:opacity-50"
                       title={agent?.status === 'running' ? `Restart ${agent?.name || 'Agent'} Container` : `Start / Restart ${agent?.name || 'Agent'} Container`}
                     >
-                      <RotateCw className={`w-3 h-3 ${agent.status === 'restarting' ? 'animate-spin text-indigo-400' : ''}`} />
+                      <RotateCw className={`w-3 h-3 ${agent.status === 'restarting' ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
                       <span>{agent.status === 'restarting' ? 'Restarting...' : 'Restart'}</span>
                     </button>
 
                     <button
                       onClick={() => onInstallAgent(agent.id)}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800 border border-slate-700 transition-colors"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors"
                       title="Pull latest image & recreate"
                     >
                       <RotateCw className="w-3 h-3" />
@@ -734,25 +734,25 @@ volumes:
       />
 
       {/* Docker Compose File Viewer */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <FileCode className="w-4 h-4 text-indigo-400" />
-            <h3 className="text-sm font-semibold text-white">
+            <FileCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               docker-compose.yml Specification
             </h3>
           </div>
 
           <button
             onClick={copyCompose}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
           >
-            {copiedCompose ? <Check className="w-3.5 h-3.5 text-indigo-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedCompose ? <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedCompose ? 'Copied' : 'Copy Compose'}
           </button>
         </div>
 
-        <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed">
+        <pre className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-cyan-700 dark:text-cyan-300 overflow-x-auto leading-relaxed">
           {dockerComposeSnippet}
         </pre>
       </div>
@@ -793,28 +793,28 @@ export const DockerConnectionLogSection: React.FC = () => {
   }, []);
 
   return (
-    <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/80 space-y-4">
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-indigo-400" />
+    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 space-y-4">
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+        <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Terminal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Docker Connection Log (Last {logs.length} Socket Attempts)
         </h3>
         <button
           onClick={fetchConnectionLogs}
           disabled={loading}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh Logs
         </button>
       </div>
 
-      <p className="text-[11px] text-slate-400">
-        Tracks socket handshake attempts, connection timeouts, and permission errors when communicating with <code className="text-indigo-300 font-mono">{logs[0]?.socketPath || '/tmp/clawdock.sock'}</code>.
+      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+        Tracks socket handshake attempts, connection timeouts, and permission errors when communicating with <code className="text-indigo-700 dark:text-indigo-300 font-mono">{logs[0]?.socketPath || '/tmp/clawdock.sock'}</code>.
       </p>
 
       {error && (
-        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400">
+        <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-600 dark:text-red-400">
           {error}
         </div>
       )}
@@ -826,22 +826,22 @@ export const DockerConnectionLogSection: React.FC = () => {
           </div>
         ) : (
           logs.map((log) => (
-            <div key={log.id} className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${log.success ? 'bg-slate-950/60 border-slate-800' : 'bg-rose-950/25 border-rose-500/30'}`}>
+            <div key={log.id} className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${log.success ? 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800' : 'bg-rose-50 dark:bg-rose-950/25 border-rose-500/30'}`}>
               <div className="flex items-center justify-between text-[11px]">
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${log.success ? 'bg-emerald-400' : 'bg-rose-500 animate-pulse'}`} />
-                  <span className="text-slate-300 font-bold">{log.timestamp}</span>
+                  <span className="text-slate-700 dark:text-slate-300 font-bold">{log.timestamp}</span>
                   <span className="text-slate-500">[{log.socketPath}]</span>
                 </div>
-                <span className={`px-2 py-0.5 rounded text-[10px] ${log.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400 font-bold'}`}>
+                <span className={`px-2 py-0.5 rounded text-[10px] ${log.success ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold'}`}>
                   {log.success ? 'SUCCESS' : 'SOCKET ERROR'}
                 </span>
               </div>
-              <div className="text-slate-400 text-[11px]">
+              <div className="text-slate-600 dark:text-slate-400 text-[11px]">
                 {log.details}
               </div>
               {log.error && (
-                <div className="p-2 rounded bg-rose-950/40 border border-rose-900/40 text-[10px] text-rose-300 mt-1">
+                <div className="p-2 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/40 text-[10px] text-rose-700 dark:text-rose-300 mt-1">
                   <strong>Error:</strong> {log.error}
                 </div>
               )}
@@ -883,15 +883,15 @@ export const SocketConnectionLogsSection: React.FC = () => {
   }, []);
 
   return (
-    <div id="socket-connection-logs-section" className="p-5 rounded-2xl border border-slate-800 bg-slate-900/80 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+    <div id="socket-connection-logs-section" className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         <div>
-          <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-            <Activity className="w-4 h-4 text-indigo-400" />
+          <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+            <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             Socket Connection Logs (Last {logs.length} of 50)
           </h3>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Last 50 connection attempts to <code className="text-indigo-300 font-mono">/tmp/clawdock.sock</code> and <code className="text-indigo-300 font-mono">/var/run/docker.sock</code>, including error codes such as <code className="text-rose-300 font-mono">EACCES</code> and <code className="text-amber-300 font-mono">ENOENT</code>.
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+            Last 50 connection attempts to <code className="text-indigo-700 dark:text-indigo-300 font-mono">/tmp/clawdock.sock</code> and <code className="text-indigo-700 dark:text-indigo-300 font-mono">/var/run/docker.sock</code>, including error codes such as <code className="text-rose-700 dark:text-rose-300 font-mono">EACCES</code> and <code className="text-amber-700 dark:text-amber-300 font-mono">ENOENT</code>.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -908,7 +908,7 @@ export const SocketConnectionLogsSection: React.FC = () => {
             id="socket-logs-refresh-btn"
             onClick={() => fetchSocketLogs(false)}
             disabled={loading || probing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-colors disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -917,7 +917,7 @@ export const SocketConnectionLogsSection: React.FC = () => {
       </div>
 
       {error && (
-        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400">
+        <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-600 dark:text-red-400">
           {error}
         </div>
       )}
@@ -934,28 +934,28 @@ export const SocketConnectionLogsSection: React.FC = () => {
             return (
               <div
                 key={entry.id || idx}
-                className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${isOk ? 'bg-slate-950/60 border-slate-800' : 'bg-rose-950/25 border-rose-500/30'}`}
+                className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${isOk ? 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800' : 'bg-rose-50 dark:bg-rose-950/25 border-rose-500/30'}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${isOk ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                    <span className="text-slate-300 font-bold">{entry.timestamp}</span>
-                    <span className="text-indigo-300 font-semibold">{entry.socketPath}</span>
+                    <span className="text-slate-700 dark:text-slate-300 font-bold">{entry.timestamp}</span>
+                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold">{entry.socketPath}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     {errCode && (
-                      <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
                         {errCode}
                       </span>
                     )}
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isOk ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}`}>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isOk ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'}`}>
                       {isOk ? 'CONNECTED' : 'FAILED'}
                     </span>
                   </div>
                 </div>
-                <div className="text-slate-400 text-[11px]">{entry.details}</div>
+                <div className="text-slate-600 dark:text-slate-400 text-[11px]">{entry.details}</div>
                 {entry.error && (
-                  <div className="p-2 rounded bg-rose-950/40 border border-rose-900/40 text-[10px] text-rose-300">
+                  <div className="p-2 rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/40 text-[10px] text-rose-700 dark:text-rose-300">
                     {entry.error}
                   </div>
                 )}

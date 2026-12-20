@@ -262,11 +262,11 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
   const input = 'w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm text-white';
   const activeView = embedded ? (view === 'memory' ? 'memory' : 'launcher') : view;
 
-  return <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-slate-200">
+  return <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-5 text-slate-800 dark:text-slate-200">
     {!embedded && (
       <>
-        <h2 className="text-lg font-bold text-white">PicoClaw Configuration</h2>
-        <p className="text-xs text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white">PicoClaw Configuration</h2>
+        <p className="text-xs text-slate-600 dark:text-slate-400">Changes are validated and saved by the PicoClaw launcher.</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={view === 'launcher' ? activeButton : button} aria-pressed={view === 'launcher'} onClick={() => setView('launcher')}>Launcher Settings</button>
           <button type="button" className={view === 'memory' ? activeButton : button} aria-pressed={view === 'memory'} onClick={() => setView('memory')}>Memory Backend</button>
@@ -277,8 +277,8 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
     {embedded && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold text-white">PicoClaw Launcher Sections &amp; Controls</h3>
-          <p className="text-xs text-slate-400 mt-0.5">Changes here are validated and patched directly through the live PicoClaw launcher API.</p>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">PicoClaw Launcher Sections &amp; Controls</h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">Changes here are validated and patched directly through the live PicoClaw launcher API.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -302,7 +302,7 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
             <button
               type="button"
               onClick={onOpenMemoryBackendTab}
-              className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-2 text-xs text-indigo-300 hover:bg-indigo-900/50 cursor-pointer"
+              className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 cursor-pointer"
             >
               Full Memory Tab
             </button>
@@ -316,8 +316,8 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
       renderEmbeddedMemoryBackend()
     ) : (
       <>
-        {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-        {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
+        {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+        {message && <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{message}</p>}
         {!authenticated ? <div className="max-w-md space-y-3">
           <p className="text-sm">{initialized ? 'Sign in to the PicoClaw launcher.' : 'Set up the PicoClaw launcher password.'}</p>
           <label className="block text-xs">Password<input className={input} type="password" autoComplete={initialized ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} /></label>
@@ -337,7 +337,7 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
           </div>
           {section === 'memory' && renderEmbeddedMemoryBackend()}
           {section === 'config' && data && <>
-            <p className="text-xs text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">Select a native configuration section. Masked secrets are preserved by the launcher; use its credential controls to change them.</p>
             <label className="block text-xs">Configuration section
               <select className={input} value={selected} onChange={event => {
                 const key = event.target.value;
@@ -354,7 +354,7 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
             </>}
           </>}
           {section === 'models' && data && <>
-            <p className="text-xs text-slate-400">Model identifiers use PicoClaw's native format. Edit existing models in the launcher to preserve all model fields and keys.</p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">Model identifiers use PicoClaw's native format. Edit existing models in the launcher to preserve all model fields and keys.</p>
             {Array.isArray(data.models) && data.models.filter(object).map(model =>
               <div className="flex flex-wrap items-center gap-2" key={String(model.index)}>
                 <span className="text-sm">{String(model.model_name)} ({String(model.model)}){model.is_default ? ' — default' : ''}</span>
@@ -399,7 +399,7 @@ export const PicoClawSettings: React.FC<PicoClawSettingsProps> = ({
                 },
               });
             }}>{command}</button>)}</div>}
-          {section !== 'config' && section !== 'memory' && data && <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
+          {section !== 'config' && section !== 'memory' && data && <pre className="overflow-auto rounded-lg bg-slate-50 dark:bg-slate-950 p-3 text-xs">{JSON.stringify(data, null, 2)}</pre>}
         </>}
       </>
     )}

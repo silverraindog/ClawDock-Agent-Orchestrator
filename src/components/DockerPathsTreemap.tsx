@@ -48,7 +48,7 @@ const AGENT_META: Record<AgentId, { name: string; color: string; bgClass: string
   'hermes-agent': {
     name: 'Hermes Agent',
     color: '#38bdf8', // Sky 400
-    bgClass: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
+    bgClass: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30',
     borderClass: 'border-sky-500/40',
     workspaceSizeMb: 1240,
     composeSizeMb: 180
@@ -56,7 +56,7 @@ const AGENT_META: Record<AgentId, { name: string; color: string; bgClass: string
   'zeroclaw': {
     name: 'ZeroClaw',
     color: '#fb923c', // Orange 400
-    bgClass: 'bg-orange-500/10 text-orange-400 border-orange-500/30',
+    bgClass: 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/30',
     borderClass: 'border-orange-500/40',
     workspaceSizeMb: 860,
     composeSizeMb: 140
@@ -64,7 +64,7 @@ const AGENT_META: Record<AgentId, { name: string; color: string; bgClass: string
   'openclaw': {
     name: 'OpenClaw',
     color: '#34d399', // Emerald 400
-    bgClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+    bgClass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
     borderClass: 'border-emerald-500/40',
     workspaceSizeMb: 620,
     composeSizeMb: 120
@@ -72,7 +72,7 @@ const AGENT_META: Record<AgentId, { name: string; color: string; bgClass: string
   'picoclaw': {
     name: 'PicoClaw',
     color: '#c084fc', // Purple 400
-    bgClass: 'bg-purple-500/10 text-purple-400 border-purple-500/30',
+    bgClass: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30',
     borderClass: 'border-purple-500/40',
     workspaceSizeMb: 340,
     composeSizeMb: 90
@@ -473,21 +473,21 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
   }, [treemapData, containerWidth, groupMode, selectedNode]);
 
   return (
-    <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/90 space-y-4">
+    <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 space-y-4">
       {/* Header with Title and Mode Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
-            <FolderTree className="w-5 h-5 text-indigo-400" />
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
+            <FolderTree className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white">Mounted Filesystem Treemap &amp; Storage Footprints</h3>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Mounted Filesystem Treemap &amp; Storage Footprints</h3>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
                 D3.js Hierarchy
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
               Interactive D3 treemap visualizing directory volumes, container mounts, and storage distribution across the host.
             </p>
           </div>
@@ -495,13 +495,13 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
 
         {/* View Mode & Legend Controls */}
         <div className="flex items-center gap-2">
-          <div className="inline-flex p-1 bg-slate-950 rounded-xl border border-slate-800 text-xs">
+          <div className="inline-flex p-1 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
             <button
               onClick={() => setGroupMode('agent')}
               className={`px-3 py-1 rounded-lg font-medium transition-all cursor-pointer ${
                 groupMode === 'agent'
                   ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               By Agent
@@ -511,7 +511,7 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
               className={`px-3 py-1 rounded-lg font-medium transition-all cursor-pointer ${
                 groupMode === 'hierarchy'
                   ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               By Root Path
@@ -522,41 +522,41 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
 
       {/* Summary KPI Footprint Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-        <div className="p-3 rounded-xl border border-slate-800/80 bg-slate-950/70 flex items-center gap-3">
-          <HardDrive className="w-4 h-4 text-indigo-400" />
+        <div className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 flex items-center gap-3">
+          <HardDrive className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           <div>
-            <div className="text-[10px] text-slate-400 font-medium">Mapped Footprint</div>
-            <div className="text-xs font-bold text-white font-mono">{stats.totalGb} GB</div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">Mapped Footprint</div>
+            <div className="text-xs font-bold text-slate-900 dark:text-white font-mono">{stats.totalGb} GB</div>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl border border-slate-800/80 bg-slate-950/70 flex items-center gap-3">
-          <Layers className="w-4 h-4 text-sky-400" />
+        <div className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 flex items-center gap-3">
+          <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400" />
           <div>
-            <div className="text-[10px] text-slate-400 font-medium">Active Mounts</div>
-            <div className="text-xs font-bold text-white font-mono">{stats.totalMounts} Directories</div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">Active Mounts</div>
+            <div className="text-xs font-bold text-slate-900 dark:text-white font-mono">{stats.totalMounts} Directories</div>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl border border-slate-800/80 bg-slate-950/70 flex items-center gap-3">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+        <div className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 flex items-center gap-3">
+          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           <div>
-            <div className="text-[10px] text-slate-400 font-medium">Secure (/workspace)</div>
-            <div className="text-xs font-bold text-emerald-400 font-mono">{stats.secureCount} Mounts</div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">Secure (/workspace)</div>
+            <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 font-mono">{stats.secureCount} Mounts</div>
           </div>
         </div>
 
-        <div className="p-3 rounded-xl border border-slate-800/80 bg-slate-950/70 flex items-center gap-3">
-          <AlertTriangle className="w-4 h-4 text-amber-400" />
+        <div className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 flex items-center gap-3">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
           <div>
-            <div className="text-[10px] text-slate-400 font-medium">External Host Paths</div>
-            <div className="text-xs font-bold text-amber-400 font-mono">{stats.externalCount} Mounts</div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">External Host Paths</div>
+            <div className="text-xs font-bold text-amber-600 dark:text-amber-400 font-mono">{stats.externalCount} Mounts</div>
           </div>
         </div>
       </div>
 
       {/* SVG Treemap Canvas */}
-      <div ref={containerRef} className="w-full relative rounded-2xl overflow-hidden border border-slate-800/90 bg-slate-950 p-2">
+      <div ref={containerRef} className="w-full relative rounded-2xl overflow-hidden border border-slate-200/90 dark:border-slate-800/90 bg-slate-50 dark:bg-slate-950 p-2">
         <svg 
           ref={svgRef} 
           width={containerWidth} 
@@ -565,7 +565,7 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
         />
 
         {/* Legend Overlay at bottom right */}
-        <div className="absolute bottom-3 right-3 flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-800 text-[10px] font-mono text-slate-300">
+        <div className="absolute bottom-3 right-3 flex items-center gap-3 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/80 border border-emerald-400"></span>
             <span>Secure (/workspace)</span>
@@ -579,26 +579,26 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
 
       {/* Node Inspection Details Banner */}
       {(hoveredNode || selectedNode) && (
-        <div className="p-3.5 rounded-xl border border-slate-800 bg-slate-950/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in duration-200">
+        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in duration-200">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+            <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
               <Folder className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2 font-mono">
-                <span className="font-bold text-white text-xs">{(hoveredNode || selectedNode)?.name}</span>
+                <span className="font-bold text-slate-900 dark:text-white text-xs">{(hoveredNode || selectedNode)?.name}</span>
                 {(hoveredNode || selectedNode)?.isSecure ? (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                     <ShieldCheck className="w-3 h-3" /> Secure Prefix
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
                     <AlertTriangle className="w-3 h-3" /> External Host Path
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                Host Path: <span className="text-slate-200">{(hoveredNode || selectedNode)?.path || 'N/A'}</span>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono mt-0.5">
+                Host Path: <span className="text-slate-800 dark:text-slate-200">{(hoveredNode || selectedNode)?.path || 'N/A'}</span>
                 {(hoveredNode || selectedNode)?.agentName && ` • Target Agent: ${(hoveredNode || selectedNode)?.agentName}`}
               </div>
             </div>
@@ -606,8 +606,8 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
 
           <div className="flex items-center gap-3">
             <div className="text-right">
-              <div className="text-[10px] text-slate-400 font-medium">Estimated Footprint</div>
-              <div className="text-xs font-mono font-bold text-indigo-300">
+              <div className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">Estimated Footprint</div>
+              <div className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300">
                 {((hoveredNode || selectedNode)?.size || 0) >= 1000
                   ? `${(((hoveredNode || selectedNode)?.size || 0) / 1024).toFixed(2)} GB`
                   : `${(hoveredNode || selectedNode)?.size || 0} MB`}
@@ -616,7 +616,7 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
             {selectedNode && (
               <button
                 onClick={() => setSelectedNode(null)}
-                className="px-2 py-1 text-[11px] rounded bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition-colors"
+                className="px-2 py-1 text-[11px] rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 transition-colors"
               >
                 Clear
               </button>

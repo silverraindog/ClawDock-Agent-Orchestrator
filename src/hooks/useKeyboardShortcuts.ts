@@ -8,6 +8,8 @@ export interface KeyboardShortcutsOptions {
   onOpenConfigBackup: () => void;
   onToggleShortcutsHelp: () => void;
   onSwitchAgentByIndex: (index: number) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 export function isEditableTarget(target: EventTarget | null | undefined): boolean {
@@ -34,6 +36,8 @@ export function useKeyboardShortcuts({
   onOpenConfigBackup,
   onToggleShortcutsHelp,
   onSwitchAgentByIndex,
+  onUndo,
+  onRedo,
 }: KeyboardShortcutsOptions): void {
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -68,6 +72,20 @@ export function useKeyboardShortcuts({
         event.preventDefault();
         onOpenConfigBackup();
         return;
+      }
+
+      // Ctrl/Cmd + Z / Ctrl/Cmd + Shift + Z / Ctrl + Y -> Config undo/redo (outside editable fields)
+      if (mod && !event.altKey && !hasOpenModal && !isEditableTarget(event.target)) {
+        if (keyLower === 'z' && !event.shiftKey && onUndo) {
+          event.preventDefault();
+          onUndo();
+          return;
+        }
+        if (((keyLower === 'z' && event.shiftKey) || (keyLower === 'y' && !event.shiftKey)) && onRedo) {
+          event.preventDefault();
+          onRedo();
+          return;
+        }
       }
 
       // Alt + 1..4 -> Quick agent switch even when typing in an input
@@ -105,5 +123,7 @@ export function useKeyboardShortcuts({
     onOpenConfigBackup,
     onToggleShortcutsHelp,
     onSwitchAgentByIndex,
+    onUndo,
+    onRedo,
   ]);
 }

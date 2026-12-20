@@ -46,23 +46,23 @@ export const EverOSAnalytics: React.FC = () => {
   const [activeMetric, setActiveMetric] = useState<'trends' | 'namespace' | 'latency'>('trends');
 
   return (
-    <div className="space-y-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-800">
+    <div className="space-y-6 p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-indigo-400" />
+          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
             EverOS Memory Performance &amp; Analytics
           </h3>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
             Real-time telemetry across agent RAM usage, namespace memory partitioning, and hybrid mRAG query latency.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
+        <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
           <button
             onClick={() => setActiveMetric('trends')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-              activeMetric === 'trends' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              activeMetric === 'trends' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
@@ -71,7 +71,7 @@ export const EverOSAnalytics: React.FC = () => {
           <button
             onClick={() => setActiveMetric('namespace')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-              activeMetric === 'namespace' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              activeMetric === 'namespace' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <PieIcon className="w-3.5 h-3.5" />
@@ -80,7 +80,7 @@ export const EverOSAnalytics: React.FC = () => {
           <button
             onClick={() => setActiveMetric('latency')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-              activeMetric === 'latency' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+              activeMetric === 'latency' ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
@@ -92,9 +92,9 @@ export const EverOSAnalytics: React.FC = () => {
       {/* Chart 1: Memory RAM Usage Trends Over Time */}
       {activeMetric === 'trends' && (
         <div className="space-y-3 animate-fadeIn">
-          <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-            <span className="font-semibold text-white">Container &amp; EverOS Daemon RAM Footprint (MB)</span>
-            <span className="font-mono text-emerald-400">Stable sub-75MB total pool</span>
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 px-1">
+            <span className="font-semibold text-slate-900 dark:text-white">Container &amp; EverOS Daemon RAM Footprint (MB)</span>
+            <span className="font-mono text-emerald-600 dark:text-emerald-400">Stable sub-75MB total pool</span>
           </div>
 
           <div className="h-72 w-full pt-2">
@@ -132,7 +132,7 @@ export const EverOSAnalytics: React.FC = () => {
       {activeMetric === 'namespace' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center animate-fadeIn">
           <div className="lg:col-span-6 space-y-3">
-            <h4 className="text-xs font-semibold text-slate-300">Memory Item Share by Partition</h4>
+            <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300">Memory Item Share by Partition</h4>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -159,14 +159,14 @@ export const EverOSAnalytics: React.FC = () => {
           </div>
 
           <div className="lg:col-span-6 space-y-2.5">
-            <h4 className="text-xs font-semibold text-slate-300 mb-2">Namespace Breakdown</h4>
+            <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Namespace Breakdown</h4>
             {NAMESPACE_DIST_DATA.map((item, idx) => (
-              <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+              <div key={idx} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color }} />
-                  <span className="text-slate-200 font-medium">{item?.name || 'Item'}</span>
+                  <span className="text-slate-800 dark:text-slate-200 font-medium">{item?.name || 'Item'}</span>
                 </div>
-                <span className="font-mono text-slate-400 font-bold">{item.value} files</span>
+                <span className="font-mono text-slate-600 dark:text-slate-400 font-bold">{item.value} files</span>
               </div>
             ))}
           </div>
@@ -176,9 +176,9 @@ export const EverOSAnalytics: React.FC = () => {
       {/* Chart 3: mRAG Latency Comparison */}
       {activeMetric === 'latency' && (
         <div className="space-y-3 animate-fadeIn">
-          <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-            <span className="font-semibold text-white">Retrieval Latency Breakdown (Milliseconds)</span>
-            <span className="font-mono text-indigo-400">Hybrid mRAG Optimized (&lt;350ms SLA)</span>
+          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 px-1">
+            <span className="font-semibold text-slate-900 dark:text-white">Retrieval Latency Breakdown (Milliseconds)</span>
+            <span className="font-mono text-indigo-600 dark:text-indigo-400">Hybrid mRAG Optimized (&lt;350ms SLA)</span>
           </div>
 
           <div className="h-72 w-full pt-2">

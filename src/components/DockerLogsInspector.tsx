@@ -314,35 +314,35 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
   const warnCount = logs.filter(l => getLogSeverity(l) === 'warn').length;
 
   return (
-    <div className={`rounded-2xl border border-slate-800 bg-slate-900/90 shadow-xl overflow-hidden transition-all ${
-      isFullscreen ? 'fixed inset-4 z-50 flex flex-col bg-slate-950/95 backdrop-blur-md' : 'flex flex-col'
+    <div className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-xl overflow-hidden transition-all ${
+      isFullscreen ? 'fixed inset-4 z-50 flex flex-col bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md' : 'flex flex-col'
     }`}>
       {/* Top Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-slate-800 bg-slate-950/80">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+          <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400">
             <Terminal className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white tracking-tight">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
                 Docker Live Logs Inspector
               </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-800 text-indigo-300 border border-slate-700">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-300 dark:border-slate-700">
                 {agentName}
               </span>
               {isContainerRunning ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   Live Container Stream
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                   Container Inactive
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono mt-0.5">
               $ {dockerCommand}
               {(resolvedContainerId || containerId) && (
                 <span className="ml-2 text-slate-500">[{(resolvedContainerId || containerId || '').slice(0, 12)}]</span>
@@ -351,7 +351,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
                 ({logSource === 'docker_logs' ? 'Docker -f -t' : 'Buffer'})
               </span>
               {fetchLatencyMs !== null && (
-                <span className="ml-2 text-slate-400">({fetchLatencyMs}ms)</span>
+                <span className="ml-2 text-slate-600 dark:text-slate-400">({fetchLatencyMs}ms)</span>
               )}
             </p>
           </div>
@@ -365,8 +365,8 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             onClick={() => setIsPolling(!isPolling)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-all ${
               isPolling
-                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
-                : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
             }`}
             title={isPolling ? 'Pause background polling' : 'Resume background polling'}
           >
@@ -389,7 +389,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             id="docker-logs-poll-interval"
             value={pollIntervalMs}
             onChange={(e) => setPollIntervalMs(Number(e.target.value))}
-            className="appearance-none bg-slate-800 border border-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg focus:outline-none focus:border-indigo-500 font-mono cursor-pointer"
+            className="appearance-none bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs px-2.5 py-1.5 rounded-lg focus:outline-none focus:border-indigo-500 font-mono cursor-pointer"
             title="Polling frequency"
           >
             <option value={1000}>1s poll</option>
@@ -404,10 +404,10 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             <button
               id="docker-logs-restart-container-btn"
               onClick={onRestartContainer}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 hover:text-white border border-indigo-500/40 transition-colors text-xs font-medium"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white border border-indigo-500/40 transition-colors text-xs font-medium"
               title={isContainerRunning ? `Restart ${agentName} Container` : `Start ${agentName} Container`}
             >
-              <RotateCw className="w-3.5 h-3.5 text-indigo-400" />
+              <RotateCw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span className="hidden md:inline">{isContainerRunning ? `Restart ${agentName}` : `Start ${agentName}`}</span>
             </button>
           )}
@@ -417,10 +417,10 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             id="docker-logs-refresh-now"
             onClick={() => fetchLogs(true)}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors disabled:opacity-50 text-xs font-medium"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 transition-colors disabled:opacity-50 text-xs font-medium"
             title="Fetch logs from /api/agents/:agentId/logs now"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-400' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
           </button>
 
@@ -430,8 +430,8 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             onClick={() => setAutoScroll(!autoScroll)}
             className={`p-1.5 rounded-lg border text-xs transition-colors ${
               autoScroll 
-                ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40' 
-                : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200'
+                ? 'bg-indigo-600/20 text-indigo-700 dark:text-indigo-300 border-indigo-500/40' 
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
             title={autoScroll ? 'Auto-scroll is ON' : 'Auto-scroll is OFF'}
           >
@@ -443,10 +443,10 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             <button
               id="docker-logs-copy-errors-btn"
               onClick={() => void handleCopyErrors()}
-              className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-500/30 transition-colors text-[11px] font-medium"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-50 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-500/30 transition-colors text-[11px] font-medium"
               title="Copy only error lines"
             >
-              {copiedErrors ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              {copiedErrors ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
               <span className="hidden sm:inline">{copiedErrors ? 'Copied' : 'Copy Errors'}</span>
             </button>
           )}
@@ -455,17 +455,17 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           <button
             id="docker-logs-copy-btn"
             onClick={() => void handleCopyLogs()}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 transition-colors"
             title="Copy visible logs"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
 
           {/* Download Logs */}
           <button
             id="docker-logs-download-btn"
             onClick={handleDownloadLogs}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 transition-colors"
             title="Download log file"
           >
             <Download className="w-3.5 h-3.5" />
@@ -475,7 +475,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           <button
             id="docker-logs-clear-btn"
             onClick={handleClearLogs}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/30 text-slate-400 hover:text-rose-400 border border-slate-700 transition-colors text-xs font-medium"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-900/30 text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-700 transition-colors text-xs font-medium"
             title="Clear current view"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -486,7 +486,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           <button
             id="docker-logs-fullscreen-btn"
             onClick={() => setIsFullscreen(!isFullscreen)}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors hidden sm:inline-flex"
+            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 transition-colors hidden sm:inline-flex"
             title={isFullscreen ? 'Exit Fullscreen' : 'Expand Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -497,8 +497,8 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       {/* Migration Error Action Banner for OpenClaw */}
       {hasMigrationError && (
         <div className="p-3.5 bg-amber-500/10 border-b border-amber-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 px-4">
-          <div className="flex items-center gap-2.5 text-amber-300 text-xs font-medium">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <div className="flex items-center gap-2.5 text-amber-700 dark:text-amber-300 text-xs font-medium">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>OpenClaw logs suggest running doctor. Review the report and approve fixes in the Native configuration tab.</span>
           </div>
           <button
@@ -514,7 +514,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       )}
 
       {/* Filter & Search Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-950/60 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200/80 dark:border-slate-800/80">
         {/* Search + Regex + Exclude Inputs */}
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="relative flex-1 min-w-[180px] max-w-xs">
@@ -525,8 +525,8 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
               placeholder={useRegex ? 'Regex pattern (e.g. error|timeout)...' : 'Search container logs...'}
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              className={`w-full pl-8 pr-14 py-1.5 rounded-lg bg-slate-900 border text-xs text-slate-200 placeholder-slate-500 focus:outline-none font-mono ${
-                invalidRegex ? 'border-amber-500/70 focus:border-amber-400' : 'border-slate-700 focus:border-indigo-500'
+              className={`w-full pl-8 pr-14 py-1.5 rounded-lg bg-white dark:bg-slate-900 border text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none font-mono ${
+                invalidRegex ? 'border-amber-500/70 focus:border-amber-400' : 'border-slate-300 dark:border-slate-700 focus:border-indigo-500'
               }`}
             />
             <div className="absolute right-1.5 top-1 flex items-center gap-1">
@@ -534,7 +534,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
                 <button
                   type="button"
                   onClick={() => setFilterText('')}
-                  className="text-slate-500 hover:text-slate-300 text-xs px-1"
+                  className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs px-1"
                   title="Clear search"
                 >
                   ×
@@ -546,8 +546,8 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
                 onClick={() => setUseRegex((prev) => !prev)}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
                   useRegex
-                    ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-200'
-                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                    ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-800 dark:text-indigo-200'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Toggle regular expression search"
               >
@@ -562,16 +562,16 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             placeholder="Exclude (comma-sep)..."
             value={excludeText}
             onChange={(e) => setExcludeText(e.target.value)}
-            className="w-40 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
+            className="w-40 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
             title="Hide lines matching any comma-separated term"
           />
 
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={stripTimestampsOnCopy}
               onChange={(e) => setStripTimestampsOnCopy(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-900 text-indigo-500"
+              className="rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-indigo-500"
             />
             <span>Strip timestamps on copy</span>
           </label>
@@ -584,7 +584,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             className={`px-2.5 py-1 rounded-md transition-all font-medium ${
               levelFilter === 'all'
                 ? 'bg-indigo-600 text-white'
-                : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             All ({logs.length})
@@ -595,7 +595,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all font-medium ${
               levelFilter === 'error'
                 ? 'bg-rose-600 text-white'
-                : 'bg-slate-800 text-rose-400 hover:bg-rose-950/30'
+                : 'bg-slate-100 dark:bg-slate-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
             }`}
           >
             <AlertCircle className="w-3 h-3" />
@@ -607,7 +607,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all font-medium ${
               levelFilter === 'warn'
                 ? 'bg-amber-600 text-white'
-                : 'bg-slate-800 text-amber-400 hover:bg-amber-950/30'
+                : 'bg-slate-100 dark:bg-slate-800 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'
             }`}
           >
             <AlertTriangle className="w-3 h-3" />
@@ -619,7 +619,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             className={`px-2.5 py-1 rounded-md transition-all font-medium ${
               levelFilter === 'docker'
                 ? 'bg-cyan-600 text-white'
-                : 'bg-slate-800 text-cyan-400 hover:bg-cyan-950/30'
+                : 'bg-slate-100 dark:bg-slate-800 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-50 dark:hover:bg-cyan-950/30'
             }`}
           >
             Engine
@@ -628,13 +628,13 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       </div>
 
       {manualCopyText !== null && (
-        <div className="p-3 bg-slate-950 border-b border-indigo-500/30 space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-indigo-200">
+        <div className="p-3 bg-slate-50 dark:bg-slate-950 border-b border-indigo-500/30 space-y-2">
+          <div className="flex items-center justify-between text-[11px] text-indigo-800 dark:text-indigo-200">
             <span>Clipboard access is blocked. Select all and press Ctrl+C / Cmd+C to copy:</span>
             <button
               type="button"
               onClick={() => setManualCopyText(null)}
-              className="text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800"
+              className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800"
             >
               Close
             </button>
@@ -644,7 +644,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
             value={manualCopyText}
             onFocus={(e) => e.currentTarget.select()}
             rows={4}
-            className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 font-mono text-[11px] text-slate-200"
+            className="w-full rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 p-2 font-mono text-[11px] text-slate-800 dark:text-slate-200"
           />
         </div>
       )}
@@ -653,7 +653,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       <div
         ref={logsContainerRef}
         id="docker-logs-console-window"
-        className={`bg-slate-950 font-mono text-xs text-slate-300 p-4 overflow-y-auto leading-relaxed select-text ${
+        className={`bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-700 dark:text-slate-300 p-4 overflow-y-auto leading-relaxed select-text ${
           isFullscreen ? 'flex-1 min-h-[400px]' : 'h-80 max-h-96'
         }`}
       >
@@ -665,14 +665,14 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
               return (
                 <div 
                   key={idx} 
-                  className={`group flex items-start gap-2 px-1.5 py-0.5 rounded hover:bg-slate-900/60 transition-colors font-mono ${
+                  className={`group flex items-start gap-2 px-1.5 py-0.5 rounded hover:bg-slate-100/60 dark:hover:bg-slate-900/60 transition-colors font-mono ${
                     severity === 'error'
-                      ? 'bg-rose-950/20 text-rose-300 border-l-2 border-rose-500 pl-2'
+                      ? 'bg-rose-50 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 border-l-2 border-rose-500 pl-2'
                       : severity === 'warn'
-                      ? 'bg-amber-950/20 text-amber-300 border-l-2 border-amber-500 pl-2'
+                      ? 'bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300 border-l-2 border-amber-500 pl-2'
                       : severity === 'docker'
-                      ? 'text-cyan-300'
-                      : 'text-slate-300'
+                      ? 'text-cyan-700 dark:text-cyan-300'
+                      : 'text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <span className="text-slate-600 select-none text-[10px] w-8 text-right shrink-0 pt-0.5">
@@ -692,15 +692,15 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center h-full text-center py-12 text-slate-500">
-            <Terminal className="w-8 h-8 mb-2 opacity-40 text-indigo-400" />
-            <p className="text-sm font-medium text-slate-400">No logs found matching your filter criteria.</p>
+            <Terminal className="w-8 h-8 mb-2 opacity-40 text-indigo-600 dark:text-indigo-400" />
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-400">No logs found matching your filter criteria.</p>
             <p className="text-xs text-slate-600 mt-1">
               Container is active and polling `/api/agents/{agentId}/logs`.
             </p>
             {filterText && (
               <button
                 onClick={() => setFilterText('')}
-                className="mt-3 px-3 py-1 rounded-md bg-slate-800 text-indigo-300 text-xs font-sans hover:bg-slate-700 transition-colors"
+                className="mt-3 px-3 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 text-xs font-sans hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
               >
                 Clear Search Filter
               </button>
@@ -710,10 +710,10 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
       </div>
 
       {/* Bottom Status Bar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-950 border-t border-slate-800 text-[11px] text-slate-500 font-mono">
+      <div className="flex items-center justify-between px-4 py-2 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 font-mono">
         <div className="flex items-center gap-3">
-          <span>Total: <strong className="text-slate-300">{logs.length}</strong> lines</span>
-          <span>Showing: <strong className="text-indigo-300">{filteredLogs.length}</strong></span>
+          <span>Total: <strong className="text-slate-700 dark:text-slate-300">{logs.length}</strong> lines</span>
+          <span>Showing: <strong className="text-indigo-700 dark:text-indigo-300">{filteredLogs.length}</strong></span>
           {lastFetchedTime && (
             <span className="hidden sm:inline flex items-center gap-1">
               <Clock className="w-3 h-3 text-slate-600" />

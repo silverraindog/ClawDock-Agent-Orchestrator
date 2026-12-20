@@ -27,7 +27,12 @@ import {
   PackageCheck,
   Database,
   FileJson,
-  Keyboard
+  Keyboard,
+  LayoutGrid,
+  Sun,
+  Moon,
+  Rows3,
+  Rows4
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -118,7 +123,10 @@ import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { ConfigSnapshotHistoryModal } from './components/ConfigSnapshotHistoryModal';
+import { SUPPORTED_AGENT_IDS } from './utils/configPreflight';
+import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from './utils/diagnosticBundle';
 
+const FleetOverviewTab = lazy(() => import('./components/FleetOverviewTab').then(m => ({ default: m.FleetOverviewTab })));
 const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
 const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
 const MemoryHubTab = lazy(() => import('./components/MemoryHubTab').then(m => ({ default: m.MemoryHubTab })));
@@ -143,6 +151,13 @@ import { RestartConfirmModal } from './components/RestartConfirmModal';
 import { useToastQueue } from './hooks/useToastQueue';
 import { useDockerStatus } from './hooks/useDockerStatus';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useUiPreferences } from './hooks/useUiPreferences';
+import { useConfigHistory } from './hooks/useConfigHistory';
+import { useUnsavedChanges } from './hooks/useUnsavedChanges';
+import { useGatewayStatus } from './hooks/useGatewayStatus';
+import { useAgentSkillsState } from './hooks/useAgentSkillsState';
+import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
+import { useUpdatesManager } from './hooks/useUpdatesManager';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
 import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
 import { ConfigInjectionAlert, InjectionStatusInfo } from './components/ConfigInjectionAlert';
@@ -159,10 +174,16 @@ export default function App() {
   const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
   const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
-  const [pendingAgentSwitch, setPendingAgentSwitch] = useState<{
-    targetAgentId: AgentId;
-    targetTab?: MainTab;
-  } | null>(null);
+  const {
+    theme,
+    density,
+    menuLayout,
+    isCompact,
+    isDark,
+    toggleTheme,
+    toggleDensity,
+    toggleMenuLayout: handleToggleMenuLayout,
+  } = useUiPreferences();
   const switchAfterSaveRef = useRef<{ targetAgentId: AgentId; targetTab?: MainTab } | null>(null);
 
   const [agents, setAgents] = useState<AgentInfo[]>(() => {
@@ -201,53 +222,44 @@ export default function App() {
     } catch {}
     return [];
   });
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
   const [selectedAgentId, setSelectedAgentId] = useState<AgentId>('hermes-agent');
+  const selectedAgentIdRef = useRef(selectedAgentId);
+  selectedAgentIdRef.current = selectedAgentId;
   const [configs, setConfigs] = useState<Record<AgentId, AgentFullConfig>>(DEFAULT_CONFIGS);
+  const configsRef = useRef(configs);
+  configsRef.current = configs;
   const [savedConfigs, setSavedConfigs] = useState<Record<AgentId, AgentFullConfig>>(() =>
     JSON.parse(JSON.stringify(DEFAULT_CONFIGS))
   );
-  const [skills, setSkills] = useState<SkillItem[]>(INITIAL_SKILLS);
-  const [agentSkillsMap, setAgentSkillsMap] = useState<Record<AgentId, AgentInstalledSkill[]>>(() => {
-    try {
-      const local = getLocalPersistence()?.agentSkills;
-      if (local && typeof local === 'object') {
-        return {
-          ...DEFAULT_AGENT_INSTALLED_SKILLS,
-          ...local,
-        };
-      }
-    } catch {}
-    return DEFAULT_AGENT_INSTALLED_SKILLS;
-  });
-  const [loadingAgentSkills, setLoadingAgentSkills] = useState(false);
-  const [busySkillAction, setBusySkillAction] = useState<{
-    agentId: AgentId;
-    skillId: string;
-    type: 'upgrade' | 'reinstall' | 'upgrade-all' | 'remove';
-  } | null>(null);
-  const [skillOperationLogs, setSkillOperationLogs] = useState<Partial<Record<AgentId, string[]>>>({});
-  const [mcpServers, setMcpServers] = useState<MCPServerConfig[]>(INITIAL_MCP_SERVERS);
-  const [presets, setPresets] = useState<ModelPresetSnapshot[]>(() => {
-    return getLocalPresets();
-  });
+  const savedConfigsRef = useRef(savedConfigs);
+  savedConfigsRef.current = savedConfigs;
+  const {
+    recordChange: recordConfigChange,
+    undo: undoConfigHistory,
+    redo: redoConfigHistory,
+    getStackInfo: getConfigHistoryInfo,
+  } = useConfigHistory();
+  const updateAgentConfigWithHistory = useCallback(
+    (agentId: AgentId, nextCfg: AgentFullConfig) => {
+      const prevCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
+      recordConfigChange(agentId, prevCfg, nextCfg);
+      setConfigs((prev) => {
+        const next = { ...prev, [agentId]: nextCfg };
+        configsRef.current = next;
+        saveLocalPersistence('configs', next);
+        return next;
+      });
+    },
+    [recordConfigChange]
+  );
   const [lastKnownGoodConfigs, setLastKnownGoodConfigs] = useState<Record<AgentId, LastKnownGoodConfigSnapshot>>(() => {
     return getLocalLastKnownGoodConfigs();
   });
   const [checkpointHistoryMap, setCheckpointHistoryMap] = useState<Record<AgentId, LastKnownGoodConfigSnapshot[]>>(() => {
     return getLocalCheckpointHistory() as Record<AgentId, LastKnownGoodConfigSnapshot[]>;
   });
-  const [updates, setUpdates] = useState<SystemUpdateItem[]>(() => {
-    try {
-      const local = getLocalUpdates();
-      if (local && local.length > 0) {
-        return local;
-      }
-    } catch {}
-    return INITIAL_UPDATES;
-  });
-  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [isSyncingRemote, setIsSyncingRemote] = useState(false);
-  const [lastCheckedUpdatesTime, setLastCheckedUpdatesTime] = useState('5 mins ago');
   const [injectionAlertsMap, setInjectionAlertsMap] = useState<Partial<Record<AgentId, InjectionStatusInfo>>>({});
   const [injectionVerboseLogsMap, setInjectionVerboseLogsMap] = useState<Partial<Record<AgentId, VerboseLogData>>>({});
   const [connectionStatus, setConnectionStatus] = useState<{
@@ -278,21 +290,9 @@ export default function App() {
     if (currentTab !== 'config') setOpenDoctorInConfig(false);
   }, [currentTab]);
   const { toasts, addToast, removeToast } = useToastQueue();
-  const [gatewayStatus, setGatewayStatus] = useState<GatewayOnboardingStatus>({
-    checked: false,
-    modeExists: false,
-    needsSetup: false,
-    mode: undefined,
-    port: 8082,
-    bind: 'lan',
-    message: 'Verifying gateway.mode in persistence.json...'
-  });
-  const [isSettingUpGateway, setIsSettingUpGateway] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
-  const [isBulkUpdateSummaryOpen, setIsBulkUpdateSummaryOpen] = useState(false);
-  const [lastBulkUpdate, setLastBulkUpdate] = useState<SystemUpdateItem[]>([]);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDiscoveryOpen, setIsDiscoveryOpen] = useState(false);
   const [versionErrors, setVersionErrors] = useState<Record<string, boolean>>({});
@@ -314,6 +314,147 @@ export default function App() {
     '[Hermes Core] Channel listener: Telegram polling active [@developer, @admin]',
     '[Hermes Core] Ready for autonomous tasks on port 8080'
   ]);
+
+  const {
+    dirtyEntriesByAgent,
+    dirtyAgentIds,
+    dirtyCountByAgent,
+    currentDirtyEntries,
+    isCurrentAgentDirty,
+    pendingAgentSwitch,
+    setPendingAgentSwitch,
+    handleRequestAgentSwitch,
+  } = useUnsavedChanges({
+    configs,
+    savedConfigs,
+    selectedAgentId,
+    setSelectedAgentId,
+    setCurrentTab,
+  });
+
+  const handleUndoConfig = useCallback(
+    (agentId: AgentId = selectedAgentIdRef.current) => {
+      const currentCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
+      const restored = undoConfigHistory(agentId, currentCfg);
+      if (!restored) return;
+      setConfigs((prev) => {
+        const next = { ...prev, [agentId]: restored };
+        configsRef.current = next;
+        saveLocalPersistence('configs', next);
+        return next;
+      });
+    },
+    [undoConfigHistory]
+  );
+
+  const handleRedoConfig = useCallback(
+    (agentId: AgentId = selectedAgentIdRef.current) => {
+      const currentCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
+      const restored = redoConfigHistory(agentId, currentCfg);
+      if (!restored) return;
+      setConfigs((prev) => {
+        const next = { ...prev, [agentId]: restored };
+        configsRef.current = next;
+        saveLocalPersistence('configs', next);
+        return next;
+      });
+    },
+    [redoConfigHistory]
+  );
+
+  const handleResetConfigToSaved = useCallback(
+    (agentId: AgentId = selectedAgentIdRef.current) => {
+      const saved = savedConfigsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
+      updateAgentConfigWithHistory(agentId, JSON.parse(JSON.stringify(saved)));
+      const label = agentsRef.current.find((a) => a.id === agentId)?.name || agentId;
+      addToast('info', 'Reset to Saved', `Reverted ${label} editor to last saved config (undoable).`);
+    },
+    [updateAgentConfigWithHistory, addToast]
+  );
+
+  const handleDiscardAllUnsaved = useCallback(() => {
+    if (dirtyAgentIds.length === 0) return;
+    const count = dirtyAgentIds.length;
+    dirtyAgentIds.forEach((id) => {
+      const saved = savedConfigsRef.current[id] || DEFAULT_CONFIGS[id];
+      updateAgentConfigWithHistory(id, JSON.parse(JSON.stringify(saved)));
+    });
+    addToast('info', 'Unsaved Drafts Discarded', `Reverted unsaved edits across ${count} agent(s).`);
+  }, [dirtyAgentIds, updateAgentConfigWithHistory, addToast]);
+
+  const {
+    gatewayStatus,
+    isSettingUpGateway,
+    logPersistenceStateForGatewayWrite,
+    handleSetupGateway,
+    checkGatewayOnboarding,
+  } = useGatewayStatus({
+    configsRef,
+    setConfigs,
+    setSavedConfigs,
+    setContainerLogs,
+    addToast,
+  });
+
+  const {
+    agentSkillsMap,
+    setAgentSkillsMap,
+    loadingAgentSkills,
+    busySkillAction,
+    skillOperationLogs,
+    loadAgentInstalledSkills,
+    handleUpgradeAgentSkill,
+    handleUpgradeAllAgentSkills,
+    handleReinstallAgentSkill,
+    handleRemoveAgentSkill,
+  } = useAgentSkillsState({
+    selectedAgentId,
+    selectedAgentIdRef,
+    currentTab,
+    addToast,
+  });
+
+  const {
+    skills,
+    setSkills,
+    mcpServers,
+    setMcpServers,
+    presets,
+    setPresets,
+    isSyncingRemote,
+    handleToggleSkill,
+    handleBatchToggleSkills,
+    handleAddCustomSkill,
+    handleToggleMCPServer,
+    handleTestMCPServer,
+    handleAddCustomMCPServer,
+    handleDeleteMCPServer,
+    handleBatchAddMCPServers,
+    handleSyncOpenClawRemote,
+    handleSavePresets,
+    handleApplyPresetToAgent,
+    handleApplyPresetToAllAgents,
+  } = usePresetsAndCatalog({
+    selectedAgentIdRef,
+    configsRef,
+    setConfigs,
+    setAgentSkillsMap,
+    onRecordConfigChange: recordConfigChange,
+    addToast,
+  });
+
+  const {
+    setUpdates,
+    isBulkUpdateSummaryOpen,
+    setIsBulkUpdateSummaryOpen,
+    lastBulkUpdate,
+  } = useUpdatesManager({
+    agents,
+    setAgents,
+    setSkills,
+    setContainerLogs,
+    addToast,
+  });
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [bulkOperationLogs, setBulkOperationLogs] = useState<any[]>([]);
@@ -379,52 +520,7 @@ export default function App() {
     } catch {}
   }, [execHistory]);
 
-  const loadAgentInstalledSkills = useCallback(async (agentId: AgentId, showSpinner: boolean = false) => {
-    if (showSpinner) setLoadingAgentSkills(true);
-    try {
-      const result = await fetchAgentInstalledSkills(agentId);
-      if (result.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [agentId]: result.skills };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-      }
-    } finally {
-      if (showSpinner) setLoadingAgentSkills(false);
-    }
-  }, []);
 
-  useEffect(() => {
-    ALLOWED_SKILL_AGENT_IDS.forEach(id => {
-      loadAgentInstalledSkills(id, id === selectedAgentIdRef.current);
-    });
-  }, [loadAgentInstalledSkills]);
-
-  useEffect(() => {
-    loadAgentInstalledSkills(selectedAgentId, currentTab === 'agent-skills');
-  }, [selectedAgentId, currentTab, loadAgentInstalledSkills]);
-
-  const [menuLayout, setMenuLayout] = useState<'stacked' | 'docked_bottom'>(() => {
-    try {
-      return (localStorage.getItem('clawdock_menu_layout') as any) || 'stacked';
-    } catch {
-      return 'stacked';
-    }
-  });
-
-  const handleToggleMenuLayout = () => {
-    setMenuLayout(prev => {
-      const next = prev === 'stacked' ? 'docked_bottom' : 'stacked';
-      try {
-        localStorage.setItem('clawdock_menu_layout', next);
-      } catch {}
-      return next;
-    });
-  };
-
-  const selectedAgentIdRef = useRef(selectedAgentId);
-  selectedAgentIdRef.current = selectedAgentId;
 
   const refreshAgentVersions = useCallback(async (targetId?: string) => {
     const agentIds = targetId ? [targetId] : ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
@@ -707,11 +803,7 @@ export default function App() {
     saveLocalPersistence('configs', configs);
   }, [configs]);
 
-  // Persist agent states to localStorage whenever agents state changes
-  const agentsRef = useRef(agents);
-  useEffect(() => {
-    agentsRef.current = agents;
-  }, [agents]);
+
 
   const consecutivePingFailuresRef = useRef<Map<string, number>>(new Map());
 
@@ -817,10 +909,7 @@ export default function App() {
     saveLocalAgentStates(localMap);
   }, [agents]);
 
-  // Persist updates to localStorage whenever updates change
-  useEffect(() => {
-    saveLocalUpdates(updates);
-  }, [updates]);
+
 
   // Helper function: triggers docker exec command via backend to read specific config file path and inject into configs state
   const fetchAndInjectConfig = async (agentId: AgentId) => {
@@ -1165,300 +1254,7 @@ export default function App() {
 
 
 
-  const logPersistenceStateForGatewayWrite = async (
-    contextLabel: string,
-    attemptedPayload?: any
-  ): Promise<Record<string, any> | null> => {
-    let backendPersistence: Record<string, any> | null = null;
-    try {
-      const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
-      if (res.ok) {
-        const json = await res.json().catch(() => null);
-        backendPersistence = json?.data ?? json ?? {};
-      }
-    } catch (err) {
-      console.warn(`[Gateway Defensive Check] [${contextLabel}] Failed to fetch /api/persistence:`, err);
-    }
 
-    const localSnapshot = getLocalPersistence();
-    const topMode = backendPersistence?.gateway?.mode;
-    const ocMode = backendPersistence?.configs?.openclaw?.gateway?.mode;
-    const isMissingOrClobbered =
-      !backendPersistence ||
-      (typeof topMode !== 'string' || !topMode.trim()) &&
-      (typeof ocMode !== 'string' || !ocMode.trim());
-
-    const logFn = isMissingOrClobbered ? console.warn : console.info;
-    logFn(
-      `[Gateway Defensive Check] ${contextLabel} | topGateway.mode=${JSON.stringify(topMode ?? null)} | openclaw.gateway.mode=${JSON.stringify(ocMode ?? null)} | local.mode=${JSON.stringify(localSnapshot?.gateway?.mode ?? null)}`
-    );
-
-    return backendPersistence;
-  };
-
-  const handleSetupGateway = async (options?: {
-    mode?: string;
-    port?: number;
-    bind?: string;
-    authToken?: string;
-    auto?: boolean;
-  }) => {
-    const mode = (options?.mode || 'local').trim() || 'local';
-    const port = Number(options?.port) || 8082;
-    const bind = (options?.bind || 'lan').trim() || 'lan';
-    const authToken = options?.authToken || '';
-    const auto = Boolean(options?.auto);
-
-    setIsSettingUpGateway(true);
-    try {
-      const gatewayPayload = {
-        mode,
-        port,
-        bind,
-        auth: { mode: 'token', token: authToken },
-        onboardedAt: new Date().toISOString()
-      };
-
-      await logPersistenceStateForGatewayWrite('handleSetupGateway (BEFORE write)', gatewayPayload);
-
-      const res = await fetch('/api/gateway/onboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...gatewayPayload, auto })
-      });
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: Failed to onboard gateway`);
-      }
-
-      const data = await res.json().catch(() => ({}));
-      const savedGateway = data?.gateway || gatewayPayload;
-
-      // Sync gateway metadata into persistence.json (both top-level gateway and configs.openclaw.gateway)
-      const nextOpenClawCfg: AgentFullConfig = {
-        ...(configs.openclaw || DEFAULT_CONFIGS.openclaw),
-        gateway: {
-          ...((configs.openclaw as AgentFullConfig)?.gateway || {}),
-          ...savedGateway
-        }
-      };
-      const nextConfigsSnapshot = { ...configs, openclaw: nextOpenClawCfg };
-      const persistSyncRes = await fetch('/api/persistence', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          gateway: savedGateway,
-          configs: nextConfigsSnapshot
-        })
-      });
-      if (!persistSyncRes.ok) {
-        console.warn(`[handleSetupGateway] /api/persistence PUT returned HTTP ${persistSyncRes.status}`);
-      }
-
-      await logPersistenceStateForGatewayWrite('handleSetupGateway (AFTER write)', savedGateway);
-
-      saveLocalPersistence('gateway', savedGateway);
-      setConfigs(prev => {
-        const nextOpenClaw: AgentFullConfig = {
-          ...(prev.openclaw || DEFAULT_CONFIGS.openclaw),
-          gateway: {
-            ...((prev.openclaw as AgentFullConfig)?.gateway || {}),
-            ...savedGateway
-          }
-        };
-        const nextConfigs = { ...prev, openclaw: nextOpenClaw };
-        saveLocalPersistence('configs', nextConfigs);
-        return nextConfigs;
-      });
-      setSavedConfigs(savedPrev => {
-        const baseOpenClaw = (savedPrev.openclaw || DEFAULT_CONFIGS.openclaw) as AgentFullConfig;
-        return {
-          ...savedPrev,
-          openclaw: JSON.parse(JSON.stringify({
-            ...baseOpenClaw,
-            gateway: { ...(baseOpenClaw.gateway || {}), ...savedGateway }
-          }))
-        };
-      });
-
-      setGatewayStatus({
-        checked: true,
-        modeExists: true,
-        needsSetup: false,
-        validationFailed: false,
-        clobbered: false,
-        mode: savedGateway.mode,
-        port: savedGateway.port,
-        bind: savedGateway.bind,
-        autoOnboarded: auto,
-        message: auto
-          ? `Auto-onboarded gateway.mode="${savedGateway.mode}" in persistence.json and OpenClaw config.`
-          : `Gateway initialized with mode="${savedGateway.mode}" (port ${savedGateway.port}, bind ${savedGateway.bind}).`,
-        lastCheckedAt: new Date().toISOString()
-      });
-
-      setContainerLogs(prev => [
-        ...prev,
-        `[${new Date().toLocaleTimeString()}] [gateway] ${auto ? 'Auto-onboarded' : 'Setup'} OpenClaw gateway.mode=${savedGateway.mode} (port=${savedGateway.port}, bind=${savedGateway.bind})`
-      ]);
-
-      addToast(
-        'success',
-        auto ? 'Gateway Auto-Onboarded' : 'Gateway Initialized',
-        `Persisted gateway.mode="${savedGateway.mode}" to persistence.json and OpenClaw config.`
-      );
-    } catch (err: any) {
-      const errMsg = err?.message || 'Unable to initialize gateway configuration';
-      setGatewayStatus(prev => ({
-        ...prev,
-        checked: true,
-        modeExists: false,
-        needsSetup: true,
-        validationFailed: true,
-        clobbered: true,
-        error: errMsg,
-        message: "Gateway validation failed or configuration was clobbered. Click 'Reset/Re-onboard' in Diagnostics to restore gateway.mode='local'.",
-        lastCheckedAt: new Date().toISOString()
-      }));
-      addToast('error', 'Gateway Onboarding Required', errMsg);
-    } finally {
-      setIsSettingUpGateway(false);
-    }
-  };
-
-  const checkGatewayOnboarding = async (autoOnboardIfMissing = false) => {
-    const VALID_GATEWAY_MODES = new Set(['local', 'remote', 'gateway']);
-
-    try {
-      const [persistRes, statusRes] = await Promise.all([
-        fetch('/api/persistence', { headers: { Accept: 'application/json' } }),
-        fetch('/api/gateway/status', { headers: { Accept: 'application/json' } }).catch(() => null)
-      ]);
-
-      if (!persistRes.ok) {
-        throw new Error(`HTTP ${persistRes.status}: Failed to read persistence.json`);
-      }
-
-      const payload = await persistRes.json();
-      const persistedData = payload?.data || {};
-      const topGateway = persistedData?.gateway;
-      const openclawGateway = persistedData?.configs?.openclaw?.gateway;
-      const statusPayload = statusRes && statusRes.ok ? await statusRes.json().catch(() => null) : null;
-
-      const pickGatewayWithMode = (...candidates: any[]) => {
-        const objects = candidates.filter(c => c && typeof c === 'object' && !Array.isArray(c));
-        return objects.find(c => typeof c.mode === 'string' && c.mode.trim().length > 0) || objects[0] || null;
-      };
-      const resolvedGateway = pickGatewayWithMode(topGateway, openclawGateway, statusPayload?.gateway);
-
-      const modeValue = typeof resolvedGateway?.mode === 'string' ? resolvedGateway.mode.trim() : '';
-      const hasMode = modeValue.length > 0;
-      const isModeValid = hasMode && VALID_GATEWAY_MODES.has(modeValue);
-      const isPortValid =
-        resolvedGateway?.port === undefined ||
-        (Number.isFinite(Number(resolvedGateway.port)) && Number(resolvedGateway.port) > 0 && Number(resolvedGateway.port) <= 65535);
-      const backendReportedMissing = Boolean(
-        statusPayload?.needsSetup ||
-        statusPayload?.clobbered ||
-        statusPayload?.containerLogBlocked ||
-        (Array.isArray(statusPayload?.missingFiles) && statusPayload.missingFiles.length > 0)
-      );
-      const isConfigClobbered = !hasMode || !isModeValid || !isPortValid || backendReportedMissing;
-
-      if (!isConfigClobbered) {
-        setGatewayStatus({
-          checked: true,
-          modeExists: true,
-          needsSetup: false,
-          validationFailed: false,
-          clobbered: false,
-          mode: modeValue,
-          port: Number(resolvedGateway?.port) || 8082,
-          bind: resolvedGateway?.bind || 'lan',
-          message: `Gateway mode "${modeValue}" verified in persistence.json and OpenClaw config.`,
-          lastCheckedAt: new Date().toISOString()
-        });
-        setConfigs(prev => ({
-          ...prev,
-          openclaw: {
-            ...(prev.openclaw || DEFAULT_CONFIGS.openclaw),
-            gateway: {
-              ...((prev.openclaw as AgentFullConfig)?.gateway || {}),
-              ...resolvedGateway
-            }
-          }
-        }));
-        setSavedConfigs(savedPrev => {
-          const baseOpenClaw = (savedPrev.openclaw || DEFAULT_CONFIGS.openclaw) as AgentFullConfig;
-          return {
-            ...savedPrev,
-            openclaw: JSON.parse(JSON.stringify({
-              ...baseOpenClaw,
-              gateway: { ...(baseOpenClaw.gateway || {}), ...resolvedGateway }
-            }))
-          };
-        });
-        return;
-      }
-
-      // Gateway configuration is missing, invalid, or clobbered
-      const missingFilesList: string[] = Array.isArray(statusPayload?.missingFiles) ? statusPayload.missingFiles : [];
-      const failureReason = !hasMode
-        ? "Missing 'gateway.mode' in persistence.json (configuration may be clobbered)."
-        : !isModeValid
-          ? `Invalid gateway.mode="${modeValue}" detected in persistence.json.`
-          : !isPortValid
-            ? `Invalid gateway.port="${resolvedGateway?.port}" detected in persistence.json.`
-            : statusPayload?.containerLogBlocked
-              ? 'OpenClaw container logs report "Gateway start blocked: existing config is missing gateway.mode".'
-              : missingFilesList.length > 0
-                ? `OpenClaw config file(s) missing gateway.mode: ${missingFilesList.join(', ')}`
-                : 'OpenClaw gateway configuration needs onboarding.';
-
-      setGatewayStatus({
-        checked: true,
-        modeExists: hasMode && !backendReportedMissing,
-        needsSetup: true,
-        validationFailed: true,
-        clobbered: true,
-        mode: hasMode ? modeValue : undefined,
-        port: Number(resolvedGateway?.port) || 8082,
-        bind: resolvedGateway?.bind || 'lan',
-        missingFiles: missingFilesList,
-        containerLogBlocked: Boolean(statusPayload?.containerLogBlocked),
-        error: failureReason,
-        message: `${failureReason} Use 'Reset/Re-onboard' to re-initialize gateway.mode='local'.`,
-        lastCheckedAt: new Date().toISOString()
-      });
-
-      if (autoOnboardIfMissing) {
-        addToast(
-          'info',
-          'Gateway Auto-Onboarding Triggered',
-          "gateway.mode was missing or clobbered in OpenClaw config — initializing gateway.mode='local'."
-        );
-        await handleSetupGateway({ mode: isModeValid ? modeValue : 'local', port: Number(resolvedGateway?.port) || 8082, bind: resolvedGateway?.bind || 'lan', auto: true });
-      }
-    } catch (err: any) {
-      setGatewayStatus({
-        checked: true,
-        modeExists: false,
-        needsSetup: true,
-        validationFailed: true,
-        clobbered: true,
-        port: 8082,
-        bind: 'lan',
-        error: err?.message || 'Could not inspect persistence.json',
-        message: "Gateway validation failed while inspecting persistence.json. Click 'Reset/Re-onboard' to initialize gateway.mode='local'.",
-        lastCheckedAt: new Date().toISOString()
-      });
-    }
-  };
-
-  // Auto-onboarding check on mount: verifies if gateway.mode exists in persistence.json
-  useEffect(() => {
-    checkGatewayOnboarding(true);
-  }, []);
 
   const currentAgent = agents?.find(a => a.id === selectedAgentId) || agents?.[0] || {
     id: selectedAgentId || 'zeroclaw',
@@ -1527,6 +1323,83 @@ export default function App() {
       setIsDetecting(false);
     }
   }, [addToast]);
+
+  const handleDetectAllAgents = useCallback(async () => {
+    setIsDetecting(true);
+    try {
+      const results = await Promise.all(
+        SUPPORTED_AGENT_IDS.map(async (id) => {
+          try {
+            const res = await fetch(`/api/agents/${encodeURIComponent(id)}/detect`);
+            if (!res.ok) return null;
+            const data = await res.json();
+            return { id, data };
+          } catch {
+            return null;
+          }
+        })
+      );
+      const byId = new Map<AgentId, any>();
+      for (const r of results) {
+        if (r) byId.set(r.id, r.data);
+      }
+      if (byId.size > 0) {
+        setAgents((prev) => {
+          const base = prev.length > 0 ? prev : INITIAL_AGENTS;
+          let changed = prev.length === 0;
+          const next = base.map((a) => {
+            const data = byId.get(a.id);
+            if (!data) return a;
+            const nextStatus = (data.status as any) || a.status;
+            const nextCid = data.containerId || a.containerId;
+            const nextUptime =
+              typeof data.uptimeSeconds === 'number'
+                ? nextStatus === 'running'
+                  ? data.uptimeSeconds
+                  : 0
+                : nextStatus === 'running'
+                  ? a.uptimeSeconds
+                  : 0;
+            if (a.status !== nextStatus || a.containerId !== nextCid) {
+              changed = true;
+              return { ...a, status: nextStatus, containerId: nextCid, uptimeSeconds: nextUptime };
+            }
+            return a;
+          });
+          return changed ? next : prev;
+        });
+      }
+      addToast(
+        'success',
+        'Fleet Detection Completed',
+        `Probed ${byId.size || SUPPORTED_AGENT_IDS.length} agent containers.`
+      );
+    } catch {
+      addToast('info', 'Fleet Detection Completed', 'Finished checking fleet container states.');
+    } finally {
+      setIsDetecting(false);
+    }
+  }, [addToast]);
+
+  const handleDownloadSupportBundle = useCallback(async () => {
+    try {
+      const result = await buildDiagnosticSupportBundle({
+        agents: agentsRef.current.length > 0 ? agentsRef.current : INITIAL_AGENTS,
+        configs: configsRef.current,
+        savedConfigs: savedConfigsRef.current,
+        dockerInfo,
+        containerLogs,
+      });
+      downloadDiagnosticBundle(result.json, result.fileName);
+      addToast(
+        'success',
+        'Support Bundle Downloaded',
+        `Saved ${result.fileName} (${result.redactedConfigFields} secret field(s) redacted${result.serverIncluded ? ', includes server diagnostics' : ''}).`
+      );
+    } catch (err: any) {
+      addToast('error', 'Support Bundle Failed', err?.message || 'Could not generate diagnostic support bundle.');
+    }
+  }, [dockerInfo, containerLogs, addToast]);
 
   // Start agent container
   const handleStartAgent = async (agentId: AgentId) => {
@@ -2493,51 +2366,7 @@ export default function App() {
     }
   };
 
-  const dirtyEntriesByAgent = useMemo(() => {
-    const result = {} as Record<AgentId, ReturnType<typeof computeConfigDiff>>;
-    const ids = Object.keys(DEFAULT_CONFIGS) as AgentId[];
-    for (const id of ids) {
-      result[id] = computeConfigDiff(
-        savedConfigs[id] || DEFAULT_CONFIGS[id],
-        configs[id] || DEFAULT_CONFIGS[id]
-      );
-    }
-    return result;
-  }, [configs, savedConfigs]);
 
-  const dirtyAgentIds = useMemo(
-    () => (Object.keys(dirtyEntriesByAgent) as AgentId[]).filter((id) => dirtyEntriesByAgent[id].length > 0),
-    [dirtyEntriesByAgent]
-  );
-
-  const currentDirtyEntries = dirtyEntriesByAgent[selectedAgentId] || [];
-  const isCurrentAgentDirty = currentDirtyEntries.length > 0;
-
-  const handleRequestAgentSwitch = useCallback(
-    (targetAgentId: AgentId, targetTab?: MainTab) => {
-      if (targetAgentId === selectedAgentId) {
-        if (targetTab) setCurrentTab(targetTab);
-        return;
-      }
-      if ((dirtyEntriesByAgent[selectedAgentId] || []).length > 0) {
-        setPendingAgentSwitch({ targetAgentId, targetTab });
-        return;
-      }
-      setSelectedAgentId(targetAgentId);
-      if (targetTab) setCurrentTab(targetTab);
-    },
-    [selectedAgentId, dirtyEntriesByAgent]
-  );
-
-  useEffect(() => {
-    if (dirtyAgentIds.length === 0) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [dirtyAgentIds.length]);
 
   const handleSaveConfigRef = useRef(handleSaveConfig);
   handleSaveConfigRef.current = handleSaveConfig;
@@ -2569,6 +2398,8 @@ export default function App() {
         handleRequestAgentSwitch(target.id);
       }
     },
+    onUndo: () => handleUndoConfig(),
+    onRedo: () => handleRedoConfig(),
   });
 
   // Restore Last Known Good Configuration (LKGC) for an agent
@@ -2586,9 +2417,7 @@ export default function App() {
     try {
       // 1. Restore the configuration into state
       const restoredConfig = JSON.parse(JSON.stringify(snapshot.config));
-      const nextConfigs = { ...configs, [agentId]: restoredConfig };
-      setConfigs(nextConfigs);
-      saveLocalPersistence('configs', nextConfigs);
+      updateAgentConfigWithHistory(agentId, restoredConfig);
 
       // 2. Restore native file if available
       if (snapshot.nativeContent) {
@@ -2632,9 +2461,7 @@ export default function App() {
     try {
       // 1. Restore the configuration into state
       const restoredConfig = JSON.parse(JSON.stringify(snapshot.config));
-      const nextConfigs = { ...configs, [agentId]: restoredConfig };
-      setConfigs(nextConfigs);
-      saveLocalPersistence('configs', nextConfigs);
+      updateAgentConfigWithHistory(agentId, restoredConfig);
 
       // 2. Restore native file if available
       if (snapshot.nativeContent) {
@@ -2798,308 +2625,8 @@ export default function App() {
 
   // Reset config to defaults
   const handleResetDefaults = () => {
-    setConfigs(prev => ({
-      ...prev,
-      [selectedAgentId]: DEFAULT_CONFIGS[selectedAgentId]
-    }));
+    updateAgentConfigWithHistory(selectedAgentId, JSON.parse(JSON.stringify(DEFAULT_CONFIGS[selectedAgentId])));
     addToast('info', 'Defaults Restored', `Restored factory defaults for ${currentAgent.name}`);
-  };
-
-  // Toggle skill installation (also syncs with active agent's installed skills)
-  const handleToggleSkill = (skillId: string) => {
-    const targetSkill = skills.find(s => s.id === skillId);
-    const activeAgentId = selectedAgentIdRef.current;
-    const nextInstalled = targetSkill ? !targetSkill.installed : false;
-
-    setSkills(prev => prev.map(s => {
-      if (s.id === skillId) {
-        addToast(
-          nextInstalled ? 'success' : 'info',
-          nextInstalled ? 'Skill Installed' : 'Skill Removed',
-          `${s.name} ${nextInstalled ? 'added to' : 'removed from'} ${activeAgentId}.`
-        );
-        return { ...s, installed: nextInstalled };
-      }
-      return s;
-    }));
-
-    if (targetSkill) {
-      if (nextInstalled) {
-        installSkillForAgent(activeAgentId, targetSkill).then(res => {
-          if (res.success && res.skills) {
-            setAgentSkillsMap(prev => {
-              const next = { ...prev, [activeAgentId]: res.skills! };
-              saveLocalPersistence('agentSkills', next);
-              return next;
-            });
-          }
-        });
-      } else {
-        uninstallSkillForAgent(activeAgentId, skillId).then(res => {
-          if (res.success && res.skills) {
-            setAgentSkillsMap(prev => {
-              const next = { ...prev, [activeAgentId]: res.skills! };
-              saveLocalPersistence('agentSkills', next);
-              return next;
-            });
-          }
-        });
-      }
-    }
-  };
-
-  // Batch toggle skills installation
-  const handleBatchToggleSkills = (skillIds: string[], install: boolean) => {
-    const activeAgentId = selectedAgentIdRef.current;
-    const matchedSkills = skills.filter(s => skillIds.includes(s.id));
-
-    setSkills(prev => prev.map(s => {
-      if (skillIds.includes(s.id)) {
-        return { ...s, installed: install };
-      }
-      return s;
-    }));
-
-    matchedSkills.forEach(s => {
-      const op = install
-        ? installSkillForAgent(activeAgentId, s)
-        : uninstallSkillForAgent(activeAgentId, s.id);
-      op.then(res => {
-        if (res.success && res.skills) {
-          setAgentSkillsMap(prev => {
-            const next = { ...prev, [activeAgentId]: res.skills! };
-            saveLocalPersistence('agentSkills', next);
-            return next;
-          });
-        }
-      });
-    });
-
-    addToast(
-      install ? 'success' : 'info',
-      install ? 'Batch Skills Installed' : 'Batch Skills Uninstalled',
-      `${skillIds.length} skills successfully ${install ? 'installed' : 'removed'} for ${activeAgentId}.`
-    );
-  };
-
-  // Add custom skill
-  const handleAddCustomSkill = (newSkill: SkillItem) => {
-    const activeAgentId = selectedAgentIdRef.current;
-    setSkills(prev => [newSkill, ...prev]);
-    installSkillForAgent(activeAgentId, newSkill).then(res => {
-      if (res.success && res.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [activeAgentId]: res.skills! };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-      }
-    });
-    addToast('success', 'Skill Registered', `Added "${newSkill.name}" to ${activeAgentId}.`);
-  };
-
-  // Per-agent installed skills handlers
-  const handleUpgradeAgentSkill = async (agentId: AgentId, skillId: string) => {
-    setBusySkillAction({ agentId, skillId, type: 'upgrade' });
-    try {
-      const res = await upgradeAgentSkill(agentId, skillId);
-      if (res.success && res.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [agentId]: res.skills! };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-        if (res.logLines?.length) {
-          setSkillOperationLogs(prev => ({
-            ...prev,
-            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
-          }));
-        }
-        addToast('success', 'Skill Upgraded', res.message || `Upgraded ${skillId} on ${agentId}.`);
-      } else {
-        addToast('error', 'Upgrade Failed', res.error || `Could not upgrade ${skillId} on ${agentId}.`);
-      }
-    } finally {
-      setBusySkillAction(null);
-    }
-  };
-
-  const handleUpgradeAllAgentSkills = async (agentId: AgentId) => {
-    setBusySkillAction({ agentId, skillId: '__all__', type: 'upgrade-all' });
-    try {
-      const res = await upgradeAllAgentSkills(agentId);
-      if (res.success && res.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [agentId]: res.skills! };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-        if (res.logLines?.length) {
-          setSkillOperationLogs(prev => ({
-            ...prev,
-            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
-          }));
-        }
-        addToast('success', 'Agent Skills Upgraded', res.message || `Upgraded outdated skills for ${agentId}.`);
-      } else {
-        addToast('error', 'Batch Upgrade Failed', res.error || `Could not upgrade skills for ${agentId}.`);
-      }
-    } finally {
-      setBusySkillAction(null);
-    }
-  };
-
-  const handleReinstallAgentSkill = async (agentId: AgentId, skillId: string) => {
-    setBusySkillAction({ agentId, skillId, type: 'reinstall' });
-    try {
-      const res = await reinstallAgentSkill(agentId, skillId);
-      if (res.success && res.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [agentId]: res.skills! };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-        if (res.logLines?.length) {
-          setSkillOperationLogs(prev => ({
-            ...prev,
-            [agentId]: [...res.logLines!, ...(prev[agentId] || [])].slice(0, 30),
-          }));
-        }
-        addToast('success', 'Skill Reinstalled', res.message || `Reinstalled ${skillId} on ${agentId}.`);
-      } else {
-        addToast('error', 'Reinstall Failed', res.error || `Could not reinstall ${skillId} on ${agentId}.`);
-      }
-    } finally {
-      setBusySkillAction(null);
-    }
-  };
-
-  const handleRemoveAgentSkill = async (agentId: AgentId, skillId: string) => {
-    setBusySkillAction({ agentId, skillId, type: 'remove' });
-    try {
-      const res = await uninstallSkillForAgent(agentId, skillId);
-      if (res.success && res.skills) {
-        setAgentSkillsMap(prev => {
-          const next = { ...prev, [agentId]: res.skills! };
-          saveLocalPersistence('agentSkills', next);
-          return next;
-        });
-        addToast('info', 'Skill Removed', res.message || `Removed ${skillId} from ${agentId}.`);
-      } else {
-        addToast('error', 'Remove Failed', res.error || `Could not remove ${skillId} from ${agentId}.`);
-      }
-    } finally {
-      setBusySkillAction(null);
-    }
-  };
-
-  // Toggle MCP Server
-  const handleToggleMCPServer = (serverId: string) => {
-    setMcpServers(prev => prev.map(m => {
-      if (m.id === serverId) {
-        const nextState = !m.enabled;
-        addToast(
-          nextState ? 'success' : 'info',
-          nextState ? 'MCP Server Connected' : 'MCP Server Disabled',
-          `${m.name} is now ${nextState ? 'active via ' + m.transport : 'disabled'}`
-        );
-        return { ...m, enabled: nextState, status: nextState ? 'connected' : 'disconnected' };
-      }
-      return m;
-    }));
-  };
-
-  // Test MCP server
-  const handleTestMCPServer = (serverId: string) => {
-    setMcpServers(prev => prev.map(m => m.id === serverId ? { ...m, status: 'testing' } : m));
-    setTimeout(() => {
-      setMcpServers(prev => prev.map(m => m.id === serverId ? { ...m, status: 'connected' } : m));
-      addToast('success', 'MCP Ping Successful', `JSON-RPC handshake verified.`);
-    }, 600);
-  };
-
-  // Add custom MCP Server
-  const handleAddCustomMCPServer = (newServer: MCPServerConfig) => {
-    setMcpServers(prev => {
-      const exists = prev.find(m => m.id === newServer.id);
-      if (exists) {
-        return prev.map(m => m.id === newServer.id ? newServer : m);
-      }
-      return [newServer, ...prev];
-    });
-    addToast('success', 'MCP Server Registered', `Added "${newServer.name}" to active registry.`);
-  };
-
-  // Delete MCP Server
-  const handleDeleteMCPServer = (serverId: string) => {
-    setMcpServers(prev => prev.filter(m => m.id !== serverId));
-    addToast('info', 'MCP Server Removed', 'Server deregistered from active agent.');
-  };
-
-  // Batch Add / Install MCP Servers (e.g. from JSON import or bulk official catalog)
-  const handleBatchAddMCPServers = (newServers: MCPServerConfig[]) => {
-    setMcpServers(prev => {
-      const existingIds = new Set(prev.map(s => s.id));
-      const filtered = newServers.filter(s => !existingIds.has(s.id));
-      return [...filtered, ...prev];
-    });
-    addToast('success', 'MCP Servers Installed', `${newServers.length} servers configured.`);
-  };
-
-  // Sync OpenClaw Remote Skills & MCP from https://openclawvps.io/skills
-  const handleSyncOpenClawRemote = async () => {
-    setIsSyncingRemote(true);
-    try {
-      const syncResult = await fetchOpenClawSkillsSync();
-
-      if (syncResult.success && syncResult.skills.length > 0) {
-        setSkills(prev => {
-          const existingIds = new Set(prev.map(s => s.id));
-          const newSkills = syncResult.skills.filter((s: SkillItem) => !existingIds.has(s.id));
-          return [...newSkills, ...prev];
-        });
-        if (syncResult.mcpServers.length > 0) {
-          setMcpServers(prev => {
-            const existingIds = new Set(prev.map(m => m.id));
-            const newMcp = syncResult.mcpServers
-              .filter((m: MCPServerConfig) => !existingIds.has(m.id))
-              .map((m: any) => ({
-                ...m,
-                args: Array.isArray(m.args) ? m.args : [],
-                toolsProvided: Array.isArray(m.toolsProvided) ? m.toolsProvided : []
-              }));
-            return [...newMcp, ...prev];
-          });
-        }
-        addToast('success', 'OpenClaw VPS Remote Sync Complete', `Updated skills & MCP servers from https://openclawvps.io/skills.`);
-      } else {
-        // Safe embedded fallback ensuring OpenClaw skills are present without UI crash
-        const fallbackSkills = INITIAL_SKILLS.filter(s => s.id.includes('openclaw'));
-        const fallbackMcp = INITIAL_MCP_SERVERS.filter(m => m.id.includes('openclaw'));
-        setSkills(prev => {
-          const existingIds = new Set(prev.map(s => s.id));
-          const missing = fallbackSkills.filter(s => !existingIds.has(s.id));
-          return [...missing, ...prev];
-        });
-        setMcpServers(prev => {
-          const existingIds = new Set(prev.map(m => m.id));
-          const missing = fallbackMcp.filter(m => !existingIds.has(m.id));
-          return [...missing, ...prev];
-        });
-        addToast('success', 'OpenClaw VPS Sync Active', 'Loaded OpenClaw VPS registry catalog (resilient fallback cache).');
-      }
-    } catch (err: any) {
-      logApiFailure({
-        endpoint: '/api/openclaw/skills-sync',
-        status: 404,
-        context: 'handleSyncOpenClawRemote catch block',
-        fallbackAction: 'Prevented UI crash state; applied local registry cache.',
-        error: err
-      });
-      addToast('info', 'OpenClaw VPS Sync Active', 'Loaded OpenClaw VPS registry catalog.');
-    } finally {
-      setIsSyncingRemote(false);
-    }
   };
 
   const handleFixOpenClaw = () => {
@@ -3179,332 +2706,19 @@ export default function App() {
     }
   };
 
-  // Check all updates
-  const handleCheckAllUpdates = async () => {
-    setIsCheckingUpdates(true);
-    try {
-      await fetch('/api/updates/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-      }).catch(() => {});
-      
-      // Simulate real registry latency
-      await new Promise(r => setTimeout(r, 600));
 
-      setLastCheckedUpdatesTime('Just now');
-      setUpdates(prev => prev.map(u => ({ ...u, lastChecked: 'Just now' })));
-      const pendingCount = updates.filter(u => u.status === 'update_available').length;
-      addToast(
-        'info', 
-        'Registry Scan Completed', 
-        `Found ${pendingCount} updates available across Docker Hub, npm, and skills catalog.`
-      );
-    } finally {
-      setIsCheckingUpdates(false);
-    }
-  };
-
-  // Check single update
-  const handleCheckSingleUpdate = async (id: string) => {
-    try {
-      await fetch('/api/updates/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id })
-      }).catch(() => {});
-
-      setUpdates(prev => prev.map(u => u.id === id ? { ...u, lastChecked: 'Just now' } : u));
-      const target = updates.find(u => u.id === id);
-      addToast('success', 'Registry Checked', `Queried latest manifest for ${target?.name || id}.`);
-    } catch {
-      addToast('info', 'Registry Checked', 'Package verified with latest registry.');
-    }
-  };
-
-  // Apply single update
-  const handleApplyUpdate = async (id: string, targetVersion?: string) => {
-    const item = updates.find(u => u.id === id);
-    if (!item) return;
-
-    const versionToApply = targetVersion || item.latestVersion;
-
-    try {
-      // 1. Immediately apply update to local updates state and localStorage
-      const updatedList = updates.map(u => {
-        if (u.id === id) {
-          return {
-            ...u,
-            currentVersion: versionToApply,
-            status: 'up_to_date' as const,
-            lastChecked: 'Just now'
-          };
-        }
-        return u;
-      });
-      setUpdates(updatedList);
-      saveLocalUpdates(updatedList);
-
-      // 2. If updating an AI Agent bot, update agent state & save to local storage
-      if (item.category === 'agent') {
-        const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
-        const updatedAgents = agents.map(a => {
-          if (a.id === item.targetId) {
-            const updatedImage = a.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`);
-            return { 
-              ...a, 
-              version: versionToApply,
-              dockerImage: updatedImage,
-              containerId: newContainerId,
-              status: 'restarting' as const,
-              uptimeSeconds: 0
-            };
-          }
-          return a;
-        });
-        setAgents(updatedAgents);
-        
-        setTimeout(() => {
-          setAgents(prev => prev.map(a => {
-            if (a.id === item.targetId) {
-              return { ...a, status: 'running' as const };
-            }
-            return a;
-          }));
-        }, 700);
-
-        const localMap: Record<string, any> = {};
-        updatedAgents.forEach(a => {
-          localMap[a.id] = { 
-            status: 'running', 
-            containerId: a.id === item.targetId ? newContainerId : a.containerId, 
-            containerName: a.containerName,
-            version: a.id === item.targetId ? versionToApply : a.version,
-            dockerImage: a.id === item.targetId ? a.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`) : a.dockerImage
-          };
-        });
-        saveLocalAgentStates(localMap);
-
-        const targetAgent = agents.find(a => a.id === item.targetId);
-        const imgDisplay = targetAgent ? targetAgent.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`) : `${item.packageOrImage}:${versionToApply}`;
-
-        setContainerLogs(prev => [
-          ...prev,
-          `[${new Date().toLocaleTimeString()}] [Update Engine] Pulling image ${imgDisplay}...`,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Recreated container ${newContainerId} with updated image tag ${versionToApply}`,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${item.name} (${versionToApply}) runtime operational and healthy.`
-        ]);
-      }
-
-      // If updating a skill, update in skills state
-      if (item.category === 'skill') {
-        const skillId = item.targetId.replace('skill_', '');
-        setSkills(prev => prev.map(s => {
-          if (s.id === skillId) {
-            return { ...s, version: versionToApply };
-          }
-          return s;
-        }));
-      }
-
-      // 3. Post to backend to persist to server disk & trigger docker container restart
-      await fetch('/api/updates/apply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, targetVersion: versionToApply })
-      }).catch(err => {
-        console.warn('[Clawdock Updates] Server apply update warning:', err);
-      });
-
-      addToast(
-        'success',
-        'Update Applied',
-        `Successfully updated ${item.name} to ${versionToApply}.`
-      );
-    } catch {
-      addToast('error', 'Update Failed', `Could not update ${item.name}.`);
-    }
-  };
-
-  // Apply all pending updates
-  const handleApplyAllUpdates = async () => {
-    const pending = updates.filter(u => u.status === 'update_available');
-    if (pending.length === 0) return;
-
-    try {
-      // 1. Mark all pending updates as up-to-date in local updates state and localStorage
-      const updatedList = updates.map(u => {
-        if (u.status === 'update_available') {
-          return {
-            ...u,
-            currentVersion: u.latestVersion,
-            status: 'up_to_date' as const,
-            lastChecked: 'Just now'
-          };
-        }
-        return u;
-      });
-      setUpdates(updatedList);
-      saveLocalUpdates(updatedList);
-      setLastBulkUpdate(updatedList.filter(u => u.status === 'up_to_date'));
-      setIsBulkUpdateSummaryOpen(true);
-
-      const updatedAgents = agents.map(a => {
-        const matching = pending.find(p => p.targetId === a.id);
-        if (matching) {
-          const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
-          const updatedImage = a.dockerImage.replace(/:[^:]+$/, `:${matching.latestVersion}`);
-          return { 
-            ...a, 
-            version: matching.latestVersion,
-            dockerImage: updatedImage,
-            containerId: newContainerId,
-            status: 'restarting' as const,
-            uptimeSeconds: 0
-          };
-        }
-        return a;
-      });
-      setAgents(updatedAgents);
-
-      setTimeout(() => {
-        setAgents(prev => prev.map(a => {
-          const matching = pending.find(p => p.targetId === a.id);
-          if (matching) {
-            return { ...a, status: 'running' as const };
-          }
-          return a;
-        }));
-      }, 700);
-
-      const localMap: Record<string, any> = {};
-      updatedAgents.forEach(a => {
-        localMap[a.id] = { 
-          status: 'running', 
-          containerId: a.containerId, 
-          containerName: a.containerName,
-          version: a.version,
-          dockerImage: a.dockerImage
-        };
-      });
-      saveLocalAgentStates(localMap);
-
-      setContainerLogs(prev => [
-        ...prev,
-        `[${new Date().toLocaleTimeString()}] [Update Engine] Bulk update deployed across ${pending.length} components.`,
-        `[${new Date().toLocaleTimeString()}] [Docker Engine] Agent containers recreated with latest images and active.`
-      ]);
-
-      // 3. Post to backend bulk apply endpoint
-      await fetch('/api/updates/apply-all', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: pending.map(p => p.id) })
-      }).catch(async () => {
-        // Fallback: apply individually
-        for (const item of pending) {
-          await fetch('/api/updates/apply', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: item.id, targetVersion: item.latestVersion })
-          }).catch(() => {});
-        }
-      });
-
-      addToast('success', 'All Updates Applied', `Successfully updated ${pending.length} items to their latest versions.`);
-    } catch {
-      addToast('error', 'Update Failed', 'Could not apply all updates.');
-    }
-  };
-
-  // Preset Handlers
-  const handleSavePresets = (updatedPresets: ModelPresetSnapshot[]) => {
-    setPresets(updatedPresets);
-    persistPresetsToBackend(updatedPresets);
-  };
-
-  const handleApplyPresetToAgent = useCallback((preset: ModelPresetSnapshot, targetAgentId: AgentId) => {
-    setConfigs(prev => {
-      const baseConfig = prev[targetAgentId] || DEFAULT_CONFIGS[targetAgentId] || prev['hermes-agent'];
-      const updatedConfig: AgentFullConfig = {
-        ...baseConfig,
-        model: {
-          ...baseConfig.model,
-          ...preset.model
-        },
-        ...(preset.moa ? {
-          moa: {
-            ...baseConfig.moa,
-            ...preset.moa
-          }
-        } : {}),
-        ...(preset.fallback ? {
-          fallback: {
-            ...baseConfig.fallback,
-            ...preset.fallback
-          }
-        } : {}),
-        ...(preset.system ? {
-          system: {
-            ...baseConfig.system,
-            ...preset.system
-          }
-        } : {})
-      };
-      const next = { ...prev, [targetAgentId]: updatedConfig };
-      saveLocalPersistence('configs', next);
-      saveAgentConfigToBackend(targetAgentId, updatedConfig).catch(() => {});
-      return next;
-    });
-  }, []);
 
   const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
   const handleOpenDiscoveryModal = useCallback(() => setIsDiscoveryOpen(true), []);
   const handleAddContainerLog = useCallback((log: string) => setContainerLogs(prev => [...prev.slice(-199), log]), []);
   const handleInstallSelectedAgent = useCallback(() => handleInstallAgent(selectedAgentIdRef.current), []);
 
-  const handleApplyPresetToAllAgents = (preset: ModelPresetSnapshot) => {
-    const AGENT_IDS: AgentId[] = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
-    setConfigs(prev => {
-      const next = { ...prev };
-      AGENT_IDS.forEach(id => {
-        const baseConfig = prev[id] || DEFAULT_CONFIGS[id] || prev['hermes-agent'];
-        next[id] = {
-          ...baseConfig,
-          model: {
-            ...baseConfig.model,
-            ...preset.model
-          },
-          ...(preset.moa ? {
-            moa: {
-              ...baseConfig.moa,
-              ...preset.moa
-            }
-          } : {}),
-          ...(preset.fallback ? {
-            fallback: {
-              ...baseConfig.fallback,
-              ...preset.fallback
-            }
-          } : {}),
-          ...(preset.system ? {
-            system: {
-              ...baseConfig.system,
-              ...preset.system
-            }
-          } : {})
-        };
-        saveAgentConfigToBackend(id, next[id]).catch(() => {});
-      });
-      saveLocalPersistence('configs', next);
-      return next;
-    });
-  };
-
   const currentAgentInstalledSkills = agentSkillsMap[selectedAgentId] || [];
+  const currentHistoryInfo = getConfigHistoryInfo(selectedAgentId);
 
   const topNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'fleet', label: 'Fleet Matrix', icon: LayoutGrid, badge: dirtyAgentIds.length > 0 ? dirtyAgentIds.length : undefined },
     { id: 'gateway', label: 'Gateway', icon: Network },
     { id: 'config', label: 'Configuration', icon: Sliders },
     { id: 'presets', label: 'Presets', icon: BookmarkCheck, badge: presets.length },
@@ -3544,16 +2758,10 @@ export default function App() {
 
   const navItems = [...topNavItems, ...bottomNavItems];
 
-  const dirtyCountByAgent = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const key of Object.keys(dirtyEntriesByAgent) as AgentId[]) {
-      counts[key] = dirtyEntriesByAgent[key]?.length || 0;
-    }
-    return counts;
-  }, [dirtyEntriesByAgent]);
+
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 flex font-sans selection:bg-indigo-600 selection:text-white">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 flex font-sans selection:bg-indigo-600 selection:text-white">
       <AppSidebar
         isMobileMenuOpen={isMobileMenuOpen}
         onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
@@ -3608,11 +2816,11 @@ export default function App() {
         />
 
         {/* Navigation Bar: Top Menu & Bottom Menu (Zero Horizontal Scrolling) */}
-        <div className="border-b border-slate-800 bg-slate-900/40 px-3 sm:px-6 lg:px-8 py-2 flex flex-col gap-1.5 transition-all">
+        <div className="border-b border-slate-200 dark:border-slate-800 bg-white/75 dark:bg-slate-900/40 px-3 sm:px-6 lg:px-8 py-2 flex flex-col gap-1.5 transition-all">
           {/* Top Menu: Workspace & Intelligence */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 select-none mr-0.5 shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 select-none mr-0.5 shrink-0">
                 Top Menu
               </span>
               {topNavItems.map((tab) => {
@@ -3626,14 +2834,14 @@ export default function App() {
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/40'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
                       <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
+                        isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                       }`}>
                         {tab.badge}
                       </span>
@@ -3644,7 +2852,7 @@ export default function App() {
             </div>
 
             {/* Quick Agent Info & Docking Switch */}
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs text-slate-400">
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs text-slate-600 dark:text-slate-400">
               {dirtyAgentIds.length > 0 && (
                 <button
                   type="button"
@@ -3661,7 +2869,7 @@ export default function App() {
                       ? `${currentDirtyEntries.length} unsaved change(s) on ${currentAgent?.name || selectedAgentId} — click to save (Ctrl/Cmd+S)`
                       : `Unsaved draft edits on ${dirtyAgentIds.join(', ')}`
                   }
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                   <span>
@@ -3670,7 +2878,7 @@ export default function App() {
                       : `${dirtyAgentIds.length} Draft${dirtyAgentIds.length === 1 ? '' : 's'}`}
                   </span>
                   {isCurrentAgentDirty && (
-                    <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-950/80 border border-amber-500/30 text-[9px] font-mono text-amber-300">
+                    <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-50/90 dark:bg-slate-950/80 border border-amber-500/30 text-[9px] font-mono text-amber-700 dark:text-amber-300">
                       ⌘S
                     </kbd>
                   )}
@@ -3681,10 +2889,10 @@ export default function App() {
                 id="open-snapshot-history-btn"
                 data-testid="open-snapshot-history-btn"
                 onClick={() => setIsSnapshotHistoryOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title={`Browse snapshot history for ${currentAgent?.name || selectedAgentId}`}
               >
-                <History className="w-3.5 h-3.5 text-indigo-400" />
+                <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span className="hidden sm:inline">History</span>
               </button>
               <button
@@ -3692,11 +2900,11 @@ export default function App() {
                 id="open-command-palette-btn"
                 data-testid="open-command-palette-btn"
                 onClick={() => setIsCommandPaletteOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Open Command Palette (Ctrl+K / Cmd+K)"
               >
                 <span>Quick Jump</span>
-                <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[9px] font-mono text-slate-400">
+                <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-[9px] font-mono text-slate-600 dark:text-slate-400">
                   ⌘K
                 </kbd>
               </button>
@@ -3704,53 +2912,85 @@ export default function App() {
                 type="button"
                 data-testid="open-config-backup-btn"
                 onClick={() => setIsConfigBundleOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Export or import secret-redacted JSON configuration backup (Ctrl/Cmd+Shift+B)"
               >
-                <FileJson className="w-3.5 h-3.5 text-emerald-400" />
+                <FileJson className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span className="hidden sm:inline">Backup</span>
               </button>
               <button
                 type="button"
                 data-testid="open-shortcuts-btn"
                 onClick={() => setIsShortcutsOpen(true)}
-                className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors cursor-pointer"
+                className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Keyboard Shortcuts (?)"
                 aria-label="Open keyboard shortcuts overlay"
               >
-                <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
+                <Keyboard className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-theme-btn"
+                onClick={toggleTheme}
+                className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
+                title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-pressed={!isDark}
+                data-theme={theme}
+              >
+                {isDark ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-density-btn"
+                onClick={toggleDensity}
+                className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
+                title={isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
+                aria-label={isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
+                aria-pressed={isCompact}
+                data-density={density}
+              >
+                {isCompact ? (
+                  <Rows4 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                ) : (
+                  <Rows3 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                )}
               </button>
               <button
                 onClick={handleToggleMenuLayout}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition-colors"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors"
                 title={menuLayout === 'stacked' ? 'Dock Bottom Menu to screen footer' : 'Stack both menus at top'}
               >
                 {menuLayout === 'stacked' ? (
                   <>
-                    <PanelBottom className="w-3.5 h-3.5 text-indigo-400" />
+                    <PanelBottom className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span className="hidden sm:inline">Dock Bottom Menu</span>
                   </>
                 ) : (
                   <>
-                    <PanelTop className="w-3.5 h-3.5 text-indigo-400" />
+                    <PanelTop className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span className="hidden sm:inline">Stack Menus at Top</span>
                   </>
                 )}
               </button>
               <span className="text-slate-700 hidden lg:inline">|</span>
               <div className="hidden lg:flex items-center gap-2">
-                <span>Agent: <strong className="text-white">{currentAgent?.name || 'Agent'}</strong></span>
+                <span>Agent: <strong className="text-slate-900 dark:text-white">{currentAgent?.name || 'Agent'}</strong></span>
                 <span className="text-slate-600">•</span>
-                <span>Port: <strong className="text-indigo-400 font-mono">{currentAgent?.defaultPort || 8080}</strong></span>
+                <span>Port: <strong className="text-indigo-600 dark:text-indigo-400 font-mono">{currentAgent?.defaultPort || 8080}</strong></span>
               </div>
             </div>
           </div>
 
           {/* Bottom Menu: System Engine & Diagnostics (When Stacked) */}
           {menuLayout === 'stacked' && (
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800/60">
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/60 dark:border-slate-800/60">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-400 border border-slate-700/60 select-none mr-0.5 shrink-0">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700/60 select-none mr-0.5 shrink-0">
                   Bottom Menu
                 </span>
                 {bottomNavItems.map((tab) => {
@@ -3764,14 +3004,14 @@ export default function App() {
                       className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                         isActive
                           ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/40'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
                       }`}
                     >
-                      <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                       <span>{tab.label}</span>
                       {tab.badge !== undefined && tab.badge > 0 && (
                         <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
+                          isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                         }`}>
                           {tab.badge}
                         </span>
@@ -3782,18 +3022,18 @@ export default function App() {
               </div>
 
               {/* Quick Docker telemetry status */}
-              <div className="hidden lg:flex items-center gap-2 text-xs text-slate-400 shrink-0">
+              <div className="hidden lg:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[11px] text-slate-400">Daemon: <span className="font-mono text-slate-300">{dockerInfo.daemonVersion.split(' ')[0]}</span></span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">Daemon: <span className="font-mono text-slate-700 dark:text-slate-300">{dockerInfo.daemonVersion.split(' ')[0]}</span></span>
                 <span className="text-slate-600">•</span>
-                <span className="text-[11px] text-slate-400">Containers: <span className="font-mono text-emerald-400">{dockerInfo.runningContainers}/{dockerInfo.totalContainers}</span></span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">Containers: <span className="font-mono text-emerald-600 dark:text-emerald-400">{dockerInfo.runningContainers}/{dockerInfo.totalContainers}</span></span>
               </div>
             </div>
           )}
         </div>
 
         {/* Viewport container */}
-        <main className={`flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto ${menuLayout === 'docked_bottom' ? 'pb-24' : ''}`}>
+        <main className={`clawdock-main-viewport flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto ${menuLayout === 'docked_bottom' ? 'pb-24' : ''}`}>
           {/* Show top alert banner if on non-config tab so error is always visible */}
           {currentTab !== 'config' && (
             <ConfigInjectionAlert
@@ -3851,6 +3091,35 @@ export default function App() {
             </div>
           )}
 
+          {currentTab === 'fleet' && (
+            <FleetOverviewTab
+              agents={agents}
+              fallbackAgents={INITIAL_AGENTS}
+              configs={configs}
+              savedConfigs={savedConfigs}
+              dirtyEntriesByAgent={dirtyEntriesByAgent}
+              dockerInfo={dockerInfo}
+              isSimulatedMode={isSimulatedMode}
+              onDetectAll={handleDetectAllAgents}
+              onStartAgent={handleStartAgent}
+              onStopAgent={handleStopAgent}
+              onRestartAgent={handleRestartAgent}
+              onRestartAllAgents={handleRestartAllAgents}
+              onOpenAgentTab={(agentId, tab) => handleRequestAgentSwitch(agentId, tab)}
+              onResetAgentToSaved={handleResetConfigToSaved}
+              onDiscardAllUnsaved={handleDiscardAllUnsaved}
+              onOpenConfigBackup={() => setIsConfigBundleOpen(true)}
+              onDownloadSupportBundle={handleDownloadSupportBundle}
+              onPreflightRefreshed={({ clean, warnings, blockers }) =>
+                addToast(
+                  blockers > 0 ? 'error' : warnings > 0 ? 'info' : 'success',
+                  'Fleet Pre-flight Refreshed',
+                  `${clean} clean, ${warnings} warning(s), ${blockers} blocker(s).`
+                )
+              }
+            />
+          )}
+
           {currentTab === 'gateway' && (
             <GatewayTab
               selectedAgentId={selectedAgentId}
@@ -3861,13 +3130,7 @@ export default function App() {
               onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
               isSettingUp={isSettingUpGateway}
               onAddToast={addToast}
-              onUpdateConfig={(newCfg) => {
-                setConfigs(prev => {
-                  const next = { ...prev, [selectedAgentId]: newCfg };
-                  saveLocalPersistence('configs', next);
-                  return next;
-                });
-              }}
+              onUpdateConfig={(newCfg) => updateAgentConfigWithHistory(selectedAgentId, newCfg)}
               onSaveConfig={() => handleSaveConfig(true)}
             />
           )}
@@ -3877,13 +3140,7 @@ export default function App() {
               agentId={selectedAgentId}
               initialNative={openDoctorInConfig}
               config={currentConfig}
-              onChangeConfig={(newCfg) => {
-                setConfigs(prev => {
-                  const next = { ...prev, [selectedAgentId]: newCfg };
-                  saveLocalPersistence('configs', next);
-                  return next;
-                });
-              }}
+              onChangeConfig={(newCfg) => updateAgentConfigWithHistory(selectedAgentId, newCfg)}
               onSaveConfig={handleSaveConfig}
               onResetDefaults={handleResetDefaults}
               isSaving={isSavingConfig}
@@ -3894,13 +3151,7 @@ export default function App() {
               onExecuteCommand={handleExecuteAgentCommand}
               allConfigs={configs}
               allAgents={agents}
-              onUpdateAgentConfig={(id, newCfg) => {
-                setConfigs(prev => {
-                  const next = { ...prev, [id]: newCfg };
-                  saveLocalPersistence('configs', next);
-                  return next;
-                });
-              }}
+              onUpdateAgentConfig={(id, newCfg) => updateAgentConfigWithHistory(id, newCfg)}
               lastKnownGoodSnapshot={lastKnownGoodConfigs[selectedAgentId] || null}
               onRestoreLastKnownGood={handleRestoreLastKnownGoodConfig}
               onSaveLastKnownGoodCheckpoint={handleSaveLastKnownGoodCheckpoint}
@@ -3910,6 +3161,15 @@ export default function App() {
               onTestConnection={handleTestConnection}
               handleTestConnection={handleTestConnection}
               connectionStatus={connectionStatus}
+              canUndo={currentHistoryInfo.canUndo}
+              canRedo={currentHistoryInfo.canRedo}
+              undoCount={currentHistoryInfo.undoCount}
+              redoCount={currentHistoryInfo.redoCount}
+              isDirty={isCurrentAgentDirty}
+              dirtyCount={currentDirtyEntries.length}
+              onUndo={() => handleUndoConfig(selectedAgentId)}
+              onRedo={() => handleRedoConfig(selectedAgentId)}
+              onResetToSaved={() => handleResetConfigToSaved(selectedAgentId)}
             />
           )}
 
@@ -3937,27 +3197,15 @@ export default function App() {
               onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               configs={configs}
               onUpdateAgentStorage={(targetId, storage) => {
-                setConfigs(prev => {
-                  const base = prev[targetId] || DEFAULT_CONFIGS[targetId];
-                  const next = {
-                    ...prev,
-                    [targetId]: { ...base, storage }
-                  };
-                  saveLocalPersistence('configs', next);
-                  return next;
-                });
+                const base = configsRef.current[targetId] || DEFAULT_CONFIGS[targetId];
+                updateAgentConfigWithHistory(targetId, { ...base, storage });
               }}
               onUpdateFleetStorage={(updatedMap) => {
-                setConfigs(prev => {
-                  const next = { ...prev };
-                  (Object.keys(updatedMap) as AgentId[]).forEach(id => {
-                    const base = prev[id] || DEFAULT_CONFIGS[id];
-                    if (base) {
-                      next[id] = { ...base, storage: updatedMap[id] };
-                    }
-                  });
-                  saveLocalPersistence('configs', next);
-                  return next;
+                (Object.keys(updatedMap) as AgentId[]).forEach((id) => {
+                  const base = configsRef.current[id] || DEFAULT_CONFIGS[id];
+                  if (base) {
+                    updateAgentConfigWithHistory(id, { ...base, storage: updatedMap[id] });
+                  }
                 });
               }}
               onSaveAgentConfig={(restart) => handleSaveConfig(restart)}
@@ -4032,6 +3280,12 @@ export default function App() {
               currentAgentId={selectedAgentId}
               agent={currentAgent}
               config={currentConfig}
+              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+              configs={configs}
+              savedConfigs={savedConfigs}
+              dockerInfo={dockerInfo}
+              containerLogs={containerLogs}
+              onAddToast={addToast}
               onFixOpenClaw={handleFixOpenClaw}
               gatewayStatus={gatewayStatus}
               onSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
@@ -4082,9 +3336,9 @@ export default function App() {
 
         {/* Docked Bottom Menu (When docked to screen bottom) */}
         {menuLayout === 'docked_bottom' && (
-          <aside className="fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between shadow-2xl flex-wrap gap-2">
+          <aside className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between shadow-2xl flex-wrap gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-400 border border-slate-700/60 select-none mr-0.5 shrink-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700/60 select-none mr-0.5 shrink-0">
                 Bottom Menu
               </span>
               {bottomNavItems.map((tab) => {
@@ -4098,14 +3352,14 @@ export default function App() {
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/40'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
                       <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-400'
+                        isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                       }`}>
                         {tab.badge}
                       </span>
@@ -4117,10 +3371,10 @@ export default function App() {
 
             <button
               onClick={handleToggleMenuLayout}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 transition-colors shrink-0"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors shrink-0"
               title="Return to stacked layout at top"
             >
-              <PanelTop className="w-3.5 h-3.5 text-indigo-400" />
+              <PanelTop className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span className="hidden sm:inline">Stack Menus at Top</span>
             </button>
           </aside>
@@ -4211,11 +3465,7 @@ export default function App() {
         lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
         onClose={() => setIsSnapshotHistoryOpen(false)}
         onRestoreSnapshot={(restoredConfig, label) => {
-          setConfigs((prev) => {
-            const next = { ...prev, [selectedAgentId]: restoredConfig };
-            saveLocalPersistence('configs', next);
-            return next;
-          });
+          updateAgentConfigWithHistory(selectedAgentId, restoredConfig);
           addToast(
             'info',
             'Snapshot Loaded into Editor',
@@ -4247,11 +3497,7 @@ export default function App() {
           const reverted = JSON.parse(
             JSON.stringify(savedConfigs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId])
           );
-          setConfigs((prev) => {
-            const next = { ...prev, [selectedAgentId]: reverted };
-            saveLocalPersistence('configs', next);
-            return next;
-          });
+          updateAgentConfigWithHistory(selectedAgentId, reverted);
           setPendingAgentSwitch(null);
           setSelectedAgentId(targetAgentId);
           if (targetTab) setCurrentTab(targetTab);
@@ -4306,12 +3552,44 @@ export default function App() {
             onSelect: () => setIsShortcutsOpen(true),
           },
           {
+            id: 'action-open-fleet-matrix',
+            label: 'Open Fleet Matrix',
+            subtitle: 'Compare health, pre-flight status, and unsaved drift across all agents',
+            group: 'Actions',
+            keywords: 'fleet matrix health drift bulk overview',
+            onSelect: () => setCurrentTab('fleet'),
+          },
+          {
+            id: 'action-download-support-bundle',
+            label: 'Download Support Bundle',
+            subtitle: 'Redacted diagnostic JSON bundle with configs, drift, and logs',
+            group: 'Actions',
+            keywords: 'diagnostic support bundle export logs redact',
+            onSelect: () => void handleDownloadSupportBundle(),
+          },
+          {
             id: 'action-refresh-fleet',
             label: 'Refresh Agent Detection',
             subtitle: 'Re-probe all four containers',
             group: 'Actions',
             keywords: 'detect status docker fleet',
-            onSelect: () => void handleDetectAgents(),
+            onSelect: () => void handleDetectAllAgents(),
+          },
+          {
+            id: 'action-toggle-theme',
+            label: 'Toggle Theme',
+            subtitle: isDark ? 'Switch to light theme' : 'Switch to dark theme',
+            group: 'Actions',
+            keywords: 'theme dark light appearance color mode',
+            onSelect: toggleTheme,
+          },
+          {
+            id: 'action-toggle-compact-mode',
+            label: 'Toggle Compact Mode',
+            subtitle: isCompact ? 'Switch to comfortable density' : 'Switch to compact spacing',
+            group: 'Actions',
+            keywords: 'compact density spacing mode layout',
+            onSelect: toggleDensity,
           },
           {
             id: 'action-toggle-menu-layout',
@@ -4340,10 +3618,10 @@ export default function App() {
         onImportConfigs={(mergedAgents, bundle) => {
           const importedIds = Object.keys(mergedAgents) as AgentId[];
           if (importedIds.length === 0) return;
-          setConfigs((prev) => ({
-            ...prev,
-            ...mergedAgents,
-          }));
+          importedIds.forEach((id) => {
+            const merged = mergedAgents[id];
+            if (merged) updateAgentConfigWithHistory(id, merged);
+          });
           addToast(
             'success',
             'Backup imported into editor',

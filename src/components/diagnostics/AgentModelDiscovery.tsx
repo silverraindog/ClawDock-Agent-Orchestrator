@@ -38,10 +38,10 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
   }, [agentId]);
 
   return (
-    <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-          <Layers className="w-4 h-4 text-indigo-400" />
+    <div className="bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+        <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+          <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Agent Model Discovery &amp; Scanner ({agentId})
         </h3>
         <button
@@ -54,24 +54,24 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
         </button>
       </div>
 
-      <p className="text-[11px] text-slate-400 leading-relaxed">
-        Background discovery fetches provider model catalogs via <code className="text-indigo-300 font-mono">/api/agents/{agentId}/models</code>. When multiple model versions or variants are detected, suggestions are dynamically synchronized to configuration dropdowns.
+      <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+        Background discovery fetches provider model catalogs via <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/agents/{agentId}/models</code>. When multiple model versions or variants are detected, suggestions are dynamically synchronized to configuration dropdowns.
       </p>
 
       {error && (
-        <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-400 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+        <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
           {error}
         </div>
       )}
 
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold text-slate-300">Discovered Models ({discoveredModels.length} variants detected)</span>
+          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Discovered Models ({discoveredModels.length} variants detected)</span>
           <select
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
-            className="bg-slate-950 text-xs text-indigo-200 font-mono px-3 py-1 rounded-lg border border-slate-800 outline-none"
+            className="bg-slate-50 dark:bg-slate-950 text-xs text-indigo-800 dark:text-indigo-200 font-mono px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-800 outline-none"
           >
             <option value="hermes-agent">hermes-agent</option>
             <option value="zeroclaw">zeroclaw</option>
@@ -90,10 +90,10 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
               const name = typeof m === 'string' ? m : (m.value || m.name || m.model || 'unknown');
               const tag = m.tag || m.provider || 'Live';
               return (
-                <div key={idx} className="p-3 bg-slate-950/80 border border-slate-800 rounded-xl flex items-center justify-between gap-2">
+                <div key={idx} className="p-3 bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="font-mono text-xs text-white font-semibold truncate block" title={name}>{name}</span>
-                    <span className="text-[10px] text-indigo-400 font-mono">{tag}</span>
+                    <span className="font-mono text-xs text-slate-900 dark:text-white font-semibold truncate block" title={name}>{name}</span>
+                    <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono">{tag}</span>
                   </div>
                   <button
                     onClick={() => {
@@ -102,7 +102,7 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
                         window.dispatchEvent(new CustomEvent('selectedModelSuggested', { detail: { model: name, agentId } }));
                       }
                     }}
-                    className="px-2.5 py-1 bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white rounded-lg text-[10px] font-semibold transition-colors shrink-0"
+                    className="px-2.5 py-1 bg-indigo-600/30 hover:bg-indigo-600 text-indigo-800 dark:text-indigo-200 hover:text-white rounded-lg text-[10px] font-semibold transition-colors shrink-0"
                   >
                     Suggest
                   </button>

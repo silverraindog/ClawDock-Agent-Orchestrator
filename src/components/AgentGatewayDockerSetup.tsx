@@ -376,14 +376,14 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
   return (
     <div className="space-y-6" data-testid="agentgateway-docker-setup">
       {/* Top Runtime & Quick Action Bar */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-3 flex-wrap">
-              <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
                 <Container className="w-5 h-5" />
               </div>
-              <h2 className="text-lg font-bold text-white tracking-tight">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
                 AgentGateway Standalone Docker
               </h2>
               <span
@@ -404,15 +404,15 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
                 ) : null}
               </span>
             </div>
-            <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl leading-relaxed">
               Provision standalone AgentGateway using the official Docker mount layout:{' '}
-              <code className="font-mono text-slate-200">/config.yaml</code>, persistent SQLite volume{' '}
-              <code className="font-mono text-slate-200">/data</code>, user permission mapping, and Admin UI at{' '}
+              <code className="font-mono text-slate-800 dark:text-slate-200">/config.yaml</code>, persistent SQLite volume{' '}
+              <code className="font-mono text-slate-800 dark:text-slate-200">/data</code>, user permission mapping, and Admin UI at{' '}
               <a
                 href={adminUiUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 inline-flex items-center gap-1 font-mono"
+                className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-800 dark:hover:text-indigo-200 underline underline-offset-2 inline-flex items-center gap-1 font-mono"
               >
                 <span>{adminUiUrl}</span>
                 <ExternalLink className="w-3 h-3" />
@@ -426,7 +426,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               type="button"
               onClick={() => fetchStatus(false)}
               disabled={isBusy}
-              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -437,9 +437,9 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               onClick={handleProbeUi}
               disabled={probing}
               data-testid="agentgateway-probe-btn"
-              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <Activity className={`w-3.5 h-3.5 text-indigo-400 ${probing ? 'animate-pulse' : ''}`} />
+              <Activity className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 ${probing ? 'animate-pulse' : ''}`} />
               <span>{probing ? 'Probing...' : 'Probe /ui'}</span>
             </button>
 
@@ -466,7 +466,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
                 onClick={() => handleContainerAction('stop')}
                 disabled={isBusy}
                 data-testid="agentgateway-stop-btn"
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-amber-300 text-xs font-semibold border border-amber-500/35 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-amber-700 dark:text-amber-300 text-xs font-semibold border border-amber-500/35 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 <Square className="w-3.5 h-3.5" />
                 <span>Stop</span>
@@ -478,7 +478,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
                 type="button"
                 onClick={() => handleContainerAction('remove')}
                 disabled={isBusy}
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-rose-300 text-xs font-semibold border border-rose-500/30 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-rose-700 dark:text-rose-300 text-xs font-semibold border border-rose-500/30 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                 title="Remove Docker container"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -489,53 +489,53 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
         </div>
 
         {/* Workspace & Mount Readiness Metadata */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-800 text-xs">
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-            <div className="text-[11px] text-slate-400 flex items-center justify-between">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-slate-200 dark:border-slate-800 text-xs">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
               <span>Config Mount (/config.yaml)</span>
-              <span className={configExists ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
+              <span className={configExists ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-700 dark:text-amber-300 font-semibold'}>
                 {configExists ? 'Ready' : 'Pending Save'}
               </span>
             </div>
-            <div className="font-mono text-[11px] text-slate-200 truncate" title={configPath}>
+            <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate" title={configPath}>
               {configPath}
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-            <div className="text-[11px] text-slate-400 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
               <span>SQLite Data Dir (/data)</span>
-              <span className={dataDirExists ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
+              <span className={dataDirExists ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-700 dark:text-amber-300 font-semibold'}>
                 {dataDirExists ? 'Exists' : 'Will Create'}
               </span>
             </div>
-            <div className="font-mono text-[11px] text-slate-200 truncate" title={dataDir}>
+            <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate" title={dataDir}>
               {dataDir}
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-            <div className="text-[11px] text-slate-400 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
               <span>docker-compose.yml</span>
-              <span className={composeSynced ? 'text-emerald-400 font-semibold' : 'text-slate-400 font-semibold'}>
+              <span className={composeSynced ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-600 dark:text-slate-400 font-semibold'}>
                 {composeSynced ? 'Synced' : 'Not Synced'}
               </span>
             </div>
-            <div className="font-mono text-[11px] text-slate-200 truncate">
+            <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate">
               services.agentgateway
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-            <div className="text-[11px] text-slate-400 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
               <span>Admin UI Probe</span>
               <span
                 className={
                   probeResult
                     ? probeResult.reachable
-                      ? 'text-emerald-400 font-semibold tabular-nums'
-                      : 'text-amber-300 font-semibold tabular-nums'
-                    : 'text-slate-400'
+                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums'
+                      : 'text-amber-700 dark:text-amber-300 font-semibold tabular-nums'
+                    : 'text-slate-600 dark:text-slate-400'
                 }
               >
                 {probeResult
@@ -547,7 +547,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
                   : 'Sandbox Mode'}
               </span>
             </div>
-            <div className="font-mono text-[11px] text-slate-200 truncate" title={runtime.detail}>
+            <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate" title={runtime.detail}>
               {runtime.detail}
             </div>
           </div>
@@ -557,29 +557,29 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
       {errorMsg && (
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-rose-950/35 border border-rose-500/35 text-rose-200 text-xs flex items-center gap-2.5"
+          className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-500/35 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2.5"
         >
-          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {statusNote && !errorMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/35 text-emerald-200 text-xs flex items-center gap-2.5">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/25 border border-emerald-500/35 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{statusNote}</span>
         </div>
       )}
 
       {/* Configuration Mode & Docker Runtime Parameters */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-6">
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-6">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Server className="w-4 h-4 text-indigo-400" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>1. Preset Topology &amp; Container Settings</span>
             </h3>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-slate-600 dark:text-slate-400">
               Select the standalone Quickstart, Listeners/CORS, or ClawDock MCP Bridge pattern
             </span>
           </div>
@@ -596,17 +596,17 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
                   aria-pressed={active}
                   className={`text-left p-4 rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     active
-                      ? 'bg-indigo-950/40 border-indigo-500 text-white'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-500 text-slate-900 dark:text-white'
+                      : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold">{opt.title}</span>
-                    <span className="text-[11px] font-mono text-indigo-300 tabular-nums">
+                    <span className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300 tabular-nums">
                       :{opt.defaultPort}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">{opt.subtitle}</p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">{opt.subtitle}</p>
                 </button>
               );
             })}
@@ -616,14 +616,14 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
         {/* Inputs Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="space-y-1.5">
-            <label htmlFor="ag-image-select" className="text-xs font-semibold text-slate-300 block">
+            <label htmlFor="ag-image-select" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
               Docker Image Registry
             </label>
             <select
               id="ag-image-select"
               value={settings.image}
               onChange={(e) => setSettings({ ...settings, image: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
               {AGENTGATEWAY_IMAGES.map((img) => (
                 <option key={img.id} value={img.id}>
@@ -634,7 +634,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="ag-container-name" className="text-xs font-semibold text-slate-300 block">
+            <label htmlFor="ag-container-name" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
               Container Name
             </label>
             <input
@@ -642,13 +642,13 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               type="text"
               value={settings.containerName}
               onChange={(e) => setSettings({ ...settings, containerName: e.target.value })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
               placeholder="agentgateway"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="ag-gateway-port" className="text-xs font-semibold text-slate-300 block">
+            <label htmlFor="ag-gateway-port" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
               Gateway / Listener Port
             </label>
             <input
@@ -658,13 +658,13 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               max={65535}
               value={settings.gatewayPort}
               onChange={(e) => setSettings({ ...settings, gatewayPort: Number(e.target.value) })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="ag-admin-port" className="text-xs font-semibold text-slate-300 block">
-              Admin UI Port (<code className="font-mono text-indigo-300">ADMIN_ADDR</code>)
+            <label htmlFor="ag-admin-port" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+              Admin UI Port (<code className="font-mono text-indigo-700 dark:text-indigo-300">ADMIN_ADDR</code>)
             </label>
             <input
               id="ag-admin-port"
@@ -673,78 +673,78 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               max={65535}
               value={settings.adminPort}
               onChange={(e) => setSettings({ ...settings, adminPort: Number(e.target.value) })}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
         </div>
 
         {/* Docker Flag Checkboxes */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2">
-          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
             <input
               type="checkbox"
               checked={settings.sqliteEnabled}
               onChange={(e) => handleToggleSetting('sqliteEnabled', e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+              className="mt-0.5 rounded border-slate-600 bg-white dark:bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             <div className="text-xs space-y-0.5">
-              <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5 text-indigo-400" />
+              <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>SQLite /data</span>
               </div>
-              <div className="text-[11px] text-slate-400">Persist state in data.db</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">Persist state in data.db</div>
             </div>
           </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
             <input
               type="checkbox"
               checked={settings.useCurrentUser}
               onChange={(e) => handleToggleSetting('useCurrentUser', e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+              className="mt-0.5 rounded border-slate-600 bg-white dark:bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             <div className="text-xs space-y-0.5">
-              <div className="font-semibold text-slate-200">Host UID:GID</div>
-              <div className="text-[11px] text-slate-400">--user &quot;$(id -u):$(id -g)&quot;</div>
+              <div className="font-semibold text-slate-800 dark:text-slate-200">Host UID:GID</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">--user &quot;$(id -u):$(id -g)&quot;</div>
             </div>
           </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
             <input
               type="checkbox"
               checked={settings.readOnlyConfig}
               onChange={(e) => handleToggleSetting('readOnlyConfig', e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+              className="mt-0.5 rounded border-slate-600 bg-white dark:bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             <div className="text-xs space-y-0.5">
-              <div className="font-semibold text-slate-200">Mount :ro</div>
-              <div className="text-[11px] text-slate-400">Read-only /config.yaml</div>
+              <div className="font-semibold text-slate-800 dark:text-slate-200">Mount :ro</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">Read-only /config.yaml</div>
             </div>
           </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
             <input
               type="checkbox"
               checked={settings.exposeAdminPort}
               onChange={(e) => handleToggleSetting('exposeAdminPort', e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+              className="mt-0.5 rounded border-slate-600 bg-white dark:bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             <div className="text-xs space-y-0.5">
-              <div className="font-semibold text-slate-200">Localhost Admin</div>
-              <div className="text-[11px] text-slate-400">127.0.0.1:{settings.adminPort}</div>
+              <div className="font-semibold text-slate-800 dark:text-slate-200">Localhost Admin</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">127.0.0.1:{settings.adminPort}</div>
             </div>
           </label>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer hover:border-slate-700">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
             <input
               type="checkbox"
               checked={settings.joinClawNetwork}
               onChange={(e) => handleToggleSetting('joinClawNetwork', e.target.checked)}
-              className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+              className="mt-0.5 rounded border-slate-600 bg-white dark:bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             <div className="text-xs space-y-0.5">
-              <div className="font-semibold text-slate-200">claw-network</div>
-              <div className="text-[11px] text-slate-400">Reach ClawDock agents</div>
+              <div className="font-semibold text-slate-800 dark:text-slate-200">claw-network</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">Reach ClawDock agents</div>
             </div>
           </label>
         </div>
@@ -753,14 +753,14 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
       {/* Config YAML Editor & Generated Docker / Compose Commands */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: config.yaml Editor */}
-        <div className="lg:col-span-6 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col space-y-4">
+        <div className="lg:col-span-6 p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col space-y-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="space-y-0.5">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <FileCode2 className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <FileCode2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>2. AgentGateway config.yaml</span>
               </h3>
-              <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
                 {yamlStats.lines} lines · {yamlStats.bytes} bytes
                 {yamlDirty ? ' · Unsaved edits' : ''}
               </div>
@@ -770,7 +770,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               <button
                 type="button"
                 onClick={handleResetYamlPreset}
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset to Preset</span>
@@ -798,27 +798,27 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
             spellCheck={false}
             data-testid="agentgateway-config-yaml"
             aria-label="AgentGateway config.yaml contents"
-            className="w-full min-h-[340px] flex-1 p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+            className="w-full min-h-[340px] flex-1 p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
           />
         </div>
 
         {/* Right: Generated docker run + docker-compose.yml */}
         <div className="lg:col-span-6 space-y-6">
           {/* docker run CLI */}
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>3. Generated docker run Command</span>
               </h3>
               <button
                 type="button"
                 onClick={() => handleCopy('docker', dockerRunCommand)}
                 data-testid="agentgateway-copy-docker-run"
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
                 {copiedTarget === 'docker' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -828,27 +828,27 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
 
             <pre
               data-testid="agentgateway-docker-run-preview"
-              className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-indigo-200 font-mono overflow-x-auto leading-relaxed"
+              className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-indigo-800 dark:text-indigo-200 font-mono overflow-x-auto leading-relaxed"
             >
               {dockerRunCommand}
             </pre>
           </div>
 
           {/* docker-compose.yml sync */}
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <FolderGit2 className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <FolderGit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>4. docker-compose.yml Service</span>
               </h3>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleCopy('compose', composePreview)}
-                  className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
                   {copiedTarget === 'compose' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
@@ -868,7 +868,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
               </div>
             </div>
 
-            <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-200 font-mono overflow-x-auto leading-relaxed">
+            <pre className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-800 dark:text-slate-200 font-mono overflow-x-auto leading-relaxed">
               {composePreview}
             </pre>
           </div>
@@ -876,16 +876,16 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
       </div>
 
       {/* Container Logs */}
-      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+      <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
             AgentGateway Container &amp; Setup Logs
           </h3>
-          <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+          <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
             {combinedLogs.length} entries
           </span>
         </div>
-        <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 max-h-48 overflow-y-auto font-mono text-[11px] text-slate-300 space-y-1">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-h-48 overflow-y-auto font-mono text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
           {combinedLogs.length === 0 ? (
             <div className="text-slate-500">
               No container log lines recorded yet. Save config.yaml or click Start Container to launch AgentGateway.

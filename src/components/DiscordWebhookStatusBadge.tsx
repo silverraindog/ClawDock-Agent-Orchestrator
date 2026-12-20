@@ -27,72 +27,72 @@ function getBadgeVisual(state: DiscordWebhookLivenessState): BadgeVisualConfig {
       return {
         label: 'Handshake Live',
         containerClass:
-          'bg-emerald-500/12 text-emerald-300 border-emerald-500/35 hover:border-emerald-400/55 animate-memory-status-pulse',
+          'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 hover:border-emerald-400/55 animate-memory-status-pulse',
         dotClass: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]',
         ringClass: 'bg-emerald-400/70 animate-memory-status-ring',
         dividerClass: 'bg-emerald-500/30',
-        latencyClass: 'text-emerald-200',
+        latencyClass: 'text-emerald-800 dark:text-emerald-200',
       };
     case 'checking':
       return {
         label: 'Checking',
         containerClass:
-          'bg-indigo-500/12 text-indigo-300 border-indigo-500/35 animate-health-badge-pulse',
+          'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/35 animate-health-badge-pulse',
         dotClass: 'bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.85)] animate-health-beat',
         ringClass: 'bg-indigo-400/70 animate-memory-status-ring',
         dividerClass: 'bg-indigo-500/30',
-        latencyClass: 'text-indigo-200',
+        latencyClass: 'text-indigo-800 dark:text-indigo-200',
       };
     case 'degraded':
       return {
         label: 'Rate Limited',
         containerClass:
-          'bg-amber-500/12 text-amber-300 border-amber-500/35 hover:border-amber-400/55 animate-health-badge-pulse',
+          'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:border-amber-400/55 animate-health-badge-pulse',
         dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)] animate-health-beat',
         ringClass: null,
         dividerClass: 'bg-amber-500/30',
-        latencyClass: 'text-amber-200',
+        latencyClass: 'text-amber-800 dark:text-amber-200',
       };
     case 'invalid':
       return {
         label: 'Invalid URL',
         containerClass:
-          'bg-amber-500/12 text-amber-300 border-amber-500/35 hover:border-amber-400/55',
+          'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:border-amber-400/55',
         dotClass: 'bg-amber-400',
         ringClass: null,
         dividerClass: 'bg-amber-500/30',
-        latencyClass: 'text-amber-200',
+        latencyClass: 'text-amber-800 dark:text-amber-200',
       };
     case 'unauthorized':
       return {
         label: 'Auth Rejected',
         containerClass:
-          'bg-rose-500/12 text-rose-300 border-rose-500/35 hover:border-rose-400/55',
+          'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35 hover:border-rose-400/55',
         dotClass: 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)] animate-health-beat',
         ringClass: null,
         dividerClass: 'bg-rose-500/30',
-        latencyClass: 'text-rose-200',
+        latencyClass: 'text-rose-800 dark:text-rose-200',
       };
     case 'unreachable':
       return {
         label: 'Unreachable',
         containerClass:
-          'bg-rose-500/12 text-rose-300 border-rose-500/35 hover:border-rose-400/55',
+          'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35 hover:border-rose-400/55',
         dotClass: 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.75)]',
         ringClass: 'bg-rose-400/60 animate-memory-status-ring',
         dividerClass: 'bg-rose-500/30',
-        latencyClass: 'text-rose-200',
+        latencyClass: 'text-rose-800 dark:text-rose-200',
       };
     case 'unconfigured':
     default:
       return {
         label: 'Not Configured',
         containerClass:
-          'bg-slate-900/90 text-slate-400 border-slate-700/80 hover:border-slate-600 hover:text-slate-300',
+          'bg-white/90 dark:bg-slate-900/90 text-slate-600 dark:text-slate-400 border-slate-300/80 dark:border-slate-700/80 hover:border-slate-400 dark:hover:border-slate-600 hover:text-slate-700 dark:hover:text-slate-300',
         dotClass: 'bg-slate-500',
         ringClass: null,
-        dividerClass: 'bg-slate-700/80',
-        latencyClass: 'text-slate-400',
+        dividerClass: 'bg-slate-200/80 dark:bg-slate-700/80',
+        latencyClass: 'text-slate-600 dark:text-slate-400',
       };
   }
 }

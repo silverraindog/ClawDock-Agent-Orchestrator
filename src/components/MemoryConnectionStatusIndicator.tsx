@@ -45,37 +45,37 @@ export const MemoryConnectionStatusIndicator: React.FC<MemoryConnectionStatusInd
       ? {
           label: 'Connected',
           badgeClass:
-            'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 animate-memory-status-pulse',
+            'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 animate-memory-status-pulse',
           dotClass: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]',
           ringClass: 'bg-emerald-400/75 animate-memory-status-ring',
           latencyTone:
             latencyMs !== null && latencyMs > 250
-              ? 'text-amber-300'
-              : 'text-emerald-200',
+              ? 'text-amber-700 dark:text-amber-300'
+              : 'text-emerald-800 dark:text-emerald-200',
         }
       : status === 'probing'
       ? {
           label: 'Pinging',
           badgeClass:
-            'bg-indigo-500/15 text-indigo-300 border-indigo-500/35 animate-health-badge-pulse',
+            'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/35 animate-health-badge-pulse',
           dotClass: 'bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.8)] animate-health-beat',
           ringClass: 'bg-indigo-400/75 animate-memory-status-ring',
-          latencyTone: 'text-indigo-200',
+          latencyTone: 'text-indigo-800 dark:text-indigo-200',
         }
       : status === 'unreachable'
       ? {
           label: 'Unreachable',
-          badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+          badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35',
           dotClass: 'bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.75)]',
           ringClass: 'bg-rose-400/60 animate-memory-status-ring',
-          latencyTone: 'text-rose-200',
+          latencyTone: 'text-rose-800 dark:text-rose-200',
         }
       : {
           label: 'Standby',
-          badgeClass: 'bg-slate-800/80 text-slate-300 border-slate-700',
+          badgeClass: 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700',
           dotClass: 'bg-slate-400',
           ringClass: 'bg-slate-400/40',
-          latencyTone: 'text-slate-400',
+          latencyTone: 'text-slate-600 dark:text-slate-400',
         };
 
   const latencyDisplay = latencyMs !== null ? `${latencyMs}ms` : '--ms';

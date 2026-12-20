@@ -175,16 +175,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* DashboardTab Header Agent Swarm List with Color-Coded Status Badges */}
       {allAgents && allAgents.length > 0 && (
-        <div className="p-3 sm:p-3.5 rounded-2xl border border-slate-800 bg-slate-900/90 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="p-3 sm:p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400">
               <Server className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+              <h2 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
                 Agent Swarm Nodes
               </h2>
-              <p className="text-[10px] text-slate-400">Real-time status monitoring &amp; quick focus</p>
+              <p className="text-[10px] text-slate-600 dark:text-slate-400">Real-time status monitoring &amp; quick focus</p>
             </div>
           </div>
 
@@ -199,8 +199,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   onClick={() => onSelectAgent?.(ag.id)}
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-indigo-600/15 border-indigo-500/50 text-white shadow-sm ring-1 ring-indigo-500/30'
-                      : 'bg-slate-950/80 hover:bg-slate-800 border-slate-800 hover:border-slate-700 text-slate-300'
+                      ? 'bg-indigo-600/15 border-indigo-500/50 text-slate-900 dark:text-white shadow-sm ring-1 ring-indigo-500/30'
+                      : 'bg-slate-50/90 dark:bg-slate-950/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                   title={`Focus on ${ag.name} (${ag.status})`}
                 >
@@ -220,18 +220,18 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       )}
 
       {/* Top Banner / Hero Agent Card */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-6 sm:p-8">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8">
         <div className="absolute top-0 right-0 -mt-10 -mr-10 w-80 h-80 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded text-[10px] uppercase font-mono text-indigo-300 bg-slate-950 border border-slate-800 tabular-nums">
+              <span className="px-2.5 py-0.5 rounded text-[10px] uppercase font-mono text-indigo-700 dark:text-indigo-300 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 tabular-nums">
                 Port {agent.defaultPort}
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white flex flex-wrap items-center gap-3">
               {agent.name}
               <ContainerHealthBadge
                 status={agent.status}
@@ -257,26 +257,26 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               {agent.failbackStatus === 'active' || config.fallback?.enabled ? (
                 <span
                   id="dashboard-failback-active-badge"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-sm shadow-emerald-500/10"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shadow-sm shadow-emerald-500/10"
                   title={`Failback Active: ${agent.failbackCapability || config.fallback?.fallbackModel || config.fallback?.targetAgentId || 'Local Model / Secondary Gateway'}`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   Failback Active: {agent.failbackCapability || config.fallback?.fallbackModel || config.fallback?.targetAgentId || 'Edge Gateway'}
                 </span>
               ) : agent.failbackStatus === 'configured' || config.fallback?.targetAgentId ? (
                 <span
                   id="dashboard-failback-configured-badge"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20"
                   title={`Failback Configured (Standby): ${agent.failbackCapability || config.fallback?.targetAgentId}`}
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                   Failback Standby: {agent.failbackCapability || config.fallback?.targetAgentId}
                 </span>
               ) : (
                 <span
                   id="dashboard-failback-inactive-badge"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400 border border-slate-700"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700"
                 >
                   <ShieldAlert className="w-3.5 h-3.5 text-slate-500" />
                   Failback Standby
@@ -284,7 +284,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               )}
             </h1>
 
-            <p className="text-slate-300 text-sm leading-relaxed">
+            <p className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed">
               {agent.description}
             </p>
 
@@ -293,7 +293,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               {(agent.capabilities || []).map((cap) => (
                 <span
                   key={cap}
-                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-950 text-slate-300 border border-slate-800"
+                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
                 >
                   ✓ {cap}
                 </span>
@@ -306,9 +306,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <button
               id="find-existing-container-hero-btn"
               onClick={onOpenDiscovery}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-indigo-300 hover:text-white font-medium text-sm transition-colors border border-indigo-500/30"
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white font-medium text-sm transition-colors border border-indigo-500/30"
             >
-              <Search className="w-4 h-4 text-indigo-400" />
+              <Search className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>Find Existing Container</span>
             </button>
             {agent.status !== 'running' ? (
@@ -324,9 +324,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <button
                 id="view-logs-btn"
                 onClick={() => onNavigateTab('docker')}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-100 font-medium text-sm transition-colors border border-slate-700"
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-900 dark:text-slate-100 font-medium text-sm transition-colors border border-slate-300 dark:border-slate-700"
               >
-                <Terminal className="w-4 h-4 text-indigo-400" />
+                <Terminal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span>View Container Logs</span>
               </button>
             )}
@@ -334,9 +334,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <button
               id="detect-agent-single-btn"
               onClick={onDetectAgent}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 font-medium text-sm transition-colors border border-slate-800"
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium text-sm transition-colors border border-slate-200 dark:border-slate-800"
             >
-              <Activity className="w-4 h-4 text-indigo-400" />
+              <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>Detect Container</span>
             </button>
 
@@ -344,7 +344,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               href={agent.repoUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-slate-400 hover:text-slate-200 text-xs transition-colors"
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 text-xs transition-colors"
             >
               <span>Official Repository</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -356,17 +356,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Telemetry Metrics Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Metric 1: Docker Container */}
-        <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-2">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Container className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+          <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-xs">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Container className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Container ID
             </span>
-            <span className="font-mono text-[11px] text-emerald-400">
+            <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
               {agent.containerName || 'default'}
             </span>
           </div>
-          <div className="text-xl font-bold text-white font-mono truncate">
+          <div className="text-xl font-bold text-slate-900 dark:text-white font-mono truncate">
             {agent.containerId || 'c_detached'}
           </div>
           <p className="text-[11px] text-slate-500 truncate">
@@ -379,18 +379,18 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           type="button"
           data-testid="dashboard-memory-backend-card"
           onClick={() => onNavigateTab('memory-backend')}
-          className="text-left p-5 rounded-2xl border border-slate-800 bg-slate-900 hover:border-indigo-500/40 transition-colors space-y-2 cursor-pointer"
+          className="text-left p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500/40 transition-colors space-y-2 cursor-pointer"
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Brain className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-xs">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Brain className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Memory Backend
             </span>
-            <span className="uppercase text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+            <span className="uppercase text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
               {config.storage?.memoryBackend || 'everos'}
             </span>
           </div>
-          <div className="text-xl font-bold text-white font-mono truncate">
+          <div className="text-xl font-bold text-slate-900 dark:text-white font-mono truncate">
             {config.storage?.embeddingCacheSizeMb !== undefined
               ? `${config.storage.embeddingCacheSizeMb} MB Cache`
               : config.storage?.memoryBackend || 'everos'}
@@ -401,17 +401,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </button>
 
         {/* Metric 3: Model & Provider */}
-        <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-2">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+          <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-xs">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Language Model
             </span>
-            <span className="uppercase text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+            <span className="uppercase text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
               {config.model.provider}
             </span>
           </div>
-          <div className="text-xl font-bold text-white font-mono truncate">
+          <div className="text-xl font-bold text-slate-900 dark:text-white font-mono truncate">
             {config.model.model}
           </div>
           <p className="text-[11px] text-slate-500 flex items-center justify-between">
@@ -421,17 +421,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
 
         {/* Metric 4: Skills & MCP */}
-        <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-2">
-          <div className="flex items-center justify-between text-slate-400 text-xs">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Boxes className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+          <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-xs">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Boxes className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               Installed Tools
             </span>
             <span className="text-[11px] text-slate-500">Marketplace</span>
           </div>
-          <div className="text-xl font-bold text-white font-mono flex items-baseline gap-3">
+          <div className="text-xl font-bold text-slate-900 dark:text-white font-mono flex items-baseline gap-3">
             <span>{activeSkillsCount} Skills</span>
-            <span className="text-xs font-normal text-indigo-400">{activeMcpCount} MCP</span>
+            <span className="text-xs font-normal text-indigo-600 dark:text-indigo-400">{activeMcpCount} MCP</span>
           </div>
           <p className="text-[11px] text-slate-500">
             Filesystem, Search &amp; Code Sandbox
@@ -471,16 +471,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Failback & Edge Redundancy Status Banner */}
       <div 
         id="dashboard-failback-status-card"
-        className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 sm:p-6"
+        className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6"
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
               agent.failbackStatus === 'active' || config.fallback?.enabled
-                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 shadow-md shadow-emerald-500/10'
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 shadow-md shadow-emerald-500/10'
                 : agent.failbackStatus === 'configured' || config.fallback?.targetAgentId
-                ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/30'
-                : 'bg-slate-800 text-slate-400 border-slate-700'
+                ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
             }`}>
               {agent.failbackStatus === 'active' || config.fallback?.enabled ? (
                 <ShieldCheck className="w-6 h-6" />
@@ -493,42 +493,42 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   Failback Capability &amp; Redundancy
                 </h3>
                 {agent.failbackStatus === 'active' || config.fallback?.enabled ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     Active &amp; Armed
                   </span>
                 ) : agent.failbackStatus === 'configured' || config.fallback?.targetAgentId ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                     Configured (Standby)
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700">
                     Standby
                   </span>
                 )}
               </div>
 
-              <p className="text-xs text-slate-300">
-                <span className="font-semibold text-slate-200">Capability:</span>{' '}
-                <span className="text-indigo-300 font-mono text-[11px]">{agent.failbackCapability || 'Local Ollama & Secondary Node Gateway'}</span>
+              <p className="text-xs text-slate-700 dark:text-slate-300">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">Capability:</span>{' '}
+                <span className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">{agent.failbackCapability || 'Local Ollama & Secondary Node Gateway'}</span>
               </p>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 pt-0.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400 pt-0.5">
                 <span className="flex items-center gap-1">
-                  <Cpu className="w-3 h-3 text-indigo-400" />
-                  Fallback Target: <strong className="text-slate-200 font-mono">{config.fallback?.fallbackModel || config.fallback?.model || config.fallback?.targetAgentId || 'Edge SLM'}</strong>
+                  <Cpu className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                  Fallback Target: <strong className="text-slate-800 dark:text-slate-200 font-mono">{config.fallback?.fallbackModel || config.fallback?.model || config.fallback?.targetAgentId || 'Edge SLM'}</strong>
                 </span>
                 <span className="flex items-center gap-1">
-                  <Server className="w-3 h-3 text-emerald-400" />
-                  Provider: <strong className="text-slate-200 font-mono">{config.fallback?.fallbackProvider || config.fallback?.provider || 'ollama'}</strong>
+                  <Server className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  Provider: <strong className="text-slate-800 dark:text-slate-200 font-mono">{config.fallback?.fallbackProvider || config.fallback?.provider || 'ollama'}</strong>
                 </span>
                 <span className="flex items-center gap-1">
-                  <ArrowUpDown className="w-3 h-3 text-amber-400" />
-                  Trigger: <strong className="text-slate-200">{config.fallback?.strategy || 'on_offline'}</strong>
+                  <ArrowUpDown className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                  Trigger: <strong className="text-slate-800 dark:text-slate-200">{config.fallback?.strategy || 'on_offline'}</strong>
                 </span>
               </div>
             </div>
@@ -538,7 +538,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <button
               id="dashboard-simulate-failback-quick-btn"
               onClick={() => onNavigateTab('diagnostics')}
-              className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white text-xs font-semibold border border-indigo-500/30 transition-all shadow-sm"
+              className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white text-xs font-semibold border border-indigo-500/30 transition-all shadow-sm"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Simulate Failback</span>
@@ -546,9 +546,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <button
               id="dashboard-configure-failback-btn"
               onClick={() => onNavigateTab('config')}
-              className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition-colors"
+              className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium border border-slate-300 dark:border-slate-700 transition-colors"
             >
-              <Settings2 className="w-3.5 h-3.5 text-slate-400" />
+              <Settings2 className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
               <span>Configure Failback</span>
             </button>
           </div>
@@ -579,22 +579,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Operational Telemetry: Uptime & Latency Sparklines */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Uptime History Card */}
-        <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-4">
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <div className="flex items-center justify-between">
             <div className="space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 Historical Uptime
               </span>
-              <div className="text-2xl font-bold text-white font-mono">
+              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
                 {agent.uptimePct}%
               </div>
             </div>
             <div className="text-right">
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                agent.uptimePct > 99 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 
-                agent.uptimePct > 95 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 
-                'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                agent.uptimePct > 99 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 
+                agent.uptimePct > 95 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20' : 
+                'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
               }`}>
                 {agent.uptimePct > 99 ? 'Excellent' : agent.uptimePct > 95 ? 'Stable' : 'Degraded'}
               </span>
@@ -620,7 +620,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <span>T-20</span>
             <div className="flex gap-1">
               {(agent.uptimeHistory || []).slice(-10).map((v, i) => (
-                <div key={i} className={`w-1.5 h-1.5 rounded-full ${v === 1 ? 'bg-emerald-500' : 'bg-slate-800'}`} />
+                <div key={i} className={`w-1.5 h-1.5 rounded-full ${v === 1 ? 'bg-emerald-500' : 'bg-slate-100 dark:bg-slate-800'}`} />
               ))}
             </div>
             <span>Now</span>
@@ -628,22 +628,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
 
         {/* Latency History Card */}
-        <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900 space-y-4">
+        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <div className="flex items-center justify-between">
             <div className="space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 Avg Response Latency
               </span>
-              <div className="text-2xl font-bold text-white font-mono">
+              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
                 {agent.avgLatencyMs}ms
               </div>
             </div>
             <div className="text-right">
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                agent.avgLatencyMs < 100 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 
-                agent.avgLatencyMs < 300 ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20' : 
-                'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                agent.avgLatencyMs < 100 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 
+                agent.avgLatencyMs < 300 ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20' : 
+                'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
               }`}>
                 {agent.avgLatencyMs < 100 ? 'Ultra-Fast' : agent.avgLatencyMs < 300 ? 'Normal' : 'Slow'}
               </span>
@@ -682,17 +682,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Two Column Grid: Communication Gateway & Security State */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left Card: Multi-Channel Gateway */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
                 Multi-Channel Gateway
               </h3>
               <p className="text-xs text-slate-500">Active chat integrations &amp; webhooks</p>
             </div>
             <button
               onClick={() => onNavigateTab('config')}
-              className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
+              className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 font-semibold"
             >
               Configure
               <ArrowRight className="w-3.5 h-3.5" />
@@ -705,16 +705,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 key={channel.name}
                 className={`p-3 rounded-xl border transition-all ${
                   channel.enabled
-                    ? 'bg-slate-950 border-slate-800 border-l-2 border-l-indigo-500'
-                    : 'bg-slate-950/60 border-slate-800/60 opacity-60'
+                    ? 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 border-l-2 border-l-indigo-500'
+                    : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/60 dark:border-slate-800/60 opacity-60'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-200">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                     {channel.name}
                   </span>
                   {channel.enabled ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-bold">
+                    <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       Active
                     </span>
@@ -731,17 +731,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
 
         {/* Right Card: Security & Memory */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
                 Security &amp; Isolation
               </h3>
               <p className="text-xs text-slate-500">Container sandbox &amp; storage backend</p>
             </div>
             <button
               onClick={() => onNavigateTab('config')}
-              className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
+              className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 font-semibold"
             >
               Edit Security
               <ArrowRight className="w-3.5 h-3.5" />
@@ -749,9 +749,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 border-l-2 border-l-indigo-500">
+            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 border-l-2 border-l-indigo-500">
               <div>
-                <div className="text-xs font-semibold text-white">Execution Isolation</div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">Execution Isolation</div>
                 <div className="text-[11px] text-slate-500">
                   {config.security?.sandboxMode === 'docker_isolated'
                     ? 'Docker Container Sandbox (Restricted volume & network)'
@@ -762,21 +762,21 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     : 'Isolation mode unavailable'}
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                 {config.security?.sandboxMode?.replace('_', ' ') || 'Unknown'}
               </span>
             </div>
 
             <div 
               onClick={() => onNavigateTab('memory-backend')}
-              className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition-colors"
+              className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 cursor-pointer transition-colors"
             >
               <div>
-                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                  <Brain className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Brain className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span>Memory Backend</span>
                   {config.storage?.memoryBackend === 'everos' && (
-                    <span className="text-[10px] text-emerald-400 font-mono">(EverOS Hybrid mRAG)</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">(EverOS Hybrid mRAG)</span>
                   )}
                 </div>
                 <div className="text-[11px] text-slate-500 font-mono">
@@ -788,21 +788,21 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               </div>
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
                 config.storage?.memoryBackend === 'everos'
-                  ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
-                  : 'bg-slate-800 text-slate-300 border-slate-700'
+                  ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
               }`}>
                 {config.storage?.memoryBackend || 'Unknown'}
               </span>
             </div>
 
-            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
               <div>
-                <div className="text-xs font-semibold text-white">Security Profile File</div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">Security Profile File</div>
                 <div className="text-[11px] text-slate-500">
                   Credential isolation &amp; token vault
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                 {config.security?.securityProfileFile || 'Unavailable'}
               </span>
             </div>
@@ -814,12 +814,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <button
           onClick={() => onNavigateTab('config')}
-          className="p-5 rounded-2xl border border-slate-800 bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
+          className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
         >
-          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
             <Settings2 className="w-4 h-4" />
           </div>
-          <h4 className="text-sm font-bold text-white group-hover:text-indigo-400 transition-colors">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
             Configuration Schema
           </h4>
           <p className="text-xs text-slate-500 mt-1">
@@ -829,12 +829,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
         <button
           onClick={() => onNavigateTab('skills')}
-          className="p-5 rounded-2xl border border-slate-800 bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
+          className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
         >
-          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
             <Boxes className="w-4 h-4" />
           </div>
-          <h4 className="text-sm font-bold text-white group-hover:text-indigo-400 transition-colors">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
             Skills &amp; MCP Marketplace
           </h4>
           <p className="text-xs text-slate-500 mt-1">
@@ -844,12 +844,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
         <button
           onClick={() => onNavigateTab('mcp')}
-          className="p-5 rounded-2xl border border-slate-800 bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
+          className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500/40 text-left transition-all group"
         >
-          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+          <div className="w-9 h-9 rounded-xl bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center mb-3 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
             <Server className="w-4 h-4" />
           </div>
-          <h4 className="text-sm font-bold text-white group-hover:text-indigo-400 transition-colors">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
             Model Context Protocol
           </h4>
           <p className="text-xs text-slate-500 mt-1">

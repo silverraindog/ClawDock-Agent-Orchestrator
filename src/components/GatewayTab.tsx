@@ -260,9 +260,9 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
   return (
     <div className="max-w-6xl mx-auto space-y-6 animate-fadeIn pb-12">
       {/* Sub-view Segmented Control */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-slate-900 border border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
         <div
-          className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800"
+          className="inline-flex items-center p-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           role="tablist"
           aria-label="Gateway management views"
         >
@@ -275,7 +275,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
               gatewayView === 'agentgateway'
                 ? 'bg-indigo-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <Container className="w-4 h-4" />
@@ -291,7 +291,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
               gatewayView === 'openclaw'
                 ? 'bg-indigo-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <Network className="w-4 h-4" />
@@ -299,19 +299,19 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-slate-400 px-1 flex-wrap">
+        <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-400 px-1 flex-wrap">
           {gatewayView === 'agentgateway' && !effectiveStatus.modeExists && (
             <button
               type="button"
               onClick={() => setGatewayView('openclaw')}
-              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+              className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300 hover:text-amber-800 dark:hover:text-amber-200 underline underline-offset-2 cursor-pointer"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
               <span>OpenClaw gateway.mode missing — Configure</span>
             </button>
           )}
-          <span className="font-mono text-[11px] text-slate-400">
-            Active Agent: <span className="text-slate-200">{selectedAgentId}</span>
+          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+            Active Agent: <span className="text-slate-800 dark:text-slate-200">{selectedAgentId}</span>
           </span>
         </div>
       </div>
@@ -321,20 +321,20 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
       ) : (
         <>
       {/* Header Banner */}
-      <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-900/40 via-slate-900 to-slate-950 border border-indigo-500/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-50 dark:from-indigo-900/40 via-white dark:via-slate-900 to-slate-50 dark:to-slate-950 border border-indigo-500/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center font-bold">
+            <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center justify-center font-bold">
               <Network className="w-5 h-5" />
             </div>
-            <h2 className="text-lg font-bold text-white">Gateway &amp; Mode Onboarding</h2>
-            <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Gateway &amp; Mode Onboarding</h2>
+            <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-mono bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
               Active Agent: {selectedAgentId}
             </span>
           </div>
-          <p className="text-xs text-slate-400 max-w-2xl">
-            Manage OpenClaw <code className="text-indigo-300 font-mono">gateway.mode</code> configuration in{' '}
-            <code className="text-slate-300 font-mono">persistence.json</code> and <code className="text-slate-300 font-mono">openclaw.json</code>, toggle between local/remote modes, and run gateway onboarding directly from ClawDock.
+          <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+            Manage OpenClaw <code className="text-indigo-700 dark:text-indigo-300 font-mono">gateway.mode</code> configuration in{' '}
+            <code className="text-slate-700 dark:text-slate-300 font-mono">persistence.json</code> and <code className="text-slate-700 dark:text-slate-300 font-mono">openclaw.json</code>, toggle between local/remote modes, and run gateway onboarding directly from ClawDock.
           </p>
         </div>
 
@@ -343,7 +343,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             type="button"
             onClick={checkGatewayPersistence}
             disabled={isBusy}
-            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-all cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition-all cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
             <span>Re-check</span>
@@ -364,15 +364,15 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
       <div
         className={`p-4 rounded-xl border flex items-start justify-between gap-3 ${
           effectiveStatus.modeExists
-            ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
-            : 'bg-amber-950/30 border-amber-500/40 text-amber-300'
+            ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-500/40 text-amber-700 dark:text-amber-300'
         }`}
       >
         <div className="flex items-start gap-3">
           {effectiveStatus.modeExists ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
           ) : (
-            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           )}
           <div className="space-y-1 text-xs">
             <div className="font-bold flex items-center gap-2 flex-wrap">
@@ -380,8 +380,8 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
               <span
                 className={`px-2 py-0.5 rounded-md text-[10px] font-mono ${
                   effectiveStatus.modeExists
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-amber-500/20 text-amber-300'
+                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                 }`}
               >
                 {effectiveStatus.modeExists
@@ -395,22 +395,22 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Gateway Configuration Form */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-6 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Server className="w-4 h-4 text-indigo-400" />
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-6 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             Gateway Parameters &amp; Runtime Mode
           </h3>
 
           {/* Quick Mode Toggle */}
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             {(['local', 'remote', 'gateway'] as const).map((modeOption) => {
               const active = gatewayMode === modeOption;
               return (
@@ -421,7 +421,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
                   className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer ${
                     active
                       ? 'bg-indigo-600 text-white shadow'
-                      : 'text-slate-400 hover:text-slate-200'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
                   {modeOption}
@@ -434,13 +434,13 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* Gateway Mode */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300 block">
-              Gateway Mode (<code className="text-indigo-400 font-mono">gateway.mode</code>)
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+              Gateway Mode (<code className="text-indigo-600 dark:text-indigo-400 font-mono">gateway.mode</code>)
             </label>
             <select
               value={gatewayMode}
               onChange={(e) => setGatewayMode(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="local">local (Default &amp; Recommended)</option>
               <option value="remote">remote</option>
@@ -453,14 +453,14 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
 
           {/* Gateway Port */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300 block">
-              Gateway Port (<code className="text-indigo-400 font-mono">gateway.port</code>)
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+              Gateway Port (<code className="text-indigo-600 dark:text-indigo-400 font-mono">gateway.port</code>)
             </label>
             <input
               type="number"
               value={gatewayPort}
               onChange={(e) => setGatewayPort(Number(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
             />
             <p className="text-[10px] text-slate-500">
               TCP port for incoming hub requests (default 8082).
@@ -469,13 +469,13 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
 
           {/* Gateway Bind */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300 block">
-              Network Binding (<code className="text-indigo-400 font-mono">gateway.bind</code>)
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+              Network Binding (<code className="text-indigo-600 dark:text-indigo-400 font-mono">gateway.bind</code>)
             </label>
             <select
               value={gatewayBind}
               onChange={(e) => setGatewayBind(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="lan">lan (Local Area Network)</option>
               <option value="loopback">loopback (127.0.0.1 only)</option>
@@ -489,8 +489,8 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
 
           {/* Auth Token */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-300 block flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Gateway Auth Token</span>
             </label>
             <input
@@ -498,17 +498,17 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
               value={authToken}
               onChange={(e) => setAuthToken(e.target.value)}
               placeholder="Enter gateway token or env:OPENCLAW_GATEWAY_TOKEN"
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+              className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
             />
             <p className="text-[10px] text-slate-500">
-              Shared token written under <code className="font-mono text-slate-400">gateway.auth.token</code>.
+              Shared token written under <code className="font-mono text-slate-600 dark:text-slate-400">gateway.auth.token</code>.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-slate-800">
-          <div className="text-[11px] text-slate-400 font-mono">
-            Equivalent CLI: <span className="text-indigo-300">openclaw onboard --mode {gatewayMode}</span>
+        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono">
+            Equivalent CLI: <span className="text-indigo-700 dark:text-indigo-300">openclaw onboard --mode {gatewayMode}</span>
           </div>
           <button
             type="button"

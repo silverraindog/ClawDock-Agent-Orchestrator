@@ -101,19 +101,19 @@ export const NativeSchemaEditor: React.FC<{
   };
 
   return <div className="space-y-2">
-    <p className="text-xs text-slate-400">
+    <p className="text-xs text-slate-600 dark:text-slate-400">
       {agent === 'picoclaw'
         ? 'Suggestions come from the supplied example and selected upstream fields; they are not a complete PicoClaw schema.'
         : 'Schema checks are advisory; the installed agent validates the preview.'}
     </p>
-    {loadError && <p role="alert" className="text-xs text-rose-300">{loadError}</p>}
-    <button type="button" className="text-xs text-slate-300 underline" onClick={() => {
+    {loadError && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{loadError}</p>}
+    <button type="button" className="text-xs text-slate-700 dark:text-slate-300 underline" onClick={() => {
       completion.current?.dispose();
       completion.current = null;
       setPlainText(!plainText);
     }}>{plainText ? 'Use schema editor' : 'Use plain text editor'}</button>
     {plainText
-      ? <textarea aria-label={editorLabel} className="w-full min-h-96 rounded-lg bg-slate-950 p-3 font-mono text-sm text-white" value={value} disabled={disabled} onChange={event => { setErrors(null); onChange(event.target.value); }} />
+      ? <textarea aria-label={editorLabel} className="w-full min-h-96 rounded-lg bg-slate-50 dark:bg-slate-950 p-3 font-mono text-sm text-slate-900 dark:text-white" value={value} disabled={disabled} onChange={event => { setErrors(null); onChange(event.target.value); }} />
       : <Editor
         path={uri}
         height="400px"
@@ -124,12 +124,12 @@ export const NativeSchemaEditor: React.FC<{
         theme="vs-dark"
         options={{ readOnly: disabled, minimap: { enabled: false }, automaticLayout: true, ariaLabel: editorLabel }}
       />}
-    {agent === 'zeroclaw' && <button type="button" disabled={!schema || disabled} className="px-3 py-1.5 rounded-lg bg-slate-700 text-xs text-white disabled:opacity-50" onClick={() => {
+    {agent === 'zeroclaw' && <button type="button" disabled={!schema || disabled} className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs text-slate-900 dark:text-white disabled:opacity-50" onClick={() => {
       if (!schema) return;
       try { setErrors(validateZeroClaw(value, schema)); }
       catch (error) { setErrors([error instanceof Error ? error.message : 'Schema validation failed.']); }
     }}>Check schema</button>}
-    {errors && <div role="status" className="whitespace-pre-wrap text-xs text-slate-300">
+    {errors && <div role="status" className="whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-300">
       {errors.length ? errors.join('\n') : 'No schema errors found.'}
     </div>}
   </div>;

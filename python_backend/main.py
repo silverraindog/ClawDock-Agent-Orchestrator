@@ -28,6 +28,12 @@ from urllib.parse import urljoin, urlsplit
 import yaml
 
 from security_helpers import parse_cors_origins, validate_proxy_target_url
+from security_middleware import (
+    InMemoryRateLimiter,
+    apply_security_headers,
+    redact_sensitive_data,
+    resolve_request_id,
+)
 from registry_checks import check_agent_updates
 from config_schema import AgentFullConfigSchema
 from docker_manager import (
@@ -95,6 +101,7 @@ app.add_middleware(
 )
 
 REQUEST_LOGS: List[Dict[str, Any]] = []
+_API_RATE_LIMITER = InMemoryRateLimiter()
 
 _EVEROS_AGENT_IDS = ("hermes-agent", "zeroclaw", "openclaw", "picoclaw")
 _DEFAULT_EVEROS_PORT = 8888
@@ -427,6 +434,30 @@ def _bootstrap_everos_for_agents_py() -> None:
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()
+    request_id = resolve_request_id(request.headers.get("x-request-id"))
+    request.state.request_id = request_id
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    is_https = forwarded_proto == "https" or getattr(request.url, "scheme", "") == "https"
+    client_ip = request.client.host if request.client else "unknown"
+
+    allowed, rate_headers, retry_after = _API_RATE_LIMITER.check(
+        request.method,
+        request.url.path,
+        client_ip,
+    )
+    if not allowed:
+        resp_headers = {"Cache-Control": "no-store", **(rate_headers or {})}
+        apply_security_headers(resp_headers, request_id, is_https=is_https)
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "Too many requests. Please wait briefly before retrying.",
+                "retryAfterSeconds": retry_after,
+                "requestId": request_id,
+            },
+            headers=resp_headers,
+        )
+
     sensitive_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/", "/api/picoclaw/launcher/", "/api/hermes/config", "/api/env-files"))
     if sensitive_request:
         origin = request.headers.get("origin")
@@ -443,21 +474,28 @@ async def log_requests(request, call_next):
             except ValueError:
                 allowed_origin = False
             if not allowed_origin:
-                return JSONResponse(status_code=403, content={"detail": "Cross-origin configuration requests are not allowed."}, headers={"Cache-Control": "no-store"})
+                deny_headers = {"Cache-Control": "no-store", **(rate_headers or {})}
+                apply_security_headers(deny_headers, request_id, is_https=is_https)
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin configuration requests are not allowed.", "requestId": request_id}, headers=deny_headers)
     try:
         response = await call_next(request)
+        apply_security_headers(response.headers, request_id, is_https=is_https)
+        if rate_headers:
+            for h_key, h_val in rate_headers.items():
+                response.headers[h_key] = h_val
         if sensitive_request:
             response.headers["Cache-Control"] = "no-store"
         duration_ms = round((time.time() - start_time) * 1000, 2)
         entry = {
             "id": "req_" + str(int(time.time() * 1000))[-6:],
+            "requestId": request_id,
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "method": request.method,
             "url": str(request.url.path),
             "pathname": request.url.path,
             "status": response.status_code,
             "durationMs": duration_ms,
-            "clientIp": request.client.host if request.client else "unknown"
+            "clientIp": client_ip,
         }
         REQUEST_LOGS.insert(0, entry)
         if len(REQUEST_LOGS) > 200:
@@ -467,13 +505,14 @@ async def log_requests(request, call_next):
         duration_ms = round((time.time() - start_time) * 1000, 2)
         entry = {
             "id": "req_" + str(int(time.time() * 1000))[-6:],
+            "requestId": request_id,
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "method": request.method,
             "url": str(request.url.path),
             "pathname": request.url.path,
             "status": 500,
             "durationMs": duration_ms,
-            "clientIp": request.client.host if request.client else "unknown"
+            "clientIp": client_ip,
         }
         REQUEST_LOGS.insert(0, entry)
         if len(REQUEST_LOGS) > 200:
@@ -3202,6 +3241,63 @@ def get_diagnostics_request_logs():
         "total": len(REQUEST_LOGS),
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
     }
+
+
+@app.get("/api/diagnostics/bundle")
+def get_diagnostics_bundle(request: Request, download: Optional[str] = None):
+    import platform
+    import sys
+
+    request_id = getattr(request.state, "request_id", None) or resolve_request_id(request.headers.get("x-request-id"))
+    socket_path = resolve_docker_socket_path()
+    docker_connected = bool(socket_path and os.path.exists(socket_path)) or bool(os.environ.get("DOCKER_HOST"))
+
+    try:
+        persistence = read_persistence_all() or {}
+    except Exception:
+        persistence = {}
+
+    agents_summary: Dict[str, Any] = {}
+    for agent_id, state in (AGENT_STATES or {}).items():
+        s = state if isinstance(state, dict) else {}
+        logs = s.get("logs") if isinstance(s.get("logs"), list) else []
+        agents_summary[agent_id] = {
+            "status": s.get("status", "unknown"),
+            "containerId": s.get("containerId"),
+            "containerName": s.get("containerName"),
+            "image": s.get("image"),
+            "startedAt": s.get("startedAt"),
+            "uptimeSeconds": s.get("uptimeSeconds", 0),
+            "recentLogs": redact_sensitive_data(logs[-50:]),
+        }
+
+    bundle = {
+        "schemaVersion": 1,
+        "redacted": True,
+        "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "requestId": request_id,
+        "backend": {
+            "runtime": "fastapi",
+            "pythonVersion": sys.version.split()[0],
+            "platform": platform.system().lower(),
+            "arch": platform.machine(),
+            "hostname": socket.gethostname(),
+        },
+        "docker": {
+            "connected": docker_connected,
+            "simulated": not docker_connected,
+            "socketPath": socket_path,
+        },
+        "agents": agents_summary,
+        "configs": redact_sensitive_data(persistence.get("configs") or {}),
+        "gateway": redact_sensitive_data(persistence.get("gateway") or {}),
+        "recentRequests": redact_sensitive_data(REQUEST_LOGS[:75]),
+    }
+
+    resp_headers = {"Cache-Control": "no-store"}
+    if download in ("1", "true", "True"):
+        resp_headers["Content-Disposition"] = 'attachment; filename="clawdock-diagnostic-bundle.json"'
+    return JSONResponse(content=bundle, headers=resp_headers)
 
 # ==============================================================================
 # Model Catalog & Live Probe API

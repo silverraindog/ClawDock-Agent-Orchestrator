@@ -48,24 +48,24 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
   return (
     <section
       data-testid="fleet-preflight-matrix"
-      className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4 shadow-xl"
+      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 sm:p-5 space-y-4 shadow-xl"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div
             className={`p-2 rounded-xl border ${
               totalBlockers > 0
-                ? 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                ? 'bg-rose-500/10 border-rose-500/25 text-rose-600 dark:text-rose-400'
                 : totalWarnings > 0
-                ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                ? 'bg-amber-500/10 border-amber-500/25 text-amber-600 dark:text-amber-400'
+                : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Fleet Pre-flight Matrix</h3>
-            <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Fleet Pre-flight Matrix</h3>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               {healthyCount}/4 clean · {totalWarnings} warning{totalWarnings === 1 ? '' : 's'} ·{' '}
               {totalBlockers} blocker{totalBlockers === 1 ? '' : 's'}
             </p>
@@ -75,7 +75,7 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Re-check Fleet</span>
@@ -87,10 +87,10 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
         {rows.map(({ id, name, status, report, topIssue }) => {
           const cardTone =
             report.blockers.length > 0
-              ? 'border-rose-500/35 bg-rose-950/20'
+              ? 'border-rose-500/35 bg-rose-50 dark:bg-rose-950/20'
               : report.warnings.length > 0
-              ? 'border-amber-500/30 bg-amber-950/15'
-              : 'border-emerald-500/25 bg-emerald-950/10';
+              ? 'border-amber-500/30 bg-amber-50 dark:bg-amber-950/15'
+              : 'border-emerald-500/25 bg-emerald-50 dark:bg-emerald-950/10';
           return (
             <div
               key={id}
@@ -99,23 +99,23 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
             >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white truncate">{name}</span>
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{name}</span>
                   {report.blockers.length > 0 ? (
-                    <AlertOctagon className="w-4 h-4 text-rose-400 shrink-0" />
+                    <AlertOctagon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                   ) : report.warnings.length > 0 ? (
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   ) : (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-600 dark:text-slate-400">
                   <span className="uppercase">{status}</span>
                   <span>·</span>
                   <span>{report.blockers.length} block</span>
                   <span>·</span>
                   <span>{report.warnings.length} warn</span>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-snug line-clamp-2 min-h-[2.4em]">
+                <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-snug line-clamp-2 min-h-[2.4em]">
                   {topIssue ? topIssue.message : 'Config passes all pre-flight checks.'}
                 </p>
               </div>
@@ -123,7 +123,7 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectAgentTab(id, 'config')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 transition-colors cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-white/90 dark:bg-slate-900/90 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-slate-700/80 transition-colors cursor-pointer"
                 >
                   <FileCode2 className="w-3 h-3" />
                   <span>Config</span>
@@ -131,7 +131,7 @@ export const FleetPreflightMatrix: React.FC<FleetPreflightMatrixProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectAgentTab(id, 'agent-logs')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 transition-colors cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-white/90 dark:bg-slate-900/90 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-slate-700/80 transition-colors cursor-pointer"
                 >
                   <ScrollText className="w-3 h-3" />
                   <span>Logs</span>

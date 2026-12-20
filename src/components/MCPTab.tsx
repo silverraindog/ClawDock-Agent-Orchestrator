@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { ConfigureServerModal, AddCustomServerModal } from './mcp/MCPServerModals';
+import { MCPInstalledServersView } from './mcp/MCPInstalledServersView';
+import { MCPImportJsonPanel } from './mcp/MCPImportJsonPanel';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Server, 
@@ -519,51 +521,51 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   const renderCategoryIcon = (cat: string) => {
     switch (cat) {
       case 'Developer Tools':
-        return <Terminal className="w-3.5 h-3.5 text-indigo-400" />;
+        return <Terminal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />;
       case 'Databases':
-        return <Database className="w-3.5 h-3.5 text-cyan-400" />;
+        return <Database className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />;
       case 'System & Storage':
-        return <Server className="w-3.5 h-3.5 text-emerald-400" />;
+        return <Server className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />;
       case 'Web & Search':
-        return <Globe className="w-3.5 h-3.5 text-sky-400" />;
+        return <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />;
       case 'Productivity & Finance':
-        return <FileCode className="w-3.5 h-3.5 text-amber-400" />;
+        return <FileCode className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />;
       case 'Communication':
-        return <Code2 className="w-3.5 h-3.5 text-violet-400" />;
+        return <Code2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />;
       case 'Cloud & Infrastructure':
-        return <Cpu className="w-3.5 h-3.5 text-blue-400" />;
+        return <Cpu className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />;
       case 'Memory & State':
-        return <Layers className="w-3.5 h-3.5 text-pink-400" />;
+        return <Layers className="w-3.5 h-3.5 text-pink-600 dark:text-pink-400" />;
       case 'All':
-        return <Sparkles className="w-3.5 h-3.5 text-indigo-300" />;
+        return <Sparkles className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300" />;
       default:
-        return <Tag className="w-3.5 h-3.5 text-slate-400" />;
+        return <Tag className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />;
     }
   };
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Source Shell */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+      <div className="bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
         {/* Header with Title and Source Selector */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800/80 pb-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80 pb-5">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
                 <Server className="w-4 h-4" />
               </div>
-              <h2 className="text-base font-bold text-white tracking-wide flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-wide flex items-center gap-2">
                 Model Context Protocol (MCP) Hub
               </h2>
             </div>
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               Connect tool providers, external APIs, and sandboxes into your active agent container runtime
             </p>
           </div>
 
           {/* Primary / Secondary Source Selector Tabs */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="bg-slate-950 p-1 rounded-xl border border-slate-800 flex items-center gap-1 text-xs">
+            <div className="bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center gap-1 text-xs">
               {/* Add from Registry tab */}
               <button
                 id="mcp-source-catalog"
@@ -571,13 +573,13 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                 className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
                   sourceMode === 'catalog'
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Browse official MCP Registry API and install servers directly into agent configs"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-300" />
+                <ShieldCheck className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300" />
                 <span>Add from Registry</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-slate-900 text-indigo-300 border border-indigo-500/20 font-mono">
+                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 font-mono">
                   {catalogServers.length}
                 </span>
               </button>
@@ -589,13 +591,13 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                 className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
                   sourceMode === 'installed'
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Installed MCP servers in active agent configurations"
               >
-                <Server className="w-3.5 h-3.5 text-emerald-400" />
+                <Server className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>Installed Servers</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
+                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono">
                   {mcpServers.length} ({activeCount} online)
                 </span>
               </button>
@@ -607,11 +609,11 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium transition-all ${
                   sourceMode === 'import'
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Import MCP JSON snippet"
               >
-                <Code2 className="w-3.5 h-3.5 text-amber-400" />
+                <Code2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Import JSON</span>
               </button>
             </div>
@@ -619,9 +621,9 @@ export const MCPTab: React.FC<MCPTabProps> = ({
             <button
               id="add-custom-mcp-btn"
               onClick={() => setIsAddingCustom(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors"
             >
-              <Plus className="w-3.5 h-3.5 text-slate-300" />
+              <Plus className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
               <span>Custom Server</span>
             </button>
           </div>
@@ -631,21 +633,21 @@ export const MCPTab: React.FC<MCPTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
             sourceMode === 'installed' 
-              ? 'bg-emerald-950/20 border-emerald-500/40 text-emerald-300' 
-              : 'bg-slate-950/60 border-slate-800/80 text-slate-400'
+              ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' 
+              : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/80 dark:border-slate-800/80 text-slate-600 dark:text-slate-400'
           }`}>
             <div className="flex items-center gap-2.5">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <div>
-                <span className="font-bold text-white block">Primary Source: Agent Runtime</span>
-                <span className="text-[11px] text-slate-400">
-                  State: <code className="text-emerald-300 font-mono">mcpServers</code> ({mcpServers.length} installed, {activeCount} active in <span className="text-white font-medium">{selectedAgentId}</span>)
+                <span className="font-bold text-slate-900 dark:text-white block">Primary Source: Agent Runtime</span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  State: <code className="text-emerald-700 dark:text-emerald-300 font-mono">mcpServers</code> ({mcpServers.length} installed, {activeCount} active in <span className="text-slate-900 dark:text-white font-medium">{selectedAgentId}</span>)
                 </span>
               </div>
             </div>
             <button
               onClick={() => setSourceMode('installed')}
-              className="text-[11px] underline font-medium hover:text-white"
+              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white"
             >
               View Primary
             </button>
@@ -653,21 +655,21 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
           <div className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
             sourceMode === 'catalog' 
-              ? 'bg-indigo-950/20 border-indigo-500/40 text-indigo-300' 
-              : 'bg-slate-950/60 border-slate-800/80 text-slate-400'
+              ? 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300' 
+              : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/80 dark:border-slate-800/80 text-slate-600 dark:text-slate-400'
           }`}>
             <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-indigo-400" />
+              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <div>
-                <span className="font-bold text-white block">Secondary Source: mcpservers.org</span>
-                <span className="text-[11px] text-slate-400">
-                  Official registry ({catalogServers.length} verified packages ready to install into <code className="text-indigo-300 font-mono">mcpServers</code>)
+                <span className="font-bold text-slate-900 dark:text-white block">Secondary Source: mcpservers.org</span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Official registry ({catalogServers.length} verified packages ready to install into <code className="text-indigo-700 dark:text-indigo-300 font-mono">mcpServers</code>)
                 </span>
               </div>
             </div>
             <button
               onClick={() => setSourceMode('catalog')}
-              className="text-[11px] underline font-medium hover:text-white"
+              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white"
             >
               Browse Catalog
             </button>
@@ -680,36 +682,36 @@ export const MCPTab: React.FC<MCPTabProps> = ({
         {sourceMode === 'catalog' && (
           <div className="space-y-5">
             {/* Secondary Source Banner */}
-            <div className="p-4 rounded-xl bg-gradient-to-r from-indigo-950/60 via-slate-900 to-slate-950 border border-indigo-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="p-4 rounded-xl bg-gradient-to-r from-indigo-50 dark:from-indigo-950/60 via-white dark:via-slate-900 to-slate-50 dark:to-slate-950 border border-indigo-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-400 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5 text-indigo-300" />
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-indigo-700 dark:text-indigo-300" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-bold text-white">Secondary Source: mcpservers.org/official</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono border border-indigo-500/30 flex items-center gap-1">
-                      <Sparkles className="w-2.5 h-2.5 text-indigo-400" />
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">Secondary Source: mcpservers.org/official</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-mono border border-indigo-500/30 flex items-center gap-1">
+                      <Sparkles className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400" />
                       Official Catalog
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-mono">
                       {catalogStats.installed} / {catalogStats.total} installed
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Browse the official Model Context Protocol catalog and install servers directly into your active <code className="text-emerald-400 font-mono">mcpServers</code> state.
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Browse the official Model Context Protocol catalog and install servers directly into your active <code className="text-emerald-600 dark:text-emerald-400 font-mono">mcpServers</code> state.
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0 self-start lg:self-auto">
-                <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800 text-xs text-slate-300">
-                  <span className="text-[11px] text-slate-400 font-medium">Install Target:</span>
+                <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">Install Target:</span>
                   <select
                     id="target-agent-select"
                     value={targetAgent}
                     onChange={(e) => setTargetAgent(e.target.value)}
-                    className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-xs text-indigo-300 font-semibold focus:outline-none cursor-pointer"
+                    className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-0.5 text-xs text-indigo-700 dark:text-indigo-300 font-semibold focus:outline-none cursor-pointer"
                   >
                     <option value="openclaw">OpenClaw</option>
                     <option value="zeroclaw">ZeroClaw</option>
@@ -732,19 +734,19 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                   href="https://mcpservers.org/official"
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors"
                 >
                   <span>mcpservers.org</span>
-                  <ExternalLink className="w-3 h-3 text-slate-400" />
+                  <ExternalLink className="w-3 h-3 text-slate-600 dark:text-slate-400" />
                 </a>
 
                 <button
                   onClick={handleManualRefreshCatalog}
                   disabled={isRefreshingCatalog}
-                  className="p-2 rounded-lg text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+                  className="p-2 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors"
                   title="Refresh official registry"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCatalog ? 'animate-spin text-indigo-400' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCatalog ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
                 </button>
               </div>
             </div>
@@ -759,34 +761,34 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                     placeholder="Search official servers by name, package (@modelcontextprotocol/...), tool (read_file, query), or vendor..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-24 py-3 text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all shadow-inner"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-24 py-3 text-xs sm:text-sm text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all shadow-inner"
                   />
                   <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
                   <div className="absolute right-3 top-2.5 flex items-center gap-1.5">
                     {searchQuery && (
                       <button
                         onClick={() => setSearchQuery('')}
-                        className="px-1.5 py-1 text-[11px] rounded-md bg-slate-900 text-slate-400 hover:text-white border border-slate-800 flex items-center gap-1 transition-colors"
+                        className="px-1.5 py-1 text-[11px] rounded-md bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800 flex items-center gap-1 transition-colors"
                         title="Clear search query"
                       >
                         <X className="w-3 h-3" />
                         <span>Clear</span>
                       </button>
                     )}
-                    <span className="text-[10px] font-mono px-2 py-1 rounded bg-slate-900/80 text-slate-400 border border-slate-800/80">
+                    <span className="text-[10px] font-mono px-2 py-1 rounded bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-slate-800/80">
                       {filteredCatalog.length} found
                     </span>
                   </div>
                 </div>
 
                 {/* Status Toggle Pills: All | Ready to Install | Installed */}
-                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs shrink-0 self-start sm:self-auto">
+                <div className="flex items-center bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-xs shrink-0 self-start sm:self-auto">
                   <button
                     onClick={() => setFilterInstalledStatus('all')}
                     className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
                       filterInstalledStatus === 'all'
-                        ? 'bg-slate-800 text-white font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
                     All ({catalogStats.total})
@@ -796,30 +798,30 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                     className={`px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
                       filterInstalledStatus === 'ready'
                         ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
                     <span>Ready</span>
-                    <span className="text-[10px] px-1 rounded bg-slate-900/60 text-slate-300">{catalogStats.ready}</span>
+                    <span className="text-[10px] px-1 rounded bg-white/80 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300">{catalogStats.ready}</span>
                   </button>
                   <button
                     onClick={() => setFilterInstalledStatus('installed')}
                     className={`px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
                       filterInstalledStatus === 'installed'
                         ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
                     <span>Installed</span>
-                    <span className="text-[10px] px-1 rounded bg-emerald-950/60 text-emerald-300">{catalogStats.installed}</span>
+                    <span className="text-[10px] px-1 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">{catalogStats.installed}</span>
                   </button>
                 </div>
               </div>
 
               {/* Category Filter Pills using OFFICIAL_MCP_CATEGORIES */}
               <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold uppercase tracking-wider shrink-0 pl-1 hidden md:flex">
-                  <Filter className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-semibold uppercase tracking-wider shrink-0 pl-1 hidden md:flex">
+                  <Filter className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span>Category:</span>
                 </div>
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-none text-xs w-full">
@@ -834,7 +836,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium whitespace-nowrap transition-all border ${
                           isSelected
                             ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm shadow-indigo-500/20'
-                            : 'bg-slate-950 text-slate-400 hover:text-slate-200 border-slate-800/80 hover:border-slate-700'
+                            : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
                         {renderCategoryIcon(cat)}
@@ -842,7 +844,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                         <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
                           isSelected
                             ? 'bg-indigo-700/80 text-white'
-                            : 'bg-slate-900 text-slate-400 border border-slate-800'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800'
                         }`}>
                           {count}
                         </span>
@@ -854,30 +856,30 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
               {/* Active Filter Chips / Clear Filters Bar */}
               {(selectedCategory !== 'All' || searchQuery.trim() || filterInstalledStatus !== 'all') && (
-                <div className="flex items-center gap-2 text-xs bg-slate-950/70 border border-slate-800/80 px-3 py-2 rounded-xl text-slate-300 flex-wrap">
-                  <span className="text-[11px] text-slate-400 font-medium">Active filters:</span>
+                <div className="flex items-center gap-2 text-xs bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800/80 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-300 flex-wrap">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">Active filters:</span>
                   {selectedCategory !== 'All' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium text-[11px]">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-medium text-[11px]">
                       {renderCategoryIcon(selectedCategory)}
                       <span>{selectedCategory}</span>
-                      <button onClick={() => setSelectedCategory('All')} className="hover:text-white p-0.5" title="Clear category filter">
+                      <button onClick={() => setSelectedCategory('All')} className="hover:text-slate-900 dark:hover:text-white p-0.5" title="Clear category filter">
                         <X className="w-3 h-3" />
                       </button>
                     </span>
                   )}
                   {searchQuery.trim() && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 font-medium text-[11px]">
-                      <Search className="w-3 h-3 text-slate-400" />
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-medium text-[11px]">
+                      <Search className="w-3 h-3 text-slate-600 dark:text-slate-400" />
                       <span>"{searchQuery}"</span>
-                      <button onClick={() => setSearchQuery('')} className="hover:text-white p-0.5" title="Clear search query">
+                      <button onClick={() => setSearchQuery('')} className="hover:text-slate-900 dark:hover:text-white p-0.5" title="Clear search query">
                         <X className="w-3 h-3" />
                       </button>
                     </span>
                   )}
                   {filterInstalledStatus !== 'all' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 font-medium text-[11px]">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-medium text-[11px]">
                       <span>Status: {filterInstalledStatus}</span>
-                      <button onClick={() => setFilterInstalledStatus('all')} className="hover:text-white p-0.5" title="Reset status filter">
+                      <button onClick={() => setFilterInstalledStatus('all')} className="hover:text-slate-900 dark:hover:text-white p-0.5" title="Reset status filter">
                         <X className="w-3 h-3" />
                       </button>
                     </span>
@@ -887,26 +889,26 @@ export const MCPTab: React.FC<MCPTabProps> = ({
             
               {/* Remote Sources Listing */}
               {remoteSources.length > 0 && (
-                <div className="space-y-4 pt-4 border-t border-slate-800">
-                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                    <Globe className="w-4 h-4 text-emerald-400" />
+                <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     Remote MCP Registries
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {remoteSources.map(rs => (
-                      <div key={rs.source} className="p-4 rounded-xl bg-slate-950 border border-slate-800">
+                      <div key={rs.source} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                         <div className="flex items-center justify-between mb-2">
-                          <span className="font-bold text-sm text-white">{rs.source}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">{rs.source}</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono">
                             {rs.servers.length} servers
                           </span>
                         </div>
-                        {rs.error && <p className="text-[10px] text-rose-400">Error: {rs.error}</p>}
+                        {rs.error && <p className="text-[10px] text-rose-600 dark:text-rose-400">Error: {rs.error}</p>}
                         <div className="max-h-40 overflow-y-auto space-y-1 custom-scrollbar">
                           {rs.servers.map(s => (
-                            <div key={s.id} className="text-[11px] text-slate-400 p-1.5 rounded hover:bg-slate-900 border border-transparent hover:border-slate-800 flex justify-between">
+                            <div key={s.id} className="text-[11px] text-slate-600 dark:text-slate-400 p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-900 border border-transparent hover:border-slate-200 dark:hover:border-slate-800 flex justify-between">
                               <span className="truncate">{s.name}</span>
-                              <button className="text-indigo-400 font-bold hover:underline">Install</button>
+                              <button className="text-indigo-600 dark:text-indigo-400 font-bold hover:underline">Install</button>
                             </div>
                           ))}
                         </div>
@@ -919,10 +921,10 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
             {/* Official Servers Grouped by OFFICIAL_MCP_CATEGORIES */}
             {filteredCatalog.length === 0 ? (
-              <div className="p-10 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-950/40 space-y-3">
+              <div className="p-10 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/75 dark:bg-slate-950/40 space-y-3">
                 <ShieldCheck className="w-8 h-8 text-slate-600 mx-auto" />
-                <h3 className="text-sm font-bold text-white">No Official Servers Found</h3>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">No Official Servers Found</h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
                   {searchQuery 
                     ? `No official servers match "${searchQuery}".` 
                     : filterInstalledStatus === 'ready'
@@ -938,7 +940,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                       setSelectedCategory('All');
                       setFilterInstalledStatus('all');
                     }}
-                    className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700"
+                    className="px-3.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium border border-slate-300 dark:border-slate-700"
                   >
                     Reset Filters
                   </button>
@@ -947,8 +949,8 @@ export const MCPTab: React.FC<MCPTabProps> = ({
             ) : (
               <div className="space-y-10">
                 {/* Category Quick Navigation Bar for Large Catalogs */}
-                <div className="p-3 bg-slate-950/80 border border-slate-800/80 rounded-xl flex items-center gap-2 overflow-x-auto scrollbar-none shadow-sm">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider shrink-0 px-1">
+                <div className="p-3 bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800/80 rounded-xl flex items-center gap-2 overflow-x-auto scrollbar-none shadow-sm">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider shrink-0 px-1">
                     Jump to Category:
                   </span>
                   {OFFICIAL_MCP_CATEGORIES.filter(cat => cat !== 'All').map((cat) => {
@@ -967,12 +969,12 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                         className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all border ${
                           selectedCategory === cat
                             ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
-                            : 'bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 border-slate-800'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800'
                         }`}
                       >
                         {renderCategoryIcon(cat)}
                         <span>{cat}</span>
-                        <span className="text-[10px] font-mono px-1 rounded bg-slate-950/60 text-slate-400">
+                        <span className="text-[10px] font-mono px-1 rounded bg-slate-50/80 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
                           {count}
                         </span>
                       </a>
@@ -981,7 +983,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                   {selectedCategory !== 'All' && (
                     <button
                       onClick={() => setSelectedCategory('All')}
-                      className="ml-auto text-xs text-indigo-400 hover:text-indigo-300 underline shrink-0 px-2"
+                      className="ml-auto text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 underline shrink-0 px-2"
                     >
                       Show All Categories
                     </button>
@@ -1003,13 +1005,13 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                       id={`mcp-cat-section-${category.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
                       className="space-y-4 pt-2 scroll-mt-6"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                        <h3 className="text-sm font-bold text-white flex items-center gap-2.5">
-                          <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+                          <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
                             {renderCategoryIcon(category)}
                           </div>
                           <span>{category}</span>
-                          <span className="text-xs font-mono font-normal px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400">
+                          <span className="text-xs font-mono font-normal px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
                             {servers.length} servers
                           </span>
                         </h3>
@@ -1023,10 +1025,10 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                           return (
                             <div
                               key={server.id}
-                              className={`bg-slate-950 border rounded-2xl p-5 flex flex-col justify-between transition-all group ${
+                              className={`bg-slate-50 dark:bg-slate-950 border rounded-2xl p-5 flex flex-col justify-between transition-all group ${
                                 isInstalled
-                                  ? 'border-emerald-500/40 bg-gradient-to-b from-slate-950 to-emerald-950/10'
-                                  : 'border-slate-800 hover:border-slate-700 bg-slate-950/80'
+                                  ? 'border-emerald-500/40 bg-gradient-to-b from-slate-50 dark:from-slate-950 to-emerald-50 dark:to-emerald-950/10'
+                                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/90 dark:bg-slate-950/80'
                               }`}
                             >
                               <div className="space-y-3.5">
@@ -1035,8 +1037,8 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                   <div className="flex items-center gap-3">
                                     <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
                                       isInstalled 
-                                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' 
-                                        : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-400'
+                                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400' 
+                                        : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-600 dark:text-indigo-400'
                                     }`}>
                                       {server.category?.includes('Database') ? (
                                         <Database className="w-5 h-5" />
@@ -1050,16 +1052,16 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                     </div>
                                     <div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
-                                        <h3 className="text-sm font-bold text-white group-hover:text-indigo-300 transition-colors">
+                                        <h3 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors">
                                           {server.name}
                                         </h3>
-                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                                          <ShieldCheck className="w-3 h-3 text-indigo-400" />
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                                          <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
                                           Official
                                         </span>
                                       </div>
-                                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400">
-                                        <span className="font-medium text-slate-300">{server.vendor}</span>
+                                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                                        <span className="font-medium text-slate-700 dark:text-slate-300">{server.vendor}</span>
                                         <span>•</span>
                                         <span className="text-slate-500">{server.category}</span>
                                       </div>
@@ -1068,31 +1070,31 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
                                   {/* Installed State Indicator */}
                                   {isInstalled && (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
                                       <CheckCircle2 className="w-3 h-3" />
                                       Installed in mcpServers
                                     </span>
                                   )}
                                 </div>
 
-                                <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
+                                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
                                   {server.description}
                                 </p>
 
                                 {/* Package Command Snippet */}
-                                <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800/80 font-mono text-[11px] text-indigo-300 flex items-center justify-between gap-2">
+                                <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 font-mono text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center justify-between gap-2">
                                   <div className="truncate">
                                     <span className="text-slate-500">$ </span>
-                                    <span className="text-amber-300">{server.command}</span>
-                                    <span className="text-slate-300"> {server.args?.join(' ')}</span>
+                                    <span className="text-amber-700 dark:text-amber-300">{server.command}</span>
+                                    <span className="text-slate-700 dark:text-slate-300"> {server.args?.join(' ')}</span>
                                   </div>
                                   <button
                                     onClick={() => copyToClipboard(`${server.command} ${server.args?.join(' ')}`, server.id)}
-                                    className="text-slate-500 hover:text-slate-300 p-1 shrink-0"
+                                    className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 p-1 shrink-0"
                                     title="Copy install command"
                                   >
                                     {copiedId === server.id ? (
-                                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                                     ) : (
                                       <Copy className="w-3.5 h-3.5" />
                                     )}
@@ -1101,7 +1103,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
                                 {/* Tools Preview */}
                                 <div>
-                                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+                                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
                                     <span className="flex items-center gap-1">
                                       <Wrench className="w-3 h-3 text-slate-500" />
                                       Provided Tools ({(server.toolsProvided || []).length})
@@ -1111,7 +1113,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                         href={server.docsUrl}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="text-indigo-400 hover:text-indigo-300 text-[10px] inline-flex items-center gap-1 normal-case font-normal"
+                                        className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 text-[10px] inline-flex items-center gap-1 normal-case font-normal"
                                       >
                                         <BookOpen className="w-2.5 h-2.5" />
                                         Docs
@@ -1122,13 +1124,13 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                     {(server.toolsProvided || []).slice(0, 5).map((tool) => (
                                       <span
                                         key={tool}
-                                        className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-900 text-slate-300 border border-slate-800"
+                                        className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
                                       >
                                         {tool}
                                       </span>
                                     ))}
                                     {(server.toolsProvided || []).length > 5 && (
-                                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-900 text-slate-500 border border-slate-800">
+                                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white dark:bg-slate-900 text-slate-500 border border-slate-200 dark:border-slate-800">
                                         +{(server.toolsProvided.length - 5)} more
                                       </span>
                                     )}
@@ -1137,18 +1139,18 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
                                 {/* Required Env Keys Notice */}
                                 {server.envRequirements && server.envRequirements.length > 0 && (
-                                  <div className="text-[11px] text-slate-400 flex items-center gap-1.5 bg-slate-900/50 p-2 rounded-lg border border-slate-800/60">
-                                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 bg-white/80 dark:bg-slate-900/50 p-2 rounded-lg border border-slate-200/60 dark:border-slate-800/60">
+                                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                                     <span className="truncate">
-                                      Requires: <code className="text-amber-300 font-mono text-[10px]">{server.envRequirements.map(r => r.name).join(', ')}</code>
+                                      Requires: <code className="text-amber-700 dark:text-amber-300 font-mono text-[10px]">{server.envRequirements.map(r => r.name).join(', ')}</code>
                                     </span>
                                   </div>
                                 )}
                               </div>
 
                               {/* Bottom Action Footer */}
-                              <div className="flex items-center justify-between pt-4 mt-4 border-t border-slate-800/80">
-                                <span className="text-[11px] text-slate-400 flex items-center gap-1.5 font-mono">
+                              <div className="flex items-center justify-between pt-4 mt-4 border-t border-slate-200/80 dark:border-slate-800/80">
+                                <span className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1.5 font-mono">
                                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
                                   {server.transport.toUpperCase()}
                                 </span>
@@ -1158,16 +1160,16 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                     <>
                                       <button
                                         onClick={() => installedConfig && onTestServer(installedConfig.id)}
-                                        className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 transition-colors flex items-center gap-1.5"
+                                        className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors flex items-center gap-1.5"
                                         title="Test JSON-RPC connection"
                                       >
-                                        <RefreshCw className="w-3 h-3 text-slate-400" />
+                                        <RefreshCw className="w-3 h-3 text-slate-600 dark:text-slate-400" />
                                         <span>Ping</span>
                                       </button>
 
                                       <button
                                         onClick={() => handleOpenConfigure(server)}
-                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors flex items-center gap-1.5"
+                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors flex items-center gap-1.5"
                                       >
                                         <Settings2 className="w-3.5 h-3.5" />
                                         <span>Reconfigure</span>
@@ -1176,7 +1178,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                       {onDeleteServer && installedConfig && (
                                         <button
                                           onClick={() => onDeleteServer(installedConfig.id)}
-                                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 border border-slate-800 hover:border-rose-500/30 transition-colors"
+                                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 border border-slate-200 dark:border-slate-800 hover:border-rose-500/30 transition-colors"
                                           title="Uninstall from mcpServers state"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
@@ -1187,7 +1189,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
                                     <>
                                       <button
                                         onClick={() => handleOpenConfigure(server)}
-                                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 transition-colors"
+                                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors"
                                       >
                                         Configure
                                       </button>
@@ -1221,27 +1223,27 @@ export const MCPTab: React.FC<MCPTabProps> = ({
         {sourceMode === 'installed' && (
           <div className="space-y-5">
             {/* OpenClaw VPS Remote Registry Bar */}
-            <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-950/40 via-indigo-950/30 to-slate-900 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-50 dark:from-cyan-950/40 via-indigo-50 dark:via-indigo-950/30 to-white dark:to-slate-900 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-bold text-xs shrink-0">
                   VPS
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-white">OpenClaw VPS Remote MCP Endpoint</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-mono border border-cyan-500/30">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">OpenClaw VPS Remote MCP Endpoint</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-mono border border-cyan-500/30">
                       https://openclawvps.io/skills/mcp
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 font-mono">
+                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                     <a 
                       href="https://openclawvps.io/skills" 
                       target="_blank" 
                       rel="noreferrer" 
-                      className="hover:text-cyan-300 transition-colors flex items-center gap-1"
+                      className="hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors flex items-center gap-1"
                     >
                       https://openclawvps.io/skills
-                      <ExternalLink className="w-3 h-3 text-cyan-400" />
+                      <ExternalLink className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
                     </a>
                   </div>
                 </div>
@@ -1258,360 +1260,27 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               </button>
             </div>
 
-            {/* Search Input, Category Filter, and Export Bar */}
-            <div className="space-y-3.5">
-              <div className="flex flex-col sm:flex-row items-center gap-3">
-                <div className="relative flex-1 w-full">
-                  <input
-                    id="mcp-installed-search-input"
-                    type="text"
-                    placeholder="Search installed MCP servers in mcpServers state..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-24 py-3 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all shadow-inner"
-                  />
-                  <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
-                  <div className="absolute right-3 top-2.5 flex items-center gap-1.5">
-                    {searchQuery && (
-                      <button
-                        onClick={() => setSearchQuery('')}
-                        className="px-1.5 py-1 text-[11px] rounded-md bg-slate-900 text-slate-400 hover:text-white border border-slate-800 flex items-center gap-1 transition-colors"
-                        title="Clear search"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Clear</span>
-                      </button>
-                    )}
-                    <span className="text-[10px] font-mono px-2 py-1 rounded bg-slate-900/80 text-slate-400 border border-slate-800/80">
-                      {filteredInstalled.length} / {mcpServers.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
-                  <button
-                    id="export-mcp-json-btn"
-                    onClick={handleExportMcpJson}
-                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
-                    title="Copy mcpServers JSON configuration to clipboard"
-                  >
-                    {copiedId === 'exported-mcp-json' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        <span className="text-emerald-400">Copied JSON!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-slate-400" />
-                        <span>Export JSON</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    onClick={() => setSourceMode('catalog')}
-                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-indigo-300 bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-500/30 transition-colors"
-                    title="Open Official mcpservers.org Catalog"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Browse Catalog</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Category Filter Pills for Installed Servers */}
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold uppercase tracking-wider shrink-0 pl-1 hidden md:flex">
-                  <Filter className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Category:</span>
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-none text-xs w-full">
-                  {installedCategories.map((cat) => {
-                    const isSelected = selectedCategory === cat;
-                    const count = installedCategoryCounts[cat] ?? 0;
-                    return (
-                      <button
-                        key={cat}
-                        id={`mcp-installed-category-${cat.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
-                        onClick={() => setSelectedCategory(cat)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium whitespace-nowrap transition-all border ${
-                          isSelected
-                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm shadow-emerald-500/20'
-                            : 'bg-slate-950 text-slate-400 hover:text-slate-200 border-slate-800/80 hover:border-slate-700'
-                        }`}
-                      >
-                        {renderCategoryIcon(cat)}
-                        <span>{cat}</span>
-                        <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                          isSelected
-                            ? 'bg-emerald-700/80 text-white'
-                            : 'bg-slate-900 text-slate-400 border border-slate-800'
-                        }`}>
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Tool Capability Filter Pills for Installed Servers */}
-              {availableCapabilities.length > 1 && (
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold uppercase tracking-wider shrink-0 pl-1 hidden md:flex">
-                    <Wrench className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Capability:</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-none text-xs w-full">
-                    {availableCapabilities.map((cap) => {
-                      const isSelected = selectedCapability === cap;
-                      return (
-                        <button
-                          key={cap}
-                          id={`mcp-capability-filter-${cap.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
-                          onClick={() => setSelectedCapability(cap)}
-                          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] whitespace-nowrap transition-all border ${
-                            isSelected
-                              ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm shadow-indigo-500/20'
-                              : 'bg-slate-950 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'
-                          }`}
-                        >
-                          <span>{cap}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Active Filter Chips for Installed State */}
-              {(selectedCategory !== 'All' || selectedCapability !== 'All' || searchQuery.trim()) && (
-                <div className="flex items-center gap-2 text-xs bg-slate-950/70 border border-slate-800/80 px-3 py-2 rounded-xl text-slate-300 flex-wrap">
-                  <span className="text-[11px] text-slate-400 font-medium">Active filters:</span>
-                  {selectedCategory !== 'All' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium text-[11px]">
-                      {renderCategoryIcon(selectedCategory)}
-                      <span>{selectedCategory}</span>
-                      <button onClick={() => setSelectedCategory('All')} className="hover:text-white p-0.5" title="Clear category filter">
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  )}
-                  {selectedCapability !== 'All' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono text-[11px]">
-                      <Wrench className="w-3 h-3 text-indigo-400" />
-                      <span>{selectedCapability}</span>
-                      <button onClick={() => setSelectedCapability('All')} className="hover:text-white p-0.5" title="Clear capability filter">
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  )}
-                  {searchQuery.trim() && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 font-medium text-[11px]">
-                      <Search className="w-3 h-3 text-slate-400" />
-                      <span>"{searchQuery}"</span>
-                      <button onClick={() => setSearchQuery('')} className="hover:text-white p-0.5" title="Clear search query">
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  )}
-                  <button
-                    onClick={() => {
-                      setSelectedCategory('All');
-                      setSelectedCapability('All');
-                      setSearchQuery('');
-                    }}
-                    className="ml-auto text-emerald-400 hover:text-emerald-300 text-[11px] font-medium underline"
-                  >
-                    Clear filters
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Installed Servers Grid */}
-            {filteredInstalled.length === 0 ? (
-              <div className="p-12 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-950/40 space-y-3">
-                <Server className="w-10 h-10 text-slate-600 mx-auto" />
-                <h3 className="text-sm font-bold text-white">No MCP Servers Found</h3>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  {searchQuery || selectedCategory !== 'All'
-                    ? `No installed servers match your filters (${selectedCategory !== 'All' ? `Category: ${selectedCategory}` : ''}${searchQuery ? ` Query: "${searchQuery}"` : ''}).`
-                    : 'The mcpServers state is empty. Open the Secondary Source (Official mcpservers.org) to install verified servers.'}
-                </p>
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  {(searchQuery || selectedCategory !== 'All') && (
-                    <button
-                      onClick={() => {
-                        setSelectedCategory('All');
-                        setSearchQuery('');
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-all"
-                    >
-                      Reset Filters
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setSourceMode('catalog')}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition-all"
-                  >
-                    Browse Official mcpservers.org Registry
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredInstalled.map((server) => (
-                  <div
-                    key={server.id}
-                    className={`bg-slate-950 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between transition-all ${
-                      server.enabled ? 'border-l-4 border-l-indigo-500 shadow-md shadow-indigo-950/20' : 'opacity-70 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="space-y-3.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            server.enabled
-                              ? 'bg-indigo-500/20 text-indigo-400'
-                              : 'bg-slate-800 text-slate-500'
-                          }`}>
-                            <Server className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <h3 className="text-sm font-bold text-white leading-tight">
-                                {server?.name || server?.id || 'MCP Server'}
-                              </h3>
-                              {server.isOfficial && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                                  <ShieldCheck className="w-2.5 h-2.5 text-indigo-400" />
-                                  mcpservers.org
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 mt-1">
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
-                                {server.transport}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {server.category}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            id={`test-mcp-${server.id}`}
-                            onClick={() => onTestServer(server.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                            title="Test JSON-RPC handshake"
-                          >
-                            <RefreshCw className={`w-3.5 h-3.5 ${server.status === 'testing' ? 'animate-spin text-indigo-400' : ''}`} />
-                          </button>
-
-                          <label className="relative inline-flex items-center cursor-pointer">
-                            <input
-                              id={`toggle-mcp-switch-${server.id}`}
-                              type="checkbox"
-                              checked={server.enabled}
-                              onChange={() => onToggleServer(server.id)}
-                              className="sr-only peer"
-                            />
-                            <div className="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
-                          </label>
-                        </div>
-                      </div>
-
-                      <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
-                        {server.description}
-                      </p>
-
-                      {/* Command or URL representation */}
-                      <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800/80 font-mono text-[11px] text-indigo-300 truncate">
-                        {server.url ? (
-                          <div className="flex items-center gap-1.5 truncate">
-                            <span className="text-cyan-400 font-bold text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30 shrink-0">
-                              {server.transport?.toUpperCase() || 'SSE'}
-                            </span>
-                            <span className="text-cyan-200 truncate">{server.url}</span>
-                          </div>
-                        ) : (
-                          <div className="truncate">
-                            <span className="text-slate-500">$ </span>
-                            <span className="text-amber-300">{server.command || 'mcp-server'}</span>
-                            {Array.isArray(server.args) && server.args.length > 0 && (
-                              <span className="text-slate-400"> {server.args.join(' ')}</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Environment variables badge */}
-                      {server.env && Object.keys(server.env).length > 0 && (
-                        <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Env:</span>
-                          <span className="font-mono text-[10px] text-slate-300">
-                            {Object.keys(server.env).join(', ')}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Tools list */}
-                      <div>
-                        <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center gap-1">
-                          <Wrench className="w-3 h-3 text-slate-500" />
-                          Tools ({(server.toolsProvided || []).length})
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(server.toolsProvided || []).map((tool) => (
-                            <span
-                              key={tool}
-                              className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-900 text-slate-300 border border-slate-800"
-                            >
-                              {tool}
-                            </span>
-                          ))}
-                          {(!server.toolsProvided || server.toolsProvided.length === 0) && (
-                            <span className="text-[10px] text-slate-500 italic">No tools advertised</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom Status & Actions */}
-                    <div className="flex items-center justify-between pt-3.5 mt-3.5 border-t border-slate-800 text-[11px]">
-                      <span className="flex items-center gap-1.5 text-slate-400">
-                        <span className={`w-2 h-2 rounded-full ${
-                          server.status === 'connected' ? 'bg-emerald-400' : 'bg-slate-500'
-                        }`} />
-                        <span>{server.status === 'connected' ? 'Ready & Bound' : 'Inactive'}</span>
-                      </span>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleOpenConfigure(server)}
-                          className="px-2.5 py-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 text-[11px] font-medium transition-colors"
-                        >
-                          Settings
-                        </button>
-
-                        {onDeleteServer && (
-                          <button
-                            onClick={() => onDeleteServer(server.id)}
-                            className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-                            title="Remove server from mcpServers state"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <MCPInstalledServersView
+              mcpServers={mcpServers}
+              filteredInstalled={filteredInstalled}
+              searchQuery={searchQuery}
+              selectedCategory={selectedCategory}
+              selectedCapability={selectedCapability}
+              installedCategories={installedCategories}
+              installedCategoryCounts={installedCategoryCounts}
+              availableCapabilities={availableCapabilities}
+              copiedId={copiedId}
+              onChangeSearch={setSearchQuery}
+              onSelectCategory={setSelectedCategory}
+              onSelectCapability={setSelectedCapability}
+              onExportMcpJson={handleExportMcpJson}
+              onBrowseCatalog={() => setSourceMode('catalog')}
+              onTestServer={onTestServer}
+              onToggleServer={onToggleServer}
+              onConfigureServer={handleOpenConfigure}
+              onDeleteServer={onDeleteServer}
+              renderCategoryIcon={renderCategoryIcon}
+            />
           </div>
         )}
 
@@ -1619,100 +1288,18 @@ export const MCPTab: React.FC<MCPTabProps> = ({
         {/* SOURCE 3: IMPORT JSON CONFIG                                              */}
         {/* ========================================================================= */}
         {sourceMode === 'import' && (
-          <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Code2 className="w-4 h-4 text-amber-400" />
-                  Import Model Context Protocol (MCP) JSON into mcpServers State
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Paste configuration snippets from <a href="https://mcpservers.org/official" target="_blank" rel="noreferrer" className="text-indigo-400 hover:underline">mcpservers.org</a>, Claude Desktop (<code className="text-slate-300">claude_desktop_config.json</code>), or Cursor.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
-                MCP Configuration Snippet
-              </label>
-              <textarea
-                rows={8}
-                value={jsonSnippet}
-                onChange={(e) => handleJsonInputChange(e.target.value)}
-                placeholder={`{
-  "mcpServers": {
-    "github": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": {
-        "GITHUB_PERSONAL_ACCESS_TOKEN": "<YOUR_GITHUB_PAT>"
-      }
-    },
-    "postgres": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost/mydb"]
-    }
-  }
-}`}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3.5 text-xs font-mono text-indigo-300 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500 leading-relaxed"
-              />
-            </div>
-
-            {jsonError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>{jsonError}</span>
-              </div>
-            )}
-
-            {parsedImportServers.length > 0 && (
-              <div className="space-y-3 pt-2">
-                <div className="text-xs font-bold text-slate-300 flex items-center justify-between">
-                  <span>Detected Servers to Import into mcpServers ({parsedImportServers.length})</span>
-                  <span className="text-[11px] text-emerald-400 font-normal">Valid JSON structure</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {parsedImportServers.map((s) => (
-                    <div key={s.id} className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs flex items-center justify-between">
-                      <div>
-                        <div className="font-bold text-white">{s.name}</div>
-                        <div className="font-mono text-[10px] text-slate-400 truncate max-w-[200px]">
-                          {s.command} {s.args?.join(' ')}
-                        </div>
-                      </div>
-                      <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-500/20 text-indigo-300 font-mono">
-                        {s.transport}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setJsonSnippet('');
-                  setParsedImportServers([]);
-                  setJsonError(null);
-                }}
-                className="px-3.5 py-1.5 text-xs text-slate-400 hover:text-white"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={handleExecuteImport}
-                disabled={parsedImportServers.length === 0}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-sm shadow-indigo-500/20 transition-all flex items-center gap-2"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Install {parsedImportServers.length} Servers into mcpServers</span>
-              </button>
-            </div>
-          </div>
+          <MCPImportJsonPanel
+            jsonSnippet={jsonSnippet}
+            jsonError={jsonError}
+            parsedImportServers={parsedImportServers}
+            onChangeSnippet={handleJsonInputChange}
+            onClear={() => {
+              setJsonSnippet('');
+              setParsedImportServers([]);
+              setJsonError(null);
+            }}
+            onExecuteImport={handleExecuteImport}
+          />
         )}
       </div>
 

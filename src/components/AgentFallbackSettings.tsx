@@ -482,32 +482,32 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
       {/* ===================================================================== */}
       <div className={`p-5 rounded-2xl border transition-all ${
         isMoaEnabled 
-          ? 'border-indigo-500/40 bg-gradient-to-br from-indigo-950/40 via-slate-900/90 to-slate-950/90 shadow-lg shadow-indigo-950/20' 
-          : 'border-slate-800 bg-slate-900/80'
+          ? 'border-indigo-500/40 bg-gradient-to-br from-indigo-50 dark:from-indigo-950/40 via-white/90 dark:via-slate-900/90 to-slate-50/90 dark:to-slate-950/90 shadow-lg shadow-indigo-950/20' 
+          : 'border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80'
       }`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5">
             <div className={`p-3 rounded-xl border transition-colors ${
               isMoaEnabled 
-                ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-400' 
-                : 'bg-slate-800 border-slate-700 text-slate-500'
+                ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-600 dark:text-indigo-400' 
+                : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500'
             }`}>
               <Layers className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Mixture-of-Agents (MoA) Multi-Model Consensus
                 </h3>
                 <span className={`text-[10px] font-mono font-semibold px-2.5 py-0.5 rounded-full border ${
                   isMoaEnabled 
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' 
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' 
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
                 }`}>
                   {isMoaEnabled ? '● ENABLED' : '○ DISABLED (Single Model Mode)'}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 {isMoaEnabled 
                   ? `Active consensus pipeline: ${currentProposers.length} diverse proposer draft models synthesized by 1 aggregator model.`
                   : `MoA consensus is turned OFF. Agent operates in direct Single Model Mode using primary model: ${config.model.model || 'active model'}.`}
@@ -524,10 +524,10 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
               className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow ${
                 isMoaEnabled 
                   ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-500/25' 
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
               }`}
             >
-              <Power className={`w-4 h-4 ${isMoaEnabled ? 'text-amber-300' : 'text-slate-400'}`} />
+              <Power className={`w-4 h-4 ${isMoaEnabled ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'}`} />
               <span>{isMoaEnabled ? 'Turn MoA OFF' : 'Turn MoA ON'}</span>
             </button>
           </div>
@@ -535,9 +535,9 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
         {/* Warning / Notification Banner when MoA is disabled */}
         {!isMoaEnabled && (
-          <div className="mt-4 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center justify-between gap-3 text-xs text-slate-300">
+          <div className="mt-4 p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
             <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
                 Single Model Mode active. Requests bypass proposer consensus and dispatch directly to <strong>{config.model.model || 'primary model'}</strong> ({config.model.provider || 'ollama'}).
               </span>
@@ -545,7 +545,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
             <button
               type="button"
               onClick={() => handleToggleMoa(true)}
-              className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 underline shrink-0 cursor-pointer"
+              className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 underline shrink-0 cursor-pointer"
             >
               Enable MoA
             </button>
@@ -558,32 +558,32 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
       {/* ===================================================================== */}
       <div className={`p-5 rounded-2xl border transition-all ${
         fallbackConfig.enabled 
-          ? 'border-emerald-500/40 bg-gradient-to-br from-emerald-950/20 via-slate-900/90 to-slate-950/90 shadow-lg shadow-emerald-950/20' 
-          : 'border-slate-800 bg-slate-900/70'
+          ? 'border-emerald-500/40 bg-gradient-to-br from-emerald-50 dark:from-emerald-950/20 via-white/90 dark:via-slate-900/90 to-slate-50/90 dark:to-slate-950/90 shadow-lg shadow-emerald-950/20' 
+          : 'border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70'
       }`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5">
             <div className={`p-3 rounded-xl border transition-colors ${
               fallbackConfig.enabled 
-                ? 'bg-emerald-600/25 border-emerald-500/40 text-emerald-400' 
-                : 'bg-slate-800 border-slate-700 text-slate-500'
+                ? 'bg-emerald-600/25 border-emerald-500/40 text-emerald-600 dark:text-emerald-400' 
+                : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500'
             }`}>
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Failover Provider &amp; High-Availability Fallback
                 </h3>
                 <span className={`text-[10px] font-mono font-semibold px-2.5 py-0.5 rounded-full border ${
                   fallbackConfig.enabled 
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' 
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' 
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
                 }`}>
                   {fallbackConfig.enabled ? '● FAILOVER ACTIVE' : '○ DISABLED'}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 Automatically routes agent requests to a backup provider when primary LLM endpoints encounter network drops, rate limits (429), or server errors.
               </p>
             </div>
@@ -599,8 +599,8 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                 onChange={(e) => handleUpdateFallback({ enabled: e.target.checked })}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-              <span className="ml-2.5 text-xs font-semibold text-slate-200">
+              <div className="w-11 h-6 bg-slate-100 dark:bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+              <span className="ml-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                 {fallbackConfig.enabled ? 'Enabled' : 'Disabled'}
               </span>
             </label>
@@ -609,18 +609,18 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
         {/* Fallback Configuration Form */}
         {fallbackConfig.enabled && (
-          <div className="mt-5 pt-5 border-t border-slate-800/80 space-y-4 animate-fadeIn">
+          <div className="mt-5 pt-5 border-t border-slate-200/80 dark:border-slate-800/80 space-y-4 animate-fadeIn">
             {/* Strategy & Threshold */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-6 space-y-1">
-                <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Failover Trigger Strategy</span>
                 </label>
                 <select
                   value={fallbackConfig.strategy}
                   onChange={(e) => handleUpdateFallback({ strategy: e.target.value as any })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:border-emerald-500 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-emerald-500 font-mono"
                 >
                   <option value="on_offline">Switch on Primary Offline / Timeout (Recommended)</option>
                   <option value="on_error">Switch on 4xx/5xx API Errors or Rate Limits (429)</option>
@@ -630,12 +630,12 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
               {fallbackConfig.strategy === 'on_latency' ? (
                 <div className="md:col-span-6 space-y-1">
-                  <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-amber-400" />
+                      <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                       <span>Latency Threshold</span>
                     </span>
-                    <span className="text-[11px] font-mono text-emerald-400">{fallbackConfig.latencyThresholdMs || 3000} ms</span>
+                    <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">{fallbackConfig.latencyThresholdMs || 3000} ms</span>
                   </label>
                   <input
                     type="range"
@@ -649,8 +649,8 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                 </div>
               ) : (
                 <div className="md:col-span-6 space-y-1">
-                  <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>Quick Failover Presets</span>
                   </label>
                   <div className="flex gap-2">
@@ -664,7 +664,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                         baseUrl: 'http://192.168.1.49:11434',
                         apiKey: ''
                       })}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-[11px] font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium transition-colors cursor-pointer"
                     >
                       LAN Ollama
                     </button>
@@ -677,7 +677,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                         model: 'deepseek/deepseek-chat',
                         baseUrl: 'https://openrouter.ai/api/v1'
                       })}
-                      className="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-[11px] font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[11px] font-medium transition-colors cursor-pointer"
                     >
                       OpenRouter
                     </button>
@@ -690,7 +690,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                         model: 'claude-3-7-sonnet',
                         baseUrl: 'https://api.anthropic.com/v1'
                       })}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-300 text-[11px] font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium transition-colors cursor-pointer"
                     >
                       Anthropic Claude
                     </button>
@@ -703,9 +703,9 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
               {/* Fallback Provider */}
               <div className="md:col-span-5 space-y-1">
-                <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Failover Provider</span>
-                  <span className="text-[10px] text-slate-400 font-mono">Backup Destination</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">Backup Destination</span>
                 </label>
                 <select
                   value={fallbackConfig.fallbackProvider || fallbackConfig.provider || 'ollama'}
@@ -718,7 +718,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                       baseUrl: opt?.defaultBaseUrl || fallbackConfig.baseUrl
                     });
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
                 >
                   {FALLBACK_PROVIDER_OPTIONS.map(opt => (
                     <option key={`fallback-prov-${opt.id}`} value={opt.id}>
@@ -730,9 +730,9 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
               {/* Fallback Model */}
               <div className="md:col-span-7 space-y-1">
-                <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
                   <span>Failover Model Identifier</span>
-                  <span className="text-[10px] text-emerald-400 font-mono">Exact Model Checkpoint</span>
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">Exact Model Checkpoint</span>
                 </label>
                 <div className="flex gap-2">
                   <select
@@ -741,7 +741,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                       fallbackModel: e.target.value,
                       model: e.target.value
                     })}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
                   >
                     <option value={fallbackConfig.fallbackModel || fallbackConfig.model}>
                       {fallbackConfig.fallbackModel || fallbackConfig.model} (Selected)
@@ -763,7 +763,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                       model: e.target.value
                     })}
                     placeholder="Custom model..."
-                    className="w-36 px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+                    className="w-36 px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
                   />
                 </div>
               </div>
@@ -772,7 +772,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
             {/* Base URL & API Key */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
               <div className="md:col-span-6 space-y-1">
-                <label className="text-[11px] font-medium text-slate-400">
+                <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                   Failover Endpoint Base URL
                 </label>
                 <input
@@ -780,17 +780,17 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   value={fallbackConfig.baseUrl || ''}
                   onChange={(e) => handleUpdateFallback({ baseUrl: e.target.value })}
                   placeholder="http://192.168.1.49:11434"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div className="md:col-span-6 space-y-1">
-                <label className="text-[11px] font-medium text-slate-400 flex items-center justify-between">
+                <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400 flex items-center justify-between">
                   <span>Failover API Key (if required)</span>
                   <button
                     type="button"
                     onClick={() => setShowFallbackApiKey(!showFallbackApiKey)}
-                    className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                    className="text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                   >
                     {showFallbackApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -800,7 +800,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   value={fallbackConfig.apiKey || ''}
                   onChange={(e) => handleUpdateFallback({ apiKey: e.target.value })}
                   placeholder="sk-... (Leave empty for Local LAN Ollama)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
                 />
               </div>
             </div>
@@ -820,22 +820,22 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                 </button>
 
                 {fallbackTestResult.status === 'connected' && (
-                  <span className="text-xs text-emerald-300 flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <span className="text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 font-medium">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     <span>{fallbackTestResult.message || 'Connected'}</span>
                   </span>
                 )}
 
                 {fallbackTestResult.status === 'failed' && (
-                  <span className="text-xs text-rose-300 flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                  <span className="text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5 font-medium">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
                     <span>{fallbackTestResult.message || 'Failed to reach failover provider'}</span>
                   </span>
                 )}
               </div>
 
-              <div className="text-[11px] font-mono text-slate-400">
-                Fallback Target: <span className="text-emerald-400">{fallbackConfig.fallbackModel || fallbackConfig.model}</span> @ <span className="text-slate-300">{fallbackConfig.fallbackProvider || fallbackConfig.provider}</span>
+              <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                Fallback Target: <span className="text-emerald-600 dark:text-emerald-400">{fallbackConfig.fallbackModel || fallbackConfig.model}</span> @ <span className="text-slate-700 dark:text-slate-300">{fallbackConfig.fallbackProvider || fallbackConfig.provider}</span>
               </div>
             </div>
           </div>
@@ -848,20 +848,20 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
       {/* ===================================================================== */}
       <div className={`space-y-6 transition-opacity ${isMoaEnabled ? 'opacity-100' : 'opacity-60 pointer-events-auto'}`}>
         {/* Header & Explanation */}
-        <div className="p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/30 via-slate-900/80 to-slate-950/80 space-y-3">
+        <div className="p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-50 dark:from-indigo-950/30 via-white/80 dark:via-slate-900/80 to-slate-50/80 dark:to-slate-950/80 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
+              <div className="p-2.5 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400">
                 <Link2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <span>Mixture of Agents (MoE / MoA) Live Model Matrix &amp; Provider Mapping</span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
                     Live Query &amp; Mixed Providers
                   </span>
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   Query live models directly from your chosen provider. Mix local LAN Ollama, OpenRouter, Anthropic, and OpenAI models that work well together in consensus.
                 </p>
               </div>
@@ -883,7 +883,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                 type="button"
                 id="moa-map-preset-local-btn"
                 onClick={() => handleApplyPreset('all-local')}
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-[11px] font-medium transition-colors flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-500/30 text-[11px] font-medium transition-colors flex items-center gap-1 cursor-pointer"
               >
                 <HardDrive className="w-3.5 h-3.5" />
                 <span>All Local LAN</span>
@@ -893,11 +893,11 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
         </div>
 
         {/* 1. Aggregator Model Provider Mapping Card */}
-        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/70 space-y-3">
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-indigo-400" />
-              <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wide">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">
                 1. Consensus Aggregator Model &amp; Provider
               </h4>
             </div>
@@ -907,7 +907,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                 const currentAlias = inferAliasForModel(currentAggregator);
                 queryLiveModelsForAlias(currentAlias);
               }}
-              className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-mono cursor-pointer"
+              className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 font-mono cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingAlias[inferAliasForModel(currentAggregator)] ? 'animate-spin' : ''}`} />
               <span>Query Live Models</span>
@@ -917,7 +917,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
             {/* Provider Alias Selector first */}
             <div className="md:col-span-5 space-y-1">
-              <label className="text-[11px] font-medium text-slate-400">1. Select Provider</label>
+              <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">1. Select Provider</label>
               <select
                 value={inferAliasForModel(currentAggregator)}
                 onChange={(e) => {
@@ -925,7 +925,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   handleUpdateModelAlias(currentAggregator, newAlias);
                   queryLiveModelsForAlias(newAlias);
                 }}
-                className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
               >
                 {PROVIDER_ALIASES.map(alias => (
                   <option key={`agg-alias-${alias.id}`} value={alias.id}>
@@ -937,15 +937,15 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
             {/* Aggregator Model Dropdown / Input */}
             <div className="md:col-span-7 space-y-1">
-              <label className="text-[11px] font-medium text-slate-400 flex items-center justify-between">
+              <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400 flex items-center justify-between">
                 <span>2. Select Live Model or Type Identifier</span>
-                <span className="text-[10px] text-indigo-300 font-mono">Synthesis Round</span>
+                <span className="text-[10px] text-indigo-700 dark:text-indigo-300 font-mono">Synthesis Round</span>
               </label>
               <div className="flex gap-2">
                 <select
                   value={currentAggregator}
                   onChange={(e) => handleUpdateAggregatorModel(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                  className="flex-1 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
                 >
                   <option value={currentAggregator}>{currentAggregator} (Current)</option>
                   {(liveModelsMap[inferAliasForModel(currentAggregator)] || []).map(m => (
@@ -962,7 +962,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   value={currentAggregator}
                   onChange={(e) => handleUpdateAggregatorModel(e.target.value)}
                   placeholder="Custom model..."
-                  className="w-36 px-2.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-36 px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </div>
@@ -970,15 +970,15 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
         </div>
 
         {/* 2. Proposer Reference Models Provider Mapping Matrix */}
-        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/70 space-y-4">
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wide">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">
                 2. Proposer Reference Models Mapping Matrix ({currentProposers.length} Active)
               </h4>
             </div>
-            <span className="text-[10px] text-slate-400 font-mono">
+            <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
               Diverse Draft Generation Round (Mixed Providers Supported)
             </span>
           </div>
@@ -994,19 +994,19 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
               return (
                 <div 
                   key={`proposer-${proposerModel}-${index}`}
-                  className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/70 hover:border-slate-600 transition-colors space-y-2.5"
+                  className="p-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-300/70 dark:border-slate-700/70 hover:border-slate-400 dark:hover:border-slate-600 transition-colors space-y-2.5"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                     {/* Index */}
                     <div className="md:col-span-1 flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full bg-slate-700 text-slate-300 font-mono text-[10px] flex items-center justify-center shrink-0">
+                      <span className="w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-mono text-[10px] flex items-center justify-center shrink-0">
                         {index + 1}
                       </span>
                     </div>
 
                     {/* Provider Alias Selector (Mixed Provider per Proposer) */}
                     <div className="md:col-span-5">
-                      <label className="text-[10px] font-mono text-slate-400 mb-1 block">Provider</label>
+                      <label className="text-[10px] font-mono text-slate-600 dark:text-slate-400 mb-1 block">Provider</label>
                       <select
                         value={aliasKey}
                         onChange={(e) => {
@@ -1014,7 +1014,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                           handleUpdateModelAlias(proposerModel, newAlias);
                           queryLiveModelsForAlias(newAlias);
                         }}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
                       >
                         {PROVIDER_ALIASES.map(alias => (
                           <option key={`prop-${proposerModel}-${alias.id}`} value={alias.id}>
@@ -1026,12 +1026,12 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
 
                     {/* Model Selector / Identifier */}
                     <div className="md:col-span-5">
-                      <label className="text-[10px] font-mono text-slate-400 mb-1 flex items-center justify-between">
+                      <label className="text-[10px] font-mono text-slate-600 dark:text-slate-400 mb-1 flex items-center justify-between">
                         <span>Model Identifier</span>
                         <button
                           type="button"
                           onClick={() => queryLiveModelsForAlias(aliasKey)}
-                          className="text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                          className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 cursor-pointer"
                         >
                           Query Live
                         </button>
@@ -1051,7 +1051,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                               providerMapping: nextMapping
                             });
                           }}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
                         >
                           <option value={proposerModel}>{proposerModel}</option>
                           {liveOptions.map(m => (
@@ -1072,7 +1072,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveProposerModel(proposerModel)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                         title="Remove proposer model"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1081,13 +1081,13 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   </div>
 
                   {/* Sub-line Info */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 pt-1 border-t border-slate-700/40 font-mono">
-                    <div>Endpoint: <span className="text-indigo-300">{resolvedUrl}</span></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-300/40 dark:border-slate-700/40 font-mono">
+                    <div>Endpoint: <span className="text-indigo-700 dark:text-indigo-300">{resolvedUrl}</span></div>
                     <div>
                       {aliasDef?.isLocal ? (
-                        <span className="text-emerald-400">🟢 Zero-Key LAN Ollama</span>
+                        <span className="text-emerald-600 dark:text-emerald-400">🟢 Zero-Key LAN Ollama</span>
                       ) : (
-                        <span className="text-amber-400">🔑 Cloud Gateway ({aliasDef?.id})</span>
+                        <span className="text-amber-600 dark:text-amber-400">🔑 Cloud Gateway ({aliasDef?.id})</span>
                       )}
                     </div>
                   </div>
@@ -1097,9 +1097,9 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
           </div>
 
           {/* Add New Proposer Model Row */}
-          <div className="pt-3 border-t border-slate-800 space-y-2">
-            <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-              <Plus className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Add Compatible Proposer Model (Query Live Provider Catalog)</span>
             </label>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
@@ -1111,7 +1111,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                     setSelectedNewAlias(newAlias);
                     queryLiveModelsForAlias(newAlias);
                   }}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
                 >
                   {PROVIDER_ALIASES.map(alias => (
                     <option key={`new-alias-${alias.id}`} value={alias.id}>
@@ -1125,7 +1125,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                   <select
                     value={newProposerInput}
                     onChange={(e) => setNewProposerInput(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                    className="flex-1 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
                   >
                     <option value="">Select live model or type below...</option>
                     {(liveModelsMap[selectedNewAlias] || []).map(m => (
@@ -1143,7 +1143,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                     value={newProposerInput}
                     onChange={(e) => setNewProposerInput(e.target.value)}
                     placeholder="model name..."
-                    className="w-36 px-2.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                    className="w-36 px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
@@ -1164,30 +1164,30 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
         </div>
 
         {/* 3. Custom Provider Endpoint Overrides (Collapsible) */}
-        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/50 space-y-3">
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 space-y-3">
           <button
             type="button"
             onClick={() => setShowEndpointOverrides(!showEndpointOverrides)}
-            className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+            className="w-full flex items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <Server className="w-4 h-4 text-indigo-400" />
+              <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>Customize Provider Alias Endpoint URLs &amp; LAN IPs</span>
             </span>
-            <span className="text-[11px] text-indigo-400 font-mono">
+            <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono">
               {showEndpointOverrides ? 'Hide Overrides ▲' : 'Show Overrides ▼'}
             </span>
           </button>
 
           {showEndpointOverrides && (
-            <div className="space-y-3 pt-3 border-t border-slate-800 animate-fadeIn">
-              <p className="text-[11px] text-slate-400">
+            <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800 animate-fadeIn">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
                 Configure custom IP addresses, port forwardings, or reverse proxy endpoints for each provider alias:
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {PROVIDER_ALIASES.map(alias => (
                   <div key={`custom-url-${alias.id}`} className="space-y-1">
-                    <label className="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+                    <label className="text-[10px] font-mono text-slate-600 dark:text-slate-400 flex items-center justify-between">
                       <span>{alias.label}</span>
                       <span className="text-slate-500">{alias.id}</span>
                     </label>
@@ -1195,7 +1195,7 @@ export const AgentFallbackSettings: React.FC<AgentFallbackSettingsProps> = ({
                       type="text"
                       value={customEndpointUrls[alias.id] || alias.defaultBaseUrl}
                       onChange={(e) => handleUpdateCustomEndpoint(alias.id, e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
                     />
                   </div>
                 ))}
