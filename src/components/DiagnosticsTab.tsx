@@ -35,6 +35,7 @@ export const DiagnosticsTab = ({
   savedConfigs,
   dockerInfo,
   containerLogs,
+  activeTenantId,
   onAddToast,
 }: {
   currentAgentId: string;
@@ -52,6 +53,7 @@ export const DiagnosticsTab = ({
   savedConfigs?: Partial<Record<AgentId, AgentFullConfig>>;
   dockerInfo?: Partial<DockerSystemInfo> | null;
   containerLogs?: string[];
+  activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info' | 'warning', title: string, description?: string) => void;
 }) => {
   const [logs, setLogs] = useState<any[]>([]);
@@ -660,7 +662,7 @@ export const DiagnosticsTab = ({
 
       {/* Main active sub-tab view */}
       {activeSubTab === 'audit' ? (
-        <AuditTrailPanel />
+        <AuditTrailPanel activeTenantId={activeTenantId} />
       ) : activeSubTab === 'discovery' ? (
         <div className="space-y-6">
           <AgentModelDiscovery currentAgentId={currentAgentId} />

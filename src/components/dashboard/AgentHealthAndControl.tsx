@@ -279,12 +279,12 @@ export const AgentControlHub: React.FC<{
           return (
             <div 
               key={ag.id} 
-              className={`p-4 rounded-xl border transition-all flex flex-col justify-between gap-3 ${
+              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
                 ag.status === 'warning'
-                  ? 'bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10 ring-1 ring-amber-500/30'
+                  ? 'bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10 ring-1 ring-amber-500/30 transition-all'
                   : isSelected 
-                    ? 'bg-indigo-500/5 border-indigo-500/40 shadow-md shadow-indigo-500/5' 
-                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300/85 dark:hover:border-slate-700/85'
+                    ? 'bg-indigo-500/5 border-indigo-500/40 shadow-md shadow-indigo-500/5 hover:border-indigo-400/70 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100' 
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300/85 dark:hover:border-slate-700/85 transition-all'
               }`}
             >
               <div className="space-y-1.5">

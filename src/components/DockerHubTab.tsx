@@ -1,8 +1,9 @@
-import React from 'react';
-import { Container, FolderTree } from 'lucide-react';
+import React, { useState } from 'react';
+import { Container, FileCode2, FolderTree } from 'lucide-react';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
 import { DockerTab } from './DockerTab';
 import { DockerPathsTab } from './DockerPathsTab';
+import { ComposePreviewEditor } from './docker/ComposePreviewEditor';
 
 export interface DockerHubTabProps {
   activeSection: 'docker' | 'docker-paths';
@@ -39,15 +40,21 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
   onOpenOpenClawDoctor,
   onAddToast,
 }) => {
+  const [composePreviewActive, setComposePreviewActive] = useState(false);
+  const currentView = composePreviewActive ? 'compose-preview' : activeSection;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onChangeSection('docker')}
+            onClick={() => {
+              setComposePreviewActive(false);
+              onChangeSection('docker');
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-              activeSection === 'docker'
+              currentView === 'docker'
                 ? 'bg-indigo-600 text-white border-indigo-500'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
             }`}
@@ -57,9 +64,12 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onChangeSection('docker-paths')}
+            onClick={() => {
+              setComposePreviewActive(false);
+              onChangeSection('docker-paths');
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-              activeSection === 'docker-paths'
+              currentView === 'docker-paths'
                 ? 'bg-indigo-600 text-white border-indigo-500'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
             }`}
@@ -67,13 +77,27 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
             <FolderTree className="w-3.5 h-3.5" />
             Volume &amp; Compose Paths
           </button>
+          <button
+            type="button"
+            onClick={() => setComposePreviewActive(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              currentView === 'compose-preview'
+                ? 'bg-indigo-600 text-white border-indigo-500'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <FileCode2 className="w-3.5 h-3.5" />
+            Compose &amp; Diagnostics
+          </button>
         </div>
         <span className="text-[11px] text-slate-500 font-mono">
           {dockerInfo.runningContainers}/{dockerInfo.totalContainers} running
         </span>
       </div>
 
-      {activeSection === 'docker' ? (
+      {currentView === 'compose-preview' ? (
+        <ComposePreviewEditor agents={agents} dockerInfo={dockerInfo} onAddToast={onAddToast} />
+      ) : currentView === 'docker' ? (
         <DockerTab
           agents={agents}
           selectedAgentId={selectedAgentId}

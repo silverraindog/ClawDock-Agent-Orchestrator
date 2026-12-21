@@ -19,11 +19,13 @@ import { backupsApi, complianceApi, rbacApi, vaultApi } from '../utils/api/enter
 type SecuritySubTab = 'vault' | 'rbac' | 'backups' | 'compliance';
 
 interface SecurityVaultTabProps {
+  activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
-export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ onAddToast }) => {
+export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenantId, onAddToast }) => {
   const [subTab, setSubTab] = useState<SecuritySubTab>('vault');
+  const [showAllTenants, setShowAllTenants] = useState(false);
 
   // Vault state
   const [vaultStatus, setVaultStatus] = useState<any>(null);
@@ -56,10 +58,12 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ onAddToast }
   const [framework, setFramework] = useState('ALL');
   const [report, setReport] = useState<any>(null);
 
-  const loadAll = async (fw = framework) => {
+  const effectiveTenantId = showAllTenants ? undefined : (activeTenantId || rbacStatus?.session?.activeTenantId || 'default');
+
+  const loadAll = async (fw = framework, tenantScope = effectiveTenantId) => {
     try {
       const [vs, rs, ops, bk, cmp] = await Promise.all([
-        vaultApi.list(),
+        vaultApi.list(tenantScope),
         rbacApi.status(),
         rbacApi.operators(),
         backupsApi.list(),
@@ -79,8 +83,8 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ onAddToast }
   };
 
   useEffect(() => {
-    void loadAll(framework);
-  }, [framework]);
+    void loadAll(framework, showAllTenants ? undefined : (activeTenantId || undefined));
+  }, [framework, activeTenantId, showAllTenants]);
 
   const handleVaultAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,15 +106,16 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ onAddToast }
   const handleSaveSecret = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const targetTenant = activeTenantId || rbacStatus?.session?.activeTenantId || 'default';
       await vaultApi.save({
         name: secretName.trim(),
         value: secretValue,
         category: secretCategory,
-        tenantId: rbacStatus?.session?.activeTenantId || 'default',
+        tenantId: targetTenant,
       });
       setSecretName('');
       setSecretValue('');
-      onAddToast?.('success', 'Secret Encrypted & Saved', 'Stored with AES-256-GCM.');
+      onAddToast?.('success', 'Secret Encrypted & Saved', `Stored in workspace "${targetTenant}".`);
       await loadAll();
     } catch (err: any) {
       onAddToast?.('error', 'Save Secret Failed', err?.message);
@@ -155,23 +160,35 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ onAddToast }
             </p>
           </div>
         </div>
-        {rbacStatus?.session && (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 font-mono">
-              {rbacStatus.session.email} ({rbacStatus.session.role})
-            </span>
+        <div className="flex items-center gap-2 text-xs">
+          {activeTenantId && (
             <button
               type="button"
-              onClick={async () => {
-                await rbacApi.logout();
-                await loadAll();
-              }}
-              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              onClick={() => setShowAllTenants((v) => !v)}
+              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]"
+              title="Toggle between active workspace vault secrets and all workspaces"
             >
-              Sign Out
+              Scope: {showAllTenants ? 'All Workspaces' : activeTenantId}
             </button>
-          </div>
-        )}
+          )}
+          {rbacStatus?.session && (
+            <>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 font-mono">
+                {rbacStatus.session.email} ({rbacStatus.session.role})
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  await rbacApi.logout();
+                  await loadAll();
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              >
+                Sign Out
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">

@@ -14,8 +14,8 @@ router = APIRouter()
 
 
 @router.get("/api/audit-logs")
-def get_audit_logs(category: Optional[str] = None, target: Optional[str] = None, limit: int = 200):
-    result = query_audit_logs(category=category, target=target, limit=limit)
+def get_audit_logs(category: Optional[str] = None, target: Optional[str] = None, tenantId: Optional[str] = None, limit: int = 200):
+    result = query_audit_logs(category=category, target=target, tenant_id=tenantId, limit=limit)
     return JSONResponse(
         content={
             "success": True,

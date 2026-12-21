@@ -43,12 +43,18 @@ def get_anomalies():
 
 
 @router.get("/api/playbooks")
-def get_playbooks():
+def get_playbooks(tenantId: Optional[str] = None):
     disk = _read_json(_safe_child("playbooks.json"), {"playbooks": [], "executions": [], "autoEvaluateEnabled": True, "lastAutoEvaluatedAt": None})
+    ten = (tenantId or "").strip().lower()
+    playbooks = disk.get("playbooks", [])
+    executions = disk.get("executions", [])
+    if ten and ten != "all":
+        playbooks = [p for p in playbooks if str(p.get("tenantId") or "default").lower() == ten]
+        executions = [e for e in executions if str(e.get("tenantId") or "default").lower() == ten]
     return {
         "success": True,
-        "playbooks": disk.get("playbooks", []),
-        "executions": disk.get("executions", []),
+        "playbooks": playbooks,
+        "executions": executions,
         "scheduler": {
             "autoEvaluateEnabled": disk.get("autoEvaluateEnabled", True),
             "intervalSeconds": 30,
@@ -107,6 +113,7 @@ def post_playbook(request: Request, payload: Dict[str, Any] = Body(default={})):
         "enabled": payload.get("enabled", True),
         "dryRun": payload.get("dryRun", True),
         "targetAgentId": str(payload.get("targetAgentId") or "all"),
+        "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
         "trigger": payload.get("trigger") or {"type": "manual", "threshold": 1},
         "actions": payload.get("actions") or ["record_incident"],
         "cooldownMinutes": int(payload.get("cooldownMinutes") or 15),
@@ -283,9 +290,15 @@ def post_federation_probe(node_id: str):
 # Webhooks
 # ==========================
 @router.get("/api/webhooks")
-def get_webhooks():
+def get_webhooks(tenantId: Optional[str] = None):
     disk = _read_json(_safe_child("webhooks.json"), {"integrations": [], "deliveries": []})
-    return {"success": True, "integrations": disk.get("integrations", []), "deliveries": disk.get("deliveries", [])}
+    ten = (tenantId or "").strip().lower()
+    integrations = disk.get("integrations", [])
+    deliveries = disk.get("deliveries", [])
+    if ten and ten != "all":
+        integrations = [w for w in integrations if str(w.get("tenantId") or "default").lower() == ten]
+        deliveries = [d for d in deliveries if str(d.get("tenantId") or "default").lower() == ten]
+    return {"success": True, "integrations": integrations, "deliveries": deliveries}
 
 
 @router.post("/api/webhooks")
@@ -308,6 +321,7 @@ def post_webhook(request: Request, payload: Dict[str, Any] = Body(default={})):
         "vaultSecretRef": payload.get("vaultSecretRef") or None,
         "minSeverity": payload.get("minSeverity") or "warning",
         "events": payload.get("events") or ["agent_down", "anomaly_alert"],
+        "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
         "createdAt": _now_iso(),
         "updatedAt": _now_iso(),
         "lastDeliveryAt": None,

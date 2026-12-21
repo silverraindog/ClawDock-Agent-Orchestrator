@@ -34,11 +34,13 @@ const AUDIT_CATEGORIES: ReadonlyArray<'all' | AuditCategory> = [
 export interface AuditTrailPanelProps {
   initialLogs?: AuditLogEntry[];
   initialTokenGuardEnabled?: boolean;
+  activeTenantId?: string;
 }
 
 export const AuditTrailPanel: React.FC<AuditTrailPanelProps> = ({
   initialLogs,
   initialTokenGuardEnabled,
+  activeTenantId,
 }) => {
   const [logs, setLogs] = useState<AuditLogEntry[]>(() => initialLogs || []);
   const [tokenGuardEnabled, setTokenGuardEnabled] = useState<boolean>(
@@ -46,6 +48,7 @@ export const AuditTrailPanel: React.FC<AuditTrailPanelProps> = ({
   );
   const [category, setCategory] = useState<'all' | AuditCategory>('all');
   const [targetFilter, setTargetFilter] = useState('');
+  const [showAllTenants, setShowAllTenants] = useState(false);
   const [loading, setLoading] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -56,7 +59,10 @@ export const AuditTrailPanel: React.FC<AuditTrailPanelProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchAuditLogs({ limit: 200 });
+      const res = await fetchAuditLogs({
+        limit: 200,
+        tenantId: showAllTenants ? 'all' : activeTenantId,
+      });
       if (res.success) {
         setLogs(res.logs);
         if (typeof res.tokenGuardEnabled === 'boolean') {
@@ -68,7 +74,7 @@ export const AuditTrailPanel: React.FC<AuditTrailPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeTenantId, showAllTenants]);
 
   useEffect(() => {
     if (!initialLogs) {
@@ -166,6 +172,16 @@ export const AuditTrailPanel: React.FC<AuditTrailPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {activeTenantId && (
+            <button
+              type="button"
+              onClick={() => setShowAllTenants((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono text-slate-700 dark:text-slate-300"
+              title="Toggle between active workspace audit events and all workspaces"
+            >
+              Scope: {showAllTenants ? 'All Workspaces' : activeTenantId}
+            </button>
+          )}
           <button
             type="button"
             data-testid="audit-refresh-btn"

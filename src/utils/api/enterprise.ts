@@ -79,6 +79,11 @@ export const rbacApi = {
     apiJson('/api/rbac/tenants', { method: 'POST', body: JSON.stringify(payload) }),
   switchTenant: (tenantId: string) =>
     apiJson('/api/rbac/tenant', { method: 'POST', body: JSON.stringify({ tenantId }) }),
+  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    apiJson('/api/rbac/password', { method: 'POST', body: JSON.stringify(payload) }),
+  sessions: () => apiJson('/api/rbac/sessions'),
+  revokeSession: (sessionId: string) =>
+    apiJson(`/api/rbac/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
 };
 
 export const backupsApi = {
@@ -97,7 +102,8 @@ export const complianceApi = {
 
 export const opsApi = {
   anomalies: () => apiJson('/api/anomalies'),
-  playbooks: () => apiJson('/api/playbooks'),
+  playbooks: (tenantId?: string) =>
+    apiJson(`/api/playbooks${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
   createPlaybook: (payload: Record<string, any>) =>
     apiJson('/api/playbooks', { method: 'POST', body: JSON.stringify(payload) }),
   updatePlaybook: (id: string, patch: Record<string, any>) =>
@@ -116,7 +122,8 @@ export const opsApi = {
     apiJson(`/api/federation/nodes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteNode: (id: string) => apiJson(`/api/federation/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   probeNode: (id: string) => apiJson(`/api/federation/nodes/${encodeURIComponent(id)}/probe`, { method: 'POST' }),
-  webhooks: () => apiJson('/api/webhooks'),
+  webhooks: (tenantId?: string) =>
+    apiJson(`/api/webhooks${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
   createWebhook: (payload: Record<string, any>) =>
     apiJson('/api/webhooks', { method: 'POST', body: JSON.stringify(payload) }),
   updateWebhook: (id: string, patch: Record<string, any>) =>

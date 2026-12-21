@@ -13,6 +13,7 @@ export interface AuditLogEntry {
   status: number;
   requestId?: string;
   actor: string;
+  tenantId?: string;
   summary: string;
   changedPaths?: string[];
 }
@@ -28,6 +29,7 @@ export interface AuditLogsResponse {
 export async function fetchAuditLogs(options?: {
   category?: string;
   target?: string;
+  tenantId?: string;
   limit?: number;
 }): Promise<AuditLogsResponse> {
   const params = new URLSearchParams();
@@ -36,6 +38,9 @@ export async function fetchAuditLogs(options?: {
   }
   if (options?.target?.trim()) {
     params.set('target', options.target.trim());
+  }
+  if (options?.tenantId && options.tenantId !== 'all') {
+    params.set('tenantId', options.tenantId);
   }
   if (options?.limit) {
     params.set('limit', String(options.limit));

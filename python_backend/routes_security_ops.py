@@ -533,6 +533,84 @@ def post_rbac_switch_tenant(request: Request, payload: Dict[str, Any] = Body(def
     return {"success": True, "activeTenantId": target["id"], "tenant": target}
 
 
+@router.post("/api/rbac/password")
+def post_rbac_change_password(request: Request, payload: Dict[str, Any] = Body(default={})):
+    sess = _get_session(request)
+    if not sess:
+        return JSONResponse(status_code=401, content={"success": False, "error": "Operator sign-in required."})
+    new_pw = str(payload.get("newPassword") or "")
+    cur_pw = str(payload.get("currentPassword") or "")
+    if len(new_pw) < 8:
+        return JSONResponse(status_code=400, content={"success": False, "error": "New password must be at least 8 characters."})
+    path = _safe_child("rbac.json")
+    disk = _read_json(path, {"operators": []})
+    op = next((o for o in disk.get("operators", []) if o.get("id") == sess.get("operatorId") and o.get("active", True)), None)
+    if not op:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Operator account not found."})
+    if not hmac.compare_digest(_scrypt_hash(cur_pw, op.get("passwordSalt", "")), op.get("passwordHash", "")):
+        return JSONResponse(status_code=401, content={"success": False, "error": "Current password is incorrect."})
+    next_salt = secrets.token_hex(16)
+    op["passwordSalt"] = next_salt
+    op["passwordHash"] = _scrypt_hash(new_pw, next_salt)
+    _write_json(path, disk)
+    auth = request.headers.get("authorization", "")
+    m = re.match(r"^Bearer\s+(.+)$", auth.strip(), re.I)
+    cur_hash = hashlib.sha256(m.group(1).strip().encode("utf-8")).hexdigest() if m else ""
+    revoked = 0
+    for k in list(_SESSIONS.keys()):
+        if _SESSIONS[k].get("operatorId") == op["id"] and k != cur_hash:
+            _SESSIONS.pop(k, None)
+            revoked += 1
+    return JSONResponse(content={"success": True, "revokedOtherSessions": revoked}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/rbac/sessions")
+def get_rbac_sessions(request: Request):
+    current = _get_session(request)
+    auth = request.headers.get("authorization", "")
+    m = re.match(r"^Bearer\s+(.+)$", auth.strip(), re.I)
+    cur_hash = hashlib.sha256(m.group(1).strip().encode("utf-8")).hexdigest() if m else ""
+    can_all = bool(current and current.get("role") in ("owner", "admin"))
+    now_ms = int(time.time() * 1000)
+    out = []
+    for h, s in list(_SESSIONS.items()):
+        if s.get("expiresAtMs", 0) <= now_ms:
+            _SESSIONS.pop(h, None)
+            continue
+        if not can_all and current and s.get("operatorId") != current.get("operatorId"):
+            continue
+        out.append({
+            "id": h[:12],
+            "operatorId": s.get("operatorId"),
+            "email": s.get("email"),
+            "displayName": s.get("displayName"),
+            "role": s.get("role"),
+            "activeTenantId": s.get("activeTenantId", "default"),
+            "createdAt": s.get("createdAt", _now_iso()),
+            "expiresAt": datetime.datetime.fromtimestamp(s.get("expiresAtMs", now_ms) / 1000, datetime.timezone.utc).isoformat(),
+            "isCurrent": bool(cur_hash and h == cur_hash),
+        })
+    return JSONResponse(content={"success": True, "sessions": out}, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/api/rbac/sessions/{session_id}")
+def delete_rbac_session(session_id: str, request: Request):
+    current = _get_session(request)
+    auth = request.headers.get("authorization", "")
+    m = re.match(r"^Bearer\s+(.+)$", auth.strip(), re.I)
+    cur_hash = hashlib.sha256(m.group(1).strip().encode("utf-8")).hexdigest() if m else ""
+    clean = str(session_id or "").strip()
+    for h, s in list(_SESSIONS.items()):
+        if not h.startswith(clean):
+            continue
+        can_all = bool(current and current.get("role") in ("owner", "admin"))
+        if current and not can_all and s.get("operatorId") != current.get("operatorId"):
+            return JSONResponse(status_code=403, content={"success": False, "error": "Cannot revoke another operator session."})
+        _SESSIONS.pop(h, None)
+        return {"success": True, "revokedSelf": bool(cur_hash and h == cur_hash)}
+    return JSONResponse(status_code=404, content={"success": False, "error": "Active session not found."})
+
+
 # ==========================
 # Backup Scheduler Endpoints
 # ==========================

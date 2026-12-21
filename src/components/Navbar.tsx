@@ -13,7 +13,10 @@ import {
   Cpu,
   Building2,
   LogOut,
-  ShieldCheck
+  ShieldCheck,
+  Command,
+  UserCircle2,
+  ChevronDown,
 } from 'lucide-react';
 import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
@@ -97,6 +100,9 @@ export interface NavbarProps {
   operatorSession?: OperatorSessionInfo | null;
   tenants?: TenantWorkspace[];
   onSwitchTenant?: (tenantId: string) => void;
+  onOpenProfile?: () => void;
+  onOpenCommandPalette?: () => void;
+  alertsNode?: React.ReactNode;
   onLogout?: () => void;
 }
 
@@ -119,6 +125,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   operatorSession,
   tenants = [],
   onSwitchTenant,
+  onOpenProfile,
+  onOpenCommandPalette,
+  alertsNode,
   onLogout,
 }) => {
   const currentAgent = agents.find(a => a.id === selectedAgentId) || agents[0];
@@ -129,9 +138,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const [isStatusTransitioning, setIsStatusTransitioning] = useState(false);
   const [agentTransitionMap, setAgentTransitionMap] = useState<Record<string, boolean>>({});
+  const [operatorMenuOpen, setOperatorMenuOpen] = useState(false);
+  const operatorMenuRef = useRef<HTMLDivElement | null>(null);
   const prevStatusRef = useRef<string | undefined>(currentAgent?.status);
   const prevAgentRef = useRef<AgentId>(selectedAgentId);
   const prevAgentsStatusRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!operatorMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (operatorMenuRef.current && !operatorMenuRef.current.contains(e.target as Node)) {
+        setOperatorMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [operatorMenuOpen]);
 
   useEffect(() => {
     const nextStatus = currentAgent?.status;
@@ -354,7 +376,25 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span className="hidden xl:inline">Export</span>
         </button>
 
-        {/* Operator Session & Workspace Switcher */}
+        {/* Command Palette Trigger */}
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            data-testid="navbar-command-palette-btn"
+            onClick={onOpenCommandPalette}
+            className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+            title="Open Command Palette (Cmd+K / Ctrl+K)"
+            aria-label="Open Command Palette"
+          >
+            <Command className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span className="hidden 2xl:inline text-[11px] font-mono text-slate-500">⌘K</span>
+          </button>
+        )}
+
+        {/* Global Alerts Popover Slot */}
+        {alertsNode}
+
+        {/* Operator Session & Workspace Switcher (Desktop inline) */}
         {operatorSession && (
           <div className="hidden xl:flex items-center gap-1.5 pl-2 border-l border-slate-200 dark:border-slate-800">
             {onSwitchTenant && (
@@ -377,9 +417,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </select>
               </div>
             )}
-            <div
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-[11px]"
-              title={`Signed in as ${operatorSession.email} (${operatorSession.role})`}
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-[11px] transition-colors cursor-pointer"
+              title={`Operator Profile: ${operatorSession.email} (${operatorSession.role})`}
             >
               <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
               <span className="font-medium text-slate-800 dark:text-slate-200 max-w-[110px] truncate">
@@ -388,7 +430,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="px-1 py-0.2 rounded text-[9px] font-mono uppercase bg-indigo-600 text-white">
                 {operatorSession.role}
               </span>
-            </div>
+            </button>
             {onLogout && (
               <button
                 type="button"
@@ -398,6 +440,87 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
+            )}
+          </div>
+        )}
+
+        {/* Responsive Operator Menu (Tablet / Mobile) */}
+        {operatorSession && (
+          <div className="relative xl:hidden" ref={operatorMenuRef}>
+            <button
+              type="button"
+              data-testid="navbar-operator-menu-btn"
+              onClick={() => setOperatorMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-medium cursor-pointer"
+              aria-label="Operator menu"
+              aria-expanded={operatorMenuOpen}
+            >
+              <UserCircle2 className="w-3.5 h-3.5" />
+              <ChevronDown className="w-3 h-3" />
+            </button>
+            {operatorMenuOpen && (
+              <div className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-3 space-y-2.5 z-40 text-xs">
+                <div className="pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                    {operatorSession.displayName || operatorSession.email}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-0.5">
+                    <span className="text-[11px] font-mono text-slate-500 truncate">{operatorSession.email}</span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-indigo-600 text-white">
+                      {operatorSession.role}
+                    </span>
+                  </div>
+                </div>
+                {onSwitchTenant && (
+                  <label className="block space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Workspace</span>
+                    <select
+                      aria-label="Switch workspace tenant"
+                      value={operatorSession.activeTenantId}
+                      onChange={(e) => {
+                        onSwitchTenant(e.target.value);
+                        setOperatorMenuOpen(false);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                    >
+                      {(operatorSession.tenantIds.length > 0 ? operatorSession.tenantIds : ['default']).map((tid) => {
+                        const match = tenants.find((t) => t.id === tid);
+                        return (
+                          <option key={tid} value={tid}>
+                            {match?.name || tid}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                )}
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOperatorMenuOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                    Profile, Password &amp; Sessions
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOperatorMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-semibold"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

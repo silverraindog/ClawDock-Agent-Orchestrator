@@ -19,6 +19,7 @@ export function createAuditRouter(deps: AuditRouterDeps = {}): Router {
     const queryOpts: AuditLogQuery = {
       category: typeof req.query.category === 'string' ? req.query.category : undefined,
       target: typeof req.query.target === 'string' ? req.query.target : undefined,
+      tenantId: typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined,
       limit: typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 200,
     };
     const result = store.query(queryOpts);

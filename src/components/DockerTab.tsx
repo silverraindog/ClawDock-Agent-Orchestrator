@@ -598,10 +598,10 @@ volumes:
             return (
               <div
                 key={agent.id}
-                className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
+                className={`p-5 rounded-2xl border flex flex-col justify-between ${
                   isCurrent
-                    ? 'bg-white/90 dark:bg-slate-900/90 border-l-2 border-l-indigo-500 bg-slate-900'
-                    : 'bg-white/80 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700'
+                    ? 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-700 border-l-2 border-l-indigo-500 shadow-md shadow-indigo-500/5 hover:border-indigo-400/60 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100'
+                    : 'bg-white/80 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700 transition-all'
                 }`}
               >
                 <div className="space-y-3">

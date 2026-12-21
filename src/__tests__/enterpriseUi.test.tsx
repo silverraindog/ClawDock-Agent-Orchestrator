@@ -173,3 +173,112 @@ describe('In-Memory Bearer Session & Enterprise API Client', () => {
     expect(calls[4].headers.Authorization).toBeUndefined();
   });
 });
+
+import { OperatorProfileModal } from '../components/auth/OperatorProfileModal';
+import { GlobalAlertsPopover } from '../components/navigation/GlobalAlertsPopover';
+import {
+  ComposePreviewEditor,
+  buildComposePreviewYaml,
+  validateComposeYaml,
+} from '../components/docker/ComposePreviewEditor';
+
+describe('Operator Profile, Alerts Feed, and Compose Preview UI', () => {
+  it('renders OperatorProfileModal with workspace, password form, and active sessions list', () => {
+    const html = renderToStaticMarkup(
+      <OperatorProfileModal
+        isOpen={true}
+        onClose={() => {}}
+        onLogout={() => {}}
+        session={{
+          operatorId: 'op-1',
+          email: 'lead@clawdock.local',
+          displayName: 'Lead Operator',
+          role: 'owner',
+          tenantIds: ['default', 'staging'],
+          activeTenantId: 'staging',
+          permissions: ['config:write', 'vault:write'],
+          expiresAt: '2026-12-31T00:00:00.000Z',
+        }}
+        tenants={[
+          { id: 'default', name: 'Default Org' },
+          { id: 'staging', name: 'Staging Cluster' },
+        ]}
+        initialSessions={[
+          {
+            id: 'abcd1234ef56',
+            operatorId: 'op-1',
+            email: 'lead@clawdock.local',
+            displayName: 'Lead Operator',
+            role: 'owner',
+            activeTenantId: 'staging',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            expiresAt: '2026-12-31T00:00:00.000Z',
+            isCurrent: true,
+          },
+        ]}
+      />
+    );
+
+    expect(html).toContain('Change Operator Password');
+    expect(html).toContain('Active Sessions (1)');
+    expect(html).toContain('Staging Cluster');
+    expect(html).toContain('Revoke &amp; Sign Out');
+  });
+
+  it('renders GlobalAlertsPopover combining fleet alerts, anomalies, and playbook executions', () => {
+    const html = renderToStaticMarkup(
+      <GlobalAlertsPopover
+        defaultOpen={true}
+        onNavigate={() => {}}
+        fleetAlerts={[
+          {
+            id: 'a1',
+            signature: 'sig1',
+            severity: 'critical',
+            category: 'runtime',
+            title: 'Hermes container error',
+            description: 'Container stopped unexpectedly',
+            agentId: 'hermes-agent',
+            targetTab: 'agent-logs',
+            actionLabel: 'Inspect Logs',
+          },
+        ]}
+        initialAnomalies={[
+          { id: 'an1', title: 'EWMA latency spike', summary: 'Latency +3.2σ', severity: 'warning' },
+        ]}
+        initialExecutions={[
+          { id: 'ex1', playbookName: 'Auto Snapshot', reason: 'error spike', status: 'succeeded', dryRun: true },
+        ]}
+      />
+    );
+
+    expect(html).toContain('Hermes container error');
+    expect(html).toContain('EWMA latency spike');
+    expect(html).toContain('Auto Snapshot');
+  });
+
+  it('generates and validates Compose preview YAML and renders diagnostics matrix', () => {
+    const agents = [
+      { id: 'hermes-agent', name: 'Hermes Agent', status: 'running', defaultPort: 18790, dockerImage: 'hermes:latest', cpuUsagePct: 4, memoryUsageMb: 256 },
+      { id: 'zeroclaw', name: 'ZeroClaw', status: 'stopped', defaultPort: 18791, dockerImage: 'zeroclaw:latest', cpuUsagePct: 0, memoryUsageMb: 0 },
+    ] as any[];
+
+    const yaml = buildComposePreviewYaml(agents);
+    expect(yaml).toContain('hermes-agent:');
+    expect(yaml).toContain('127.0.0.1:18790:18790');
+
+    const conflictIssues = validateComposeYaml('services:\n  a:\n    ports:\n      - "8080:8080"\n  b:\n    ports:\n      - "8080:8080"\n    privileged: true\n');
+    expect(conflictIssues.some((i) => i.severity === 'error' && i.message.includes('Duplicate host port'))).toBe(true);
+    expect(conflictIssues.some((i) => i.severity === 'warning' && i.message.includes('Privileged'))).toBe(true);
+
+    const html = renderToStaticMarkup(
+      <ComposePreviewEditor
+        agents={agents}
+        dockerInfo={{ dockerAvailable: true, runningContainers: 1, totalContainers: 2 } as any}
+      />
+    );
+    expect(html).toContain('Live Container Diagnostics Matrix');
+    expect(html).toContain('Interactive Compose Preview &amp; Validator');
+    expect(html).toContain('docker inspect');
+  });
+});

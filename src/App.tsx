@@ -167,6 +167,9 @@ import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
 import { useUpdatesManager } from './hooks/useUpdatesManager';
 import { useOperatorSession } from './hooks/useOperatorSession';
 import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
+import { OperatorProfileModal } from './components/auth/OperatorProfileModal';
+import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
+import { deriveFleetHealthAlerts } from './utils/healthAlerts';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
 import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
 import { PreSaveValidationModal } from './components/config/PreSaveValidationModal';
@@ -197,6 +200,7 @@ export default function App() {
   const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
   const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const {
     theme,
     density,
@@ -2807,6 +2811,11 @@ export default function App() {
         dockerInfo={dockerInfo}
         menuLayout={menuLayout}
         onToggleMenuLayout={handleToggleMenuLayout}
+        operatorSession={operatorSession}
+        tenants={tenants}
+        onSwitchTenant={(tid) => void switchTenant(tid)}
+        onOpenProfile={() => setIsProfileOpen(true)}
+        onLogout={() => void logoutOperator()}
       />
 
       {/* Main Content Area */}
@@ -2834,6 +2843,28 @@ export default function App() {
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
           versionErrors={versionErrors}
           onResyncVersion={refreshAgentVersions}
+          operatorSession={operatorSession}
+          tenants={tenants}
+          onSwitchTenant={(tid) => void switchTenant(tid)}
+          onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          alertsNode={
+            <GlobalAlertsPopover
+              fleetAlerts={deriveFleetHealthAlerts({
+                agents: agents.length > 0 ? agents : INITIAL_AGENTS,
+                configs,
+                savedConfigs,
+                gatewayStatus,
+                isSimulatedMode,
+              })}
+              activeTenantId={operatorSession?.activeTenantId}
+              onNavigate={(tab, agentId) => {
+                if (agentId) setSelectedAgentId(agentId);
+                setCurrentTab(tab);
+              }}
+            />
+          }
+          onLogout={() => void logoutOperator()}
         />
 
         <SimulationModeBanner
@@ -3320,6 +3351,7 @@ export default function App() {
               savedConfigs={savedConfigs}
               dockerInfo={dockerInfo}
               containerLogs={containerLogs}
+              activeTenantId={operatorSession?.activeTenantId}
               onAddToast={addToast}
               onFixOpenClaw={handleFixOpenClaw}
               gatewayStatus={gatewayStatus}
@@ -3360,7 +3392,7 @@ export default function App() {
           )}
 
           {currentTab === 'operations' && (
-            <OperationsTab onAddToast={addToast} />
+            <OperationsTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
           )}
 
           {currentTab === 'pipelines' && (
@@ -3368,7 +3400,7 @@ export default function App() {
           )}
 
           {currentTab === 'security' && (
-            <SecurityVaultTab onAddToast={addToast} />
+            <SecurityVaultTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
           )}
           </Suspense>
           </TabErrorBoundary>
@@ -3656,6 +3688,48 @@ export default function App() {
             keywords: 'dock stack layout menu',
             onSelect: handleToggleMenuLayout,
           },
+          {
+            id: 'action-operator-profile',
+            label: 'Operator Profile & Active Sessions',
+            subtitle: 'Rotate password, inspect sessions, and switch workspace',
+            group: 'Actions',
+            keywords: 'profile account password session security logout',
+            onSelect: () => setIsProfileOpen(true),
+          },
+          {
+            id: 'action-open-operations',
+            label: 'Open Operations & Playbooks',
+            subtitle: 'Anomaly detection, auto-remediation playbooks, webhooks, metrics',
+            group: 'Navigation',
+            keywords: 'operations anomalies playbooks webhooks federation metrics',
+            onSelect: () => setCurrentTab('operations'),
+          },
+          {
+            id: 'action-open-security-vault',
+            label: 'Open Security Vault & Compliance',
+            subtitle: 'Encrypted secrets, RBAC accounts, backups, compliance reports',
+            group: 'Navigation',
+            keywords: 'security vault secrets rbac backups compliance audit',
+            onSelect: () => setCurrentTab('security'),
+          },
+          {
+            id: 'action-open-pipelines',
+            label: 'Open MCP Agent Pipelines',
+            subtitle: 'Build and execute multi-step agent pipelines',
+            group: 'Navigation',
+            keywords: 'pipelines mcp automation workflow builder',
+            onSelect: () => setCurrentTab('pipelines'),
+          },
+          ...(operatorSession
+            ? (operatorSession.tenantIds.length > 0 ? operatorSession.tenantIds : ['default']).map((tid) => ({
+                id: `action-switch-tenant-${tid}`,
+                label: `Switch Workspace: ${tenants.find((t) => t.id === tid)?.name || tid}`,
+                subtitle: tid === operatorSession.activeTenantId ? 'Currently active workspace' : `Switch active tenant to ${tid}`,
+                group: 'Actions' as const,
+                keywords: `workspace tenant switch ${tid}`,
+                onSelect: () => void switchTenant(tid),
+              }))
+            : []),
         ]}
       />
 
@@ -3690,6 +3764,16 @@ export default function App() {
       <KeyboardShortcutsModal
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
+      />
+
+      <OperatorProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => setIsProfileOpen(false)}
+        session={operatorSession}
+        tenants={tenants}
+        onSwitchTenant={(tid) => void switchTenant(tid)}
+        onLogout={() => void logoutOperator()}
+        onAddToast={addToast}
       />
 
       {/* Toast Notification Container */}

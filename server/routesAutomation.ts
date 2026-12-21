@@ -47,8 +47,9 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   // Incident Playbooks & Auto-Remediation
   // ==========================
-  router.get('/api/playbooks', (_req, res) => {
-    const data = deps.playbooksStore.list();
+  router.get('/api/playbooks', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    const data = deps.playbooksStore.list(tenantId);
     res.json({ success: true, ...data, scheduler: deps.playbooksStore.getSchedulerConfig() });
   });
 
@@ -63,7 +64,9 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   });
 
   router.post('/api/playbooks', rbacStore.requirePermission('playbooks:manage'), (req, res) => {
-    const result = deps.playbooksStore.create(req.body || {});
+    const sess = rbacStore.getSessionFromRequest(req);
+    const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : (sess?.activeTenantId || 'default');
+    const result = deps.playbooksStore.create({ ...(req.body || {}), tenantId });
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     auditStore.append({
       action: 'playbook.create',
@@ -72,6 +75,8 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
       outcome: 'success',
       status: 201,
       requestId: getRequestId(req),
+      tenantId: result.playbook.tenantId || tenantId,
+      actor: rbacStore.getOperatorActorLabel(req),
       summary: `Created playbook "${result.playbook.name}"`,
     });
     res.status(201).json({ success: true, playbook: result.playbook });
@@ -148,12 +153,15 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   // Alerting Webhooks (PagerDuty / Slack / Discord)
   // ==========================
-  router.get('/api/webhooks', (_req, res) => {
-    res.json({ success: true, ...deps.webhooksStore.list() });
+  router.get('/api/webhooks', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    res.json({ success: true, ...deps.webhooksStore.list(tenantId) });
   });
 
   router.post('/api/webhooks', rbacStore.requirePermission('webhooks:manage'), (req, res) => {
-    const result = deps.webhooksStore.create(req.body || {});
+    const sess = rbacStore.getSessionFromRequest(req);
+    const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : (sess?.activeTenantId || 'default');
+    const result = deps.webhooksStore.create({ ...(req.body || {}), tenantId });
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.status(201).json({ success: true, integration: result.integration });
   });

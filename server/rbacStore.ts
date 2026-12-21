@@ -484,6 +484,7 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
       reqPath === '/api/rbac/login' ||
       reqPath === '/api/rbac/logout' ||
       reqPath === '/api/rbac/tenant' ||
+      reqPath === '/api/rbac/password' ||
       reqPath === '/api/vault/unlock' ||
       reqPath === '/api/vault/lock' ||
       reqPath === '/api/health'
@@ -610,6 +611,104 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     };
   };
 
+  const changePassword = (
+    req: Pick<Request, 'headers'>,
+    input: { currentPassword: string; newPassword: string }
+  ) => {
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      return { ok: false as const, status: 401, error: 'Operator sign-in required.' };
+    }
+    if (session.operatorId === 'env-admin') {
+      return {
+        ok: false as const,
+        status: 400,
+        error: 'Environment passcode accounts are controlled via CLAWDOCK_ADMIN_PASSCODE.',
+      };
+    }
+    const newPassword = typeof input.newPassword === 'string' ? input.newPassword : '';
+    const currentPassword = typeof input.currentPassword === 'string' ? input.currentPassword : '';
+    if (newPassword.length < 8) {
+      return { ok: false as const, status: 400, error: 'New password must be at least 8 characters.' };
+    }
+    const disk = readDisk();
+    const account = disk.operators.find((o) => o.id === session.operatorId && o.active);
+    if (!account) {
+      return { ok: false as const, status: 404, error: 'Operator account not found.' };
+    }
+    const expected = Buffer.from(account.passwordHash, 'hex');
+    const actual = Buffer.from(hashPassword(currentPassword, account.passwordSalt), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      return { ok: false as const, status: 401, error: 'Current password is incorrect.' };
+    }
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    account.passwordSalt = nextSalt;
+    account.passwordHash = hashPassword(newPassword, nextSalt);
+    writeDisk(disk);
+    // Revoke other active sessions for this operator while preserving the current session
+    let revokedCount = 0;
+    for (const [k, v] of sessions.entries()) {
+      if (v.operatorId === account.id && k !== session.tokenHash) {
+        sessions.delete(k);
+        revokedCount += 1;
+      }
+    }
+    return { ok: true as const, revokedOtherSessions: revokedCount };
+  };
+
+  const listSessions = (req: Pick<Request, 'headers'>) => {
+    pruneExpiredSessions();
+    const current = getSessionFromRequest(req);
+    const canViewAll = Boolean(current && (current.role === 'owner' || current.role === 'admin'));
+    const out: Array<{
+      id: string;
+      operatorId: string;
+      email: string;
+      displayName: string;
+      role: OperatorRole;
+      activeTenantId: string;
+      createdAt: string;
+      expiresAt: string;
+      isCurrent: boolean;
+    }> = [];
+    for (const [hash, s] of sessions.entries()) {
+      if (!canViewAll && current && s.operatorId !== current.operatorId) continue;
+      if (!current && isEnforced()) continue;
+      out.push({
+        id: hash.slice(0, 12),
+        operatorId: s.operatorId,
+        email: s.email,
+        displayName: s.displayName,
+        role: s.role,
+        activeTenantId: s.activeTenantId,
+        createdAt: s.createdAt,
+        expiresAt: new Date(s.expiresAt).toISOString(),
+        isCurrent: Boolean(current && hash === current.tokenHash),
+      });
+    }
+    return out;
+  };
+
+  const revokeSession = (req: Pick<Request, 'headers'>, sessionPrefix: string) => {
+    pruneExpiredSessions();
+    const current = getSessionFromRequest(req);
+    if (!current && isEnforced()) {
+      return { ok: false as const, status: 401, error: 'Operator sign-in required.' };
+    }
+    const clean = String(sessionPrefix || '').trim();
+    if (!clean) return { ok: false as const, status: 400, error: 'Session ID is required.' };
+    for (const [hash, s] of sessions.entries()) {
+      if (!hash.startsWith(clean)) continue;
+      const isOwnerOrAdmin = current && (current.role === 'owner' || current.role === 'admin');
+      if (current && !isOwnerOrAdmin && s.operatorId !== current.operatorId) {
+        return { ok: false as const, status: 403, error: 'Cannot revoke another operator session.' };
+      }
+      sessions.delete(hash);
+      return { ok: true as const, revokedSelf: Boolean(current && hash === current.tokenHash) };
+    }
+    return { ok: false as const, status: 404, error: 'Active session not found.' };
+  };
+
   return {
     filePath,
     getStatus,
@@ -617,6 +716,9 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     bootstrapAdmin,
     login,
     logout,
+    changePassword,
+    listSessions,
+    revokeSession,
     getSessionByToken,
     getSessionFromRequest,
     switchTenant,

@@ -481,4 +481,130 @@ describe('Live Express HTTP + RBAC + Pipeline + Rate Limit Integration', () => {
       });
     });
   });
+
+  it('scopes playbooks, webhooks, and audit logs by tenant and supports password rotation and session revocation', async () => {
+    const { baseUrl, auditStore } = await startIsolatedServer(100);
+
+    const boot = await fetch(`${baseUrl}/api/rbac/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'ops@clawdock.local',
+        displayName: 'Ops Lead',
+        password: 'InitialPassword!2026',
+      }),
+    });
+    expect(boot.status).toBe(200);
+    const { token: ownerToken } = await boot.json();
+
+    // Open a second session for the same operator so password rotation revokes it
+    const secondLogin = await fetch(`${baseUrl}/api/rbac/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'ops@clawdock.local',
+        password: 'InitialPassword!2026',
+      }),
+    });
+    expect(secondLogin.status).toBe(200);
+    const { token: otherToken } = await secondLogin.json();
+
+    // List sessions (should see 2)
+    const sessBefore = await fetch(`${baseUrl}/api/rbac/sessions`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(sessBefore.status).toBe(200);
+    const sessBeforeJson = await sessBefore.json();
+    expect(sessBeforeJson.sessions.length).toBe(2);
+
+    // Rotate password (should revoke the other session while keeping current)
+    const pwRes = await fetch(`${baseUrl}/api/rbac/password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'InitialPassword!2026',
+        newPassword: 'RotatedPassword!2026',
+      }),
+    });
+    expect(pwRes.status).toBe(200);
+    expect((await pwRes.json()).revokedOtherSessions).toBe(1);
+
+    // Old other session is no longer valid
+    const otherStatus = await fetch(`${baseUrl}/api/rbac/status`, {
+      headers: { Authorization: `Bearer ${otherToken}` },
+    });
+    expect((await otherStatus.json()).session).toBeNull();
+
+    // Create playbook & webhook in tenant 'staging' and confirm isolation from 'default'
+    const pbStaging = await fetch(`${baseUrl}/api/playbooks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Staging Only Rule',
+        tenantId: 'staging',
+        trigger: { type: 'manual', threshold: 1 },
+        actions: ['record_incident'],
+        dryRun: true,
+      }),
+    });
+    expect(pbStaging.status).toBe(201);
+
+    const pbStagingList = await (await fetch(`${baseUrl}/api/playbooks?tenantId=staging`)).json();
+    const pbProdList = await (await fetch(`${baseUrl}/api/playbooks?tenantId=production`)).json();
+    expect(pbStagingList.playbooks.some((p: any) => p.name === 'Staging Only Rule')).toBe(true);
+    expect(pbProdList.playbooks.some((p: any) => p.name === 'Staging Only Rule')).toBe(false);
+
+    const whStaging = await fetch(`${baseUrl}/api/webhooks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Staging Slack',
+        provider: 'slack',
+        url: 'https://hooks.slack.com/services/T000/B000/staging',
+        tenantId: 'staging',
+      }),
+    });
+    expect(whStaging.status).toBe(201);
+
+    const whStagingList = await (await fetch(`${baseUrl}/api/webhooks?tenantId=staging`)).json();
+    const whProdList = await (await fetch(`${baseUrl}/api/webhooks?tenantId=production`)).json();
+    expect(whStagingList.integrations.some((w: any) => w.name === 'Staging Slack')).toBe(true);
+    expect(whProdList.integrations.some((w: any) => w.name === 'Staging Slack')).toBe(false);
+
+    // Audit log tenant filtering
+    auditStore.append({
+      action: 'test.staging',
+      category: 'system',
+      target: 'staging-node',
+      outcome: 'success',
+      status: 200,
+      tenantId: 'staging',
+      summary: 'Staging-scoped event',
+    });
+    expect(auditStore.query({ tenantId: 'staging' }).logs.some((l) => l.action === 'test.staging')).toBe(true);
+    expect(auditStore.query({ tenantId: 'production' }).logs.some((l) => l.action === 'test.staging')).toBe(false);
+
+    // Revoke own session via DELETE /api/rbac/sessions/:id
+    const sessAfter = await (
+      await fetch(`${baseUrl}/api/rbac/sessions`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json();
+    expect(sessAfter.sessions.length).toBe(1);
+    const revokeRes = await fetch(`${baseUrl}/api/rbac/sessions/${sessAfter.sessions[0].id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(revokeRes.status).toBe(200);
+    expect((await revokeRes.json()).revokedSelf).toBe(true);
+  });
 });

@@ -30,12 +30,14 @@ import { opsApi } from '../utils/api/enterprise';
 type OpsSubTab = 'anomalies' | 'playbooks' | 'federation' | 'webhooks' | 'metrics';
 
 interface OperationsTabProps {
+  activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
-export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
+export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, onAddToast }) => {
   const [subTab, setSubTab] = useState<OpsSubTab>('anomalies');
   const [loading, setLoading] = useState(false);
+  const [showAllTenants, setShowAllTenants] = useState(false);
 
   // Anomalies
   const [anomalyReport, setAnomalyReport] = useState<any>(null);
@@ -74,14 +76,16 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
   const [metricsRange, setMetricsRange] = useState<'15m' | '1h' | '6h' | '24h' | '7d'>('24h');
   const [metricsData, setMetricsData] = useState<any>(null);
 
-  const loadAll = async (range = metricsRange) => {
+  const effectiveTenantId = showAllTenants ? 'all' : (activeTenantId || 'default');
+
+  const loadAll = async (range = metricsRange, tenantScope = effectiveTenantId) => {
     setLoading(true);
     try {
       const [anom, pb, fed, wh, ts] = await Promise.all([
         opsApi.anomalies(),
-        opsApi.playbooks(),
+        opsApi.playbooks(tenantScope),
         opsApi.federationNodes(),
-        opsApi.webhooks(),
+        opsApi.webhooks(tenantScope),
         opsApi.timeseries(range),
       ]);
       setAnomalyReport(anom.report || null);
@@ -100,8 +104,8 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
   };
 
   useEffect(() => {
-    void loadAll(metricsRange);
-  }, [metricsRange]);
+    void loadAll(metricsRange, effectiveTenantId);
+  }, [metricsRange, effectiveTenantId]);
 
   const handleCreatePlaybook = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +116,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
         trigger: { type: newPbTrigger, threshold: Number(newPbThreshold) || 1 },
         actions: ['capture_snapshot', 'record_incident', 'send_webhook'],
         dryRun: newPbDryRun,
+        tenantId: activeTenantId || 'default',
       });
       setNewPbName('');
       onAddToast?.('success', 'Playbook Created', 'Incident remediation rule registered.');
@@ -152,6 +157,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
         url: newWhUrl.trim(),
         minSeverity: newWhSeverity,
         vaultSecretRef: newWhSecretRef.trim() || undefined,
+        tenantId: activeTenantId || 'default',
       });
       setNewWhName('');
       setNewWhUrl('');
@@ -185,15 +191,27 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => loadAll()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          {activeTenantId && (
+            <button
+              type="button"
+              onClick={() => setShowAllTenants((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300"
+              title="Toggle between active workspace playbooks/webhooks and all workspaces"
+            >
+              Scope: {showAllTenants ? 'All Workspaces' : activeTenantId}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => loadAll()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation */}

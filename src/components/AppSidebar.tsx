@@ -1,5 +1,6 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Building2, LogOut, ShieldCheck, X } from 'lucide-react';
+import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
 import { MainTab, isNavItemActive } from '../config/navigation';
 import {
@@ -35,6 +36,11 @@ export interface AppSidebarProps {
   dockerInfo: DockerSystemInfo;
   menuLayout: 'stacked' | 'docked_bottom';
   onToggleMenuLayout: () => void;
+  operatorSession?: OperatorSessionInfo | null;
+  tenants?: TenantWorkspace[];
+  onSwitchTenant?: (tenantId: string) => void;
+  onOpenProfile?: () => void;
+  onLogout?: () => void;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -55,6 +61,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   dockerInfo,
   menuLayout,
   onToggleMenuLayout,
+  operatorSession,
+  tenants = [],
+  onSwitchTenant,
+  onOpenProfile,
+  onLogout,
 }) => {
   const navItems = [...topNavItems, ...bottomNavItems];
   const agentList = agents.length > 0 ? agents : fallbackAgents;
@@ -215,6 +226,70 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 </div>
               </div>
             </div>
+
+            {operatorSession && (
+              <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 dark:text-white truncate">
+                      {operatorSession.displayName || operatorSession.email}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 truncate">{operatorSession.email}</div>
+                  </div>
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-indigo-600 text-white shrink-0">
+                    {operatorSession.role}
+                  </span>
+                </div>
+                {onSwitchTenant && (
+                  <div className="flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    <select
+                      aria-label="Mobile workspace tenant"
+                      value={operatorSession.activeTenantId}
+                      onChange={(e) => onSwitchTenant(e.target.value)}
+                      className="flex-1 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-[11px]"
+                    >
+                      {(operatorSession.tenantIds.length > 0 ? operatorSession.tenantIds : ['default']).map((tid) => {
+                        const match = tenants.find((t) => t.id === tid);
+                        return (
+                          <option key={tid} value={tid}>
+                            {match?.name || tid}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  {onOpenProfile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseMobileMenu();
+                        onOpenProfile();
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] font-medium"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                      Profile
+                    </button>
+                  )}
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseMobileMenu();
+                        onLogout();
+                      }}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[11px] font-semibold"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sign Out
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 bg-white/90 dark:bg-slate-900/80">
               <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded-full border transition-all duration-300 ease-out text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25">
@@ -385,6 +460,32 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               {activeCount}/{totalCount}
             </span>
           </div>
+          {operatorSession && (
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col items-center gap-1.5 w-full">
+              {onOpenProfile && (
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  title={`Operator Profile: ${operatorSession.displayName || operatorSession.email} (${operatorSession.role})`}
+                  aria-label="Open operator profile"
+                  className="w-10 h-9 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                </button>
+              )}
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="w-10 h-8 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-rose-500/10 text-slate-500 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </aside>
     </>

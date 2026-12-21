@@ -30,6 +30,7 @@ export interface IncidentPlaybook {
   enabled: boolean;
   dryRun: boolean;
   targetAgentId: string; // 'all' or specific agentId
+  tenantId?: string;
   trigger: {
     type: PlaybookTriggerType;
     threshold: number;
@@ -47,6 +48,7 @@ export interface PlaybookExecutionRecord {
   playbookId: string;
   playbookName: string;
   targetAgentId: string;
+  tenantId?: string;
   triggerType: PlaybookTriggerType;
   dryRun: boolean;
   status: 'success' | 'partial' | 'skipped' | 'error';
@@ -168,7 +170,16 @@ export function createPlaybooksStore(customDir?: string) {
     fs.renameSync(tmp, filePath);
   };
 
-  const list = () => readDisk();
+  const list = (tenantId?: string) => {
+    const disk = readDisk();
+    const filter = String(tenantId || '').trim().toLowerCase();
+    if (!filter || filter === 'all') return disk;
+    return {
+      ...disk,
+      playbooks: disk.playbooks.filter((p) => String(p.tenantId || 'default').toLowerCase() === filter),
+      executions: disk.executions.filter((e) => String(e.tenantId || 'default').toLowerCase() === filter),
+    };
+  };
 
   const getSchedulerConfig = () => {
     const disk = readDisk();
@@ -207,6 +218,7 @@ export function createPlaybooksStore(customDir?: string) {
       enabled: input.enabled !== false,
       dryRun: input.dryRun !== false,
       targetAgentId: String(input.targetAgentId || 'all').trim() || 'all',
+      tenantId: String(input.tenantId || 'default').trim().toLowerCase().slice(0, 64) || 'default',
       trigger: {
         type: triggerType,
         threshold: Math.max(0, Number(input.trigger?.threshold) || 1),
@@ -313,6 +325,7 @@ export function createPlaybooksStore(customDir?: string) {
       playbookId: pb.id,
       playbookName: pb.name,
       targetAgentId,
+      tenantId: pb.tenantId || 'default',
       triggerType: pb.trigger.type,
       dryRun,
       status: errors === 0 ? 'success' : errors < steps.length ? 'partial' : 'error',

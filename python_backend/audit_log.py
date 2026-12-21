@@ -215,9 +215,11 @@ def append_audit_log(
     summary: str,
     request_id: Optional[str] = None,
     actor: Optional[str] = None,
+    tenant_id: Optional[str] = None,
     changed_paths: Optional[List[str]] = None,
     custom_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
+    safe_tenant = (str(tenant_id or "default").strip().lower()[:64]) or "default"
     entry: Dict[str, Any] = {
         "id": f"aud_{int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)}_{uuid.uuid4().hex[:6]}",
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -228,6 +230,7 @@ def append_audit_log(
         "status": int(status),
         "requestId": str(request_id)[:128] if request_id else None,
         "actor": _mask_actor(actor),
+        "tenantId": safe_tenant,
         "summary": redact_sensitive_string(str(summary or action))[:400],
     }
     if changed_paths:
@@ -243,15 +246,19 @@ def query_audit_logs(
     *,
     category: Optional[str] = None,
     target: Optional[str] = None,
+    tenant_id: Optional[str] = None,
     limit: int = 200,
     custom_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     all_logs = read_audit_logs(custom_dir)
     cat = (category or "").strip().lower()
     tgt = (target or "").strip().lower()
+    ten = (tenant_id or "").strip().lower()
     filtered = []
     for item in all_logs:
         if cat and cat != "all" and str(item.get("category", "")).lower() != cat:
+            continue
+        if ten and ten != "all" and str(item.get("tenantId") or "default").lower() != ten:
             continue
         if tgt and tgt not in str(item.get("target", "")).lower() and tgt not in str(item.get("summary", "")).lower():
             continue

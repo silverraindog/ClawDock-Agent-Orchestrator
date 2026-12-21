@@ -1,0 +1,233 @@
+export const DEFAULT_SYSTEM_UPDATES = [
+  {
+    id: 'update-agent-hermes',
+    name: 'Hermes Agent',
+    category: 'agent',
+    targetId: 'hermes-agent',
+    currentVersion: 'v0.9.4',
+    latestVersion: 'v1.2.0',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'ghcr.io/nousresearch/hermes-agent:latest'
+  },
+  {
+    id: 'update-agent-zeroclaw',
+    name: 'ZeroClaw',
+    category: 'agent',
+    targetId: 'zeroclaw',
+    currentVersion: 'v0.4.1',
+    latestVersion: 'v0.6.2',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'zeroclaw/zeroclaw:latest'
+  },
+  {
+    id: 'update-agent-openclaw',
+    name: 'OpenClaw',
+    category: 'agent',
+    targetId: 'openclaw',
+    currentVersion: 'v1.2.0',
+    latestVersion: 'v1.4.1',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'openclaw/openclaw:latest'
+  },
+  {
+    id: 'update-agent-picoclaw',
+    name: 'PicoClaw',
+    category: 'agent',
+    targetId: 'picoclaw',
+    currentVersion: 'v0.8.2',
+    latestVersion: 'v1.0.0',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'picoclaw/picoclaw:latest'
+  },
+  {
+    id: 'update-everos-runtime',
+    name: 'EverOS Memory Runtime',
+    category: 'mcp',
+    targetId: 'mcp-everos',
+    currentVersion: 'v0.9.2',
+    latestVersion: 'v1.1.0',
+    status: 'update_available',
+    lastChecked: '3 mins ago',
+    packageOrImage: 'evermind/everos-server:latest'
+  },
+  {
+    id: 'update-mcp-filesystem',
+    name: 'Filesystem MCP Server',
+    category: 'mcp',
+    targetId: 'mcp-filesystem',
+    currentVersion: 'v0.9.0',
+    latestVersion: 'v1.0.2',
+    status: 'update_available',
+    lastChecked: '5 mins ago',
+    packageOrImage: '@modelcontextprotocol/server-filesystem'
+  },
+  {
+    id: 'update-mcp-github',
+    name: 'GitHub MCP Server',
+    category: 'mcp',
+    targetId: 'mcp-github',
+    currentVersion: 'v0.8.1',
+    latestVersion: 'v0.9.5',
+    status: 'update_available',
+    lastChecked: '10 mins ago',
+    packageOrImage: '@modelcontextprotocol/server-github'
+  },
+  {
+    id: 'update-mcp-brave-search',
+    name: 'Brave Search MCP',
+    category: 'mcp',
+    targetId: 'mcp-brave-search',
+    currentVersion: 'v0.7.2',
+    latestVersion: 'v0.8.0',
+    status: 'update_available',
+    lastChecked: '15 mins ago',
+    packageOrImage: '@modelcontextprotocol/server-brave-search'
+  },
+  {
+    id: 'update-mcp-sqlite',
+    name: 'SQLite Explorer MCP',
+    category: 'mcp',
+    targetId: 'mcp-sqlite',
+    currentVersion: 'v0.9.0',
+    latestVersion: 'v1.0.0',
+    status: 'update_available',
+    lastChecked: '25 mins ago',
+    packageOrImage: '@modelcontextprotocol/server-sqlite'
+  },
+  {
+    id: 'update-mcp-docker',
+    name: 'Docker Engine MCP',
+    category: 'mcp',
+    targetId: 'mcp-docker',
+    currentVersion: 'v0.5.4',
+    latestVersion: 'v0.6.1',
+    status: 'update_available',
+    lastChecked: '1 hour ago',
+    packageOrImage: 'mcp/docker-engine'
+  },
+  {
+    id: 'update-mcp-puppeteer',
+    name: 'Puppeteer Headless MCP',
+    category: 'mcp',
+    targetId: 'mcp-puppeteer',
+    currentVersion: 'v0.8.0',
+    latestVersion: 'v0.9.1',
+    status: 'update_available',
+    lastChecked: '2 hours ago',
+    packageOrImage: '@modelcontextprotocol/server-puppeteer'
+  },
+  {
+    id: 'update-mcp-postgres',
+    name: 'Postgres MCP Client',
+    category: 'mcp',
+    targetId: 'mcp-postgres',
+    currentVersion: 'v0.6.5',
+    latestVersion: 'v0.7.0',
+    status: 'update_available',
+    lastChecked: '3 hours ago',
+    packageOrImage: '@modelcontextprotocol/server-postgres'
+  },
+  {
+    id: 'update-mcp-fetch',
+    name: 'HTTP Fetcher MCP',
+    category: 'mcp',
+    targetId: 'mcp-fetch',
+    currentVersion: 'v0.7.1',
+    latestVersion: 'v0.8.0',
+    status: 'update_available',
+    lastChecked: '4 hours ago',
+    packageOrImage: '@modelcontextprotocol/server-fetch'
+  },
+  {
+    id: 'update-skill-web-search',
+    name: 'Web Search & DuckDuckGo',
+    category: 'skill',
+    targetId: 'skill_web-search',
+    currentVersion: 'v1.0.0',
+    latestVersion: 'v1.1.0',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'skills/web-search@1.1.0'
+  },
+  {
+    id: 'update-skill-python-exec',
+    name: 'Python Code Sandbox',
+    category: 'skill',
+    targetId: 'skill_python-exec',
+    currentVersion: 'v1.2.0',
+    latestVersion: 'v1.3.0',
+    status: 'update_available',
+    lastChecked: 'Just now',
+    packageOrImage: 'skills/python-exec@1.3.0'
+  },
+  {
+    id: 'update-skill-git-master',
+    name: 'Git Automation Hub',
+    category: 'skill',
+    targetId: 'skill_git-master',
+    currentVersion: 'v1.0.0',
+    latestVersion: 'v1.1.2',
+    status: 'update_available',
+    lastChecked: '10 mins ago',
+    packageOrImage: 'skills/git-master@1.1.2'
+  },
+  {
+    id: 'update-skill-memory-graph',
+    name: 'EverOS Memory Graph Sync',
+    category: 'skill',
+    targetId: 'skill_memory-graph',
+    currentVersion: 'v0.9.5',
+    latestVersion: 'v1.0.0',
+    status: 'update_available',
+    lastChecked: '15 mins ago',
+    packageOrImage: 'skills/memory-graph@1.0.0'
+  },
+  {
+    id: 'update-skill-shell-exec',
+    name: 'Container Terminal & Shell',
+    category: 'skill',
+    targetId: 'skill_shell-exec',
+    currentVersion: 'v1.1.0',
+    latestVersion: 'v1.2.0',
+    status: 'update_available',
+    lastChecked: '30 mins ago',
+    packageOrImage: 'skills/shell-exec@1.2.0'
+  },
+  {
+    id: 'update-skill-sql-query',
+    name: 'Database Query Engine',
+    category: 'skill',
+    targetId: 'skill_sql-query',
+    currentVersion: 'v1.0.0',
+    latestVersion: 'v1.0.5',
+    status: 'update_available',
+    lastChecked: '1 hour ago',
+    packageOrImage: 'skills/sql-query@1.0.5'
+  },
+  {
+    id: 'update-skill-media-vision',
+    name: 'Vision & Image Analyzer',
+    category: 'skill',
+    targetId: 'skill_media-vision',
+    currentVersion: 'v0.8.0',
+    latestVersion: 'v0.9.0',
+    status: 'update_available',
+    lastChecked: '2 hours ago',
+    packageOrImage: 'skills/media-vision@0.9.0'
+  },
+  {
+    id: 'update-skill-iot-mqtt',
+    name: 'IoT & MQTT Telemetry',
+    category: 'skill',
+    targetId: 'skill_iot-mqtt',
+    currentVersion: 'v0.5.0',
+    latestVersion: 'v0.6.0',
+    status: 'update_available',
+    lastChecked: '3 hours ago',
+    packageOrImage: 'skills/iot-mqtt@0.6.0'
+  }
+];

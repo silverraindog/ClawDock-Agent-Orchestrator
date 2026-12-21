@@ -22,6 +22,7 @@ export interface AuditLogEntry {
   requestId?: string;
   actor: string;
   summary: string;
+  tenantId?: string;
   changedPaths?: string[];
 }
 
@@ -34,6 +35,7 @@ export interface AppendAuditInput {
   requestId?: string;
   actor?: string;
   summary: string;
+  tenantId?: string;
   changedPaths?: string[];
   timestamp?: string;
 }
@@ -41,6 +43,7 @@ export interface AppendAuditInput {
 export interface AuditLogQuery {
   category?: string;
   target?: string;
+  tenantId?: string;
   limit?: number;
 }
 
@@ -299,6 +302,7 @@ export function createAuditStore(customDir?: string) {
       ? input.changedPaths.map((p) => redactSensitiveString(String(p)).slice(0, 120)).slice(0, 20)
       : undefined;
 
+    const safeTenant = String(input.tenantId || 'default').trim().toLowerCase().slice(0, 64) || 'default';
     const entry: AuditLogEntry = redactSensitiveData({
       id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       timestamp: input.timestamp || new Date().toISOString(),
@@ -310,6 +314,7 @@ export function createAuditStore(customDir?: string) {
       requestId: input.requestId ? String(input.requestId).slice(0, 128) : undefined,
       actor: maskActor(input.actor),
       summary: safeSummary,
+      tenantId: safeTenant,
       ...(safePaths && safePaths.length > 0 ? { changedPaths: safePaths } : {}),
     }) as AuditLogEntry;
 
@@ -323,8 +328,10 @@ export function createAuditStore(customDir?: string) {
     const all = readAll();
     const cat = (opts.category || '').trim().toLowerCase();
     const tgt = (opts.target || '').trim().toLowerCase();
+    const tenant = (opts.tenantId || '').trim().toLowerCase();
     const filtered = all.filter((item) => {
       if (cat && cat !== 'all' && String(item.category).toLowerCase() !== cat) return false;
+      if (tenant && tenant !== 'all' && String(item.tenantId || 'default').toLowerCase() !== tenant) return false;
       if (tgt && !String(item.target).toLowerCase().includes(tgt) && !String(item.summary).toLowerCase().includes(tgt)) {
         return false;
       }

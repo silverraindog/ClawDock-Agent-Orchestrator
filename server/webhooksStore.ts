@@ -23,6 +23,7 @@ export interface WebhookIntegration {
   minSeverity: AlertSeverity;
   events: string[];
   channelLabel?: string;
+  tenantId?: string;
   createdAt: string;
   updatedAt: string;
   lastDeliveryAt: string | null;
@@ -33,6 +34,7 @@ export interface WebhookDeliveryLog {
   id: string;
   webhookId: string;
   webhookName: string;
+  tenantId?: string;
   provider: WebhookProvider;
   event: string;
   severity: AlertSeverity;
@@ -96,14 +98,21 @@ export function createWebhooksStore(
     fs.renameSync(tmp, filePath);
   };
 
-  const list = () => {
+  const list = (tenantId?: string) => {
     const disk = readDisk();
+    const filter = String(tenantId || '').trim().toLowerCase();
+    const integrations = (!filter || filter === 'all')
+      ? disk.integrations
+      : disk.integrations.filter((w) => String(w.tenantId || 'default').toLowerCase() === filter);
+    const deliveries = (!filter || filter === 'all')
+      ? disk.deliveries
+      : disk.deliveries.filter((d) => String(d.tenantId || 'default').toLowerCase() === filter);
     return {
-      integrations: disk.integrations.map((w) => ({
+      integrations: integrations.map((w) => ({
         ...w,
         urlPreview: maskWebhookUrl(w.url),
       })),
-      deliveries: disk.deliveries,
+      deliveries,
     };
   };
 
@@ -115,6 +124,7 @@ export function createWebhooksStore(
     minSeverity?: AlertSeverity;
     events?: string[];
     channelLabel?: string;
+    tenantId?: string;
     enabled?: boolean;
   }) => {
     const name = String(input.name || '').trim().slice(0, 80);
@@ -145,6 +155,7 @@ export function createWebhooksStore(
         ? input.events.map((e) => String(e).trim()).filter(Boolean).slice(0, 12)
         : ['anomaly.detected', 'playbook.executed', 'container.down'],
       channelLabel: String(input.channelLabel || '').trim().slice(0, 80) || undefined,
+      tenantId: String(input.tenantId || 'default').trim().toLowerCase().slice(0, 64) || 'default',
       createdAt: now,
       updatedAt: now,
       lastDeliveryAt: null,
@@ -257,6 +268,7 @@ export function createWebhooksStore(
         id: `del_${crypto.randomBytes(4).toString('hex')}`,
         webhookId: integration.id,
         webhookName: integration.name,
+        tenantId: integration.tenantId || 'default',
         provider: integration.provider,
         event: alert.event,
         severity: alert.severity,
@@ -286,6 +298,7 @@ export function createWebhooksStore(
         id: `del_${crypto.randomBytes(4).toString('hex')}`,
         webhookId: integration.id,
         webhookName: integration.name,
+        tenantId: integration.tenantId || 'default',
         provider: integration.provider,
         event: alert.event,
         severity: alert.severity,
@@ -299,6 +312,7 @@ export function createWebhooksStore(
         id: `del_${crypto.randomBytes(4).toString('hex')}`,
         webhookId: integration.id,
         webhookName: integration.name,
+        tenantId: integration.tenantId || 'default',
         provider: integration.provider,
         event: alert.event,
         severity: alert.severity,
