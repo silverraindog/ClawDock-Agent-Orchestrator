@@ -32,7 +32,10 @@ import {
   Sun,
   Moon,
   Rows3,
-  Rows4
+  Rows4,
+  Radar,
+  Workflow,
+  ShieldCheck
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -96,7 +99,8 @@ import {
   reinstallAgentSkill,
   upgradeAllAgentSkills,
   installSkillForAgent,
-  uninstallSkillForAgent
+  uninstallSkillForAgent,
+  getApiAuthHeaders
 } from './utils/apiBridge';
 import { validateModelAgainstCatalog } from './utils/modelValidation';
 
@@ -140,6 +144,10 @@ const DiagnosticsTab = lazy(() => import('./components/DiagnosticsTab').then(m =
 const AgentLogsTab = lazy(() => import('./components/AgentLogsTab').then(m => ({ default: m.AgentLogsTab })));
 const DockerPathsTab = lazy(() => import('./components/DockerPathsTab').then(m => ({ default: m.DockerPathsTab })));
 const GatewayTab = lazy(() => import('./components/GatewayTab').then(m => ({ default: m.GatewayTab })));
+const OperationsTab = lazy(() => import('./components/OperationsTab').then(m => ({ default: m.OperationsTab })));
+const PipelineBuilderTab = lazy(() => import('./components/PipelineBuilderTab').then(m => ({ default: m.PipelineBuilderTab })));
+const SecurityVaultTab = lazy(() => import('./components/SecurityVaultTab').then(m => ({ default: m.SecurityVaultTab })));
+const CustomDashboardBuilder = lazy(() => import('./components/dashboard/CustomDashboardBuilder').then(m => ({ default: m.CustomDashboardBuilder })));
 
 import { BulkUpdateSummaryModal } from './components/BulkUpdateSummaryModal';
 import ToastContainer from './components/Toast';
@@ -160,6 +168,7 @@ import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
 import { useUpdatesManager } from './hooks/useUpdatesManager';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
 import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
+import { PreSaveValidationModal } from './components/config/PreSaveValidationModal';
 import { ConfigInjectionAlert, InjectionStatusInfo } from './components/ConfigInjectionAlert';
 import { VerboseLogData } from './components/VerboseLogInspector';
 import { 
@@ -304,6 +313,7 @@ export default function App() {
     command: string;
   } | null>(null);
   const [saveConfirmationState, setSaveConfirmationState] = useState<SaveConfirmationState | null>(null);
+  const [isPreSaveModalOpen, setIsPreSaveModalOpen] = useState(false);
 
   const { dockerInfo, isSimulatedMode, refreshDockerStatus } = useDockerStatus();
 
@@ -1608,7 +1618,7 @@ export default function App() {
     try {
       await fetch('/api/docker/containers/bind', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({
           agentId,
           containerId: container.id,
@@ -1684,7 +1694,7 @@ export default function App() {
     try {
       await fetch('/api/docker/containers/unbind', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({ agentId })
       });
       setAgents(prev => prev.map(a => a.id === agentId ? { ...a, containerId: '', status: 'stopped' } : a));
@@ -2101,7 +2111,7 @@ export default function App() {
         persistencePayload = sanitizeJsonEndpoints(persistencePayload);
         const persistPutRes = await fetch('/api/persistence', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
           body: persistencePayload
         });
         if (!persistPutRes.ok) {
@@ -2131,7 +2141,7 @@ export default function App() {
       try {
         res = await fetch(`/api/agents/${selectedAgentId}/config`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
           body: generatedJsonPayload,
           signal: saveController.signal
         });
@@ -2501,7 +2511,7 @@ export default function App() {
       try {
         fetch('/api/persistence', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
           body: JSON.stringify({ key: 'checkpointHistory', value: nextMap })
         }).catch(() => {});
       } catch {}
@@ -2678,7 +2688,7 @@ export default function App() {
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({ agentId: selectedAgentId, message: text })
       });
       const data = await res.json();
@@ -2739,7 +2749,9 @@ export default function App() {
       icon: Server, 
       badge: mcpServers.filter(m => m.enabled).length 
     },
-    { id: 'docker-paths', label: 'Docker Paths', icon: FolderTree }
+    { id: 'docker-paths', label: 'Docker Paths', icon: FolderTree },
+    { id: 'operations', label: 'Operations', icon: Radar },
+    { id: 'pipelines', label: 'Pipelines', icon: Workflow }
   ];
 
   const bottomNavItems = [
@@ -2753,7 +2765,8 @@ export default function App() {
       badge: 0
     },
     { id: 'export', label: 'Codebase', icon: Code2 },
-    { id: 'diagnostics', label: 'API Diagnostics', icon: Activity }
+    { id: 'diagnostics', label: 'API Diagnostics', icon: Activity },
+    { id: 'security', label: 'Vault & RBAC', icon: ShieldCheck }
   ];
 
   const navItems = [...topNavItems, ...bottomNavItems];
@@ -3076,7 +3089,13 @@ export default function App() {
           )}
 
           {currentTab === 'dashboard' && (
-            <div className="mt-6">
+            <div className="mt-6 space-y-6">
+              <CustomDashboardBuilder
+                runningAgents={agents.filter((a) => a.status === 'running').length}
+                totalAgents={agents.length > 0 ? agents.length : INITIAL_AGENTS.length}
+                onNavigateTab={handleNavigateTab}
+                onAddToast={addToast}
+              />
               <FleetPreflightMatrix
                 agents={agents.length > 0 ? agents : INITIAL_AGENTS}
                 configs={configs}
@@ -3330,6 +3349,18 @@ export default function App() {
           {currentTab === 'updates' && (
             <VerifiedUpdatesTab selectedAgentId={selectedAgentId} />
           )}
+
+          {currentTab === 'operations' && (
+            <OperationsTab onAddToast={addToast} />
+          )}
+
+          {currentTab === 'pipelines' && (
+            <PipelineBuilderTab onAddToast={addToast} />
+          )}
+
+          {currentTab === 'security' && (
+            <SecurityVaultTab onAddToast={addToast} />
+          )}
           </Suspense>
           </TabErrorBoundary>
         </main>
@@ -3471,6 +3502,23 @@ export default function App() {
             'Snapshot Loaded into Editor',
             `Loaded "${label}" for ${currentAgent?.name || selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
           );
+        }}
+      />
+
+      <PreSaveValidationModal
+        isOpen={isPreSaveModalOpen}
+        agentId={selectedAgentId}
+        agentName={currentAgent?.name || selectedAgentId}
+        nextConfig={currentConfig}
+        baselineConfig={lastKnownGoodConfigs[selectedAgentId]}
+        isContainerRunning={currentAgent.status === 'running'}
+        restartContainer={true}
+        onClose={() => setIsPreSaveModalOpen(false)}
+        onSave={({ restartContainer, checkpointLabel }) => {
+          if (checkpointLabel) {
+            handleSaveLastKnownGoodCheckpoint(selectedAgentId, checkpointLabel);
+          }
+          void handleSaveConfig(restartContainer);
         }}
       />
 

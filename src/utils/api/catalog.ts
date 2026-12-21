@@ -1,5 +1,5 @@
 import type { ModelPresetSnapshot, SkillItem } from '../../types';
-import { getLocalPresets, logApiFailure, saveLocalPresets } from './core';
+import { getApiAuthHeaders, getLocalPresets, logApiFailure, saveLocalPresets } from './core';
 
 export async function fetchPresets(): Promise<ModelPresetSnapshot[]> {
   try {
@@ -21,7 +21,7 @@ export async function persistPresetsToBackend(presets: ModelPresetSnapshot[]): P
   try {
     const res = await fetch('/api/presets', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ presets })
     });
     return res.ok;

@@ -1,4 +1,5 @@
 import type { AgentId } from '../../types';
+import { getApiAuthHeaders } from './core';
 
 export interface MemoryBackendDefinition {
   label: string;
@@ -85,7 +86,7 @@ export async function autoConfigureEverosMemory(
   try {
     const res = await fetch('/api/memory-backend/auto-configure-everos', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify(options || {}),
     });
     const data = await res.json().catch(() => ({}));
@@ -115,7 +116,7 @@ export async function saveMemoryBackendConfig(
   try {
     const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ storage, applyToAll }),
     });
     const data = await res.json().catch(() => ({}));
@@ -145,7 +146,7 @@ export async function testMemoryBackendConnection(
   try {
     const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}/test`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ storage }),
     });
     const data = await res.json().catch(() => ({}));

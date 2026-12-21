@@ -9,3 +9,5 @@ export * from './skills';
 export * from './memoryBackend';
 export * from './discord';
 export * from './diagnostics';
+export * from './audit';
+export * from './enterprise';

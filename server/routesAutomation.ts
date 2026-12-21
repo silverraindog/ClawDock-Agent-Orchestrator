@@ -1,0 +1,217 @@
+/**
+ * Express routes for Automated Playbooks, Multi-Cluster Federation, Statistical Anomalies,
+ * PagerDuty/Slack Webhooks, Time-Series Metrics, MCP Pipelines, and Dashboard Widget Layouts.
+ */
+
+import express from 'express';
+import { defaultAuditStore } from './auditLog';
+import { getRequestId } from './middleware';
+import { analyzeFleetAnomalies } from './anomalyDetector';
+import type { createPlaybooksStore, PlaybookExecutors } from './playbooksStore';
+import type { createFederationStore } from './federationStore';
+import type { createWebhooksStore } from './webhooksStore';
+import type { createMetricsStore, MetricsRange } from './metricsStore';
+import type { createPipelinesStore } from './pipelinesStore';
+import type { createDashboardLayoutStore } from './dashboardPresetsStore';
+import { defaultRbacStore } from './rbacStore';
+
+export interface AutomationRouterDeps {
+  playbooksStore: ReturnType<typeof createPlaybooksStore>;
+  federationStore: ReturnType<typeof createFederationStore>;
+  webhooksStore: ReturnType<typeof createWebhooksStore>;
+  metricsStore: ReturnType<typeof createMetricsStore>;
+  pipelinesStore: ReturnType<typeof createPipelinesStore>;
+  dashboardLayoutStore: ReturnType<typeof createDashboardLayoutStore>;
+  getAgentStates: () => Record<string, { status: string; logs?: string[]; latencyHistory?: number[]; uptimeHistory?: number[]; avgLatencyMs?: number }>;
+  getServerRequestLogs: () => Array<{ status: number; durationMs: number; pathname: string; timestamp: string }>;
+  hasDockerControlChannel: () => boolean;
+  playbookExecutors: PlaybookExecutors;
+}
+
+export function createAutomationRouter(deps: AutomationRouterDeps) {
+  const router = express.Router();
+
+  // ==========================
+  // Statistical Anomaly Detection
+  // ==========================
+  router.get('/api/anomalies', (_req, res) => {
+    const report = analyzeFleetAnomalies(deps.getAgentStates(), deps.getServerRequestLogs());
+    res.json({ success: true, report });
+  });
+
+  // ==========================
+  // Incident Playbooks & Auto-Remediation
+  // ==========================
+  router.get('/api/playbooks', (_req, res) => {
+    const data = deps.playbooksStore.list();
+    res.json({ success: true, ...data });
+  });
+
+  router.post('/api/playbooks', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+    const result = deps.playbooksStore.create(req.body || {});
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    defaultAuditStore.append({
+      action: 'playbook.create',
+      category: 'system',
+      target: result.playbook.id,
+      outcome: 'success',
+      status: 201,
+      requestId: getRequestId(req),
+      summary: `Created playbook "${result.playbook.name}"`,
+    });
+    res.status(201).json({ success: true, playbook: result.playbook });
+  });
+
+  router.patch('/api/playbooks/:id', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+    const result = deps.playbooksStore.update(req.params.id, req.body || {});
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    res.json({ success: true, playbook: result.playbook });
+  });
+
+  router.delete('/api/playbooks/:id', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+    const deleted = deps.playbooksStore.remove(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Playbook not found.' });
+    res.json({ success: true });
+  });
+
+  router.post('/api/playbooks/:id/run', defaultRbacStore.requirePermission('playbooks:manage'), async (req, res) => {
+    const result = await deps.playbooksStore.executePlaybook(req.params.id, deps.playbookExecutors, {
+      targetAgentId: typeof req.body?.targetAgentId === 'string' ? req.body.targetAgentId : undefined,
+      reason: typeof req.body?.reason === 'string' ? req.body.reason : 'Manual operator trigger',
+      forceDryRun: typeof req.body?.dryRun === 'boolean' ? req.body.dryRun : undefined,
+    });
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    defaultAuditStore.append({
+      action: 'playbook.execute',
+      category: 'system',
+      target: req.params.id,
+      outcome: result.execution.status === 'error' ? 'error' : 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Ran playbook "${result.execution.playbookName}" (${result.execution.dryRun ? 'dry-run' : 'live'})`,
+    });
+    res.json({ success: true, execution: result.execution });
+  });
+
+  router.post('/api/playbooks/evaluate', defaultRbacStore.requirePermission('playbooks:manage'), async (_req, res) => {
+    const report = analyzeFleetAnomalies(deps.getAgentStates(), deps.getServerRequestLogs());
+    const outcome = await deps.playbooksStore.evaluateAll(report, deps.playbookExecutors);
+    res.json({ success: true, report, ...outcome });
+  });
+
+  // ==========================
+  // Multi-Cluster Federation (K8s & SSH)
+  // ==========================
+  router.get('/api/federation/nodes', (_req, res) => {
+    res.json({ success: true, nodes: deps.federationStore.list() });
+  });
+
+  router.post('/api/federation/nodes', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+    const result = deps.federationStore.create(req.body || {});
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.status(201).json({ success: true, node: result.node });
+  });
+
+  router.patch('/api/federation/nodes/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+    const result = deps.federationStore.update(req.params.id, req.body || {});
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    res.json({ success: true, node: result.node });
+  });
+
+  router.delete('/api/federation/nodes/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+    const deleted = deps.federationStore.remove(req.params.id);
+    if (!deleted) return res.status(400).json({ success: false, error: 'Node not found or cannot delete primary local Docker node.' });
+    res.json({ success: true });
+  });
+
+  router.post('/api/federation/nodes/:id/probe', async (req, res) => {
+    const result = await deps.federationStore.probe(req.params.id, deps.hasDockerControlChannel());
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  });
+
+  // ==========================
+  // Alerting Webhooks (PagerDuty / Slack / Discord)
+  // ==========================
+  router.get('/api/webhooks', (_req, res) => {
+    res.json({ success: true, ...deps.webhooksStore.list() });
+  });
+
+  router.post('/api/webhooks', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+    const result = deps.webhooksStore.create(req.body || {});
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.status(201).json({ success: true, integration: result.integration });
+  });
+
+  router.patch('/api/webhooks/:id', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+    const result = deps.webhooksStore.update(req.params.id, req.body || {});
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({ success: true, integration: result.integration });
+  });
+
+  router.delete('/api/webhooks/:id', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+    const deleted = deps.webhooksStore.remove(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Webhook not found.' });
+    res.json({ success: true });
+  });
+
+  router.post('/api/webhooks/:id/test', defaultRbacStore.requirePermission('webhooks:manage'), async (req, res) => {
+    const result = await deps.webhooksStore.testById(req.params.id);
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    res.json({ success: true, delivery: result.delivery });
+  });
+
+  // ==========================
+  // Historical Time-Series Metrics
+  // ==========================
+  router.get('/api/metrics/timeseries', (req, res) => {
+    const range = (typeof req.query.range === 'string' ? req.query.range : '24h') as MetricsRange;
+    res.json({ success: true, ...deps.metricsStore.query(range) });
+  });
+
+  router.get('/api/metrics/timeseries/export', (req, res) => {
+    const range = (typeof req.query.range === 'string' ? req.query.range : '24h') as MetricsRange;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="clawdock-metrics-${range}.csv"`);
+    res.send(deps.metricsStore.toCsv(range));
+  });
+
+  // ==========================
+  // MCP Agent Pipelines
+  // ==========================
+  router.get('/api/pipelines', (_req, res) => {
+    res.json({ success: true, pipelines: deps.pipelinesStore.list() });
+  });
+
+  router.post('/api/pipelines', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+    const result = deps.pipelinesStore.save(req.body || {});
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({ success: true, pipeline: result.pipeline, executionOrder: result.executionOrder });
+  });
+
+  router.delete('/api/pipelines/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+    const deleted = deps.pipelinesStore.remove(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Pipeline not found.' });
+    res.json({ success: true });
+  });
+
+  router.post('/api/pipelines/:id/dry-run', (req, res) => {
+    const result = deps.pipelinesStore.dryRun(req.params.id);
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  });
+
+  // ==========================
+  // Custom Dashboard Layout Presets
+  // ==========================
+  router.get('/api/preferences/dashboard', (_req, res) => {
+    res.json({ success: true, ...deps.dashboardLayoutStore.get() });
+  });
+
+  router.put('/api/preferences/dashboard', (req, res) => {
+    const saved = deps.dashboardLayoutStore.save(req.body || {});
+    res.json({ success: true, ...saved });
+  });
+
+  return router;
+}

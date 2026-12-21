@@ -1,5 +1,5 @@
 import type { AgentId } from '../../types';
-import { logApiFailure, type AgentExecResult } from './core';
+import { getApiAuthHeaders, logApiFailure, type AgentExecResult } from './core';
 
 export async function fetchRuntimeAgentStates(): Promise<Record<string, any>> {
   try {
@@ -27,7 +27,7 @@ export async function restartAgentContainer(
 }> {
   const res = await fetch(`/api/agents/${agentId}/restart`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' }
+    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() }
   });
   return res.json();
 }
@@ -39,7 +39,7 @@ export async function restartAllAgentContainers(): Promise<{
 }> {
   const res = await fetch('/api/containers/restart-all', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' }
+    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() }
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.detail || data?.error || `Restart request failed (HTTP ${res.status})`);
@@ -54,7 +54,7 @@ export async function executeAgentCommand(
 ): Promise<AgentExecResult> {
   const res = await fetch(`/api/agents/${agentId}/exec`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
     body: JSON.stringify({ command })
   });
   const data = await res.json();

@@ -23,6 +23,7 @@ import {
 import { AgentInfo, ChatMessage } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
+import { WebSocketShellConsole } from './terminal/WebSocketShellConsole';
 
 interface ConsoleTabProps {
   agent: AgentInfo;
@@ -52,6 +53,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   const [isBulkExpanded, setIsBulkExpanded] = useState(false);
   const [isCiExpanded, setIsCiExpanded] = useState(true);
   const [ciStatus, setCiStatus] = useState<any>(null);
+  const [consoleMode, setConsoleMode] = useState<'sandbox' | 'ws-shell'>('sandbox');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
 
@@ -163,8 +165,33 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+            <button
+              type="button"
+              onClick={() => setConsoleMode('sandbox')}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                consoleMode === 'sandbox'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Agent Sandbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setConsoleMode('ws-shell')}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                consoleMode === 'ws-shell'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              WebSocket Shell
+            </button>
+          </div>
           {/* Live Stream Toggle Button */}
+          {consoleMode === 'sandbox' && (
           <button
             id="live-stream-logs-toggle"
             onClick={() => setLiveStream(!liveStream)}
@@ -177,6 +204,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
             <span className={`w-2 h-2 rounded-full ${liveStream ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
             Live Stream Logs: {liveStream ? 'ACTIVE' : 'OFF'}
           </button>
+          )}
 
           <button
             onClick={handleCopyAllLogs}
@@ -397,7 +425,10 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
         )}
       </div>
 
-      {/* Chat / Terminal Window */}
+      {consoleMode === 'ws-shell' ? (
+        <WebSocketShellConsole agentId={agent?.id || 'hermes-agent'} agentName={agent?.name || 'Agent'} />
+      ) : (
+      /* Chat / Terminal Window */
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col h-[520px] shadow-2xl overflow-hidden">
         {/* Messages feed */}
         <div className="flex-1 p-5 overflow-y-auto space-y-4 font-sans">
@@ -568,6 +599,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
           </button>
         </form>
       </div>
+      )}
     </div>
   );
 };

@@ -5,12 +5,14 @@ and secret redaction helpers shared by the FastAPI backend.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import math
 import os
 import re
 import time
 import uuid
-from typing import Any, Dict, MutableMapping, Optional, Tuple
+from typing import Any, Dict, Mapping, MutableMapping, Optional, Tuple
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
@@ -160,6 +162,55 @@ class InMemoryRateLimiter:
             return False, rate_headers, retry_after
 
         return True, rate_headers, 0
+
+
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def resolve_configured_api_token(env: Optional[Mapping[str, str]] = None) -> str:
+    source = env if env is not None else os.environ
+    return str(source.get("CLAWDOCK_API_TOKEN") or "").strip()
+
+
+def is_api_token_guard_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    return len(resolve_configured_api_token(env)) > 0
+
+
+def verify_timing_safe_token(candidate: str, expected: str) -> bool:
+    if not candidate or not expected:
+        return False
+    cand_digest = hashlib.sha256(candidate.encode("utf-8")).digest()
+    exp_digest = hashlib.sha256(expected.encode("utf-8")).digest()
+    return hmac.compare_digest(cand_digest, exp_digest)
+
+
+def extract_client_api_token(headers: Mapping[str, str]) -> str:
+    for k, v in headers.items():
+        if k.lower() == "x-clawdock-token" and isinstance(v, str) and v.strip():
+            return v.strip()
+    for k, v in headers.items():
+        if k.lower() == "authorization" and isinstance(v, str):
+            m = re.match(r"^Bearer\s+(.+)$", v.strip(), re.IGNORECASE)
+            if m and m.group(1).strip():
+                return m.group(1).strip()
+    return ""
+
+
+def check_mutating_token_guard(
+    method: str,
+    path: str,
+    headers: Mapping[str, str],
+    env: Optional[Mapping[str, str]] = None,
+) -> Tuple[bool, str]:
+    configured = resolve_configured_api_token(env)
+    if not configured:
+        return True, "open"
+    if not path.startswith("/api/") or method.upper() not in MUTATING_METHODS:
+        return True, "safe_method"
+    candidate = extract_client_api_token(headers)
+    if verify_timing_safe_token(candidate, configured):
+        return True, "valid_token"
+    return False, "missing_or_invalid_token"
 
 
 def redact_sensitive_string(text: str) -> str:

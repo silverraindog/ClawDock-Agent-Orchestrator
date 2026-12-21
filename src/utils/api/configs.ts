@@ -1,5 +1,5 @@
 import type { AgentFullConfig, AgentId, LastKnownGoodConfigSnapshot } from '../../types';
-import { getLocalCheckpointHistory, getLocalLastKnownGoodConfigs, logApiFailure } from './core';
+import { getApiAuthHeaders, getLocalCheckpointHistory, getLocalLastKnownGoodConfigs, logApiFailure } from './core';
 
 export async function fetchAllAgentConfigs(): Promise<Record<string, AgentFullConfig>> {
   try {
@@ -54,7 +54,7 @@ export async function saveAgentConfigToBackend(
   try {
     const res = await fetch(`/api/agents/${agentId}/config`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ config, nativeContent, restartContainer })
     });
     const data = await res.json();
@@ -75,7 +75,7 @@ export async function commitState(
   try {
     const res = await fetch('/api/persistence/commit', {
       method: httpMethod,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({
         agentId,
         config,

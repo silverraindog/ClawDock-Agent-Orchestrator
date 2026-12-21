@@ -10,7 +10,7 @@ export const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SENSITIVE_KEY_RE =
-  /(token|secret|apikey|api_key|password|authorization|proxy-authorization|auth_token|private_key|cookie|set-cookie)/i;
+  /(token|secret|apikey|api_key|password|passphrase|routing_key|vaultSecret|authorization|proxy-authorization|auth_token|private_key|cookie|set-cookie)/i;
 const WEBHOOK_KEY_RE = /webhook_?url/i;
 const WEBHOOK_SECRET_URL_RE = /\/api\/webhooks\//i;
 
@@ -178,6 +178,75 @@ export function createApiRateLimiter(overrides: Partial<RateLimitConfig> = {}): 
     middleware,
     reset: () => buckets.clear(),
     stop: () => clearInterval(sweepTimer),
+  };
+}
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+export function resolveConfiguredApiToken(env: NodeJS.ProcessEnv = process.env): string {
+  return String(env.CLAWDOCK_API_TOKEN || '').trim();
+}
+
+export function isApiTokenGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveConfiguredApiToken(env).length > 0;
+}
+
+export function verifyTimingSafeToken(candidate: string, expected: string): boolean {
+  if (!candidate || !expected) return false;
+  const candidateDigest = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(candidateDigest, expectedDigest);
+}
+
+export function extractClientApiToken(req: Pick<Request, 'headers'>): string {
+  const directHeader = req.headers['x-clawdock-token'];
+  if (typeof directHeader === 'string' && directHeader.trim()) {
+    return directHeader.trim();
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string') {
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (match && match[1].trim()) {
+      return match[1].trim();
+    }
+  }
+  return '';
+}
+
+export interface TokenGuardOptions {
+  env?: NodeJS.ProcessEnv;
+  onRejected?: (info: { req: Request; requestId: string; status: number }) => void;
+}
+
+export function createTokenGuardMiddleware(options: TokenGuardOptions = {}): RequestHandler {
+  const envSource = options.env || process.env;
+  return (req, res, next) => {
+    const configured = resolveConfiguredApiToken(envSource);
+    if (!configured) {
+      next();
+      return;
+    }
+    if (!req.path.startsWith('/api/') || !MUTATING_METHODS.has(req.method.toUpperCase())) {
+      next();
+      return;
+    }
+    const candidate = extractClientApiToken(req);
+    if (verifyTimingSafeToken(candidate, configured)) {
+      next();
+      return;
+    }
+    const requestId = getRequestId(req);
+    if (options.onRejected) {
+      try {
+        options.onRejected({ req, requestId, status: 401 });
+      } catch {}
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(401).json({
+      error: 'Valid CLAWDOCK_API_TOKEN required for mutating requests.',
+      code: 'API_TOKEN_REQUIRED',
+      requestId,
+    });
   };
 }
 

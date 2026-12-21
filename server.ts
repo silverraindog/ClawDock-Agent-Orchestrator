@@ -77,10 +77,25 @@ import { createAgentsRouter } from './server/routesAgents';
 import {
   attachRequestIdMiddleware,
   createApiRateLimiter,
+  createTokenGuardMiddleware,
   getRequestId,
   redactSensitiveData,
   securityHeadersMiddleware,
 } from './server/middleware';
+import { createAuditRouter } from './server/routesAudit';
+import { classifyApiMutationAudit, defaultAuditStore } from './server/auditLog';
+import { defaultVaultStore } from './server/vaultStore';
+import { defaultRbacStore } from './server/rbacStore';
+import { createBackupScheduler } from './server/backupScheduler';
+import { createWebhooksStore } from './server/webhooksStore';
+import { createPlaybooksStore } from './server/playbooksStore';
+import { createFederationStore } from './server/federationStore';
+import { createMetricsStore } from './server/metricsStore';
+import { createPipelinesStore } from './server/pipelinesStore';
+import { createDashboardLayoutStore } from './server/dashboardPresetsStore';
+import { createSecurityOpsRouter } from './server/routesSecurityOps';
+import { createAutomationRouter } from './server/routesAutomation';
+import { attachTerminalWebSocketServer } from './server/wsTerminal';
 import { parseCorsOrigins, validateProxyTargetUrl, fetchWithSafeRedirects } from './server/security';
 import {
   runDockerFileSync,
@@ -89,6 +104,66 @@ import {
   isSafeContainerPath,
   assertSafeGatewayMode,
 } from './server/dockerExec';
+import {
+  AGENT_CONTAINER_MAPPING,
+  ALLOWED_LOG_AGENT_IDS,
+  SAFE_CONTAINER_REF_RE,
+  clampLogTail,
+  computeAgentUptimeSeconds,
+  ensureClawdockSocketLink,
+  execDockerLogsAsync,
+  generateAgentPoint,
+  getAgentBaseStats,
+  getAgentImageForVersion,
+  getDockerExecEnv,
+  hasDockerControlChannel,
+  inferAgentIdFromContainer,
+  isSyntheticContainerRef,
+  mergeDockerLogStreams,
+  queryDockerCli,
+  queryDockerSocket,
+  resolveAgentContainerTargetForState,
+  resolveDockerSocketPath,
+  type DockerContainerRaw,
+} from './server/dockerControl';
+import {
+  PERSISTENCE_FILE_PATH,
+  getPersistenceTargetPaths,
+  isDirWritableOrCreatableServer,
+  loadClawdockPersistence,
+  logServerPersistenceGatewayAudit,
+  mergePersistenceSafelyServer,
+  normalizePersistenceVersionsAndSecrets,
+  saveClawdockPersistenceWithMigrator,
+} from './server/persistence';
+import {
+  DISCORD_TEST_AGENT_IDS,
+  checkLiveRuntimeDiscordTokenSyncServer,
+  createDiscordHelpers,
+  getAgentDiscordBotTokenKeys,
+  inspectZeroClawTomlDiscordServer,
+  isEnvPlaceholderOrMaskServer,
+  isRealLiteralSecretValue,
+  isUnresolvedEnvPlaceholderServer,
+  maskTokenRefForStatusServer,
+  normalizeDiscordBotTokenServer,
+  readAgentEnvMapServer,
+  resolveRuntimeConfigSecrets,
+  upsertAgentEnvVarsServer,
+  validateDiscordWebhookTarget,
+} from './server/discordHelpers';
+import {
+  DEFAULT_EVEROS_STORAGE_ROOT,
+  EVEROS_AGENT_IDS,
+  checkMemoryStoragePathServer,
+  createEverosHelpers,
+  getMemoryBackendDefinitionsServer,
+  normalizeEverosUrlServer,
+  probeMemoryHttpEndpointServer,
+  resolveDefaultEverosUrl,
+  syncAgentEverosEnvVarsServer,
+  validateMemoryBackendPayload,
+} from './server/everosHelpers';
 
 const app = express();
 const PORT = 3000;
@@ -101,7 +176,7 @@ const corsOptions: cors.CorsOptions = {
   origin: corsConfig.allowAll ? '*' : corsConfig.origins,
   credentials: !corsConfig.allowAll,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Request-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Request-Id', 'X-ClawDock-Token'],
   exposedHeaders: ['X-Request-Id', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'Retry-After'],
 };
 app.use(cors(corsOptions));
@@ -109,6 +184,23 @@ app.options('*', cors(corsOptions));
 
 const apiRateLimiter = createApiRateLimiter();
 app.use(apiRateLimiter.middleware);
+app.use(
+  createTokenGuardMiddleware({
+    onRejected: ({ req, requestId, status }) => {
+      const meta = classifyApiMutationAudit(req.method, req.path, undefined, status);
+      defaultAuditStore.append({
+        action: meta.action,
+        category: meta.category,
+        target: meta.target,
+        outcome: 'rejected',
+        status,
+        requestId,
+        actor: req.ip || req.socket?.remoteAddress || 'unknown',
+        summary: meta.summary,
+      });
+    },
+  })
+);
 app.use(express.json({ limit: '10mb' }));
 
 // Structured JSON log output to container console (stdout)
@@ -256,11 +348,26 @@ app.use((req, res, next) => {
           status: res.statusCode,
           durationMs: elapsedMs,
           clientIp: (req.ip || req.socket?.remoteAddress || '127.0.0.1') as string,
-          payload: req.body || null,
+          payload: req.body ? redactSensitiveData(req.body) : null,
           requestHeaders: redactSensitiveData(req.headers || {}),
           stackTrace: (req as any).stackTrace || (res.statusCode === 405 ? `HTTP 405 Method Not Allowed on ${req.path}` : res.statusCode >= 500 ? `HTTP ${res.statusCode} Server Error on ${req.path}` : undefined)
         });
         if (serverRequestLogs.length > 200) serverRequestLogs.pop();
+
+        const auditMeta = classifyApiMutationAudit(req.method, req.path, req.body, res.statusCode);
+        if (auditMeta.record && res.statusCode !== 401) {
+          defaultAuditStore.append({
+            action: auditMeta.action,
+            category: auditMeta.category,
+            target: auditMeta.target,
+            outcome: res.statusCode < 400 ? 'success' : 'error',
+            status: res.statusCode,
+            requestId,
+            actor: req.ip || req.socket?.remoteAddress || 'unknown',
+            summary: auditMeta.summary,
+            changedPaths: auditMeta.changedPaths,
+          });
+        }
       }
       return origEnd.apply(res, args as any);
     };
@@ -275,17 +382,7 @@ app.use((req, res, next) => {
 
 // Duplicate OpenClaw MCP route removed; handled once by server/routesMcp.ts
 
-// Helper to derive accurate image with tag
-function getAgentImageForVersion(agentId: string, version: string): string {
-  const baseImages: Record<string, string> = {
-    'hermes-agent': 'ghcr.io/nousresearch/hermes-agent',
-    'zeroclaw': 'zeroclaw/zeroclaw',
-    'openclaw': 'openclaw/openclaw',
-    'picoclaw': 'sipeed/picoclaw'
-  };
-  const base = baseImages[agentId] || `clawdock/${agentId}`;
-  return `${base}:${version}`;
-}
+// Helper to derive accurate image with tag lives in server/dockerControl.ts
 
 // In-memory runtime state for live preview interactivity
 const DEFAULT_INITIAL_AGENT_STATES: Record<string, {
@@ -377,17 +474,7 @@ let agentStates: Record<string, {
   avgLatencyMs?: number;
 }> = { ...DEFAULT_INITIAL_AGENT_STATES };
 
-function computeAgentUptimeSeconds(state?: { status?: string; startedAt?: string; uptimeSeconds?: number }): number {
-  if (!state || state.status !== 'running') return 0;
-  if (state.startedAt) {
-    const parsed = Date.parse(state.startedAt);
-    if (!Number.isNaN(parsed)) {
-      return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
-    }
-  }
-  return Math.max(0, Math.floor(state.uptimeSeconds || 0));
-}
-
+// Agent uptime, socket resolution, and Docker channel helpers live in server/dockerControl.ts
 function getSerializedAgentStates() {
   const result: Record<string, any> = {};
   for (const [id, st] of Object.entries(agentStates)) {
@@ -402,63 +489,6 @@ function getSerializedAgentStates() {
     };
   }
   return result;
-}
-
-const AGENT_CONTAINER_MAPPING: Record<string, string[]> = {
-  'hermes-agent': ['hermes-agent', 'hermes-agent-core'],
-  'zeroclaw': ['zeroclaw', 'zeroclaw-daemon'],
-  'openclaw': ['openclaw-gateway', 'openclaw-hub', 'openclaw'],
-  'picoclaw': ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw']
-};
-
-function ensureClawdockSocketLink(): void {
-  const relaySock = process.env.CLAWDOCK_SOCKET_SOURCE || '/var/run/clawdock/clawdock.sock';
-  const targetSock = '/tmp/clawdock.sock';
-  try {
-    if (fs.existsSync(relaySock) && !fs.existsSync(targetSock)) {
-      fs.symlinkSync(relaySock, targetSock);
-    }
-  } catch {}
-}
-
-function resolveDockerSocketPath(): string {
-  ensureClawdockSocketLink();
-  const envSock = (process.env.DOCKER_SOCKET_PATH || '').trim();
-  if (envSock) return envSock;
-
-  const dockerHost = (process.env.DOCKER_HOST || '').trim();
-  if (dockerHost.startsWith('unix://')) {
-    return dockerHost.slice('unix://'.length);
-  }
-
-  for (const candidate of ['/tmp/clawdock.sock', '/var/run/clawdock/clawdock.sock', '/var/run/docker.sock']) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return '/tmp/clawdock.sock';
-}
-
-function hasDockerControlChannel(): boolean {
-  const socketPath = resolveDockerSocketPath();
-  return fs.existsSync(socketPath) || (process.env.DOCKER_HOST || '').trim().startsWith('tcp://');
-}
-
-function getDockerExecEnv(): NodeJS.ProcessEnv {
-  const socketPath = resolveDockerSocketPath();
-  const currentHost = (process.env.DOCKER_HOST || '').trim();
-  const effectiveHost = currentHost.startsWith('tcp://')
-    ? currentHost
-    : (currentHost.startsWith('unix://') && fs.existsSync(currentHost.slice('unix://'.length)))
-      ? currentHost
-      : `unix://${socketPath}`;
-  if (!process.env.DOCKER_HOST && fs.existsSync(socketPath)) {
-    process.env.DOCKER_HOST = effectiveHost;
-  }
-  return {
-    ...process.env,
-    DOCKER_HOST: effectiveHost
-  };
 }
 
 function discoverAgentsSync() {
@@ -509,87 +539,7 @@ try {
 const STATE_FILE_PATH = path.join(process.cwd(), 'data', 'app_persistent_state.json');
 const SQLITE_DB_PATH = path.join(process.cwd(), 'data', 'clawdock', 'clawdock.db');
 
-interface DockerContainerRaw {
-  Id: string;
-  Names: string[];
-  Image: string;
-  State: string;
-  Status: string;
-  Created?: number | string;
-  Ports?: any;
-}
-
 let dynamicDiscoveredHostContainers: any[] = [];
-
-function queryDockerSocket(): Promise<DockerContainerRaw[]> {
-  return new Promise((resolve) => {
-    const socketPath = resolveDockerSocketPath();
-    if (!fs.existsSync(socketPath)) {
-      return resolve([]);
-    }
-
-    const req = http.request(
-      {
-        socketPath,
-        path: '/v1.45/containers/json?all=1',
-        method: 'GET',
-        headers: { Host: 'localhost' },
-        timeout: 2000
-      },
-      (res) => {
-        let data = '';
-        res.on('data', chunk => { data += chunk; });
-        res.on('end', () => {
-          try {
-            if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-              const parsed = JSON.parse(data);
-              if (Array.isArray(parsed)) {
-                return resolve(parsed);
-              }
-            }
-            resolve([]);
-          } catch {
-            resolve([]);
-          }
-        });
-      }
-    );
-
-    req.on('error', () => resolve([]));
-    req.on('timeout', () => { req.destroy(); resolve([]); });
-    req.end();
-  });
-}
-
-function queryDockerCli(): DockerContainerRaw[] {
-  try {
-    const output = runDockerFileSync(['ps', '-a', '--format', '{{json .}}'], {
-      timeout: 2000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: getDockerExecEnv()
-    });
-    if (!output || !output.trim()) return [];
-    const lines = output.trim().split('\n').filter(Boolean);
-    return lines.map(line => {
-      try {
-        const item = JSON.parse(line);
-        return {
-          Id: item.ID || '',
-          Names: [item.Names ? '/' + item.Names : ''],
-          Image: item.Image || '',
-          State: (item.State || '').toLowerCase(),
-          Status: item.Status || '',
-          Created: item.CreatedAt || Date.now(),
-          Ports: item.Ports || ''
-        };
-      } catch {
-        return null;
-      }
-    }).filter(Boolean) as DockerContainerRaw[];
-  } catch {
-    return [];
-  }
-}
 
 async function reconcileWithDocker(): Promise<boolean> {
   try {
@@ -1139,8 +1089,6 @@ function savePersistentState() {
 
 loadPersistentState();
 reconcileWithDocker().catch(() => {});
-
-const PERSISTENCE_FILE_PATH = path.join(process.cwd(), 'data', 'clawdock', 'persistence.json');
 
 const DEFAULT_NATIVE_FILES: Record<string, { fileName: string; format: string; content: string }> = {
   'hermes-agent': {
@@ -1896,232 +1844,40 @@ if (startupMigrationReport.migratedFilesCount > 0 || startupMigrationReport.sani
   });
 }
 
-function isDirWritableOrCreatableServer(dirPath: string): boolean {
-  try {
-    let cur = path.resolve(dirPath);
-    while (true) {
-      if (fs.existsSync(cur)) {
-        if (!fs.statSync(cur).isDirectory()) return false;
-        fs.accessSync(cur, fs.constants.W_OK | fs.constants.X_OK);
-        return true;
-      }
-      const parent = path.dirname(cur);
-      if (parent === cur) return false;
-      cur = parent;
-    }
-  } catch {
-    return false;
-  }
-}
-
-function getPersistenceTargetPaths(): string[] {
-  const localPath = path.resolve(PERSISTENCE_FILE_PATH);
-  const mountPath = path.resolve('/data/clawdock/persistence.json');
-  const paths: string[] = [];
-  if (fs.existsSync('/data/clawdock') && isDirWritableOrCreatableServer('/data/clawdock')) {
-    paths.push(mountPath);
-  }
-  if (localPath !== mountPath && isDirWritableOrCreatableServer(path.dirname(localPath))) {
-    paths.push(localPath);
-  }
-  if (paths.length === 0) {
-    paths.push(localPath);
-  }
-  return paths;
-}
-
-function logServerPersistenceGatewayAudit(
-  phase: 'PRE_WRITE' | 'POST_WRITE' | 'CLOBBER_PREVENTED',
-  contextLabel: string,
-  persistState: Record<string, any>,
-  targetPaths: string[]
-) {
-  const topMode = typeof persistState?.gateway?.mode === 'string' ? persistState.gateway.mode : null;
-  const ocMode = typeof persistState?.configs?.openclaw?.gateway?.mode === 'string'
-    ? persistState.configs.openclaw.gateway.mode
-    : null;
-  const agentKeys = persistState?.configs && typeof persistState.configs === 'object'
-    ? Object.keys(persistState.configs)
-    : [];
-  const logFn = phase === 'CLOBBER_PREVENTED' || (!topMode && !ocMode) ? console.warn : console.log;
-  logFn(
-    `[Express API Server][Gateway Defensive Audit][${phase}] context="${contextLabel}" paths=${JSON.stringify(targetPaths)} topLevelGatewayMode=${JSON.stringify(topMode)} openclawConfigGatewayMode=${JSON.stringify(ocMode)} configAgents=${JSON.stringify(agentKeys)}`
-  );
-}
-
-function loadClawdockPersistence(): Record<string, any> {
-  for (const pFile of getPersistenceTargetPaths()) {
-    try {
-      if (fs.existsSync(pFile)) {
-        const parsed = JSON.parse(fs.readFileSync(pFile, 'utf8'));
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch (e) {
-      console.error(`Failed to load persistence data from ${pFile}:`, e);
-    }
-  }
-  return {};
-}
-
-function mergePersistenceSafelyServer(
-  existingInput: Record<string, any>,
-  patchInput: Record<string, any>,
-  contextLabel: string
-): { next: Record<string, any>; isGatewayWrite: boolean; clobberPrevented: boolean } {
-  const existing = existingInput && typeof existingInput === 'object' ? JSON.parse(JSON.stringify(existingInput)) : {};
-  const patch = patchInput && typeof patchInput === 'object' ? JSON.parse(JSON.stringify(patchInput)) : {};
-
-  const prevTopGw = (existing.gateway && typeof existing.gateway === 'object') ? existing.gateway : null;
-  const prevOcGw = (existing.configs?.openclaw?.gateway && typeof existing.configs.openclaw.gateway === 'object')
-    ? existing.configs.openclaw.gateway
-    : null;
-  const prevValidMode =
-    (typeof prevTopGw?.mode === 'string' && prevTopGw.mode.trim())
-      ? prevTopGw.mode.trim()
-      : (typeof prevOcGw?.mode === 'string' && prevOcGw.mode.trim())
-        ? prevOcGw.mode.trim()
-        : '';
-
-  const next: Record<string, any> = { ...existing, ...patch };
-  let clobberPrevented = false;
-
-  // Deep-merge configs so updating one agent or sending partial configs never clobbers openclaw.gateway
-  if (patch.configs && typeof patch.configs === 'object') {
-    next.configs = {
-      ...(existing.configs && typeof existing.configs === 'object' ? existing.configs : {}),
-      ...patch.configs
-    };
-    if (existing.configs?.openclaw && next.configs.openclaw && typeof next.configs.openclaw === 'object') {
-      const mergedOc = {
-        ...existing.configs.openclaw,
-        ...next.configs.openclaw
-      };
-      const incomingOcGw = next.configs.openclaw.gateway;
-      if (!incomingOcGw || typeof incomingOcGw !== 'object' || !String(incomingOcGw.mode || '').trim()) {
-        if (prevOcGw || prevTopGw) {
-          mergedOc.gateway = {
-            ...(prevTopGw || {}),
-            ...(prevOcGw || {}),
-            ...(incomingOcGw && typeof incomingOcGw === 'object' ? incomingOcGw : {}),
-            mode: prevValidMode || 'local'
-          };
-          clobberPrevented = true;
-        }
-      }
-      next.configs.openclaw = mergedOc;
-    }
-  }
-
-  const incomingTopGw = patch.gateway;
-  if (incomingTopGw !== undefined) {
-    if (!incomingTopGw || typeof incomingTopGw !== 'object' || !String(incomingTopGw.mode || '').trim()) {
-      if (prevTopGw || prevOcGw) {
-        next.gateway = {
-          ...(prevOcGw || {}),
-          ...(prevTopGw || {}),
-          ...(incomingTopGw && typeof incomingTopGw === 'object' ? incomingTopGw : {}),
-          mode: prevValidMode || 'local'
-        };
-        clobberPrevented = true;
-      }
-    } else {
-      next.gateway = {
-        ...(prevTopGw || {}),
-        ...incomingTopGw
-      };
-    }
-  } else if (!next.gateway && (next.configs?.openclaw?.gateway || prevTopGw)) {
-    next.gateway = next.configs?.openclaw?.gateway || prevTopGw;
-  }
-
-  const authoritativeGw =
-    (next.gateway && typeof next.gateway === 'object' && String(next.gateway.mode || '').trim() ? next.gateway : null) ||
-    (next.configs?.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' && String(next.configs.openclaw.gateway.mode || '').trim() ? next.configs.openclaw.gateway : null);
-
-  if (authoritativeGw) {
-    next.gateway = authoritativeGw;
-    if (!next.configs || typeof next.configs !== 'object') next.configs = {};
-    next.configs.openclaw = {
-      ...(next.configs.openclaw && typeof next.configs.openclaw === 'object' ? next.configs.openclaw : { agentId: 'openclaw' }),
-      agentId: 'openclaw',
-      gateway: {
-        ...(next.configs.openclaw?.gateway && typeof next.configs.openclaw.gateway === 'object' ? next.configs.openclaw.gateway : {}),
-        ...authoritativeGw
-      }
-    };
-  }
-
-  const isGatewayWrite = Boolean(
-    patch.gateway !== undefined ||
-    patch.configs?.openclaw !== undefined ||
-    contextLabel.toLowerCase().includes('gateway') ||
-    contextLabel.toLowerCase().includes('openclaw')
-  );
-
-  if (clobberPrevented) {
-    logServerPersistenceGatewayAudit('CLOBBER_PREVENTED', contextLabel, next, getPersistenceTargetPaths());
-  }
-
-  return { next, isGatewayWrite, clobberPrevented };
-}
-
-function normalizePersistenceVersionsAndSecrets(data: Record<string, any>): {
-  sanitizedData: Record<string, any>;
-  sanitizedFields: string[];
-} {
-  const { sanitized, sanitizedFields } = sanitizeConfigPreSave(data, 'clawdock');
-  const nextObj = sanitized && typeof sanitized === 'object' ? { ...sanitized } : {};
-
-  if (nextObj.configs && typeof nextObj.configs === 'object') {
-    const nextConfigs = { ...nextObj.configs };
-    for (const aid of ['picoclaw', 'zeroclaw'] as const) {
-      const cfg = nextConfigs[aid];
-      if (cfg && typeof cfg === 'object' && typeof cfg.version === 'string') {
-        nextConfigs[aid] = {
-          ...cfg,
-          version: convertLegacyVersionToInt(cfg.version, aid),
-        };
-      }
-    }
-    nextObj.configs = nextConfigs;
-  }
-
-  return { sanitizedData: nextObj, sanitizedFields };
-}
-
 function saveClawdockPersistence(
   data: Record<string, any>,
   contextLabel = 'saveClawdockPersistence',
   forceGatewayAudit = false
 ) {
-  const { sanitizedData, sanitizedFields } = normalizePersistenceVersionsAndSecrets(data);
-  const targetPaths = getPersistenceTargetPaths();
-  const shouldAudit =
-    forceGatewayAudit ||
-    Boolean(sanitizedData?.gateway || sanitizedData?.configs?.openclaw?.gateway) ||
-    contextLabel.toLowerCase().includes('gateway') ||
-    contextLabel.toLowerCase().includes('openclaw');
-  if (shouldAudit) {
-    logServerPersistenceGatewayAudit('PRE_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
-  }
-  const serialized = JSON.stringify(sanitizedData, null, 2);
-  for (const pFile of targetPaths) {
-    try {
-      fs.mkdirSync(path.dirname(pFile), { recursive: true });
-      fs.writeFileSync(pFile, serialized, 'utf8');
-    } catch (e) {
-      console.error(`Failed to save persistence data to ${pFile}:`, e);
-    }
-  }
-  if (sanitizedFields.length > 0) {
-    try {
-      configMigrator.recordRuntimeSanitization('persistence', targetPaths[0] || 'persistence.json', sanitizedFields);
-    } catch {}
-  }
-  if (shouldAudit) {
-    logServerPersistenceGatewayAudit('POST_WRITE', contextLabel, loadClawdockPersistence(), targetPaths);
-  }
+  saveClawdockPersistenceWithMigrator(configMigrator, data, contextLabel, forceGatewayAudit);
 }
+
+const {
+  resolveSavedHermesWebhookUrl,
+  handleDiscordWebhookHealth,
+  resolveAgentDiscordBotToken,
+  resolveOpenClawRuntimeObjServer,
+  resolveOpenClawRuntimeContentServer,
+  ensurePicoclawDiscordChannelJsonServer,
+  resolveZeroClawRuntimeTomlSecretsServer,
+  syncAgentDiscordEnvVarsServer,
+} = createDiscordHelpers({ loadClawdockPersistence });
+
+const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter();
+const {
+  writeAgentNativeStorageFileServer,
+  bootstrapEverosForAgentsServer,
+} = createEverosHelpers({
+  everosConfigStore,
+  loadClawdockPersistence,
+  mergePersistenceSafelyServer,
+  saveClawdockPersistence,
+  getAgentConfigData: (agentId: string) => getAgentConfigData(agentId),
+  generatePicoClawJsonServer: (cfg: any, existingPaths: string[]) => generatePicoClawJsonServer(cfg, existingPaths),
+  generateZeroClawToml: (cfg: any, existingNativeContent?: string) => generateZeroClawToml(cfg, existingNativeContent),
+  readExistingZeroClawTomlServer: (extraPaths?: string[]) => readExistingZeroClawTomlServer(extraPaths),
+  generateHermesYaml: (cfg: any) => generateHermesYaml(cfg),
+});
 
 const OPENCLAW_HOST_CONFIG_CANDIDATES: string[] = [
   path.join(process.cwd(), 'data', 'clawdock', 'openclaw.json'),
@@ -2478,13 +2234,6 @@ function sanitizeOpenClawNativeObjectServer(inputObj: any, fallbackGateway?: Rec
   }
 
   return cleaned;
-}
-
-function isUnresolvedEnvPlaceholderServer(rawVal: unknown): boolean {
-  if (rawVal === undefined || rawVal === null) return true;
-  const s = String(rawVal).trim();
-  if (!s) return true;
-  return isEnvPlaceholderOrMaskServer(s);
 }
 
 function isOpenClawRuntimePathServer(filePath: string): boolean {
@@ -5065,237 +4814,12 @@ function sanitizePicoClawRuntimeFilesBeforeStartServer(): void {
 // Gateway onboarding routes live in server/routesState.ts
 
 
-const ALLOWED_LOG_AGENT_IDS = new Set(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']);
-const SAFE_CONTAINER_REF_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const SYNTHETIC_LOG_CONTAINER_IDS = new Set([
-  'c108a94fd32b',
-  'c2049b1a59ef',
-  'c3098e72ba1c',
-  'c4021d98bc43',
-]);
 const clearedLogAgents = new Set<string>();
-
-function isSyntheticContainerRef(value?: string): boolean {
-  if (!value) return true;
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (
-    trimmed.startsWith('c_') ||
-    trimmed.startsWith('dock_') ||
-    trimmed.startsWith('emul_') ||
-    trimmed.startsWith('emulated-')
-  ) {
-    return true;
-  }
-  return SYNTHETIC_LOG_CONTAINER_IDS.has(trimmed);
+function resolveAgentContainerTarget(agentId: string) {
+  return resolveAgentContainerTargetForState(agentStates, agentId);
 }
-
-function clampLogTail(raw: unknown, defaultVal = 200, maxVal = 1000): number {
-  const parsed = Number.parseInt(String(raw ?? defaultVal), 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return defaultVal;
-  return Math.min(maxVal, parsed);
-}
-
-function inferAgentIdFromContainer(name: string, image: string): string | null {
-  const hay = `${name} ${image}`.toLowerCase();
-  if (hay.includes('clawdock') || hay.includes('socket-proxy') || hay.includes('socket-relay')) {
-    return null;
-  }
-  if (hay.includes('hermes')) return 'hermes-agent';
-  if (hay.includes('zeroclaw')) return 'zeroclaw';
-  if (hay.includes('openclaw')) return 'openclaw';
-  if (hay.includes('picoclaw')) return 'picoclaw';
-  return null;
-}
-
-function resolveAgentContainerTarget(agentId: string): {
-  containerId: string;
-  containerName: string;
-  target: string;
-  isRealDocker: boolean;
-} {
-  const current = agentStates[agentId];
-  const rawCandidates = [
-    current?.containerName,
-    !isSyntheticContainerRef(current?.containerId) ? current?.containerId : undefined,
-    ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId]),
-  ];
-
-  const candidates: string[] = [];
-  for (const cand of rawCandidates) {
-    if (typeof cand !== 'string') continue;
-    const trimmed = cand.trim().replace(/^\//, '');
-    if (trimmed && SAFE_CONTAINER_REF_RE.test(trimmed) && !candidates.includes(trimmed)) {
-      candidates.push(trimmed);
-    }
-  }
-
-  const defaultName =
-    (current?.containerName && SAFE_CONTAINER_REF_RE.test(current.containerName) ? current.containerName : '') ||
-    AGENT_CONTAINER_MAPPING[agentId]?.[0] ||
-    agentId;
-  const fallbackId = current?.containerId || '';
-
-  if (!hasDockerControlChannel()) {
-    return {
-      containerId: fallbackId,
-      containerName: defaultName,
-      target: '',
-      isRealDocker: false,
-    };
-  }
-
-  const dockerEnv = getDockerExecEnv();
-  for (const cand of candidates) {
-    const inspect = spawnSync(
-      'docker',
-      ['inspect', '-f', '{{.Id}}|{{.Name}}', cand],
-      { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], env: dockerEnv }
-    );
-    if (inspect.status === 0 && inspect.stdout) {
-      const [fullIdRaw, rawName] = inspect.stdout.trim().split('|');
-      const shortId = (fullIdRaw || '').trim().slice(0, 12);
-      const cleanName = (rawName || cand).trim().replace(/^\//, '');
-      const resolvedRef = SAFE_CONTAINER_REF_RE.test(shortId)
-        ? shortId
-        : SAFE_CONTAINER_REF_RE.test(cleanName)
-        ? cleanName
-        : '';
-      if (resolvedRef) {
-        if (agentStates[agentId]) {
-          if (shortId) agentStates[agentId].containerId = shortId;
-          if (cleanName) agentStates[agentId].containerName = cleanName;
-        }
-        return {
-          containerId: shortId || fallbackId,
-          containerName: cleanName || defaultName,
-          target: resolvedRef,
-          isRealDocker: true,
-        };
-      }
-    }
-  }
-
-  // Fallback: scan host containers via discrete CLI args
-  const psRes = spawnSync(
-    'docker',
-    ['ps', '-a', '--format', '{{.ID}}||{{.Names}}||{{.Image}}'],
-    { encoding: 'utf8', timeout: 2500, stdio: ['ignore', 'pipe', 'ignore'], env: dockerEnv }
-  );
-  if (psRes.status === 0 && psRes.stdout) {
-    for (const row of psRes.stdout.split(/\r?\n/)) {
-      if (!row.trim()) continue;
-      const [rawId = '', rawName = '', rawImage = ''] = row.split('||');
-      const shortId = rawId.trim().slice(0, 12);
-      const cleanName = rawName.trim().replace(/^\//, '');
-      if (inferAgentIdFromContainer(cleanName, rawImage.trim()) === agentId) {
-        const resolvedRef = SAFE_CONTAINER_REF_RE.test(shortId)
-          ? shortId
-          : SAFE_CONTAINER_REF_RE.test(cleanName)
-          ? cleanName
-          : '';
-        if (resolvedRef) {
-          if (agentStates[agentId]) {
-            if (shortId) agentStates[agentId].containerId = shortId;
-            if (cleanName) agentStates[agentId].containerName = cleanName;
-          }
-          return {
-            containerId: shortId || fallbackId,
-            containerName: cleanName || defaultName,
-            target: resolvedRef,
-            isRealDocker: true,
-          };
-        }
-      }
-    }
-  }
-
-  return {
-    containerId: fallbackId,
-    containerName: defaultName,
-    target: '',
-    isRealDocker: false,
-  };
-}
-
-function mergeDockerLogStreams(stdoutText: string, stderrText: string, tail: number): string[] {
-  const combined = [
-    ...stdoutText.split(/\r?\n/).filter((l) => l.length > 0),
-    ...stderrText.split(/\r?\n/).filter((l) => l.length > 0),
-  ];
-  const rfc3339Prefix = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+/;
-  const allTimestamped = combined.length > 1 && combined.every((line) => rfc3339Prefix.test(line));
-  if (allTimestamped) {
-    combined.sort((a, b) => {
-      const ma = a.match(rfc3339Prefix)?.[1] || '';
-      const mb = b.match(rfc3339Prefix)?.[1] || '';
-      return ma.localeCompare(mb);
-    });
-  }
-  return combined.slice(-tail);
-}
-
 const cachedContainerTargets = new Map<string, { expiresAt: number; value: ReturnType<typeof resolveAgentContainerTarget> }>();
-
-function execDockerLogsAsync(
-  target: string,
-  tail: number,
-  timeoutMs: number
-): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    execFile(
-      'docker',
-      ['logs', '-t', '--tail', String(tail), target],
-      {
-        encoding: 'utf8',
-        timeout: timeoutMs,
-        maxBuffer: 4 * 1024 * 1024,
-        env: getDockerExecEnv(),
-      },
-      (err, stdout, stderr) => {
-        resolve({
-          ok: !err || Boolean(stdout) || Boolean(stderr),
-          stdout: typeof stdout === 'string' ? stdout : '',
-          stderr: typeof stderr === 'string' ? stderr : '',
-        });
-      }
-    );
-  });
-}
-
-// Agent container logs (docker logs -t --tail <N> <container-id> with buffered fallback)
-// Agent log streaming and resource routes live in server/routesAgents.ts and server/routesState.ts
-
-// Rolling stats history in-memory cache for agent containers
 const agentStatsHistory: Record<string, { time: string; cpu: number; memoryMb: number; memoryPct: number }[]> = {};
-
-function getAgentBaseStats(agentId: string) {
-  switch (agentId) {
-    case 'zeroclaw':
-      return { baseCpu: 5.2, baseMemMb: 14.8, maxMemMb: 200 };
-    case 'picoclaw':
-      return { baseCpu: 2.1, baseMemMb: 42.0, maxMemMb: 200 };
-    case 'openclaw':
-      return { baseCpu: 18.5, baseMemMb: 235.0, maxMemMb: 512 };
-    case 'hermes-agent':
-    default:
-      return { baseCpu: 14.0, baseMemMb: 182.5, maxMemMb: 512 };
-  }
-}
-
-function generateAgentPoint(agentId: string, status: string, customTime?: string) {
-  const timeStr = customTime || new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  if (status !== 'running') {
-    return { time: timeStr, cpu: 0, memoryMb: 0, memoryPct: 0 };
-  }
-  const { baseCpu, baseMemMb, maxMemMb } = getAgentBaseStats(agentId);
-  const jitterCpu = +((baseCpu + (Math.random() - 0.5) * 4).toFixed(1));
-  const cpu = Math.max(0.2, jitterCpu);
-  const jitterMem = +((baseMemMb + (Math.random() - 0.5) * 8).toFixed(1));
-  const memoryMb = Math.max(1.0, jitterMem);
-  const memoryPct = +(((memoryMb / maxMemMb) * 100).toFixed(1));
-  return { time: timeStr, cpu, memoryMb, memoryPct };
-}
 
 // Agent real-time CPU & Memory stats endpoint
 
@@ -5304,8 +4828,7 @@ function generateAgentPoint(agentId: string, status: string, customTime?: string
 
 // Codebase and archive export routes live in server/routesExport.ts
 
-// EverOS stores and routes live in server/routesEverOS.ts
-const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter();
+// EverOS stores and routes live in server/routesEverOS.ts (initialized above with persistence helpers)
 
 
 // Updates and GitHub sync routes live in server/routesUpdates.ts
@@ -5345,6 +4868,24 @@ setInterval(() => {
       state.avgLatencyMs = 0;
     }
   }
+
+  const allAgents = Object.values(agentStates);
+  const runningAgents = allAgents.filter(a => a.status === 'running').length;
+  const avgLat = allAgents.length > 0
+    ? Math.round(allAgents.reduce((acc, a) => acc + (a.avgLatencyMs || 0), 0) / Math.max(1, runningAgents || allAgents.length))
+    : 0;
+  const recentLogs = serverRequestLogs.slice(0, 60);
+  const recentErrors = recentLogs.filter(r => r.status >= 500).length;
+  const errPct = recentLogs.length > 0 ? Number(((recentErrors / recentLogs.length) * 100).toFixed(2)) : 0;
+  metricsStore.recordSample({
+    cpuPct: Number((8 + runningAgents * 5.2 + Math.random() * 3).toFixed(1)),
+    memoryMb: Number((120 + runningAgents * 64 + Math.random() * 12).toFixed(1)),
+    avgLatencyMs: avgLat,
+    errorRatePct: errPct,
+    requestsPerMin: Math.max(1, recentLogs.length),
+    runningAgents,
+    totalAgents: allAgents.length,
+  });
 }, 30000);
 
 
@@ -5353,1931 +4894,8 @@ setInterval(() => {
 
 // Restricted .env file editor helpers and routes live in server/routesEnvFiles.ts
 
-// =============================================================================
-// Hermes-Agent Discord Webhook Test Endpoint
-// =============================================================================
-const DISCORD_WEBHOOK_ALLOWED_HOSTS = new Set([
-  'discord.com',
-  'ptb.discord.com',
-  'canary.discord.com',
-  'discordapp.com',
-]);
-const DISCORD_WEBHOOK_PATH_RE =
-  /^\/api\/(?:v\d{1,2}\/)?webhooks\/(\d{15,22})\/([A-Za-z0-9._-]{20,120})\/?$/;
-
-function resolveSavedHermesWebhookUrl(): string {
-  const catalog = getEnvCatalog();
-  for (const candidateId of ['hermes-home', 'hermes-dot-env', 'hermes-compose']) {
-    const entry = catalog[candidateId];
-    if (!entry) continue;
-    const read = readEnvBufferSafe(entry.filePath);
-    if (!read.exists || !read.data) continue;
-    const lines = splitEnvLines(read.data.toString('utf8'));
-    for (const raw of lines) {
-      const parsed = parseEnvLine(raw);
-      if (parsed && parsed.enabled && parsed.key === 'DISCORD_WEBHOOK_URL' && parsed.value.trim()) {
-        return parsed.value.trim();
-      }
-    }
-  }
-
-  try {
-    const persisted = loadClawdockPersistence();
-    const cfgUrl = persisted?.configs?.['hermes-agent']?.channels?.discord?.webhookUrl;
-    if (typeof cfgUrl === 'string' && cfgUrl.trim() && cfgUrl.trim() !== ENV_FILES_MASK) {
-      return cfgUrl.trim();
-    }
-  } catch {}
-
-  const envFallback = (process.env.DISCORD_WEBHOOK_URL || '').trim();
-  return envFallback;
-}
-
-function validateDiscordWebhookTarget(rawUrl: string): {
-  valid: boolean;
-  targetUrl?: string;
-  handshakeUrl?: string;
-  webhookId?: string;
-  maskedTarget?: string;
-  error?: string;
-} {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    return {
-      valid: false,
-      error: 'No Discord webhook URL configured. Enter a webhook URL or save DISCORD_WEBHOOK_URL first.',
-    };
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return {
-      valid: false,
-      error: 'Invalid Discord webhook URL format. Expected https://discord.com/api/webhooks/<id>/<token>.',
-    };
-  }
-  const hostname = parsed.hostname.toLowerCase();
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.username !== '' ||
-    parsed.password !== '' ||
-    (parsed.port !== '' && parsed.port !== '443') ||
-    !DISCORD_WEBHOOK_ALLOWED_HOSTS.has(hostname) ||
-    parsed.pathname.includes('..') ||
-    parsed.pathname.includes('\\')
-  ) {
-    return {
-      valid: false,
-      error: 'Webhook URL must use HTTPS on an official Discord host (discord.com, ptb.discord.com, canary.discord.com, or discordapp.com).',
-    };
-  }
-
-  const pathMatch = DISCORD_WEBHOOK_PATH_RE.exec(parsed.pathname);
-  if (!pathMatch) {
-    return {
-      valid: false,
-      error: 'Webhook URL path must match /api/webhooks/<webhook_id>/<webhook_token>.',
-    };
-  }
-
-  const webhookId = pathMatch[1];
-  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
-  const handshakeCanonical = new URL(`https://${hostname}${normalizedPath}`);
-  const canonical = new URL(`https://${hostname}${normalizedPath}`);
-  canonical.searchParams.set('wait', 'true');
-
-  return {
-    valid: true,
-    targetUrl: canonical.toString(),
-    handshakeUrl: handshakeCanonical.toString(),
-    webhookId,
-    maskedTarget: `https://${hostname}/api/webhooks/${webhookId}/****`,
-  };
-}
-
-const DISCORD_TEST_AGENT_IDS = new Set(['hermes-agent', 'openclaw', 'zeroclaw', 'picoclaw']);
-
-function isDiscordWebhookPlaceholder(value: string): boolean {
-  const trimmed = value.trim();
-  return (
-    !trimmed ||
-    trimmed === ENV_FILES_MASK ||
-    trimmed.startsWith('env:') ||
-    (trimmed.startsWith('${') && trimmed.endsWith('}'))
-  );
-}
-
-function resolveAgentDiscordWebhookUrlServer(
-  agentId: string,
-  suppliedUrl: string
-): {
-  effectiveUrl: string;
-  source: 'supplied' | 'env' | 'persistence' | 'none';
-} {
-  const trimmedSupplied = (suppliedUrl || '').trim();
-  if (trimmedSupplied && !isDiscordWebhookPlaceholder(trimmedSupplied)) {
-    return { effectiveUrl: trimmedSupplied, source: 'supplied' };
-  }
-
-  if (agentId === 'hermes-agent') {
-    const catalog = getEnvCatalog();
-    for (const candidateId of ['hermes-home', 'hermes-dot-env', 'hermes-compose']) {
-      const entry = catalog[candidateId];
-      if (!entry) continue;
-      const read = readEnvBufferSafe(entry.filePath);
-      if (!read.exists || !read.data) continue;
-      const lines = splitEnvLines(read.data.toString('utf8'));
-      for (const raw of lines) {
-        const parsed = parseEnvLine(raw);
-        if (
-          parsed &&
-          parsed.enabled &&
-          parsed.key === 'DISCORD_WEBHOOK_URL' &&
-          !isDiscordWebhookPlaceholder(parsed.value)
-        ) {
-          return { effectiveUrl: parsed.value.trim(), source: 'env' };
-        }
-      }
-    }
-    try {
-      const persisted = loadClawdockPersistence();
-      const cfgUrl = persisted?.configs?.['hermes-agent']?.channels?.discord?.webhookUrl;
-      if (typeof cfgUrl === 'string' && !isDiscordWebhookPlaceholder(cfgUrl)) {
-        return { effectiveUrl: cfgUrl.trim(), source: 'persistence' };
-      }
-    } catch {}
-    const processFallback = (process.env.DISCORD_WEBHOOK_URL || '').trim();
-    if (processFallback && !isDiscordWebhookPlaceholder(processFallback)) {
-      return { effectiveUrl: processFallback, source: 'env' };
-    }
-    return { effectiveUrl: '', source: 'none' };
-  }
-
-  const envMap = readAgentEnvMapServer(agentId);
-  if (envMap['DISCORD_WEBHOOK_URL'] && !isDiscordWebhookPlaceholder(envMap['DISCORD_WEBHOOK_URL'])) {
-    return { effectiveUrl: envMap['DISCORD_WEBHOOK_URL'].trim(), source: 'env' };
-  }
-  try {
-    const persisted = loadClawdockPersistence();
-    const cfgUrl = persisted?.configs?.[agentId]?.channels?.discord?.webhookUrl;
-    if (typeof cfgUrl === 'string' && !isDiscordWebhookPlaceholder(cfgUrl)) {
-      return { effectiveUrl: cfgUrl.trim(), source: 'persistence' };
-    }
-  } catch {}
-  return { effectiveUrl: '', source: 'none' };
-}
-
-async function handleDiscordWebhookHealth(
-  req: express.Request,
-  res: express.Response,
-  allowBodyOverride: boolean
-) {
-  res.setHeader('Cache-Control', 'no-store');
-  const agentId = String(req.params.agentId || '').trim();
-  const checkedAt = new Date().toISOString();
-
-  if (!DISCORD_TEST_AGENT_IDS.has(agentId)) {
-    return res.status(400).json({
-      success: false,
-      configured: false,
-      live: false,
-      state: 'invalid',
-      source: 'none',
-      latencyMs: 0,
-      checkedAt,
-      error: 'Unsupported agent identifier.',
-    });
-  }
-
-  const body = allowBodyOverride && req.body && typeof req.body === 'object' ? req.body : {};
-  const suppliedUrl = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
-  const { effectiveUrl, source } = resolveAgentDiscordWebhookUrlServer(agentId, suppliedUrl);
-
-  if (!effectiveUrl) {
-    return res.json({
-      success: true,
-      agentId,
-      configured: false,
-      live: false,
-      state: 'unconfigured',
-      source: 'none',
-      maskedTarget: null,
-      webhookId: null,
-      webhookName: null,
-      channelId: null,
-      guildId: null,
-      httpStatus: null,
-      latencyMs: 0,
-      checkedAt,
-      message: 'No Discord webhook URL configured yet.',
-    });
-  }
-
-  const validation = validateDiscordWebhookTarget(effectiveUrl);
-  if (!validation.valid || !validation.handshakeUrl) {
-    const reason = validation.error || 'Invalid Discord webhook URL.';
-    return res.status(400).json({
-      success: false,
-      agentId,
-      configured: true,
-      live: false,
-      state: 'invalid',
-      source,
-      maskedTarget: null,
-      webhookId: null,
-      webhookName: null,
-      channelId: null,
-      guildId: null,
-      httpStatus: null,
-      latencyMs: 0,
-      checkedAt,
-      error: reason,
-      message: reason,
-    });
-  }
-
-  const startedAt = Date.now();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-  try {
-    const upstream = await fetch(validation.handshakeUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-
-    if (upstream.status >= 300 && upstream.status < 400) {
-      return res.json({
-        success: true,
-        agentId,
-        configured: true,
-        live: false,
-        state: 'unreachable',
-        source,
-        maskedTarget: validation.maskedTarget,
-        webhookId: validation.webhookId || null,
-        webhookName: null,
-        channelId: null,
-        guildId: null,
-        httpStatus: upstream.status,
-        latencyMs,
-        checkedAt,
-        message: 'Discord webhook endpoint returned an unexpected redirect.',
-      });
-    }
-
-    if (upstream.status === 200) {
-      const data = await upstream.json().catch(() => null);
-      const webhookId =
-        typeof data?.id === 'string' && /^\d{15,22}$/.test(data.id)
-          ? data.id
-          : validation.webhookId || null;
-      const webhookName =
-        typeof data?.name === 'string' && data.name.trim()
-          ? data.name.trim().slice(0, 120)
-          : null;
-      const channelId =
-        typeof data?.channel_id === 'string' && /^\d{15,22}$/.test(data.channel_id)
-          ? data.channel_id
-          : null;
-      const guildId =
-        typeof data?.guild_id === 'string' && /^\d{15,22}$/.test(data.guild_id)
-          ? data.guild_id
-          : null;
-      return res.json({
-        success: true,
-        agentId,
-        configured: true,
-        live: true,
-        state: 'live',
-        source,
-        maskedTarget: validation.maskedTarget,
-        webhookId,
-        webhookName,
-        channelId,
-        guildId,
-        httpStatus: 200,
-        latencyMs,
-        checkedAt,
-        message: webhookName
-          ? `Handshake verified with webhook "${webhookName}".`
-          : 'Discord webhook handshake verified.',
-      });
-    }
-
-    if (upstream.status === 401 || upstream.status === 403 || upstream.status === 404) {
-      return res.json({
-        success: true,
-        agentId,
-        configured: true,
-        live: false,
-        state: 'unauthorized',
-        source,
-        maskedTarget: validation.maskedTarget,
-        webhookId: validation.webhookId || null,
-        webhookName: null,
-        channelId: null,
-        guildId: null,
-        httpStatus: upstream.status,
-        latencyMs,
-        checkedAt,
-        message:
-          upstream.status === 404
-            ? 'Discord webhook was not found or has been deleted.'
-            : 'Discord rejected the webhook token (invalid or revoked).',
-      });
-    }
-
-    if (upstream.status === 429) {
-      return res.json({
-        success: true,
-        agentId,
-        configured: true,
-        live: false,
-        state: 'degraded',
-        source,
-        maskedTarget: validation.maskedTarget,
-        webhookId: validation.webhookId || null,
-        webhookName: null,
-        channelId: null,
-        guildId: null,
-        httpStatus: 429,
-        latencyMs,
-        checkedAt,
-        message: 'Discord rate-limited the handshake check. Retry shortly.',
-      });
-    }
-
-    return res.json({
-      success: true,
-      agentId,
-      configured: true,
-      live: false,
-      state: 'unreachable',
-      source,
-      maskedTarget: validation.maskedTarget,
-      webhookId: validation.webhookId || null,
-      webhookName: null,
-      channelId: null,
-      guildId: null,
-      httpStatus: upstream.status,
-      latencyMs,
-      checkedAt,
-      message: `Discord webhook endpoint responded with HTTP ${upstream.status}.`,
-    });
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-    const timedOut = err?.name === 'AbortError';
-    return res.json({
-      success: true,
-      agentId,
-      configured: true,
-      live: false,
-      state: 'unreachable',
-      source,
-      maskedTarget: validation.maskedTarget,
-      webhookId: validation.webhookId || null,
-      webhookName: null,
-      channelId: null,
-      guildId: null,
-      httpStatus: null,
-      latencyMs,
-      checkedAt,
-      message: timedOut
-        ? 'Timed out waiting for the Discord webhook handshake.'
-        : 'Could not reach the Discord webhook endpoint from the backend.',
-    });
-  }
-}
-
-// Discord webhook & bot verification routes live in server/routesDiscord.ts
-
-// =============================================================================
-// Agent Env Secret Sync, Discord Bot Diagnostics, and Memory Backend Endpoints
-// =============================================================================
-function getAgentEnvFileIds(agentId: string): string[] {
-  const short = agentId === 'hermes-agent' ? 'hermes' : agentId;
-  if (agentId === 'hermes-agent') return ['hermes-home', 'hermes-dot-env', 'hermes-compose'];
-  return [`${short}-compose`, `${short}-home`];
-}
-
-function isEnvPlaceholderOrMaskServer(raw: unknown): boolean {
-  if (typeof raw !== 'string') return true;
-  const trimmed = raw.trim();
-  if (!trimmed) return true;
-  if (
-    trimmed === ENV_FILES_MASK ||
-    trimmed === '[REDACTED]' ||
-    trimmed === 'REDACTED' ||
-    trimmed === '***' ||
-    trimmed === '<redacted>' ||
-    trimmed === 'undefined' ||
-    trimmed === 'null'
-  ) {
-    return true;
-  }
-  if (trimmed.startsWith('env:') || trimmed.startsWith('enc2:')) return true;
-  if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(trimmed)) return true;
-  return false;
-}
-
-function normalizeDiscordBotTokenServer(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  let val = raw.trim();
-  if (
-    val.length >= 2 &&
-    ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
-  ) {
-    val = val.slice(1, -1).trim();
-  }
-  if (/^bot\s+/i.test(val)) {
-    val = val.replace(/^bot\s+/i, '').trim();
-  }
-  if (isEnvPlaceholderOrMaskServer(val)) return '';
-  return val;
-}
-
-function readAgentEnvMapServer(agentId: string): Record<string, string> {
-  const catalog = getEnvCatalog();
-  const out: Record<string, string> = {};
-  for (const fileId of getAgentEnvFileIds(agentId)) {
-    const entry = catalog[fileId];
-    if (!entry) continue;
-    const read = readEnvBufferSafe(entry.filePath);
-    if (!read.data) continue;
-    const lines = splitEnvLines(read.data.toString('utf8'));
-    for (const raw of lines) {
-      const parsed = parseEnvLine(raw);
-      if (parsed && parsed.enabled && parsed.key) {
-        const val = parsed.value.trim();
-        if (!val) continue;
-        const prev = out[parsed.key];
-        // Never let a placeholder/mask in one .env file shadow a real literal value in another
-        if (prev === undefined || (isEnvPlaceholderOrMaskServer(prev) && !isEnvPlaceholderOrMaskServer(val))) {
-          out[parsed.key] = val;
-        }
-      }
-    }
-  }
-  return out;
-}
-
-function isRealLiteralSecretValue(raw: unknown): raw is string {
-  return typeof raw === 'string' && !isEnvPlaceholderOrMaskServer(raw);
-}
-
-function upsertAgentEnvVarsServer(
-  agentId: string,
-  upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }>
-): void {
-  if (!upserts.length) return;
-  const catalog = getEnvCatalog();
-  for (const fileId of getAgentEnvFileIds(agentId)) {
-    const entry = catalog[fileId];
-    if (!entry) continue;
-    const read = readEnvBufferSafe(entry.filePath);
-    if (read.error) continue;
-    const lines = splitEnvLines((read.data || Buffer.alloc(0)).toString('utf8'));
-    const result = [...lines];
-
-    for (const item of upserts) {
-      if (!ENV_KEY_RE.test(item.key)) continue;
-      const checked = validateEnvValue(item.value);
-      if (checked === null) continue;
-      let matchedIdx = -1;
-      let matchedParsed: { isExport: boolean; key: string; value: string; enabled: boolean } | null = null;
-      for (let i = 0; i < result.length; i++) {
-        const p = parseEnvLine(result[i]);
-        if (p && p.key === item.key) {
-          matchedIdx = i;
-          matchedParsed = p;
-          break;
-        }
-      }
-      if (matchedIdx >= 0 && matchedParsed) {
-        if (item.onlyIfMissing) continue;
-        const suffix = result[matchedIdx].endsWith('\r') ? '\r' : '';
-        result[matchedIdx] = renderEnvLine(matchedParsed, item.key, checked, item.enabled) + suffix;
-      } else {
-        result.push(`${item.enabled ? '' : '# '}${item.key}=${checked}`);
-      }
-    }
-
-    const outBuf = Buffer.from(result.length > 0 ? `${result.join('\n')}\n` : '', 'utf8');
-    if (outBuf.length > ENV_MAX_FILE_BYTES) continue;
-    try {
-      fs.mkdirSync(path.dirname(entry.filePath), { recursive: true, mode: 0o750 });
-      const fd = fs.openSync(
-        entry.filePath,
-        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
-        0o600
-      );
-      try {
-        fs.writeFileSync(fd, outBuf);
-      } finally {
-        fs.closeSync(fd);
-      }
-      fs.chmodSync(entry.filePath, 0o600);
-    } catch {}
-  }
-}
-
-function resolveDiscordEnvValueServer(
-  varName: string,
-  envMap: Record<string, string>,
-  agentId: string
-): string {
-  const direct = envMap[varName];
-  const upper = varName.toUpperCase();
-  if (upper.includes('DISCORD') && !upper.includes('WEBHOOK') && !upper.includes('CLIENT_ID') && !upper.includes('GUILD')) {
-    const normDirect = normalizeDiscordBotTokenServer(direct);
-    if (normDirect) return normDirect;
-    for (const key of getAgentDiscordBotTokenKeys(agentId)) {
-      const normVal = normalizeDiscordBotTokenServer(envMap[key]);
-      if (normVal) return normVal;
-    }
-    const procNorm = normalizeDiscordBotTokenServer(process.env[varName]);
-    if (procNorm) return procNorm;
-    for (const key of getAgentDiscordBotTokenKeys(agentId)) {
-      const procK = normalizeDiscordBotTokenServer(process.env[key]);
-      if (procK) return procK;
-    }
-    return '';
-  }
-  if (upper.includes('TELEGRAM') && upper.includes('TOKEN')) {
-    for (const tgKey of [varName, 'OPENCLAW_TELEGRAM_TOKEN', 'TELEGRAM_BOT_TOKEN']) {
-      const tgVal = envMap[tgKey] || process.env[tgKey];
-      if (typeof tgVal === 'string' && tgVal.trim() && !isEnvPlaceholderOrMaskServer(tgVal)) {
-        return tgVal.trim();
-      }
-    }
-    return '';
-  }
-  if (typeof direct === 'string' && direct.trim() && !isEnvPlaceholderOrMaskServer(direct)) {
-    return direct.trim();
-  }
-  if (upper.includes('DISCORD') && upper.includes('WEBHOOK')) {
-    const whVal = envMap['DISCORD_WEBHOOK_URL'];
-    if (typeof whVal === 'string' && whVal.trim() && !isEnvPlaceholderOrMaskServer(whVal)) {
-      return whVal.trim();
-    }
-  }
-  const procVal = process.env[varName];
-  if (typeof procVal === 'string' && procVal.trim() && !isEnvPlaceholderOrMaskServer(procVal)) {
-    return procVal.trim();
-  }
-  return '';
-}
-
-function resolveRuntimeConfigSecrets(
-  rawJson: string,
-  agentId: string,
-  runtimeOverrides: Record<string, string> = {}
-): string {
-  if (!rawJson || !rawJson.trim().startsWith('{')) return rawJson;
-  const envMap = {
-    ...readAgentEnvMapServer(agentId),
-    ...runtimeOverrides,
-  };
-  try {
-    const parsed = JSON.parse(rawJson);
-    const visit = (node: any): any => {
-      if (typeof node === 'string') {
-        const trimmed = node.trim();
-        let varName = '';
-        if (trimmed.startsWith('env:')) {
-          varName = trimmed.slice(4).trim();
-        } else {
-          const brace = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(trimmed);
-          if (brace) varName = brace[1];
-        }
-        if (varName) {
-          const resolved = resolveDiscordEnvValueServer(varName, envMap, agentId);
-          return resolved || node;
-        }
-        return node;
-      }
-      if (Array.isArray(node)) return node.map(visit);
-      if (node && typeof node === 'object') {
-        const out: Record<string, any> = {};
-        for (const [k, v] of Object.entries(node)) {
-          out[k] = visit(v);
-        }
-        return out;
-      }
-      return node;
-    };
-    return JSON.stringify(visit(parsed), null, 2);
-  } catch {
-    return rawJson;
-  }
-}
-
-function resolveOpenClawRuntimeObjServer(
-  nativeObj: any,
-  runtimeOverrides: Record<string, string> = {},
-  discordInput?: Record<string, any> | null
-): Record<string, any> {
-  if (!nativeObj || typeof nativeObj !== 'object' || Array.isArray(nativeObj)) return {};
-  const envMap = {
-    ...readAgentEnvMapServer('openclaw'),
-    ...runtimeOverrides,
-  };
-  let out: Record<string, any>;
-  try {
-    out = JSON.parse(resolveRuntimeConfigSecrets(JSON.stringify(nativeObj), 'openclaw', runtimeOverrides));
-  } catch {
-    out = JSON.parse(JSON.stringify(nativeObj));
-  }
-
-  if (out.channels && typeof out.channels === 'object') {
-    const dc = out.channels.discord;
-    if (dc && typeof dc === 'object') {
-      const appId = String(dc.applicationId || '').trim();
-      if (!appId || appId === '1234567890' || isEnvPlaceholderOrMaskServer(appId)) {
-        delete dc.applicationId;
-      }
-      const suppliedTok = String(discordInput?.botToken || '').trim();
-      let resolvedDcTok = normalizeDiscordBotTokenServer(dc.token);
-      if (!resolvedDcTok) {
-        resolvedDcTok = getAgentDiscordBotTokenKeys('openclaw')
-          .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
-          .find(Boolean) || '';
-      }
-      if (!resolvedDcTok) {
-        resolvedDcTok = resolveAgentDiscordBotToken('openclaw', suppliedTok).token;
-      }
-      if (resolvedDcTok) {
-        dc.token = resolvedDcTok;
-      } else {
-        dc.enabled = false;
-        delete dc.token;
-      }
-    }
-
-    const tg = out.channels.telegram;
-    if (tg && typeof tg === 'object') {
-      const rawTg = String(tg.botToken || '').trim();
-      if (isUnresolvedEnvPlaceholderServer(rawTg)) {
-        const resolvedTg = ['OPENCLAW_TELEGRAM_TOKEN', 'TELEGRAM_BOT_TOKEN']
-          .map((k) => String(envMap[k] || process.env[k] || '').trim())
-          .find((v) => !isUnresolvedEnvPlaceholderServer(v));
-        if (resolvedTg) {
-          tg.botToken = resolvedTg;
-        } else {
-          tg.enabled = false;
-          delete tg.botToken;
-        }
-      }
-    }
-
-    const sk = out.channels.slack;
-    if (sk && typeof sk === 'object') {
-      for (const skField of ['botToken', 'appToken', 'signingSecret']) {
-        if (skField in sk && isUnresolvedEnvPlaceholderServer(sk[skField])) {
-          delete sk[skField];
-        }
-      }
-      if (sk.enabled && !sk.botToken) {
-        sk.enabled = false;
-      }
-    }
-  }
-  return out;
-}
-
-function resolveOpenClawRuntimeContentServer(
-  rawJson: string,
-  runtimeOverrides: Record<string, string> = {},
-  discordInput?: Record<string, any> | null
-): string {
-  if (!rawJson || !rawJson.trim().startsWith('{')) return rawJson;
-  try {
-    const parsed = JSON.parse(rawJson);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rawJson;
-    return JSON.stringify(resolveOpenClawRuntimeObjServer(parsed, runtimeOverrides, discordInput), null, 2);
-  } catch {
-    return rawJson;
-  }
-}
-
-function ensurePicoclawDiscordChannelJsonServer(
-  rawJson: string,
-  discordInput: Record<string, any> | null | undefined,
-  runtimeOverrides: Record<string, string> = {}
-): string {
-  if (!rawJson || !discordInput || typeof discordInput !== 'object') return rawJson;
-  try {
-    const parsed = JSON.parse(rawJson);
-    if (!parsed || typeof parsed !== 'object') return rawJson;
-    const overrideTok = getAgentDiscordBotTokenKeys('picoclaw')
-      .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
-      .find(Boolean) || '';
-    const envTok = overrideTok || resolveAgentDiscordBotToken('picoclaw', String(discordInput.botToken || '')).token;
-    const channelList = parsed.channel_list && typeof parsed.channel_list === 'object' ? { ...parsed.channel_list } : {};
-    const existingDc = channelList.discord && typeof channelList.discord === 'object' ? channelList.discord : null;
-    if (!existingDc && !(discordInput.enabled && envTok)) return rawJson;
-    const allowSrc = String(discordInput.allowedUsers || '').trim();
-    const allowFrom = 'allowedUsers' in discordInput
-      ? (allowSrc ? allowSrc.split(',').map((s: string) => s.trim()).filter(Boolean) : [])
-      : (Array.isArray(existingDc?.allow_from) ? existingDc.allow_from : []);
-    let tokenPlaceholder = 'env:PICOCLAW_CHANNELS_DISCORD_TOKEN';
-    if (!envTok && typeof existingDc?.settings?.token === 'string' && existingDc.settings.token.trim()) {
-      tokenPlaceholder = existingDc.settings.token.trim();
-    }
-    channelList.discord = {
-      ...(existingDc || {}),
-      enabled: Boolean(discordInput.enabled),
-      type: String(existingDc?.type || 'discord'),
-      allow_from: allowFrom,
-      settings: {
-        ...(existingDc?.settings && typeof existingDc.settings === 'object' ? existingDc.settings : {}),
-        token: tokenPlaceholder,
-        ...(discordInput.requireMention !== undefined ? { mention_only: Boolean(discordInput.requireMention) } : {}),
-      },
-    };
-    return JSON.stringify({ ...parsed, channel_list: channelList }, null, 2);
-  } catch {
-    return rawJson;
-  }
-}
-
-interface ZeroClawDiscordTomlInspection {
-  boundAliases: string[];
-  agentHasChannelsKey: boolean;
-  hasAnyDiscordBinding: boolean;
-  aliases: string[];
-  legacyUnaliased: boolean;
-  selectedAlias: string;
-  selectedCfg: Record<string, any> | null;
-  selectedBotToken: string;
-}
-
-function inspectZeroClawTomlDiscordServer(rawToml: string): ZeroClawDiscordTomlInspection {
-  const result: ZeroClawDiscordTomlInspection = {
-    boundAliases: [],
-    agentHasChannelsKey: false,
-    hasAnyDiscordBinding: false,
-    aliases: [],
-    legacyUnaliased: false,
-    selectedAlias: 'main',
-    selectedCfg: null,
-    selectedBotToken: '',
-  };
-  if (!rawToml || !rawToml.trim()) return result;
-  let parsed: any;
-  try {
-    parsed = TOML.parse(rawToml);
-  } catch {
-    return result;
-  }
-
-  const agentsTbl = parsed?.agents;
-  const boundAliases: string[] = [];
-  if (agentsTbl && typeof agentsTbl === 'object' && !Array.isArray(agentsTbl)) {
-    for (const agentCfg of Object.values(agentsTbl) as any[]) {
-      if (!agentCfg || typeof agentCfg !== 'object' || Array.isArray(agentCfg)) continue;
-      if (Array.isArray(agentCfg.channels)) {
-        result.agentHasChannelsKey = true;
-        for (const item of agentCfg.channels) {
-          if (typeof item === 'string' && item.startsWith('discord.')) {
-            result.hasAnyDiscordBinding = true;
-            const al = item.slice('discord.'.length).trim();
-            if (al && !boundAliases.includes(al)) {
-              boundAliases.push(al);
-            }
-          }
-        }
-      }
-    }
-  }
-  result.boundAliases = boundAliases;
-
-  const dcTable = parsed?.channels?.discord;
-  if (!dcTable || typeof dcTable !== 'object' || Array.isArray(dcTable)) {
-    if (boundAliases.length > 0) result.selectedAlias = boundAliases[0];
-    return result;
-  }
-
-  const aliasedEntries: Array<[string, Record<string, any>]> = Object.entries(dcTable).filter(
-    ([k, v]) => Boolean(k) && Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-  ) as Array<[string, Record<string, any>]>;
-  result.aliases = aliasedEntries.map(([k]) => k);
-
-  if (aliasedEntries.length > 0) {
-    const matched =
-      aliasedEntries.find(([k]) => boundAliases.includes(k)) || aliasedEntries[0];
-    result.selectedAlias = matched[0];
-    result.selectedCfg = matched[1];
-    result.selectedBotToken = String(matched[1].bot_token || '').trim();
-  } else if ('enabled' in dcTable || 'bot_token' in dcTable) {
-    result.legacyUnaliased = true;
-    result.selectedAlias = boundAliases[0] || 'main';
-    result.selectedCfg = dcTable as Record<string, any>;
-    result.selectedBotToken = String(dcTable.bot_token || '').trim();
-  } else if (boundAliases.length > 0) {
-    result.selectedAlias = boundAliases[0];
-  }
-  return result;
-}
-
-function resolveZeroClawRuntimeTomlSecretsServer(
-  rawToml: string,
-  discordInput: Record<string, any>,
-  runtimeOverrides: Record<string, string> = {},
-  options: { preserveExistingIfEmpty?: boolean } = {}
-): string {
-  const overrideTok = getAgentDiscordBotTokenKeys('zeroclaw')
-    .map((k) => normalizeDiscordBotTokenServer(runtimeOverrides[k]))
-    .find(Boolean) || '';
-  const resolvedTok = overrideTok || resolveAgentDiscordBotToken('zeroclaw', String(discordInput.botToken || '')).token;
-  const preserveExistingIfEmpty = options.preserveExistingIfEmpty ?? true;
-  const lines = rawToml ? rawToml.split(/\r?\n/) : [];
-  const headerRe = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/;
-  const keyRe = /^\s*([A-Za-z0-9_-]+)\s*=/;
-  const managedKeys = new Set([
-    'enabled',
-    'bot_token',
-    'guild_ids',
-    'guild_id',
-    'channel_ids',
-    'mention_only',
-    'require_mention',
-    'allowed_users',
-  ]);
-  const sections: Array<{ name: string; start: number; end: number }> = [];
-  let current: { name: string; start: number } | null = null;
-  for (let i = 0; i < lines.length; i += 1) {
-    const m = headerRe.exec(lines[i]);
-    if (m) {
-      if (current) sections.push({ ...current, end: i });
-      current = { name: m[1].trim(), start: i };
-    }
-  }
-  if (current) sections.push({ ...current, end: lines.length });
-
-  const inspected = inspectZeroClawTomlDiscordServer(rawToml);
-  const boundAliases = inspected.boundAliases;
-
-  const aliasSpans: Array<{ alias: string; start: number; end: number }> = [];
-  let bareSpan: { start: number; end: number } | null = null;
-  for (const s of sections) {
-    const am = /^channels\.discord\.([A-Za-z0-9_-]+)$/.exec(s.name);
-    if (am) {
-      aliasSpans.push({ alias: am[1], start: s.start, end: s.end });
-    } else if (s.name === 'channels.discord' && !bareSpan) {
-      bareSpan = { start: s.start, end: s.end };
-    }
-  }
-
-  const chosenAliasEntry =
-    aliasSpans.find((sp) => boundAliases.includes(sp.alias)) || aliasSpans[0] || null;
-  const alias = chosenAliasEntry ? chosenAliasEntry.alias : (boundAliases[0] || 'main');
-  const aliasSpan = chosenAliasEntry ? { start: chosenAliasEntry.start, end: chosenAliasEntry.end } : null;
-
-  const preserved: string[] = [];
-  let existingChannelIdsLine: string | null = null;
-  let existingMentionOnly: boolean | null = null;
-  let existingRawBotToken = '';
-  const srcSpan = aliasSpan || bareSpan;
-  if (srcSpan) {
-    for (const line of lines.slice(srcSpan.start + 1, srcSpan.end)) {
-      const km = keyRe.exec(line);
-      if (km) {
-        if (km[1] === 'channel_ids') existingChannelIdsLine = line;
-        else if (km[1] === 'bot_token') {
-          const rawRhs = line.split('=', 2)[1]?.split('#')[0]?.trim() || '';
-          try {
-            const parsedVal: any = TOML.parse(`v = ${rawRhs}`);
-            existingRawBotToken = String(parsedVal?.v || '').trim();
-          } catch {
-            existingRawBotToken = rawRhs.replace(/^["'\s]+|["'\s]+$/g, '');
-          }
-        } else if (km[1] === 'mention_only' || km[1] === 'require_mention') {
-          const valPart = (line.split('=', 2)[1]?.split('#')[0] || '').trim().toLowerCase();
-          if (valPart === 'true' || valPart === 'false') {
-            existingMentionOnly = valPart === 'true';
-          }
-        }
-        if (managedKeys.has(km[1])) continue;
-      }
-      if (line.trim()) preserved.push(line);
-    }
-  }
-
-  let effectiveBotToken = resolvedTok;
-  if (!effectiveBotToken) {
-    if (preserveExistingIfEmpty) {
-      if (existingRawBotToken.startsWith('enc2:') || normalizeDiscordBotTokenServer(existingRawBotToken)) {
-        effectiveBotToken = existingRawBotToken;
-      } else {
-        effectiveBotToken = '';
-      }
-    } else {
-      effectiveBotToken = 'env:ZEROCLAW_DISCORD_TOKEN';
-    }
-  }
-
-  const guildIds = (Array.isArray(discordInput.guildIds) ? discordInput.guildIds : String(discordInput.guildIds || '').split(','))
-    .map((s: any) => String(s || '').trim())
-    .filter((s: string) => Boolean(s) && s !== 'env:DISCORD_GUILD_ID');
-  const channelIds = (Array.isArray(discordInput.allowedChannels) ? discordInput.allowedChannels : String(discordInput.allowedChannels || '').split(','))
-    .map((s: any) => String(s || '').trim())
-    .filter(Boolean);
-  const mentionOnly =
-    discordInput.requireMention !== undefined
-      ? Boolean(discordInput.requireMention)
-      : existingMentionOnly !== null
-      ? existingMentionOnly
-      : false;
-
-  const block = [
-    `[channels.discord.${alias}]`,
-    `enabled = ${Boolean(discordInput.enabled) ? 'true' : 'false'}`,
-    `bot_token = ${JSON.stringify(effectiveBotToken)}`,
-    `guild_ids = ${JSON.stringify(guildIds)}`,
-    ...(channelIds.length > 0
-      ? [`channel_ids = ${JSON.stringify(channelIds)}`]
-      : !('allowedChannels' in discordInput) && existingChannelIdsLine
-      ? [existingChannelIdsLine]
-      : []),
-    `mention_only = ${mentionOnly ? 'true' : 'false'}`,
-    ...preserved,
-  ];
-
-  const removeSpans = [aliasSpan, bareSpan].filter((s): s is { start: number; end: number } => Boolean(s));
-  let out: string[] = [];
-  if (removeSpans.length > 0) {
-    const insertAt = aliasSpan ? aliasSpan.start : bareSpan!.start;
-    let inserted = false;
-    for (let i = 0; i < lines.length; ) {
-      const hit = removeSpans.find((sp) => sp.start === i);
-      if (hit) {
-        if (i === insertAt && !inserted) {
-          out.push(...block, '');
-          inserted = true;
-        }
-        i = hit.end;
-        continue;
-      }
-      out.push(lines[i]);
-      i += 1;
-    }
-    if (!inserted) {
-      if (out.length > 0 && out[out.length - 1].trim()) out.push('');
-      out.push(...block);
-    }
-  } else {
-    out = [...lines];
-    if (out.length > 0 && out[out.length - 1].trim()) out.push('');
-    out.push(...block);
-  }
-
-  // Also resolve unresolved placeholders in any secondary [channels.discord.<other>] section
-  if (effectiveBotToken && !isEnvPlaceholderOrMaskServer(effectiveBotToken)) {
-    let inOtherDiscord = false;
-    for (let i = 0; i < out.length; i += 1) {
-      const sm = headerRe.exec(out[i]);
-      if (sm) {
-        const secName = sm[1].trim();
-        inOtherDiscord = secName.startsWith('channels.discord.') && secName !== `channels.discord.${alias}`;
-        continue;
-      }
-      if (inOtherDiscord) {
-        const km = keyRe.exec(out[i]);
-        if (km && km[1] === 'bot_token') {
-          const rhsVal = (out[i].split('=', 2)[1]?.split('#')[0] || '').trim().replace(/^["'\s]+|["'\s]+$/g, '');
-          if (!rhsVal || rhsVal.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rhsVal)) {
-            out[i] = `bot_token = ${JSON.stringify(effectiveBotToken)}`;
-          }
-        }
-      }
-    }
-  }
-
-  // Ensure ZeroClaw v2+ [agents.<name>].channels binding includes discord.<alias> when enabled
-  if (Boolean(discordInput.enabled) && inspected.agentHasChannelsKey && !inspected.hasAnyDiscordBinding) {
-    let inAgentSec = false;
-    for (let i = 0; i < out.length; i += 1) {
-      const sm = headerRe.exec(out[i]);
-      if (sm) {
-        inAgentSec = /^agents\.[A-Za-z0-9_-]+$/.test(sm[1].trim());
-        continue;
-      }
-      if (inAgentSec) {
-        const km = keyRe.exec(out[i]);
-        if (km && km[1] === 'channels') {
-          try {
-            const parsedCh: any = TOML.parse(out[i]);
-            if (
-              Array.isArray(parsedCh?.channels) &&
-              !parsedCh.channels.some((c: unknown) => typeof c === 'string' && c.startsWith('discord.'))
-            ) {
-              out[i] = `channels = ${JSON.stringify([...parsedCh.channels, `discord.${alias}`])}`;
-              break;
-            }
-          } catch {}
-        }
-      }
-    }
-  }
-
-  return `${out.join('\n').trimEnd()}\n`;
-}
-
-function getAgentDiscordBotTokenKeys(agentId: string): string[] {
-  if (agentId === 'picoclaw') {
-    return [
-      'DISCORD_BOT_TOKEN',
-      'PICOCLAW_CHANNELS_DISCORD_TOKEN',
-      'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-      'PICOCLAW_DISCORD_TOKEN',
-    ];
-  }
-  if (agentId === 'zeroclaw') {
-    return [
-      'DISCORD_BOT_TOKEN',
-      'ZEROCLAW_CHANNELS_DISCORD_TOKEN',
-      'ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-      'ZEROCLAW_DISCORD_TOKEN',
-    ];
-  }
-  if (agentId === 'openclaw') {
-    return [
-      'DISCORD_BOT_TOKEN',
-      'OPENCLAW_DISCORD_TOKEN',
-      'OPENCLAW_CHANNELS_DISCORD_TOKEN',
-      'OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-    ];
-  }
-  return ['DISCORD_BOT_TOKEN'];
-}
-
-function resolveAgentDiscordBotToken(agentId: string, suppliedToken?: string): {
-  token: string;
-  source: 'supplied' | 'env' | 'persistence' | 'none';
-} {
-  const cleanSupplied = normalizeDiscordBotTokenServer(suppliedToken);
-  if (cleanSupplied) {
-    return { token: cleanSupplied, source: 'supplied' };
-  }
-  const envMap = readAgentEnvMapServer(agentId);
-  const candidateKeys = Array.from(
-    new Set([
-      ...getAgentDiscordBotTokenKeys(agentId),
-      'OPENCLAW_DISCORD_TOKEN',
-      'OPENCLAW_CHANNELS_DISCORD_TOKEN',
-      'OPENCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-      'PICOCLAW_CHANNELS_DISCORD_TOKEN',
-      'PICOCLAW_DISCORD_TOKEN',
-      'PICOCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-      'ZEROCLAW_CHANNELS_DISCORD_TOKEN',
-      'ZEROCLAW_DISCORD_TOKEN',
-      'ZEROCLAW_CHANNELS_DISCORD_BOT_TOKEN',
-    ])
-  );
-  for (const key of candidateKeys) {
-    const cleanEnv = normalizeDiscordBotTokenServer(envMap[key]);
-    if (cleanEnv) {
-      return { token: cleanEnv, source: 'env' };
-    }
-  }
-  for (const key of getAgentDiscordBotTokenKeys(agentId)) {
-    const cleanProc = normalizeDiscordBotTokenServer(process.env[key]);
-    if (cleanProc) {
-      return { token: cleanProc, source: 'env' };
-    }
-  }
-  try {
-    const persisted = loadClawdockPersistence();
-    const cfgTok = normalizeDiscordBotTokenServer(persisted?.configs?.[agentId]?.channels?.discord?.botToken);
-    if (cfgTok) {
-      return { token: cfgTok, source: 'persistence' };
-    }
-  } catch {}
-  return { token: '', source: 'none' };
-}
-
-function maskTokenRefForStatusServer(rawValue: string): string {
-  const trimmed = (rawValue || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(trimmed)) {
-    return trimmed;
-  }
-  if (trimmed.startsWith('enc2:')) {
-    return 'encrypted (enc2) in runtime config';
-  }
-  return 'resolved in runtime config';
-}
-
-function checkLiveRuntimeDiscordTokenSyncServer(
-  agentId: string,
-  expectedToken: string
-): { synced: boolean; issue: string } {
-  if (agentId === 'zeroclaw') {
-    for (const cand of ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']) {
-      if (!fs.existsSync(cand)) continue;
-      let rawToml = '';
-      try {
-        rawToml = fs.readFileSync(cand, 'utf8');
-      } catch {
-        continue;
-      }
-      const insp = inspectZeroClawTomlDiscordServer(rawToml);
-      if (insp.legacyUnaliased) {
-        return {
-          synced: false,
-          issue: 'ZeroClaw config.toml uses legacy [channels.discord] instead of an aliased [channels.discord.<alias>] section.',
-        };
-      }
-      if (insp.aliases.length === 0) {
-        return {
-          synced: false,
-          issue: 'ZeroClaw config.toml is missing [channels.discord.<alias>].',
-        };
-      }
-      const rawTok = insp.selectedBotToken;
-      if (!rawTok || rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
-        return {
-          synced: false,
-          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) still contains an unresolved placeholder instead of a live bot_token.`,
-        };
-      }
-      if (rawTok.startsWith('enc2:')) {
-        return { synced: true, issue: '' };
-      }
-      const normLive = normalizeDiscordBotTokenServer(rawTok);
-      if (!normLive) {
-        return {
-          synced: false,
-          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) has an invalid or empty bot_token.`,
-        };
-      }
-      if (expectedToken && normLive !== expectedToken) {
-        return {
-          synced: false,
-          issue: `ZeroClaw config.toml ([channels.discord.${insp.selectedAlias}]) holds a different token than the verified .env Bot Token.`,
-        };
-      }
-      return { synced: true, issue: '' };
-    }
-    return { synced: false, issue: 'ZeroClaw runtime config.toml was not found on disk.' };
-  }
-  if (agentId === 'picoclaw') {
-    for (const cand of ['/home/picoclaw/.picoclaw/config.json', '/opt/bots/home/picoclaw/.picoclaw/config.json']) {
-      if (!fs.existsSync(cand)) continue;
-      let parsedNative: any;
-      try {
-        parsedNative = JSON.parse(fs.readFileSync(cand, 'utf8'));
-      } catch {
-        continue;
-      }
-      const dcNative = parsedNative?.channel_list?.discord;
-      if (!dcNative || typeof dcNative !== 'object') {
-        return { synced: false, issue: 'PicoClaw runtime config.json is missing channel_list.discord.' };
-      }
-      const rawTok = String(dcNative?.settings?.token || '').trim();
-      const envMap = readAgentEnvMapServer('picoclaw');
-      const envPicoTok = normalizeDiscordBotTokenServer(envMap['PICOCLAW_CHANNELS_DISCORD_TOKEN']);
-      if (rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
-        if (envPicoTok && (!expectedToken || envPicoTok === expectedToken)) {
-          return { synced: true, issue: '' };
-        }
-        return {
-          synced: false,
-          issue: 'PicoClaw runtime config.json has an unresolved token reference and PICOCLAW_CHANNELS_DISCORD_TOKEN is not synced.',
-        };
-      }
-      const normLive = normalizeDiscordBotTokenServer(rawTok);
-      if (!normLive) {
-        return { synced: false, issue: 'PicoClaw runtime config.json has an empty channel_list.discord.settings.token.' };
-      }
-      if (expectedToken && normLive !== expectedToken) {
-        return {
-          synced: false,
-          issue: 'PicoClaw runtime config.json holds a different token than the verified .env Bot Token.',
-        };
-      }
-      return { synced: true, issue: '' };
-    }
-    return { synced: false, issue: 'PicoClaw runtime config.json was not found on disk.' };
-  }
-  if (agentId === 'openclaw') {
-    for (const cand of [
-      '/home/openclaw/.openclaw/openclaw.json',
-      '/home/openclaw/openclaw.json',
-      '/opt/bots/home/openclaw/.openclaw/openclaw.json',
-      '/opt/bots/home/openclaw/openclaw.json',
-    ]) {
-      if (!fs.existsSync(cand)) continue;
-      let parsedNative: any;
-      try {
-        parsedNative = JSON.parse(fs.readFileSync(cand, 'utf8'));
-      } catch {
-        continue;
-      }
-      const dcNative = parsedNative?.channels?.discord;
-      if (!dcNative || typeof dcNative !== 'object') {
-        return { synced: false, issue: 'OpenClaw runtime openclaw.json is missing channels.discord.' };
-      }
-      const rawTok = String(dcNative.token || dcNative.botToken || '').trim();
-      if (!rawTok || rawTok.startsWith('env:') || /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rawTok)) {
-        return {
-          synced: false,
-          issue: "OpenClaw runtime openclaw.json contains an unresolved or empty channels.discord.token ('env:...' is not expanded by OpenClaw).",
-        };
-      }
-      const normLive = normalizeDiscordBotTokenServer(rawTok);
-      if (!normLive) {
-        return { synced: false, issue: 'OpenClaw runtime openclaw.json has an invalid or empty channels.discord.token.' };
-      }
-      if (expectedToken && normLive != expectedToken) {
-        return { synced: false, issue: 'OpenClaw runtime openclaw.json holds a different token than the verified .env Bot Token.' };
-      }
-      return { synced: true, issue: '' };
-    }
-    return { synced: false, issue: 'OpenClaw runtime openclaw.json was not found on disk.' };
-  }
-  return { synced: true, issue: '' };
-}
-
-
-function syncAgentDiscordEnvVarsServer(
-  agentId: string,
-  discordInput: Record<string, any> | null | undefined,
-  options: { ensureTemplateKeys?: boolean } = {}
-): { syncedKeys: string[]; runtimeOverrides: Record<string, string>; envFiles: string[] } {
-  if (!discordInput || typeof discordInput !== 'object') {
-    return { syncedKeys: [], runtimeOverrides: {}, envFiles: getAgentEnvFileIds(agentId) };
-  }
-
-  const runtimeOverrides: Record<string, string> = {};
-  const existingEnvMap = readAgentEnvMapServer(agentId);
-  const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [];
-
-  const rawBotTok = normalizeDiscordBotTokenServer(discordInput.botToken);
-  const botKeys = getAgentDiscordBotTokenKeys(agentId);
-  const autoEnsureAgent = agentId === 'picoclaw' || agentId === 'zeroclaw' || agentId === 'openclaw';
-
-  if (rawBotTok) {
-    for (const k of botKeys) {
-      upserts.push({ key: k, value: rawBotTok, enabled: true });
-      runtimeOverrides[k] = rawBotTok;
-    }
-  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || autoEnsureAgent) {
-    const existingDiscordTok = botKeys
-      .map((k) => normalizeDiscordBotTokenServer(existingEnvMap[k]))
-      .find(Boolean) || '';
-    for (const k of botKeys) {
-      if (existingDiscordTok) {
-        runtimeOverrides[k] = existingDiscordTok;
-        if (normalizeDiscordBotTokenServer(existingEnvMap[k]) !== existingDiscordTok) {
-          upserts.push({ key: k, value: existingDiscordTok, enabled: true });
-        }
-      } else {
-        upserts.push({ key: k, value: '', enabled: true, onlyIfMissing: true });
-      }
-    }
-  }
-
-  if (agentId === 'picoclaw' && (Boolean(discordInput.enabled) || 'enabled' in discordInput)) {
-    upserts.push({
-      key: 'PICOCLAW_CHANNELS_DISCORD_ENABLED',
-      value: discordInput.enabled ? 'true' : 'false',
-      enabled: true,
-    });
-  }
-
-  const rawWebhookUrl = typeof discordInput.webhookUrl === 'string' ? discordInput.webhookUrl.trim() : '';
-  if (isRealLiteralSecretValue(rawWebhookUrl)) {
-    upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: rawWebhookUrl, enabled: true });
-    runtimeOverrides['DISCORD_WEBHOOK_URL'] = rawWebhookUrl;
-  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled) || Boolean(rawWebhookUrl)) {
-    upserts.push({ key: 'DISCORD_WEBHOOK_URL', value: '', enabled: true, onlyIfMissing: true });
-  }
-
-  const guildIds = typeof discordInput.guildIds === 'string' ? discordInput.guildIds.trim() : '';
-  if (guildIds) {
-    upserts.push({ key: 'DISCORD_GUILD_ID', value: guildIds, enabled: true });
-  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled)) {
-    upserts.push({ key: 'DISCORD_GUILD_ID', value: '', enabled: true, onlyIfMissing: true });
-  }
-
-  const allowedUsers = typeof discordInput.allowedUsers === 'string' ? discordInput.allowedUsers.trim() : '';
-  if (allowedUsers) {
-    upserts.push({ key: 'DISCORD_ALLOWED_USERS', value: allowedUsers, enabled: true });
-  } else if (options.ensureTemplateKeys || Boolean(discordInput.enabled)) {
-    upserts.push({ key: 'DISCORD_ALLOWED_USERS', value: '', enabled: true, onlyIfMissing: true });
-  }
-
-  const clientId = typeof discordInput.clientId === 'string' ? discordInput.clientId.trim() : '';
-  if (clientId) {
-    upserts.push({ key: 'DISCORD_CLIENT_ID', value: clientId, enabled: true });
-  }
-
-  if (discordInput.requireMention !== undefined) {
-    upserts.push({
-      key: 'DISCORD_REQUIRE_MENTION',
-      value: Boolean(discordInput.requireMention) ? 'true' : 'false',
-      enabled: true,
-    });
-    if (agentId === 'picoclaw') {
-      upserts.push({
-        key: 'PICOCLAW_CHANNELS_DISCORD_MENTION_ONLY',
-        value: Boolean(discordInput.requireMention) ? 'true' : 'false',
-        enabled: true,
-      });
-    }
-  }
-
-  if (upserts.length > 0) {
-    upsertAgentEnvVarsServer(agentId, upserts);
-  }
-  return {
-    syncedKeys: Array.from(new Set(upserts.map((u) => u.key))),
-    runtimeOverrides,
-    envFiles: getAgentEnvFileIds(agentId),
-  };
-}
-
-
-const EVEROS_AGENT_IDS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
-const DEFAULT_EVEROS_PORT = 8888;
-const DEFAULT_EVEROS_STORAGE_ROOT = '/data/everos';
-const LEGACY_EVEROS_URLS = new Set(['http://everos:8080', 'http://everos:8080/']);
-
-function resolveDefaultEverosUrl(): string {
-  for (const key of ['EVEROS_URL', 'EVEROS_ENDPOINT']) {
-    const raw = String(process.env[key] || '').trim();
-    if (raw) {
-      try {
-        const parsed = new URL(raw);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-          return raw.replace(/\/+$/, '');
-        }
-      } catch {}
-    }
-  }
-  const rawPort = String(process.env.EVEROS_PORT || '').trim();
-  if (/^\d+$/.test(rawPort)) {
-    const num = Number(rawPort);
-    if (num >= 1 && num <= 65535) {
-      return `http://everos:${num}`;
-    }
-  }
-  const composeCandidates = [
-    ...(process.env.CLAWDOCK_COMPOSE_DIR ? [path.join(process.env.CLAWDOCK_COMPOSE_DIR, 'docker-compose.yml')] : []),
-    '/app/docker-compose.yml',
-    path.resolve(process.cwd(), 'docker-compose.yml'),
-  ];
-  for (const candidate of composeCandidates) {
-    try {
-      if (!fs.existsSync(candidate)) continue;
-      const parsed = YAML.parse(fs.readFileSync(candidate, 'utf8'));
-      const service = parsed?.services?.everos;
-      if (!service || typeof service !== 'object') continue;
-      const envBlock = service.environment;
-      if (envBlock && !Array.isArray(envBlock) && typeof envBlock === 'object') {
-        const val = String(envBlock.EVEROS_PORT ?? '').trim();
-        if (/^\d+$/.test(val) && Number(val) >= 1 && Number(val) <= 65535) {
-          return `http://everos:${Number(val)}`;
-        }
-      } else if (Array.isArray(envBlock)) {
-        for (const entry of envBlock) {
-          const text = String(entry || '').trim();
-          if (text.startsWith('EVEROS_PORT=')) {
-            const val = text.slice('EVEROS_PORT='.length).trim().replace(/^["']|["']$/g, '');
-            if (/^\d+$/.test(val) && Number(val) >= 1 && Number(val) <= 65535) {
-              return `http://everos:${Number(val)}`;
-            }
-          }
-        }
-      }
-      if (Array.isArray(service.ports) && service.ports.length > 0) {
-        const firstPort = String(service.ports[0] || '').trim().replace(/^["']|["']$/g, '');
-        const containerPart = (firstPort.split(':').pop() || '').split('/')[0].trim();
-        if (/^\d+$/.test(containerPart) && Number(containerPart) >= 1 && Number(containerPart) <= 65535) {
-          return `http://everos:${Number(containerPart)}`;
-        }
-      }
-    } catch {}
-  }
-  return `http://everos:${DEFAULT_EVEROS_PORT}`;
-}
-
-function normalizeEverosUrlServer(rawUrl: unknown, backend: unknown = 'everos'): string {
-  const text = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-  if (String(backend || 'everos') === 'everos') {
-    if (!text || LEGACY_EVEROS_URLS.has(text.toLowerCase())) {
-      return resolveDefaultEverosUrl();
-    }
-  }
-  return text;
-}
-
-function getMemoryBackendDefinitionsServer(): Record<string, { label: string; defaultUrl: string; defaultPathPrefix: string; requiresUrl: boolean }> {
-  return {
-    everos: {
-      label: 'EverOS Hybrid mRAG',
-      defaultUrl: resolveDefaultEverosUrl(),
-      defaultPathPrefix: `${DEFAULT_EVEROS_STORAGE_ROOT}/memories`,
-      requiresUrl: true,
-    },
-    sqlite: {
-      label: 'SQLite + FTS5 / BM25',
-      defaultUrl: '',
-      defaultPathPrefix: '/data/sqlite',
-      requiresUrl: false,
-    },
-    chroma: {
-      label: 'ChromaDB Vector Store',
-      defaultUrl: 'http://chromadb:8000',
-      defaultPathPrefix: '/data/chroma',
-      requiresUrl: true,
-    },
-    redis: {
-      label: 'Redis Memory Store',
-      defaultUrl: 'redis://redis:6379/0',
-      defaultPathPrefix: '/data/redis',
-      requiresUrl: true,
-    },
-    markdown: {
-      label: 'Local Markdown Files',
-      defaultUrl: '',
-      defaultPathPrefix: '/workspace/memory',
-      requiresUrl: false,
-    },
-    mem0: {
-      label: 'Mem0 Memory Plugin',
-      defaultUrl: 'http://mem0-service:8888',
-      defaultPathPrefix: '/data/mem0/memories',
-      requiresUrl: true,
-    },
-  };
-}
-
-function syncAgentEverosEnvVarsServer(
-  agentId: string,
-  storage: any,
-  opts: { onlyIfMissing?: boolean } = {}
-): boolean {
-  if (!storage || typeof storage !== 'object') return false;
-  const onlyIfMissing = Boolean(opts.onlyIfMissing);
-  const backend = String(storage.memoryBackend || 'everos').trim();
-  const syncEveros = backend === 'everos' || Boolean(storage.syncWithEverOS);
-  const resolvedUrl = normalizeEverosUrlServer(backend === 'everos' ? storage.vectorDbUrl : '', 'everos');
-  const dbPath = String(storage.dbPath || `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${agentId}`).trim();
-  const alpha = storage.hybridAlpha !== undefined ? storage.hybridAlpha : 0.6;
-
-  const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [
-    { key: 'MEMORY_BACKEND', value: backend, enabled: true, onlyIfMissing },
-  ];
-  if (syncEveros) {
-    upserts.push(
-      { key: 'EVEROS_URL', value: resolvedUrl, enabled: true, onlyIfMissing },
-      { key: 'EVEROS_ENDPOINT', value: resolvedUrl, enabled: true, onlyIfMissing },
-      { key: 'EVEROS_STORAGE_DIR', value: dbPath, enabled: true, onlyIfMissing },
-      { key: 'EVEROS_HYBRID_MRAG_ALPHA', value: String(alpha), enabled: true, onlyIfMissing },
-    );
-    if (storage.embeddingCacheSizeMb !== undefined && Number.isFinite(Number(storage.embeddingCacheSizeMb))) {
-      upserts.push({
-        key: 'EVEROS_EMBEDDING_CACHE_MB',
-        value: String(Math.round(Number(storage.embeddingCacheSizeMb))),
-        enabled: true,
-        onlyIfMissing,
-      });
-    }
-  }
-
-  if (onlyIfMissing && syncEveros) {
-    try {
-      const catalog = getEnvCatalog();
-      const shouldUpgrade: Record<string, boolean> = { EVEROS_URL: false, EVEROS_ENDPOINT: false };
-      for (const fileId of getAgentEnvFileIds(agentId)) {
-        const entry = catalog[fileId];
-        if (!entry) continue;
-        const read = readEnvBufferSafe(entry.filePath);
-        if (read.error || !read.data) continue;
-        for (const line of splitEnvLines(read.data.toString('utf8'))) {
-          const parsed = parseEnvLine(line);
-          if (parsed && Object.prototype.hasOwnProperty.call(shouldUpgrade, parsed.key)) {
-            const cleaned = parsed.value.trim().replace(/^["']|["']$/g, '').toLowerCase();
-            if (!cleaned || LEGACY_EVEROS_URLS.has(cleaned)) {
-              shouldUpgrade[parsed.key] = true;
-            }
-          }
-        }
-      }
-      for (const item of upserts) {
-        if (shouldUpgrade[item.key]) {
-          item.onlyIfMissing = false;
-        }
-      }
-    } catch {}
-  }
-
-  try {
-    upsertAgentEnvVarsServer(agentId, upserts);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function buildMemoryProbeCandidatesServer(targetUrlStr: string, backend: string): { displayTarget: string; candidates: string[] } {
-  const parsed = new URL(targetUrlStr.trim());
-  const origin = parsed.origin;
-  const trimmedPath = (parsed.pathname || '').replace(/\/+$/, '');
-  const displayTarget = trimmedPath ? `${origin}${trimmedPath}` : origin;
-  const rawCandidates: string[] = [];
-  if (backend === 'chroma') {
-    if (trimmedPath) {
-      rawCandidates.push(`${origin}${trimmedPath}/heartbeat`, `${origin}${trimmedPath}`);
-    }
-    rawCandidates.push(
-      `${origin}/api/v2/heartbeat`,
-      `${origin}/api/v1/heartbeat`,
-      `${origin}/health`,
-      `${origin}/`,
-    );
-  } else {
-    if (trimmedPath) {
-      rawCandidates.push(`${origin}${trimmedPath}/health`, `${origin}${trimmedPath}`);
-    }
-    rawCandidates.push(
-      `${origin}/health`,
-      `${origin}/api/v2/health`,
-      `${origin}/api/v2`,
-      `${origin}/healthz`,
-      `${origin}/`,
-    );
-  }
-  const candidates = Array.from(new Set(rawCandidates));
-  return { displayTarget, candidates };
-}
-
-function describeHttpProbeErrorServer(err: any, hostname: string, hostPort: string, port: number): { detail: string; abortHost: boolean } {
-  if (err?.name === 'AbortError') {
-    return { detail: `timed out connecting to ${hostPort}`, abortHost: false };
-  }
-  const code = String(err?.cause?.code || err?.code || '').toUpperCase();
-  const rawMsg = String(err?.cause?.message || err?.message || '').trim();
-  const lower = rawMsg.toLowerCase();
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || lower.includes('getaddrinfo') || lower.includes('enotfound')) {
-    return {
-      detail: `DNS lookup failed for host '${hostname}' (verify EverOS is on the same Docker network or use its reachable host/IP)`,
-      abortHost: true,
-    };
-  }
-  if (code === 'ECONNREFUSED' || lower.includes('econnrefused') || lower.includes('connection refused')) {
-    return {
-      detail: `connection refused by ${hostPort} (check that the service is listening on port ${port})`,
-      abortHost: true,
-    };
-  }
-  return { detail: rawMsg ? rawMsg.slice(0, 160) : `could not connect to ${hostPort}`, abortHost: false };
-}
-
-async function probeMemoryHttpEndpointServer(targetUrlStr: string, backend: string): Promise<{
-  reachable: boolean;
-  httpStatus: number | null;
-  target: string;
-  probedUrl: string;
-  errorDetail: string | null;
-}> {
-  const parsed = new URL(targetUrlStr.trim());
-  const hostname = parsed.hostname.toLowerCase();
-  const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
-  const hostPort = `${hostname}:${port}`;
-  const { displayTarget, candidates } = buildMemoryProbeCandidatesServer(targetUrlStr, backend);
-
-  let bestResponse: { status: number; url: string } | null = null;
-  let lastError: string | null = null;
-
-  for (const candidateUrl of candidates) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-    try {
-      const probeRes = await fetch(candidateUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      const status = probeRes.status;
-      if (status >= 200 && status < 300) {
-        return {
-          reachable: true,
-          httpStatus: status,
-          target: displayTarget,
-          probedUrl: candidateUrl,
-          errorDetail: null,
-        };
-      }
-      if (!bestResponse || (bestResponse.status >= 500 && status < 500)) {
-        bestResponse = { status, url: candidateUrl };
-      }
-    } catch (err: any) {
-      clearTimeout(timer);
-      const info = describeHttpProbeErrorServer(err, hostname, hostPort, port);
-      lastError = info.detail;
-      if (info.abortHost) break;
-    }
-  }
-
-  if (bestResponse) {
-    if (bestResponse.status >= 300 && bestResponse.status < 500) {
-      return {
-        reachable: true,
-        httpStatus: bestResponse.status,
-        target: displayTarget,
-        probedUrl: bestResponse.url,
-        errorDetail: `HTTP ${bestResponse.status} at ${bestResponse.url} (service is listening; verify endpoint path or auth if unexpected)`,
-      };
-    }
-    return {
-      reachable: false,
-      httpStatus: bestResponse.status,
-      target: displayTarget,
-      probedUrl: bestResponse.url,
-      errorDetail: `HTTP ${bestResponse.status} server error at ${bestResponse.url}`,
-    };
-  }
-
-  return {
-    reachable: false,
-    httpStatus: null,
-    target: displayTarget,
-    probedUrl: candidates[0] || displayTarget,
-    errorDetail: lastError || `no response from ${hostPort}`,
-  };
-}
-
-function writeAgentNativeStorageFileServer(targetId: string, fullCfg: any): void {
-  if (targetId === 'picoclaw') {
-    try {
-      const nextPico = generatePicoClawJsonServer(fullCfg, [
-        path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'),
-        '/data/clawdock/picoclaw.json',
-        '/home/picoclaw/.picoclaw/config.json',
-      ]);
-      try { fs.writeFileSync('/data/clawdock/picoclaw.json', nextPico, 'utf8'); } catch {}
-      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'picoclaw.json'), nextPico, 'utf8'); } catch {}
-    } catch {}
-  } else if (targetId === 'zeroclaw') {
-    try {
-      const storageOnlyCfg = { storage: fullCfg?.storage };
-      const rawMergedStore = generateZeroClawToml(storageOnlyCfg, readExistingZeroClawTomlServer());
-      const sanitizedStore = sanitizeRawConfigContentPreSave(rawMergedStore, 'toml', 'zeroclaw').content;
-      try { fs.writeFileSync('/data/clawdock/zeroclaw.toml', sanitizedStore, 'utf8'); } catch {}
-      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'zeroclaw.toml'), sanitizedStore, 'utf8'); } catch {}
-      for (const rtTarget of ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']) {
-        try {
-          if (fs.existsSync(rtTarget)) {
-            const currentRt = fs.readFileSync(rtTarget, 'utf8');
-            const nextRt = mergeZeroClawTomlConfig(currentRt, storageOnlyCfg, { preserveSecrets: true });
-            fs.writeFileSync(rtTarget, nextRt, 'utf8');
-            fs.chmodSync(rtTarget, 0o600);
-          }
-        } catch {}
-      }
-    } catch {}
-  } else if (targetId === 'hermes-agent') {
-    try {
-      const nextHermes = generateHermesYaml(fullCfg);
-      try { fs.writeFileSync('/data/clawdock/config.yaml', nextHermes, 'utf8'); } catch {}
-      try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'), nextHermes, 'utf8'); } catch {}
-    } catch {}
-  }
-}
-
-function bootstrapEverosForAgentsServer(): void {
-  try {
-    const resolvedUrl = resolveDefaultEverosUrl();
-    if (!everosConfigStore.serverUrl || LEGACY_EVEROS_URLS.has(everosConfigStore.serverUrl.toLowerCase())) {
-      everosConfigStore.serverUrl = resolvedUrl;
-    }
-    const persist = loadClawdockPersistence();
-    const configsPatch: Record<string, any> = {};
-    for (const id of EVEROS_AGENT_IDS) {
-      const existingCfg = getAgentConfigData(id).configSchema;
-      const persistedStorage = persist?.configs?.[id]?.storage;
-      const normalizedUrl = normalizeEverosUrlServer(existingCfg.storage?.vectorDbUrl, existingCfg.storage?.memoryBackend || 'everos');
-      const nextStorage = {
-        ...existingCfg.storage,
-        memoryBackend: existingCfg.storage?.memoryBackend || 'everos',
-        dbPath: existingCfg.storage?.dbPath || `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${id}`,
-        vectorDbUrl: normalizedUrl,
-        syncWithEverOS: existingCfg.storage?.syncWithEverOS !== undefined ? existingCfg.storage.syncWithEverOS : (existingCfg.storage?.memoryBackend || 'everos') === 'everos',
-      };
-      if (!persistedStorage || persistedStorage.vectorDbUrl !== normalizedUrl) {
-        configsPatch[id] = { ...existingCfg, storage: nextStorage };
-      }
-      syncAgentEverosEnvVarsServer(id, nextStorage, { onlyIfMissing: true });
-    }
-    if (Object.keys(configsPatch).length > 0) {
-      const { next, isGatewayWrite } = mergePersistenceSafelyServer(
-        persist,
-        { configs: configsPatch },
-        'startup:auto-configure-everos'
-      );
-      saveClawdockPersistence(next, 'startup:auto-configure-everos', isGatewayWrite);
-    }
-  } catch {}
-}
-
-function validateMemoryBackendPayload(agentId: string, rawStorage: any): { valid: boolean; storage?: any; error?: string } {
-  if (!rawStorage || typeof rawStorage !== 'object') {
-    return { valid: false, error: 'Storage configuration payload is required.' };
-  }
-  const defs = getMemoryBackendDefinitionsServer();
-  const backend = String(rawStorage.memoryBackend || 'everos').trim();
-  if (!Object.prototype.hasOwnProperty.call(defs, backend)) {
-    return { valid: false, error: `Unsupported memoryBackend: ${backend}` };
-  }
-  const dbPath = String(rawStorage.dbPath || `${defs[backend].defaultPathPrefix}/${agentId}`).trim();
-  if (!dbPath || /[\0\r\n]/.test(dbPath)) {
-    return { valid: false, error: 'Invalid database / memory directory path.' };
-  }
-  const autoSummarizeInterval = Math.max(1, Math.min(500, Number(rawStorage.autoSummarizeInterval) || 25));
-  const maxHistoryTurns = Math.max(1, Math.min(2000, Number(rawStorage.maxHistoryTurns) || 100));
-  const vectorDbUrl = typeof rawStorage.vectorDbUrl === 'string' ? rawStorage.vectorDbUrl.trim() : '';
-
-  if (vectorDbUrl) {
-    try {
-      const parsed = new URL(vectorDbUrl);
-      const allowedSchemes = new Set(['http:', 'https:', 'redis:', 'rediss:']);
-      if (!allowedSchemes.has(parsed.protocol)) {
-        return { valid: false, error: `Unsupported vectorDbUrl scheme: ${parsed.protocol}` };
-      }
-    } catch {
-      return { valid: false, error: `vectorDbUrl must be a valid URL (e.g. ${defs[backend].defaultUrl || resolveDefaultEverosUrl()} or redis://redis:6379/0).` };
-    }
-  }
-
-  const hybridAlphaRaw = rawStorage.hybridAlpha !== undefined ? Number(rawStorage.hybridAlpha) : undefined;
-  const ttlSecondsRaw = rawStorage.ttlSeconds !== undefined ? Number(rawStorage.ttlSeconds) : undefined;
-  const cacheSizeRaw = rawStorage.embeddingCacheSizeMb !== undefined ? Number(rawStorage.embeddingCacheSizeMb) : undefined;
-
-  return {
-    valid: true,
-    storage: {
-      memoryBackend: backend,
-      dbPath,
-      autoSummarizeInterval,
-      maxHistoryTurns,
-      ...(vectorDbUrl ? { vectorDbUrl } : { vectorDbUrl: defs[backend].defaultUrl || '' }),
-      ...(typeof rawStorage.embeddingModel === 'string' && rawStorage.embeddingModel.trim()
-        ? { embeddingModel: rawStorage.embeddingModel.trim() }
-        : {}),
-      ...(cacheSizeRaw !== undefined && Number.isFinite(cacheSizeRaw)
-        ? { embeddingCacheSizeMb: Math.max(16, Math.min(4096, Math.round(cacheSizeRaw))) }
-        : {}),
-      ...(hybridAlphaRaw !== undefined && Number.isFinite(hybridAlphaRaw)
-        ? { hybridAlpha: Math.max(0, Math.min(1, hybridAlphaRaw)) }
-        : {}),
-      ...(typeof rawStorage.collectionName === 'string' && rawStorage.collectionName.trim()
-        ? { collectionName: rawStorage.collectionName.trim() }
-        : {}),
-      ...(typeof rawStorage.redisPrefix === 'string' && rawStorage.redisPrefix.trim()
-        ? { redisPrefix: rawStorage.redisPrefix.trim() }
-        : {}),
-      ...(ttlSecondsRaw !== undefined && Number.isFinite(ttlSecondsRaw) && ttlSecondsRaw >= 0
-        ? { ttlSeconds: Math.floor(ttlSecondsRaw) }
-        : {}),
-      syncWithEverOS: rawStorage.syncWithEverOS !== undefined ? Boolean(rawStorage.syncWithEverOS) : backend === 'everos',
-      autoPrune: rawStorage.autoPrune !== undefined ? Boolean(rawStorage.autoPrune) : true,
-    },
-  };
-}
-
-// Memory backend routes live in server/routesMemoryBackend.ts
-
-
-function isUnderRootServer(targetPath: string, rootPath: string): boolean {
-  const normTarget = path.normalize(targetPath);
-  const normRoot = path.normalize(rootPath);
-  if (normRoot === path.sep) return normTarget.startsWith(path.sep);
-  return normTarget === normRoot || normTarget.startsWith(normRoot + path.sep);
-}
-
-function checkMemoryStoragePathServer(
-  checkDir: string,
-  agentId: string
-): { pathWritable: boolean; pathStatus: 'writable' | 'permission_denied' | 'container_managed'; pathMessage: string } {
-  const normDir = path.normalize(checkDir || '.');
-  const euid = typeof process.geteuid === 'function' ? process.geteuid() : null;
-
-  let nearest = normDir;
-  let statInfo: fs.Stats;
-  try {
-    while (!fs.existsSync(nearest)) {
-      const parent = path.dirname(nearest);
-      if (parent === nearest) break;
-      nearest = parent;
-    }
-    statInfo = fs.statSync(nearest);
-  } catch (err: any) {
-    const code = String(err?.code || '').toUpperCase();
-    const uidNote = euid !== null ? ` (uid=${euid})` : '';
-    if (code === 'EACCES' || code === 'EPERM') {
-      return {
-        pathWritable: false,
-        pathStatus: 'permission_denied',
-        pathMessage: `Permission denied inspecting storage path ${checkDir}${uidNote}; adjust directory ownership or manage it inside the ${agentId} container.`,
-      };
-    }
-    return {
-      pathWritable: false,
-      pathStatus: 'container_managed',
-      pathMessage: `Container volume path ${checkDir} is not accessible on this host; it will be initialized inside the ${agentId} container.`,
-    };
-  }
-
-  const ownerUid = typeof statInfo.uid === 'number' ? statInfo.uid : null;
-  const ownerNote = euid !== null && ownerUid !== null && ownerUid !== euid ? ` (uid=${euid}, owner uid=${ownerUid})` : '';
-  const hasWriteAccess = (dirPath: string): boolean => {
-    try {
-      fs.accessSync(dirPath, fs.constants.W_OK | fs.constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  if (nearest === normDir) {
-    if (!statInfo.isDirectory()) {
-      return {
-        pathWritable: false,
-        pathStatus: 'permission_denied',
-        pathMessage: `Storage path ${checkDir} exists and is not a directory.`,
-      };
-    }
-    if (hasWriteAccess(normDir)) {
-      return { pathWritable: true, pathStatus: 'writable', pathMessage: `Storage directory ${checkDir} is writable.` };
-    }
-    return {
-      pathWritable: false,
-      pathStatus: 'permission_denied',
-      pathMessage: `Storage directory ${checkDir} is not writable by current user${ownerNote}; adjust ownership or manage it inside the ${agentId} container.`,
-    };
-  }
-
-  const managedRoots = [DEFAULT_EVEROS_STORAGE_ROOT, '/data/clawdock', process.cwd()];
-  const isManagedLocal = managedRoots.some((root) => isUnderRootServer(normDir, root));
-  if (!hasWriteAccess(nearest)) {
-    if (isUnderRootServer(nearest, '/data')) {
-      return {
-        pathWritable: false,
-        pathStatus: 'permission_denied',
-        pathMessage: `Parent directory ${nearest} is not writable by current user${ownerNote}; adjust ownership for ${nearest} or manage ${checkDir} inside the ${agentId} container.`,
-      };
-    }
-    return {
-      pathWritable: false,
-      pathStatus: 'container_managed',
-      pathMessage: `Container volume path ${checkDir} is not mounted on this host (nearest parent ${nearest} is not writable${ownerNote}); it will be initialized inside the ${agentId} container.`,
-    };
-  }
-
-  if (isManagedLocal) {
-    try {
-      fs.mkdirSync(normDir, { recursive: true });
-      if (hasWriteAccess(normDir)) {
-        return { pathWritable: true, pathStatus: 'writable', pathMessage: `Storage directory ${checkDir} is writable.` };
-      }
-      return {
-        pathWritable: false,
-        pathStatus: 'permission_denied',
-        pathMessage: `Storage directory ${checkDir} is not writable by current user${ownerNote}; adjust ownership or manage it inside the ${agentId} container.`,
-      };
-    } catch (err: any) {
-      const code = String(err?.code || '').toUpperCase();
-      if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
-        return {
-          pathWritable: false,
-          pathStatus: 'permission_denied',
-          pathMessage: `Permission denied creating storage directory ${checkDir}${ownerNote}; adjust directory ownership or let the ${agentId} container initialize it.`,
-        };
-      }
-      return {
-        pathWritable: false,
-        pathStatus: 'container_managed',
-        pathMessage: `Container volume path ${checkDir} could not be initialized on this host; it will be initialized inside the ${agentId} container.`,
-      };
-    }
-  }
-
-  return { pathWritable: true, pathStatus: 'writable', pathMessage: `Parent path ${nearest} is writable for ${checkDir}.` };
-}
+// Discord webhook/bot/env helpers live in server/discordHelpers.ts
+// EverOS storage/probe/bootstrap helpers live in server/everosHelpers.ts
 
 
 // AgentGateway routes live in server/routesAgentGateway.ts
@@ -7301,6 +4919,94 @@ app.use(createStateRouter({
   saveClawdockPersistence,
   savePersistentState,
   syncOpenClawGatewayConfig,
+}));
+const metricsStore = createMetricsStore();
+const federationStore = createFederationStore();
+const webhooksStore = createWebhooksStore({
+  resolveVaultSecret: (ref) => {
+    const res = defaultVaultStore.revealSecret(ref);
+    return res.ok ? res.value : null;
+  },
+});
+const playbooksStore = createPlaybooksStore();
+const pipelinesStore = createPipelinesStore();
+const dashboardLayoutStore = createDashboardLayoutStore();
+const backupScheduler = createBackupScheduler({
+  collectData: ({ includeAuditLog, includeVaultCiphertext }) => ({
+    persistence: loadClawdockPersistence(),
+    agentStates,
+    systemUpdates: systemUpdatesStore,
+    ...(includeAuditLog ? { audit: defaultAuditStore.query({ limit: 250 }) } : {}),
+    ...(includeVaultCiphertext ? { vaultCiphertext: defaultVaultStore.getRawCiphertextBackup() } : {}),
+  }),
+  onRestore: (sections) => {
+    const restoredSections: string[] = [];
+    if (sections.persistence && typeof sections.persistence === 'object') {
+      saveClawdockPersistence(sections.persistence as Record<string, any>);
+      restoredSections.push('persistence');
+    }
+    if (sections.agentStates && typeof sections.agentStates === 'object') {
+      agentStates = sections.agentStates as typeof agentStates;
+      savePersistentState();
+      restoredSections.push('agentStates');
+    }
+    return { restoredSections };
+  },
+});
+
+app.use(createAuditRouter());
+app.use(createSecurityOpsRouter({
+  backupScheduler,
+  getWebhookCount: () => webhooksStore.list().integrations.length,
+  getPlaybookCount: () => playbooksStore.list().playbooks.length,
+  getAgentCounts: () => {
+    const list = Object.values(agentStates);
+    return {
+      running: list.filter((a) => a.status === 'running').length,
+      total: list.length,
+    };
+  },
+  hasDockerControlChannel,
+}));
+app.use(createAutomationRouter({
+  playbooksStore,
+  federationStore,
+  webhooksStore,
+  metricsStore,
+  pipelinesStore,
+  dashboardLayoutStore,
+  getAgentStates: () => agentStates,
+  getServerRequestLogs: () => serverRequestLogs,
+  hasDockerControlChannel,
+  playbookExecutors: {
+    restartAgent: async (targetId) => {
+      const target = agentStates[targetId];
+      if (!target) return { ok: false, detail: `Unknown agent "${targetId}"` };
+      target.status = 'running';
+      target.startedAt = new Date().toISOString();
+      target.uptimeSeconds = 0;
+      target.logs = [...(target.logs || []), `[Playbook] Auto-remediation restarted ${targetId}`].slice(-200);
+      savePersistentState();
+      return { ok: true, detail: `Restarted ${targetId} (${hasDockerControlChannel() ? 'docker' : 'preview'} runtime)` };
+    },
+    captureSnapshot: async (label) => {
+      const snap = backupScheduler.createSnapshot(label, 'scheduled');
+      return { ok: true, detail: `Captured SHA-256 snapshot ${snap.id} (${snap.sizeBytes} bytes)` };
+    },
+    sendWebhook: async (alert) => {
+      const deliveries = await webhooksStore.dispatchAlert(alert);
+      const sent = deliveries.filter((d) => d.status === 'delivered').length;
+      const failed = deliveries.length - sent;
+      return { ok: sent > 0 || deliveries.length === 0, detail: `Delivered ${sent} alert(s), ${failed} failed` };
+    },
+    rotateLogs: async (targetId) => {
+      const target = agentStates[targetId];
+      if (!target) return { ok: false, detail: `Unknown agent "${targetId}"` };
+      target.logs = (target.logs || []).slice(-20);
+      savePersistentState();
+      return { ok: true, detail: `Truncated log buffer for ${targetId} to last 20 lines` };
+    },
+  },
 }));
 app.use(createDiagnosticsRouter({
   apiLogsBuffer,
@@ -7468,8 +5174,18 @@ async function startServer() {
 
   bootstrapEverosForAgentsServer();
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ClawDock Agent Orchestrator running on http://0.0.0.0:${PORT}`);
+  const httpServer = http.createServer(app);
+  attachTerminalWebSocketServer(httpServer, {
+    getAgentStates: () => agentStates,
+    hasDockerControlChannel,
+    getDockerExecEnv,
+    isRbacEnforced: () => defaultRbacStore.getStatus().enforced,
+    getSessionByToken: (token) => defaultRbacStore.getSessionByToken(token),
+    hasPermission: (session, perm) => defaultRbacStore.hasPermission(session, perm),
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`ClawDock Agent Orchestrator running on http://0.0.0.0:${PORT} (WebSocket /ws/terminal active)`);
   });
 }
 

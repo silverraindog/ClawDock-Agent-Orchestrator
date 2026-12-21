@@ -22,6 +22,20 @@ const AGENT_STATES_KEY = 'clawdock_agent_states_v2';
 const UPDATES_KEY = 'clawdock_updates_v2';
 const PRESETS_KEY = 'clawdock_presets_v2';
 
+let inMemoryApiToken = '';
+
+export function setApiClientToken(token: string): void {
+  inMemoryApiToken = typeof token === 'string' ? token.trim() : '';
+}
+
+export function getApiClientToken(): string {
+  return inMemoryApiToken;
+}
+
+export function getApiAuthHeaders(): Record<string, string> {
+  return inMemoryApiToken ? { 'X-ClawDock-Token': inMemoryApiToken } : {};
+}
+
 export interface ModelOptionItem {
   value: string;
   label: string;

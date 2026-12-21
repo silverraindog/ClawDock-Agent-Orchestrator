@@ -1,4 +1,5 @@
 import type { AgentId } from '../../types';
+import { getApiAuthHeaders } from './core';
 
 export interface DiscordGatewayStatusResponse {
   success: boolean;
@@ -51,7 +52,7 @@ export async function testDiscordBotToken(
   try {
     const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-bot`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ botToken: botToken || '' }),
     });
     const data = await res.json().catch(() => ({}));
@@ -116,7 +117,7 @@ export async function checkDiscordWebhookHandshake(
       `/api/agents/${encodeURIComponent(agentId)}/discord/webhook-health`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({ webhookUrl: trimmed }),
         signal,
       }
@@ -217,7 +218,7 @@ export async function syncAgentDiscordEnvVars(
   try {
     const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/sync-env`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify(discord),
     });
     const data = await res.json().catch(() => ({}));

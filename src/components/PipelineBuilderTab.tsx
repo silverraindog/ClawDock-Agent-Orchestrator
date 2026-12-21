@@ -1,0 +1,477 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Workflow,
+  Plus,
+  Save,
+  Play,
+  Trash2,
+  Download,
+  Link2,
+  CheckCircle2,
+  Zap,
+  Bot,
+  Server,
+  Boxes,
+  GitBranch,
+  Webhook,
+  X,
+} from 'lucide-react';
+import { opsApi } from '../utils/api/enterprise';
+
+type NodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook';
+
+interface PipelineNode {
+  id: string;
+  label: string;
+  kind: NodeKind;
+  x: number;
+  y: number;
+  config: Record<string, string | number | boolean>;
+}
+
+interface PipelineEdge {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+}
+
+interface PipelineRecord {
+  id: string;
+  name: string;
+  description: string;
+  nodes: PipelineNode[];
+  edges: PipelineEdge[];
+  updatedAt: string;
+  lastRunAt: string | null;
+}
+
+const NODE_STYLE: Record<NodeKind, { icon: React.ComponentType<{ className?: string }>; badge: string; border: string }> = {
+  trigger: { icon: Zap, badge: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', border: 'border-amber-500/40' },
+  agent: { icon: Bot, badge: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', border: 'border-indigo-500/40' },
+  mcp: { icon: Server, badge: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300', border: 'border-cyan-500/40' },
+  skill: { icon: Boxes, badge: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', border: 'border-emerald-500/40' },
+  router: { icon: GitBranch, badge: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', border: 'border-violet-500/40' },
+  webhook: { icon: Webhook, badge: 'bg-rose-500/15 text-rose-700 dark:text-rose-300', border: 'border-rose-500/40' },
+};
+
+const NODE_W = 164;
+const NODE_H = 66;
+
+interface PipelineBuilderTabProps {
+  onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+}
+
+export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToast }) => {
+  const [pipelines, setPipelines] = useState<PipelineRecord[]>([]);
+  const [activeId, setActiveId] = useState<string>('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [nodes, setNodes] = useState<PipelineNode[]>([]);
+  const [edges, setEdges] = useState<PipelineEdge[]>([]);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [connectFromId, setConnectFromId] = useState<string | null>(null);
+  const [dryRunSteps, setDryRunSteps] = useState<Array<{ step: number; nodeId: string; label: string; durationMs: number; outputSummary: string }>>([]);
+  const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const dragRef = useRef<{ nodeId: string; offsetX: number; offsetY: number } | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+
+  const loadPipelines = async () => {
+    try {
+      const data = await opsApi.pipelines();
+      const list: PipelineRecord[] = Array.isArray(data.pipelines) ? data.pipelines : [];
+      setPipelines(list);
+      if (list.length > 0 && !activeId) {
+        selectPipeline(list[0]);
+      }
+    } catch (err: any) {
+      onAddToast?.('error', 'Pipeline Load Failed', err?.message);
+    }
+  };
+
+  const selectPipeline = (p: PipelineRecord) => {
+    setActiveId(p.id);
+    setName(p.name);
+    setDescription(p.description);
+    setNodes(p.nodes);
+    setEdges(p.edges);
+    setSelectedNodeId(null);
+    setConnectFromId(null);
+    setDryRunSteps([]);
+    setHighlightedNodeId(null);
+  };
+
+  useEffect(() => {
+    void loadPipelines();
+  }, []);
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!dragRef.current || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const nx = Math.max(12, Math.min(980, e.clientX - rect.left - dragRef.current.offsetX));
+    const ny = Math.max(12, Math.min(360, e.clientY - rect.top - dragRef.current.offsetY));
+    const id = dragRef.current.nodeId;
+    setNodes((prev) => prev.map((n) => (n.id === id ? { ...n, x: Math.round(nx), y: Math.round(ny) } : n)));
+  };
+
+  const handlePointerUp = () => {
+    dragRef.current = null;
+  };
+
+  const addNode = (kind: NodeKind) => {
+    const id = `n_${Date.now().toString(36)}`;
+    const next: PipelineNode = {
+      id,
+      label: `New ${kind.toUpperCase()}`,
+      kind,
+      x: 80 + ((nodes.length * 42) % 600),
+      y: 60 + ((nodes.length * 36) % 240),
+      config: {},
+    };
+    setNodes((prev) => [...prev, next]);
+    setSelectedNodeId(id);
+  };
+
+  const handlePortClick = (nodeId: string) => {
+    if (!connectFromId) {
+      setConnectFromId(nodeId);
+      return;
+    }
+    if (connectFromId === nodeId) {
+      setConnectFromId(null);
+      return;
+    }
+    const exists = edges.some((e) => e.from === connectFromId && e.to === nodeId);
+    if (!exists) {
+      setEdges((prev) => [...prev, { id: `e_${Date.now().toString(36)}`, from: connectFromId, to: nodeId }]);
+    }
+    setConnectFromId(null);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const res = await opsApi.savePipeline({ id: activeId || undefined, name, description, nodes, edges });
+      onAddToast?.('success', 'Pipeline Saved', `Validated ${nodes.length} nodes and ${edges.length} links.`);
+      setActiveId(res.pipeline.id);
+      await loadPipelines();
+    } catch (err: any) {
+      onAddToast?.('error', 'Save Blocked', err?.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDryRun = async () => {
+    if (!activeId) return;
+    try {
+      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges });
+      const res = await opsApi.dryRunPipeline(activeId);
+      const steps = Array.isArray(res.steps) ? res.steps : [];
+      setDryRunSteps(steps);
+      steps.forEach((st: any, idx: number) => {
+        window.setTimeout(() => setHighlightedNodeId(st.nodeId), idx * 450);
+      });
+      window.setTimeout(() => setHighlightedNodeId(null), steps.length * 450 + 500);
+      onAddToast?.('success', 'Pipeline Dry-Run Complete', `Executed ${steps.length} topological stages.`);
+    } catch (err: any) {
+      onAddToast?.('error', 'Dry-Run Failed', err?.message);
+    }
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify({ name, description, nodes, edges }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'pipeline'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
+  const nodeMap = new Map<string, PipelineNode>(nodes.map((n) => [n.id, n]));
+
+  return (
+    <div className="space-y-4">
+      <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+            <Workflow className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">MCP Agent Pipeline Visualizer</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Drag nodes to arrange, click link icons to wire stages, and validate DAG execution order.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={activeId}
+            onChange={(e) => {
+              const found = pipelines.find((p) => p.id === e.target.value);
+              if (found) selectPipeline(found);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200"
+          >
+            {pipelines.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveId('');
+              setName('New Agent Pipeline');
+              setDescription('');
+              setNodes([{ id: 'n_start', label: 'Trigger', kind: 'trigger', x: 80, y: 140, config: {} }]);
+              setEdges([]);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New
+          </button>
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
+          >
+            <Download className="w-3.5 h-3.5" />
+            JSON
+          </button>
+          <button
+            type="button"
+            onClick={handleDryRun}
+            disabled={!activeId}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+          >
+            <Play className="w-3.5 h-3.5" />
+            Dry-Run
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Save
+          </button>
+        </div>
+      </div>
+
+      {/* Node Palette & Metadata */}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Pipeline name"
+          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white w-64"
+        />
+        <span className="text-[11px] text-slate-500 font-medium ml-2">Add Node:</span>
+        {(['trigger', 'agent', 'mcp', 'skill', 'router', 'webhook'] as NodeKind[]).map((kind) => {
+          const Icon = NODE_STYLE[kind].icon;
+          return (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => addNode(kind)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-xs font-medium capitalize text-slate-700 dark:text-slate-200"
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {kind}
+            </button>
+          );
+        })}
+        {connectFromId && (
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[11px] font-medium">
+            <Link2 className="w-3 h-3" />
+            Select destination node to connect
+            <button type="button" onClick={() => setConnectFromId(null)} className="ml-1">
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        )}
+      </div>
+
+      {/* Canvas + Inspector */}
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-4">
+        <div
+          ref={canvasRef}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerUp}
+          className="xl:col-span-3 relative h-[440px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-auto select-none"
+        >
+          <div className="relative min-w-[1160px] h-[420px]">
+            <svg className="absolute inset-0 w-full h-full pointer-events-none">
+              <defs>
+                <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L7,3 z" fill="#6366f1" />
+                </marker>
+              </defs>
+              {edges.map((edge) => {
+                const a = nodeMap.get(edge.from);
+                const b = nodeMap.get(edge.to);
+                if (!a || !b) return null;
+                const x1 = a.x + NODE_W;
+                const y1 = a.y + NODE_H / 2;
+                const x2 = b.x;
+                const y2 = b.y + NODE_H / 2;
+                const mx = (x1 + x2) / 2;
+                return (
+                  <g key={edge.id}>
+                    <path
+                      d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke={highlightedNodeId === edge.to ? '#10b981' : '#6366f1'}
+                      strokeWidth={highlightedNodeId === edge.to ? 3 : 2}
+                      strokeOpacity={0.75}
+                      markerEnd="url(#arrow)"
+                    />
+                    {edge.label && (
+                      <text x={mx} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">
+                        {edge.label}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            {nodes.map((node) => {
+              const style = NODE_STYLE[node.kind] || NODE_STYLE.agent;
+              const Icon = style.icon;
+              const isSelected = selectedNodeId === node.id;
+              const isActive = highlightedNodeId === node.id;
+              const isLinkSource = connectFromId === node.id;
+              return (
+                <div
+                  key={node.id}
+                  style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
+                  onPointerDown={(e) => {
+                    if ((e.target as HTMLElement).closest('button')) return;
+                    if (!canvasRef.current) return;
+                    const rect = canvasRef.current.getBoundingClientRect();
+                    dragRef.current = {
+                      nodeId: node.id,
+                      offsetX: e.clientX - rect.left - node.x,
+                      offsetY: e.clientY - rect.top - node.y,
+                    };
+                    setSelectedNodeId(node.id);
+                  }}
+                  className={`absolute rounded-xl border bg-white dark:bg-slate-900 p-2.5 shadow-sm cursor-grab active:cursor-grabbing transition-shadow ${
+                    isActive
+                      ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-emerald-500/20'
+                      : isSelected
+                        ? 'ring-2 ring-indigo-500 border-indigo-500'
+                        : isLinkSource
+                          ? 'ring-2 ring-amber-400 border-amber-400'
+                          : style.border
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${style.badge}`}>
+                      <Icon className="w-2.5 h-2.5" />
+                      {node.kind}
+                    </span>
+                    <button
+                      type="button"
+                      title={connectFromId ? 'Connect to this node' : 'Start connection from this node'}
+                      onClick={() => handlePortClick(node.id)}
+                      className="p-0.5 rounded hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-500"
+                    >
+                      <Link2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">{node.label}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Inspector */}
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 space-y-4">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Node Inspector</h3>
+          {selectedNode ? (
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Label</label>
+                <input
+                  type="text"
+                  value={selectedNode.label}
+                  onChange={(e) =>
+                    setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, label: e.target.value } : n)))
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Outgoing Edges</label>
+                <div className="space-y-1">
+                  {edges.filter((e) => e.from === selectedNode.id).length === 0 ? (
+                    <div className="text-[11px] text-slate-400 italic">No outgoing links</div>
+                  ) : (
+                    edges
+                      .filter((e) => e.from === selectedNode.id)
+                      .map((e) => (
+                        <div key={e.id} className="flex items-center justify-between px-2 py-1 rounded bg-slate-100 dark:bg-slate-800">
+                          <span className="truncate">→ {nodeMap.get(e.to)?.label || e.to}</span>
+                          <button
+                            type="button"
+                            onClick={() => setEdges((prev) => prev.filter((item) => item.id !== e.id))}
+                            className="text-rose-500 hover:text-rose-400 ml-2"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNodes((prev) => prev.filter((n) => n.id !== selectedNode.id));
+                  setEdges((prev) => prev.filter((e) => e.from !== selectedNode.id && e.to !== selectedNode.id));
+                  setSelectedNodeId(null);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Node
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 italic">Click any node on the canvas to edit its label, inspect links, or delete it.</p>
+          )}
+
+          {dryRunSteps.length > 0 && (
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Dry-Run Execution Trace
+              </div>
+              {dryRunSteps.map((st) => (
+                <div key={st.nodeId} className="flex items-center justify-between text-[11px] p-1.5 rounded bg-emerald-500/10 border border-emerald-500/20">
+                  <span className="inline-flex items-center gap-1 truncate font-medium text-emerald-800 dark:text-emerald-200">
+                    <CheckCircle2 className="w-3 h-3 shrink-0" />
+                    {st.step}. {st.label}
+                  </span>
+                  <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">{st.durationMs}ms</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

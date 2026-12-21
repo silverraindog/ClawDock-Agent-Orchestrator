@@ -20,11 +20,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { AgentFullConfig, AgentId, AgentInfo, DockerSystemInfo } from '../types';
+import type { AgentFullConfig, AgentId, AgentInfo, DockerSystemInfo, GatewayOnboardingStatus } from '../types';
 import { runConfigPreflight, SUPPORTED_AGENT_IDS } from '../utils/configPreflight';
 import { computeConfigDiff, type ConfigDiffEntry } from '../utils/configDiff';
+import { deriveFleetHealthAlerts, type FleetHealthAlert } from '../utils/healthAlerts';
 import { ContainerHealthBadge } from './ContainerHealthDot';
 import { ConfigDiffViewer } from './ConfigDiffViewer';
+import { HealthAlertsBanner } from './HealthAlertsBanner';
 
 export type FleetFilter = 'all' | 'running' | 'stopped' | 'issues' | 'unsaved';
 
@@ -35,6 +37,7 @@ export interface FleetOverviewTabProps {
   savedConfigs: Partial<Record<AgentId, AgentFullConfig>>;
   dirtyEntriesByAgent?: Partial<Record<AgentId, ConfigDiffEntry[]>>;
   dockerInfo: DockerSystemInfo;
+  gatewayStatus?: GatewayOnboardingStatus;
   isSimulatedMode?: boolean;
   onDetectAll: () => Promise<void> | void;
   onStartAgent: (agentId: AgentId) => Promise<void> | void;
@@ -42,6 +45,7 @@ export interface FleetOverviewTabProps {
   onRestartAgent: (agentId: AgentId) => void;
   onRestartAllAgents: () => Promise<void> | void;
   onOpenAgentTab: (agentId: AgentId, tab: 'config' | 'agent-logs') => void;
+  onNavigateTab?: (tab: string) => void;
   onResetAgentToSaved?: (agentId: AgentId) => void;
   onDiscardAllUnsaved?: () => void;
   onOpenConfigBackup: () => void;
@@ -56,6 +60,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   savedConfigs,
   dirtyEntriesByAgent,
   dockerInfo,
+  gatewayStatus,
   isSimulatedMode = false,
   onDetectAll,
   onStartAgent,
@@ -63,6 +68,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   onRestartAgent,
   onRestartAllAgents,
   onOpenAgentTab,
+  onNavigateTab,
   onResetAgentToSaved,
   onDiscardAllUnsaved,
   onOpenConfigBackup,
@@ -207,8 +213,36 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
     { id: 'unsaved', label: 'Unsaved', count: metrics.unsavedAgents },
   ];
 
+  const healthAlerts = useMemo(() => {
+    const mergedAgents = SUPPORTED_AGENT_IDS.map((id) => {
+      return agents.find((a) => a.id === id) || fallbackAgents.find((a) => a.id === id);
+    }).filter((a): a is AgentInfo => Boolean(a));
+    return deriveFleetHealthAlerts({
+      agents: mergedAgents,
+      configs,
+      savedConfigs,
+      gatewayStatus,
+      isSimulatedMode,
+    });
+  }, [agents, fallbackAgents, configs, savedConfigs, gatewayStatus, isSimulatedMode]);
+
+  const handleRemediateAlert = (alert: FleetHealthAlert) => {
+    if (alert.agentId && (alert.targetTab === 'config' || alert.targetTab === 'agent-logs')) {
+      onOpenAgentTab(alert.agentId, alert.targetTab);
+      return;
+    }
+    if (onNavigateTab) {
+      onNavigateTab(alert.targetTab);
+      return;
+    }
+    if (alert.agentId) {
+      onOpenAgentTab(alert.agentId, 'config');
+    }
+  };
+
   return (
     <div data-testid="fleet-overview-tab" className="space-y-6">
+      <HealthAlertsBanner alerts={healthAlerts} onRemediate={handleRemediateAlert} />
       {/* Header & Bulk Actions */}
       <div className="flex flex-col gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">

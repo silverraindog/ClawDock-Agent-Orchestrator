@@ -14,6 +14,8 @@ import { DockerSocketReadOnlyDiagnostic } from './diagnostics/DockerSocketReadOn
 import { AgentModelDiscovery } from './diagnostics/AgentModelDiscovery';
 import { initGlobalRequestInterceptor } from '../utils/requestInterceptorStore';
 import { APIRequestInterceptor, type ServerRequestLog, useServerRequestLogs } from './diagnostics/APIRequestInterceptor';
+import { AuditTrailPanel } from './diagnostics/AuditTrailPanel';
+import { getApiAuthHeaders } from '../utils/api/core';
 
 export { DockerSocketReadOnlyDiagnostic, AgentModelDiscovery, APIRequestInterceptor, useServerRequestLogs, type ServerRequestLog };
 
@@ -62,7 +64,7 @@ export const DiagnosticsTab = ({
       return false;
     }
   });
-  const [activeSubTab, setActiveSubTab] = useState<'activity' | 'errors' | 'interceptor' | 'discovery'>('discovery');
+  const [activeSubTab, setActiveSubTab] = useState<'activity' | 'errors' | 'interceptor' | 'discovery' | 'audit'>('discovery');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [bundleBusy, setBundleBusy] = useState<'download' | 'copy' | null>(null);
@@ -130,7 +132,10 @@ export const DiagnosticsTab = ({
 
   const clearLogs = async () => {
     try {
-      const res = await fetch('/api/diagnostics/clear', { method: 'POST' });
+      const res = await fetch('/api/diagnostics/clear', {
+        method: 'POST',
+        headers: { ...getApiAuthHeaders() },
+      });
       if (!res.ok) throw new Error(`Failed to clear logs: ${res.statusText}`);
       setLogs([]);
     } catch (err: any) {
@@ -243,12 +248,12 @@ export const DiagnosticsTab = ({
     try {
       await fetch('/api/gateway/onboard', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({ mode: 'local', port: 8082, bind: 'lan' })
       });
       await fetch('/api/persistence', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({
           gateway: { mode: 'local', port: 8082, bind: 'lan', onboardedAt: new Date().toISOString() }
         })
@@ -639,10 +644,24 @@ export const DiagnosticsTab = ({
           <Layers className="w-3.5 h-3.5" />
           Model Discovery &amp; Socket Probe
         </button>
+        <button
+          data-testid="diagnostics-audit-subtab"
+          onClick={() => setActiveSubTab('audit')}
+          className={`px-4 py-2 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 ${
+            activeSubTab === 'audit'
+              ? 'border-indigo-500 text-indigo-700 dark:text-indigo-300 bg-indigo-500/5'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          Audit Trail
+        </button>
       </div>
 
       {/* Main active sub-tab view */}
-      {activeSubTab === 'discovery' ? (
+      {activeSubTab === 'audit' ? (
+        <AuditTrailPanel />
+      ) : activeSubTab === 'discovery' ? (
         <div className="space-y-6">
           <AgentModelDiscovery currentAgentId={currentAgentId} />
           <DockerSocketReadOnlyDiagnostic />

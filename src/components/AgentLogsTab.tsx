@@ -19,6 +19,7 @@ import { INITIAL_AGENTS } from '../data/defaults';
 import { ContainerHealthDot } from './ContainerHealthDot';
 import { parseDockerTimestampedLine, formatDockerLogsCommand } from '../utils/dockerLogLine';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { FleetLogSearchPanel } from './logs/FleetLogSearchPanel';
 
 interface AgentLogsTabProps {
   agents: AgentInfo[];
@@ -402,6 +403,13 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <FleetLogSearchPanel
+        agents={displayAgents}
+        onJumpToAgent={(id) => {
+          setActiveAgentId(id);
+          onSelectAgent(id);
+        }}
+      />
       {/* Header & Agent Selector */}
       <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
         <div>

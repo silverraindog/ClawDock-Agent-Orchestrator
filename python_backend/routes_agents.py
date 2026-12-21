@@ -1,0 +1,927 @@
+"""Agent lifecycle, configuration, command execution, and log routes."""
+
+import datetime
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, Body, HTTPException, Request
+from starlette.responses import JSONResponse, StreamingResponse
+
+from config_schema import AgentFullConfigSchema
+from docker_manager import ALLOWED_AGENT_IDS, SAFE_CONTAINER_REF_RE, get_docker_env, resolve_docker_socket_path
+from sqlite_migration import (
+    convert_legacy_version_to_int,
+    sanitize_picoclaw_native_object,
+    sanitize_pre_save_payload,
+    sanitize_raw_config_pre_save,
+)
+import zeroclaw_v4
+
+router = APIRouter()
+
+
+def _m():
+    import main
+
+    return main
+
+
+@router.get("/api/agents")
+def list_agents():
+    m = _m()
+    agents = [
+        {
+            "id": "hermes-agent",
+            "name": "Hermes Agent",
+            "framework": "Nous Research / Python",
+            "language": "Python 3.11",
+            "defaultPort": 8080,
+            "dockerImage": "ghcr.io/nousresearch/hermes-agent:latest",
+            "version": "v0.9.4",
+        },
+        {
+            "id": "zeroclaw",
+            "name": "ZeroClaw",
+            "framework": "ZeroClaw Engine",
+            "language": "Rust",
+            "defaultPort": 8081,
+            "dockerImage": "zeroclaw/zeroclaw:latest",
+            "version": "v0.4.1",
+        },
+        {
+            "id": "openclaw",
+            "name": "OpenClaw",
+            "framework": "OpenClaw Foundation",
+            "language": "TypeScript / Node.js",
+            "defaultPort": 8082,
+            "dockerImage": "openclaw/openclaw:latest",
+            "version": "v1.2.0",
+        },
+        {
+            "id": "picoclaw",
+            "name": "PicoClaw",
+            "framework": "Sipeed Edge Go",
+            "language": "Go 1.22",
+            "defaultPort": 8083,
+            "dockerImage": "sipeed/picoclaw:latest",
+            "version": "v0.8.2",
+        },
+    ]
+    for a in agents:
+        status_info = m.docker_mgr.detect_agent(a["id"])
+        a.update(status_info)
+    return agents
+
+
+@router.get("/api/agents/{agent_id}/version")
+def agent_version(agent_id: str):
+    info = _m().docker_mgr.detect_agent(agent_id)
+    payload: Dict[str, Any] = {"success": True, "agentId": agent_id}
+    if info.get("status"):
+        payload["status"] = info["status"]
+    if info.get("image") and info["image"] != "unknown":
+        payload["dockerImage"] = info["image"]
+    return payload
+
+
+@router.get("/api/agents/{agent_id}/detect")
+def detect_agent(agent_id: str):
+    return _m().docker_mgr.detect_agent(agent_id)
+
+
+@router.post("/api/agents/{agent_id}/install")
+def install_agent(agent_id: str):
+    return _m().docker_mgr.install_or_pull(agent_id)
+
+
+@router.post("/api/agents/{agent_id}/start")
+def start_agent(agent_id: str):
+    m = _m()
+    if agent_id == "openclaw":
+        gw = m._get_persisted_gateway_settings()
+        m.sync_openclaw_gateway_config(
+            mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False
+        )
+    elif agent_id == "picoclaw":
+        m._sanitize_picoclaw_runtime_configs_before_start()
+    return m.docker_mgr.start_container(agent_id)
+
+
+@router.post("/api/agents/{agent_id}/restart")
+def restart_agent(agent_id: str):
+    m = _m()
+    if agent_id == "openclaw":
+        gw = m._get_persisted_gateway_settings()
+        m.sync_openclaw_gateway_config(
+            mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False
+        )
+    elif agent_id == "picoclaw":
+        m._sanitize_picoclaw_runtime_configs_before_start()
+    return m.docker_mgr.restart_container(agent_id)
+
+
+@router.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
+def doctor_fix_agent(agent_id: str):
+    if agent_id != "openclaw":
+        raise HTTPException(status_code=400, detail="Doctor fix is only supported for OpenClaw.")
+    raise HTTPException(
+        status_code=409,
+        detail="Use OpenClaw Native configuration > OpenClaw doctor to review and approve the repair.",
+    )
+
+
+@router.post("/api/containers/restart-all")
+def restart_all_containers():
+    m = _m()
+    gw = m._get_persisted_gateway_settings()
+    m.sync_openclaw_gateway_config(
+        mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False
+    )
+    agent_ids = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
+    results = []
+    for aid in agent_ids:
+        res = m.docker_mgr.restart_container(aid)
+        if res.get("emulated") or not res.get("containerRestarted", res.get("success", False)):
+            res = {**res, "success": False, "error": res.get("error") or "Container was not restarted."}
+        results.append({"agentId": aid, **res})
+    success = all(result.get("success") for result in results)
+    return {
+        "success": success,
+        "count": len(results),
+        "results": results,
+        "message": "All containers restarted" if success else "One or more containers could not be restarted.",
+        **({} if success else {"error": "One or more containers could not be restarted."}),
+    }
+
+
+@router.post("/api/agents/{agent_id}/stop")
+def stop_agent(agent_id: str):
+    return _m().docker_mgr.stop_container(agent_id)
+
+
+@router.get("/api/agents/all/configs")
+@router.get("/api/agents/all/config")
+def get_all_configs():
+    m = _m()
+    valid_agents = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
+    configs = {}
+    for aid in valid_agents:
+        config_file = os.path.join(m.CONFIG_STORE_DIR, f"{aid}_config.json")
+        if os.path.exists(config_file):
+            with open(config_file, "r") as f:
+                saved = json.load(f)
+                configs[aid] = m._config_schema_to_ui(saved) if isinstance(saved, dict) else saved
+        else:
+            configs[aid] = m._config_schema_to_ui(AgentFullConfigSchema(agent_id=aid).model_dump())
+    return {"success": True, "configs": configs}
+
+
+@router.get("/api/agents/{agent_id}/config")
+def get_config(agent_id: str):
+    m = _m()
+    valid_agents = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
+    if agent_id == "all":
+        return get_all_configs()
+
+    if agent_id not in valid_agents:
+        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found. Valid agents: {valid_agents}")
+
+    config_file = os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json")
+    if os.path.exists(config_file):
+        try:
+            with open(config_file, "r") as f:
+                saved = json.load(f)
+                if saved and isinstance(saved, dict) and "model" in saved:
+                    saved = m._config_schema_to_ui(saved)
+                    return {
+                        "success": True,
+                        "agentId": agent_id,
+                        "config": saved,
+                        "configSchema": saved,
+                    }
+        except Exception:
+            pass
+
+    return docker_exec_config(agent_id)
+
+
+@router.api_route("/api/agents/{agent_id}/docker-exec-config", methods=["GET", "POST"])
+def docker_exec_config(agent_id: str):
+    m = _m()
+    valid_agents = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
+    if agent_id not in valid_agents:
+        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found. Valid agents: {valid_agents}")
+
+    file_map = {
+        "hermes-agent": ("config.yaml", "yaml"),
+        "zeroclaw": ("zeroclaw.toml", "toml"),
+        "openclaw": ("openclaw.json", "json"),
+        "picoclaw": ("picoclaw.json", "json"),
+    }
+    fname, ffmt = file_map.get(agent_id, (f"{agent_id}.json", "json"))
+    candidate_paths = (
+        [
+            "/home/zeroclaw/config.toml",
+            "/opt/bots/home/zeroclaw/config.toml",
+            f"/data/clawdock/{fname}",
+            os.path.join("data", "clawdock", fname),
+            os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+        ]
+        if agent_id == "zeroclaw"
+        else (
+            [
+                "/home/openclaw/.openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+                "/home/openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/openclaw.json",
+                f"/data/clawdock/{fname}",
+                os.path.join("data", "clawdock", fname),
+                os.path.join(m.CONFIG_STORE_DIR, "openclaw.json"),
+            ]
+            if agent_id == "openclaw"
+            else [
+                f"/data/clawdock/{fname}",
+                os.path.join("data", "clawdock", fname),
+                os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+            ]
+        )
+    )
+
+    native_content = ""
+    source = "clawdock_mount_file"
+    file_path = f"data/clawdock/{fname}"
+
+    for p in candidate_paths:
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    content = f.read()
+                    if len(content.strip()) > 10:
+                        native_content = content
+                        file_path = p
+                        source = (
+                            f"runtime_home_file:{p}"
+                            if p.startswith(("/home/zeroclaw", "/opt/bots/home/zeroclaw", "/home/openclaw", "/opt/bots/home/openclaw"))
+                            else f"file_mount:{p}"
+                        )
+                        break
+            except Exception:
+                pass
+
+    if not native_content and (os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")):
+        container_candidates = {
+            "hermes-agent": ["hermes-agent-core", "hermes-agent"],
+            "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
+            "openclaw": ["openclaw-gateway", "openclaw-hub", "openclaw"],
+            "picoclaw": ["picoclaw-edge", "picoclaw"],
+        }.get(agent_id, [agent_id])
+
+        for c_name in container_candidates:
+            try:
+                bin_name = agent_id.replace("-agent", "")
+                res = subprocess.run(
+                    ["docker", "exec", c_name, bin_name, "config", "show"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1,
+                    env=get_docker_env(),
+                )
+                if res.returncode == 0 and len(res.stdout.strip()) > 10:
+                    native_content = res.stdout.strip()
+                    source = f"docker_exec_{c_name}_config_show"
+                    file_path = f"container:{c_name}:/{fname}"
+                    break
+            except Exception:
+                pass
+
+    config_file = os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json")
+    schema = None
+    if os.path.exists(config_file):
+        try:
+            with open(config_file, "r") as f:
+                saved = json.load(f)
+                if saved and isinstance(saved, dict) and "model" in saved:
+                    schema = m._config_schema_to_ui(saved)
+        except Exception:
+            pass
+
+    sanitized_for_read = native_content
+    if agent_id in ("openclaw", "picoclaw", "zeroclaw") and isinstance(native_content, str) and native_content.strip():
+        sanitized_for_read, _, _ = sanitize_raw_config_pre_save(native_content, ffmt, agent_id)
+
+    if sanitized_for_read and len(sanitized_for_read.strip()) > 10:
+        parsed_from_file = m.parse_native_content_to_schema(agent_id, sanitized_for_read, ffmt)
+        if not schema:
+            schema = parsed_from_file
+        else:
+            schema["model"] = {**schema.get("model", {}), **parsed_from_file.get("model", {})}
+            schema["system"] = {**schema.get("system", {}), **parsed_from_file.get("system", {})}
+            schema["channels"] = {**schema.get("channels", {}), **parsed_from_file.get("channels", {})}
+            if parsed_from_file.get("storage"):
+                schema["storage"] = {**schema.get("storage", {}), **parsed_from_file["storage"]}
+            if parsed_from_file.get("security"):
+                schema["security"] = {**schema.get("security", {}), **parsed_from_file["security"]}
+            if parsed_from_file.get("fallback"):
+                schema["fallback"] = {**schema.get("fallback", {}), **parsed_from_file["fallback"]}
+
+    if not schema:
+        schema = m.parse_native_content_to_schema(agent_id, "", ffmt)
+        source = "default_factory_schema"
+
+    if not native_content:
+        if ffmt == "yaml":
+            native_content = (
+                f'version: "1.0.0"\nagent_id: "{agent_id}"\nagent_name: "{schema.get("system", {}).get("agentName", agent_id)}"\n'
+                f'model:\n  provider: "{schema.get("model", {}).get("provider", "anthropic")}"\n'
+                f'  model: "{schema.get("model", {}).get("model", "claude-3-7-sonnet")}"\n'
+                f'  temperature: {schema.get("model", {}).get("temperature", 0.3)}\n'
+                f'system_prompt: "{schema.get("system", {}).get("systemPrompt", "You are an autonomous AI.")}"\n'
+            )
+        elif ffmt == "toml":
+            native_content = zeroclaw_v4.build_default_zeroclaw_v4_toml(schema)
+        else:
+            if agent_id == "openclaw":
+                native_content = json.dumps(m.sanitize_openclaw_native_obj(schema), indent=2)
+            elif agent_id == "picoclaw":
+                pico_schema = dict(schema)
+                pico_schema["version"] = 2
+                native_content = json.dumps(pico_schema, indent=2)
+            else:
+                native_content = json.dumps(schema, indent=2)
+
+    response_native_content = native_content
+    if agent_id in ("openclaw", "picoclaw", "zeroclaw") and isinstance(native_content, str) and native_content.strip():
+        response_native_content, _, _ = sanitize_raw_config_pre_save(native_content, ffmt, agent_id)
+
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "nativeFileName": fname,
+        "nativeFormat": ffmt,
+        "nativeContent": response_native_content,
+        "filePath": file_path,
+        "source": source,
+        "configSchema": schema,
+        "config": schema,
+    }
+
+
+@router.api_route("/api/agents/{agent_id}/config", methods=["POST", "PUT"])
+def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
+    m = _m()
+    valid_agents = {"hermes-agent", "zeroclaw", "openclaw", "picoclaw"}
+    if agent_id not in valid_agents:
+        raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found.")
+
+    cfg = payload.get("config")
+    if not cfg or not isinstance(cfg, dict):
+        if "model" in payload or "system" in payload or "channels" in payload:
+            cfg = payload
+
+    runtime_secret_overrides: Dict[str, str] = {}
+    raw_discord_input: Optional_Dict = None
+    discord_env_synced = False
+    if isinstance(cfg, dict):
+        discord_input = (cfg.get("channels") or {}).get("discord") if isinstance(cfg.get("channels"), dict) else None
+        if isinstance(discord_input, dict):
+            raw_discord_input = dict(discord_input)
+            sync_res = m._sync_agent_discord_env_vars_py(
+                agent_id,
+                discord_input,
+                ensure_template_keys=bool(discord_input.get("enabled") or agent_id in ("picoclaw", "zeroclaw", "openclaw")),
+            )
+            runtime_secret_overrides.update(sync_res.get("runtimeOverrides") or {})
+            discord_env_synced = bool(sync_res.get("syncedKeys"))
+        storage_input = cfg.get("storage")
+        if isinstance(storage_input, dict):
+            normalized_storage_input = m._normalize_storage_for_read_py(agent_id, storage_input)
+            cfg = {**cfg, "storage": normalized_storage_input}
+            if normalized_storage_input.get("memoryBackend") == "everos" or normalized_storage_input.get("syncWithEverOS"):
+                m._sync_agent_everos_env_vars_py(agent_id, normalized_storage_input, only_if_missing=False)
+
+    presave_sanitized_fields: List[str] = []
+    if isinstance(cfg, dict):
+        cfg, _, sec_fields = sanitize_pre_save_payload(cfg, agent_id)
+        presave_sanitized_fields.extend(sec_fields)
+        if agent_id in ("picoclaw", "zeroclaw") and isinstance(cfg.get("version"), str):
+            cfg["version"] = convert_legacy_version_to_int(cfg["version"], agent_id)
+
+    native_content = payload.get("nativeContent")
+    has_native_content = isinstance(native_content, str) and bool(native_content)
+    if agent_id == "zeroclaw" and has_native_content:
+        raise HTTPException(
+            status_code=409,
+            detail="Use ZeroClaw repair preview to review and apply native configuration changes.",
+        )
+    if agent_id == "picoclaw" and has_native_content:
+        try:
+            parsed_picoclaw = json.loads(native_content)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid PicoClaw JSON: {exc}") from exc
+        if not isinstance(parsed_picoclaw, dict):
+            raise HTTPException(status_code=400, detail="PicoClaw nativeContent must be a JSON object.")
+    if agent_id == "openclaw":
+        if m._has_invalid_openclaw_default_tools(cfg):
+            raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools.")
+        if has_native_content:
+            try:
+                parsed_openclaw = json.loads(native_content)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid OpenClaw JSON: {exc}") from exc
+            if m._has_invalid_openclaw_default_tools(parsed_openclaw):
+                raise HTTPException(status_code=409, detail="Use OpenClaw repair preview to resolve agents.defaults.tools.")
+    has_config = isinstance(cfg, dict) and any(key in cfg for key in ("model", "system", "channels"))
+    if not has_config and not has_native_content:
+        raise HTTPException(status_code=400, detail="A config object or non-empty nativeContent is required.")
+
+    if cfg and isinstance(cfg, dict) and ("model" in cfg or "system" in cfg or "channels" in cfg or "gateway" in cfg):
+        if agent_id == "openclaw":
+            persist_before = m.read_persistence_all()
+            prev_gw = (
+                (persist_before.get("gateway") if isinstance(persist_before.get("gateway"), dict) else None)
+                or ((persist_before.get("configs") or {}).get("openclaw") or {}).get("gateway")
+                or {}
+            )
+            gw = cfg.get("gateway") if isinstance(cfg.get("gateway"), dict) else {}
+            merged_gw = {
+                "port": 8082,
+                "mode": "local",
+                "bind": "lan",
+                "auth": {"mode": "token", "token": os.environ.get("OPENCLAW_GATEWAY_TOKEN", "")},
+                **prev_gw,
+                **gw,
+            }
+            if not str(merged_gw.get("mode") or "").strip():
+                merged_gw["mode"] = str(prev_gw.get("mode") or "local").strip() or "local"
+            cfg["gateway"] = merged_gw
+            merged_persist, _is_gw_write, _ = m.merge_persistence_safely(
+                persist_before,
+                {"gateway": merged_gw, "configs": {"openclaw": cfg}},
+                f"POST/PUT /api/agents/{agent_id}/config",
+            )
+            m.write_persistence_all(merged_persist, f"POST/PUT /api/agents/{agent_id}/config", force_gateway_audit=True)
+        config_file = os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json")
+        try:
+            with open(config_file, "w") as f:
+                json.dump(cfg, f, indent=2)
+        except (OSError, TypeError, ValueError) as exc:
+            m.logger.exception("Failed to save schema config for %s", agent_id)
+            raise HTTPException(status_code=500, detail="Failed to save schema config.") from exc
+
+    if agent_id == "openclaw" and not has_native_content and isinstance(cfg, dict):
+        persist_gw = m.read_persistence_all().get("gateway")
+        native_content = json.dumps(m.sanitize_openclaw_native_obj(cfg, persist_gw), indent=2)
+        has_native_content = True
+    elif agent_id == "picoclaw" and not has_native_content and isinstance(cfg, dict):
+        base_pico = m._load_existing_picoclaw_base_py()
+        cleaned_pico, _ = sanitize_picoclaw_native_object(cfg, base_pico)
+        cleaned_pico = m._ensure_picoclaw_discord_channel_py(
+            cleaned_pico, raw_discord_input, runtime_secret_overrides, base_pico
+        )
+        native_content = json.dumps(cleaned_pico, indent=2)
+        has_native_content = True
+
+    zeroclaw_discord_logs: List[str] = []
+    if agent_id == "zeroclaw" and not has_native_content and isinstance(cfg, dict):
+        base_zeroclaw = ""
+        for cand in (
+            "/home/zeroclaw/config.toml",
+            "/opt/bots/home/zeroclaw/config.toml",
+            "/data/clawdock/zeroclaw.toml",
+            os.path.join("data", "clawdock", "zeroclaw.toml"),
+        ):
+            if os.path.isfile(cand):
+                try:
+                    raw_cand = Path(cand).read_text(encoding="utf-8")
+                    if raw_cand.strip():
+                        base_zeroclaw = raw_cand
+                        break
+                except OSError:
+                    continue
+        native_content = zeroclaw_v4.merge_zeroclaw_toml_config(base_zeroclaw, cfg, preserve_secrets=True)
+        has_native_content = True
+
+    if has_native_content:
+        if agent_id == "openclaw":
+            try:
+                persist_gw = m.read_persistence_all().get("gateway")
+                parsed_native = json.loads(native_content)
+                if isinstance(parsed_native, dict):
+                    cleaned_native = m.sanitize_openclaw_native_obj(parsed_native, persist_gw)
+                    native_content = json.dumps(cleaned_native, indent=2)
+            except Exception:
+                pass
+        elif agent_id == "picoclaw":
+            try:
+                base_pico = m._load_existing_picoclaw_base_py()
+                parsed_native = json.loads(native_content)
+                if isinstance(parsed_native, dict):
+                    cleaned_native, _ = sanitize_picoclaw_native_object(parsed_native, base_pico)
+                    cleaned_native = m._ensure_picoclaw_discord_channel_py(
+                        cleaned_native, raw_discord_input, runtime_secret_overrides, base_pico
+                    )
+                    native_content = json.dumps(cleaned_native, indent=2)
+            except Exception:
+                pass
+        file_map = {
+            "hermes-agent": "config.yaml",
+            "zeroclaw": "zeroclaw.toml",
+            "openclaw": "openclaw.json",
+            "picoclaw": "picoclaw.json",
+        }
+        fmt_map = {
+            "hermes-agent": "yaml",
+            "zeroclaw": "toml",
+            "openclaw": "json",
+            "picoclaw": "json",
+        }
+        fname = file_map[agent_id]
+        raw_content, raw_mod, raw_sec_fields = sanitize_raw_config_pre_save(
+            native_content, fmt_map[agent_id], agent_id
+        )
+        if raw_mod:
+            native_content = raw_content
+            for f in raw_sec_fields:
+                if f not in presave_sanitized_fields:
+                    presave_sanitized_fields.append(f)
+
+        if presave_sanitized_fields:
+            try:
+                m.CONFIG_MIGRATOR.record_runtime_sanitization(agent_id, fname, presave_sanitized_fields)
+            except Exception:
+                pass
+
+        saved = False
+        last_error = None
+        for dir_path in ["/data/clawdock", os.path.join("data", "clawdock")]:
+            try:
+                os.makedirs(dir_path, exist_ok=True)
+                with open(os.path.join(dir_path, fname), "w", encoding="utf-8") as f:
+                    f.write(native_content)
+                saved = True
+                break
+            except OSError as exc:
+                last_error = exc
+                m.logger.warning("Could not save native config to %s: %s", dir_path, exc)
+        if not saved:
+            m.logger.error("Failed to save native config for %s: %s", agent_id, last_error)
+            raise HTTPException(status_code=500, detail="Failed to save native config.") from last_error
+
+        home_targets = {
+            "hermes-agent": ["/home/hermes-agent/.hermes/config.yaml", "/home/hermes-agent/config.yaml"],
+            "zeroclaw": [
+                "/home/zeroclaw/config.toml",
+                "/opt/bots/home/zeroclaw/config.toml",
+                "/home/zeroclaw/.zeroclaw/config.toml",
+            ],
+            "openclaw": [
+                "/home/openclaw/.openclaw/openclaw.json",
+                "/home/openclaw/openclaw.json",
+                "/home/openclaw/.openclaw/config.json",
+                "/home/openclaw/config.json",
+                "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/.openclaw/config.json",
+                "/opt/bots/home/openclaw/config.json",
+                os.path.join(m.CONFIG_STORE_DIR, "openclaw.json"),
+            ],
+            "picoclaw": [
+                "/home/picoclaw/.picoclaw/config.json",
+                "/home/picoclaw/config.json",
+                "/home/picoclaw/picoclaw.json",
+                "/opt/bots/home/picoclaw/.picoclaw/config.json",
+                "/home/sipeed/.picoclaw/config.json",
+            ],
+        }.get(agent_id, [])
+        container_native_content = (
+            m._resolve_runtime_config_secrets_py(native_content, agent_id, runtime_secret_overrides)
+            if agent_id == "picoclaw"
+            else m._resolve_openclaw_runtime_content_py(native_content, runtime_secret_overrides, raw_discord_input)
+            if agent_id == "openclaw"
+            else native_content
+        )
+        for target_path in home_targets:
+            if agent_id == "zeroclaw" and target_path.endswith("/.zeroclaw/config.toml") and not os.path.isfile(target_path):
+                continue
+            parent_dir = os.path.dirname(target_path)
+            is_persist_store_target = agent_id == "openclaw" and target_path.startswith(m.CONFIG_STORE_DIR)
+            if target_path.startswith("/opt/bots/home/"):
+                root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
+            elif target_path.startswith(m.CONFIG_STORE_DIR):
+                root_exists = os.path.isdir(m.CONFIG_STORE_DIR)
+            elif target_path.startswith("/home/sipeed/"):
+                root_exists = os.path.isdir("/home/sipeed")
+            else:
+                root_exists = os.path.isdir(f"/home/{agent_id}")
+            if root_exists:
+                try:
+                    os.makedirs(parent_dir, exist_ok=True)
+                    content_to_write = native_content if is_persist_store_target else container_native_content
+                    if agent_id == "zeroclaw":
+                        existing_rt = Path(target_path).read_text(encoding="utf-8") if os.path.isfile(target_path) else ""
+                        content_to_write = (
+                            zeroclaw_v4.merge_zeroclaw_toml_config(existing_rt, cfg, preserve_secrets=True)
+                            if (existing_rt and isinstance(cfg, dict))
+                            else (existing_rt or container_native_content)
+                        )
+                    with open(target_path, "w", encoding="utf-8") as f:
+                        f.write(content_to_write)
+                    if agent_id in ("picoclaw", "zeroclaw") or (agent_id == "openclaw" and not is_persist_store_target):
+                        os.chmod(target_path, 0o600)
+                except OSError as exc:
+                    m.logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
+
+        if agent_id == "zeroclaw" and isinstance(raw_discord_input, dict):
+            zeroclaw_discord_logs = m._sync_zeroclaw_discord_toml_files_py(raw_discord_input, runtime_secret_overrides)
+        elif agent_id == "openclaw":
+            gw = m._get_persisted_gateway_settings()
+            parsed_saved_oc = None
+            try:
+                cand_oc = json.loads(native_content)
+                if isinstance(cand_oc, dict):
+                    parsed_saved_oc = cand_oc
+            except Exception:
+                parsed_saved_oc = None
+            m.sync_openclaw_gateway_config(
+                mode=gw["mode"],
+                port=gw["port"],
+                bind=gw["bind"],
+                auth=gw["auth"],
+                restart_if_needed=False,
+                override_obj=parsed_saved_oc,
+                runtime_overrides=runtime_secret_overrides,
+                discord_input=raw_discord_input,
+            )
+
+    raw_restart = payload.get("restartContainer")
+    if raw_restart is None:
+        raw_restart = payload.get("restart")
+    should_restart = True if raw_restart is None else bool(raw_restart)
+
+    restart_result: Dict[str, Any] = {}
+    exec_logs: List[str] = [f"Saved configuration for {agent_id}.", *zeroclaw_discord_logs]
+    container_restarted = False
+
+    if should_restart:
+        recreated_via_compose = False
+        if (
+            agent_id in ("picoclaw", "zeroclaw", "openclaw")
+            and discord_env_synced
+            and os.environ.get("CLAWDOCK_ENABLE_COMPOSE_UPDATES", "").lower() == "true"
+        ):
+            try:
+                rec = m.env_files.recreate(f"{agent_id}-compose")
+                exec_logs.append(rec.get("message") or f"Recreated {agent_id} container to reload .env variables.")
+                det = m.docker_mgr.detect_agent(agent_id) or {}
+                restart_result = {
+                    "success": True,
+                    "restarted": True,
+                    "containerRestarted": True,
+                    "recreated": True,
+                    "containerId": det.get("containerId"),
+                    "containerName": det.get("containerName") or agent_id,
+                    "status": det.get("status") or "running",
+                }
+                container_restarted = True
+                recreated_via_compose = True
+            except Exception as rec_exc:
+                exec_logs.append(
+                    f"Compose recreate unavailable ({getattr(rec_exc, 'detail', rec_exc)}); falling back to container restart."
+                )
+        if not recreated_via_compose:
+            restart_result = m.docker_mgr.restart_container(agent_id)
+            exec_logs.extend(restart_result.get("execLogs") or [])
+            if not restart_result.get("success"):
+                m.logger.error("Config for %s was saved, but its container did not restart: %s", agent_id, restart_result)
+                raise HTTPException(
+                    status_code=502,
+                    detail=restart_result.get("error") or f"Config saved, but container for {agent_id} could not be restarted.",
+                )
+            container_restarted = bool(restart_result.get("containerRestarted", restart_result.get("restarted", True)))
+        if agent_id in m.AGENT_STATES:
+            m.AGENT_STATES[agent_id]["status"] = restart_result.get("status", "running")
+            if restart_result.get("containerId"):
+                m.AGENT_STATES[agent_id]["containerId"] = restart_result["containerId"]
+            m.AGENT_STATES[agent_id].setdefault("logs", []).append(
+                f"[Docker Engine] Saved configuration and {'recreated' if recreated_via_compose else 'restarted'} {restart_result.get('containerName', agent_id)}."
+            )
+
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "restarted": should_restart and container_restarted,
+        "containerRestarted": container_restarted,
+        "containerId": restart_result.get("containerId"),
+        "containerName": restart_result.get("containerName"),
+        "status": restart_result.get("status"),
+        "sanitizedFields": presave_sanitized_fields,
+        "execLogs": exec_logs,
+        "message": (
+            f"Saved config for {agent_id} and restarted container {restart_result.get('containerName', agent_id)}."
+            if should_restart and container_restarted
+            else f"Saved config for {agent_id}."
+        ),
+    }
+
+
+Optional_Dict = Any
+
+
+@router.api_route("/api/agents/{agent_id}/exec", methods=["GET", "POST", "PUT", "OPTIONS"])
+async def execute_agent_command(agent_id: str, request: Request):
+    m = _m()
+    if request.method == "OPTIONS":
+        return JSONResponse(
+            content={"success": True},
+            headers={"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*"},
+        )
+
+    body = {}
+    if request.method in ["POST", "PUT"]:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+    command = body.get("command") or request.query_params.get("command")
+    if not command:
+        raise HTTPException(status_code=400, detail="A 'command' is required in the request body or query parameters.")
+
+    trimmed_cmd = command.strip()
+    m.logger.info(f"[Python Exec] Agent: {agent_id}, Command: {trimmed_cmd}")
+
+    container_candidates = {
+        "hermes-agent": ["hermes-agent-core", "hermes-agent"],
+        "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
+        "openclaw": ["openclaw-gateway", "openclaw-hub", "openclaw"],
+        "picoclaw": ["picoclaw-edge", "picoclaw"],
+    }.get(agent_id, [agent_id])
+
+    target_container = ""
+    container_running = False
+
+    if os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://"):
+        for c_name in container_candidates:
+            try:
+                res = subprocess.run(
+                    ["docker", "inspect", "-f", "{{.State.Running}}", c_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=1,
+                    env=get_docker_env(),
+                )
+                if res.returncode == 0 and res.stdout.strip() == "true":
+                    target_container = c_name
+                    container_running = True
+                    break
+            except Exception:
+                pass
+
+    if not container_running:
+        if "migrate" in trimmed_cmd:
+            simulated_output = f"[Simulated] Executing migration for {agent_id}...\n[Simulated] Database schema up to date."
+        elif "status" in trimmed_cmd:
+            simulated_output = f"[Simulated] {agent_id} status: active"
+        else:
+            simulated_output = f"[Simulated] Executed: {trimmed_cmd}"
+
+        return {
+            "success": True,
+            "agentId": agent_id,
+            "command": trimmed_cmd,
+            "output": simulated_output,
+            "isSimulated": True,
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+
+    try:
+        sanitized = trimmed_cmd.replace('"', '\\"')
+        exec_cmd = ["docker", "exec", target_container, "sh", "-c", sanitized]
+        res = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=15, env=get_docker_env())
+        output = res.stdout.strip() or res.stderr.strip() or "Command executed successfully (no output)."
+        if agent_id in m.AGENT_STATES:
+            m.AGENT_STATES[agent_id]["logs"].append(f"[docker exec {target_container}] $ {trimmed_cmd}\n{output}")
+
+        return {
+            "success": res.returncode == 0,
+            "agentId": agent_id,
+            "command": trimmed_cmd,
+            "container": target_container,
+            "output": output,
+            "exitCode": res.returncode,
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "agentId": agent_id,
+            "command": trimmed_cmd,
+            "error": str(e),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+
+
+@router.get("/api/agents/{agent_id}/logs")
+def get_agent_logs(agent_id: str, tail: int = 200):
+    m = _m()
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
+    clamped_tail = max(1, min(1000, int(tail or 200)))
+    result = m.docker_mgr.get_container_logs(agent_id, tail=clamped_tail)
+    if result.get("logs") is not None:
+        return result
+
+    state = m.AGENT_STATES.get(agent_id, {})
+    buffered = list(state.get("logs", []))[-clamped_tail:]
+    result["logs"] = buffered
+    return result
+
+
+@router.get("/api/agents/{agent_id}/logs/stream")
+def stream_agent_logs(agent_id: str, request: Request, tail: int = 100):
+    m = _m()
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
+
+    clamped_tail = max(1, min(500, int(tail or 100)))
+    resolved = m.docker_mgr.resolve_container_target(agent_id)
+    target = resolved.get("target", "")
+    command_display = f"docker logs -f -t {target or resolved.get('containerName') or agent_id}"
+
+    def sse_event(event: str, data: Dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+    def event_generator():
+        yield sse_event(
+            "meta",
+            {
+                "agentId": agent_id,
+                "containerId": resolved.get("containerId", ""),
+                "containerName": resolved.get("containerName", ""),
+                "command": command_display,
+                "source": "docker_logs" if resolved.get("isRealDocker") else "buffer",
+            },
+        )
+
+        if resolved.get("isRealDocker") and target and SAFE_CONTAINER_REF_RE.match(target):
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["docker", "logs", "-f", "-t", "--tail", str(clamped_tail), target],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    env=get_docker_env(),
+                )
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    if line:
+                        yield sse_event("log", {"line": line, "stream": "stdout"})
+                yield sse_event("end", {"code": proc.poll() or 0})
+            except Exception as exc:
+                yield sse_event("stream_error", {"error": str(exc)})
+            finally:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=1.5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+            return
+
+        state_logs = list(m.AGENT_STATES.get(agent_id, {}).get("logs", []))[-clamped_tail:]
+        for line in state_logs:
+            yield sse_event("log", {"line": line, "stream": "buffer"})
+        seen = len(m.AGENT_STATES.get(agent_id, {}).get("logs", []))
+        ticks = 0
+        while ticks < 150:
+            time.sleep(2.0)
+            ticks += 1
+            current = list(m.AGENT_STATES.get(agent_id, {}).get("logs", []))
+            if len(current) < seen:
+                seen = 0
+            if len(current) > seen:
+                for line in current[seen:]:
+                    yield sse_event("log", {"line": line, "stream": "buffer"})
+                seen = len(current)
+            elif ticks % 7 == 0:
+                yield ": keepalive\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

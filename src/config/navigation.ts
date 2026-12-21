@@ -15,7 +15,10 @@ export type MainTab =
   | 'updates'
   | 'diagnostics'
   | 'agent-logs'
-  | 'docker-paths';
+  | 'docker-paths'
+  | 'operations'
+  | 'pipelines'
+  | 'security';
 
 /**
  * Maps sub-tabs into their unified navigation entry so deep links continue

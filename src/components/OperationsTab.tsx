@@ -1,0 +1,792 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Bell,
+  CheckCircle2,
+  Download,
+  Globe,
+  Network,
+  Play,
+  Plus,
+  RefreshCw,
+  Server,
+  ShieldAlert,
+  Trash2,
+  Webhook,
+  Zap,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { opsApi } from '../utils/api/enterprise';
+
+type OpsSubTab = 'anomalies' | 'playbooks' | 'federation' | 'webhooks' | 'metrics';
+
+interface OperationsTabProps {
+  onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+}
+
+export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
+  const [subTab, setSubTab] = useState<OpsSubTab>('anomalies');
+  const [loading, setLoading] = useState(false);
+
+  // Anomalies
+  const [anomalyReport, setAnomalyReport] = useState<any>(null);
+
+  // Playbooks
+  const [playbooks, setPlaybooks] = useState<any[]>([]);
+  const [executions, setExecutions] = useState<any[]>([]);
+  const [newPbName, setNewPbName] = useState('');
+  const [newPbTrigger, setNewPbTrigger] = useState('error_spike');
+  const [newPbThreshold, setNewPbThreshold] = useState(3);
+  const [newPbDryRun, setNewPbDryRun] = useState(true);
+
+  // Federation
+  const [nodes, setNodes] = useState<any[]>([]);
+  const [newNodeName, setNewNodeName] = useState('');
+  const [newNodeKind, setNewNodeKind] = useState<'kubernetes' | 'ssh'>('kubernetes');
+  const [newNodeEndpoint, setNewNodeEndpoint] = useState('');
+  const [newNodeRegion, setNewNodeRegion] = useState('us-east-1');
+  const [newNodeSecretRef, setNewNodeSecretRef] = useState('');
+
+  // Webhooks
+  const [webhooks, setWebhooks] = useState<any[]>([]);
+  const [deliveries, setDeliveries] = useState<any[]>([]);
+  const [newWhName, setNewWhName] = useState('');
+  const [newWhProvider, setNewWhProvider] = useState<'slack' | 'pagerduty' | 'discord' | 'generic'>('slack');
+  const [newWhUrl, setNewWhUrl] = useState('');
+  const [newWhSeverity, setNewWhSeverity] = useState<'info' | 'warning' | 'critical'>('warning');
+  const [newWhSecretRef, setNewWhSecretRef] = useState('');
+
+  // Metrics
+  const [metricsRange, setMetricsRange] = useState<'15m' | '1h' | '6h' | '24h' | '7d'>('24h');
+  const [metricsData, setMetricsData] = useState<any>(null);
+
+  const loadAll = async (range = metricsRange) => {
+    setLoading(true);
+    try {
+      const [anom, pb, fed, wh, ts] = await Promise.all([
+        opsApi.anomalies(),
+        opsApi.playbooks(),
+        opsApi.federationNodes(),
+        opsApi.webhooks(),
+        opsApi.timeseries(range),
+      ]);
+      setAnomalyReport(anom.report || null);
+      setPlaybooks(pb.playbooks || []);
+      setExecutions(pb.executions || []);
+      setNodes(fed.nodes || []);
+      setWebhooks(wh.integrations || []);
+      setDeliveries(wh.deliveries || []);
+      setMetricsData(ts);
+    } catch (err: any) {
+      onAddToast?.('error', 'Operations Load Failed', err?.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll(metricsRange);
+  }, [metricsRange]);
+
+  const handleCreatePlaybook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPbName.trim()) return;
+    try {
+      await opsApi.createPlaybook({
+        name: newPbName.trim(),
+        trigger: { type: newPbTrigger, threshold: Number(newPbThreshold) || 1 },
+        actions: ['capture_snapshot', 'record_incident', 'send_webhook'],
+        dryRun: newPbDryRun,
+      });
+      setNewPbName('');
+      onAddToast?.('success', 'Playbook Created', 'Incident remediation rule registered.');
+      await loadAll();
+    } catch (err: any) {
+      onAddToast?.('error', 'Playbook Error', err?.message);
+    }
+  };
+
+  const handleCreateNode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newNodeName.trim() || !newNodeEndpoint.trim()) return;
+    try {
+      await opsApi.createNode({
+        name: newNodeName.trim(),
+        kind: newNodeKind,
+        endpoint: newNodeEndpoint.trim(),
+        region: newNodeRegion.trim() || 'custom',
+        vaultSecretRef: newNodeSecretRef.trim() || undefined,
+      });
+      setNewNodeName('');
+      setNewNodeEndpoint('');
+      setNewNodeSecretRef('');
+      onAddToast?.('success', 'Node Registered', 'Cluster or SSH node added to federation.');
+      await loadAll();
+    } catch (err: any) {
+      onAddToast?.('error', 'Node Registration Failed', err?.message);
+    }
+  };
+
+  const handleCreateWebhook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWhName.trim() || !newWhUrl.trim()) return;
+    try {
+      await opsApi.createWebhook({
+        name: newWhName.trim(),
+        provider: newWhProvider,
+        url: newWhUrl.trim(),
+        minSeverity: newWhSeverity,
+        vaultSecretRef: newWhSecretRef.trim() || undefined,
+      });
+      setNewWhName('');
+      setNewWhUrl('');
+      setNewWhSecretRef('');
+      onAddToast?.('success', 'Webhook Added', `${newWhProvider} integration configured.`);
+      await loadAll();
+    } catch (err: any) {
+      onAddToast?.('error', 'Webhook Error', err?.message);
+    }
+  };
+
+  const tabs: Array<{ id: OpsSubTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
+    { id: 'anomalies', label: 'Anomaly Detection', icon: ShieldAlert, badge: anomalyReport?.totalFindings || 0 },
+    { id: 'playbooks', label: 'Incident Playbooks', icon: Zap, badge: playbooks.filter((p) => p.enabled).length },
+    { id: 'federation', label: 'Cluster Federation', icon: Globe, badge: nodes.length },
+    { id: 'webhooks', label: 'Alert Webhooks', icon: Webhook, badge: webhooks.length },
+    { id: 'metrics', label: 'Time-Series Trends', icon: Activity },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+            <Network className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Automation, Federation &amp; Telemetry</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Statistical anomaly scoring, incident auto-remediation playbooks, K8s/SSH nodes, webhooks, and metrics history.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => loadAll()}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-2">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                active
+                  ? 'bg-indigo-600 text-white border-indigo-500'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t.label}</span>
+              {t.badge !== undefined && t.badge > 0 && (
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${active ? 'bg-white/20' : 'bg-slate-100 dark:bg-slate-800'}`}>
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1. Statistical Anomaly Detection */}
+      {subTab === 'anomalies' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Fleet Anomaly Score</div>
+              <div className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">{anomalyReport?.fleetScore ?? 0} / 100</div>
+            </div>
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Total Findings</div>
+              <div className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">{anomalyReport?.totalFindings ?? 0}</div>
+            </div>
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Critical Signals</div>
+              <div className="text-xl font-bold font-mono text-rose-500 mt-1">{anomalyReport?.criticalCount ?? 0}</div>
+            </div>
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] text-slate-500">Auto-Evaluate</div>
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mt-0.5">Trigger matching playbooks</div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await opsApi.evaluatePlaybooks();
+                  onAddToast?.('info', 'Playbooks Evaluated', `Triggered ${res.triggeredCount || 0} remediation playbook(s).`);
+                  await loadAll();
+                }}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+              >
+                Run Check
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Detected Log &amp; Latency Anomalies</h3>
+              {(anomalyReport?.findings || []).length === 0 ? (
+                <div className="p-6 text-center text-xs text-emerald-600 dark:text-emerald-400 flex flex-col items-center gap-2">
+                  <CheckCircle2 className="w-6 h-6" />
+                  All fleet logs and EWMA latency baselines are within normal statistical bounds.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {anomalyReport.findings.map((f: any) => (
+                    <div key={f.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                          <AlertTriangle className={`w-3.5 h-3.5 ${f.severity === 'critical' ? 'text-rose-500' : 'text-amber-500'}`} />
+                          {f.title}
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
+                          {f.agentId} · {f.detector} ({f.score})
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">{f.summary}</p>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        Baseline: {f.baseline}{f.metricUnit} → Current: {f.current}{f.metricUnit}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Per-Agent Entropy &amp; Z-Score Telemetry</h3>
+              <div className="space-y-2">
+                {(anomalyReport?.agents || []).map((ag: any) => (
+                  <div key={ag.agentId} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-slate-900 dark:text-white">{ag.agentId}</div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        entropy={ag.entropy}b · latency={ag.avgLatencyMs}ms (z={ag.latencyZScore}) · errors={ag.errorCount}/{ag.totalLogs}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-1 rounded-lg font-mono font-bold text-xs ${ag.score >= 50 ? 'bg-rose-500/15 text-rose-500' : ag.score >= 20 ? 'bg-amber-500/15 text-amber-500' : 'bg-emerald-500/15 text-emerald-500'}`}>
+                      Score {ag.score}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Automated Incident Playbooks */}
+      {subTab === 'playbooks' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreatePlaybook} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-end gap-3 text-xs">
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[11px] text-slate-500 mb-1">Playbook Name</label>
+              <input
+                type="text"
+                value={newPbName}
+                onChange={(e) => setNewPbName(e.target.value)}
+                placeholder="e.g. Auto-snapshot on error burst"
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Trigger</label>
+              <select
+                value={newPbTrigger}
+                onChange={(e) => setNewPbTrigger(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="agent_down">Agent Down / Warning</option>
+                <option value="error_spike">Log Error Spike</option>
+                <option value="high_latency">High EWMA Latency (ms)</option>
+                <option value="anomaly_score">Anomaly Score Threshold</option>
+                <option value="manual">Manual Only</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Threshold</label>
+              <input
+                type="number"
+                value={newPbThreshold}
+                onChange={(e) => setNewPbThreshold(Number(e.target.value))}
+                className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 pb-1.5 cursor-pointer">
+              <input type="checkbox" checked={newPbDryRun} onChange={(e) => setNewPbDryRun(e.target.checked)} />
+              <span>Dry-Run Safe</span>
+            </label>
+            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+              <Plus className="w-3.5 h-3.5" />
+              Add Playbook
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-3">
+              {playbooks.map((pb) => (
+                <div key={pb.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-slate-900 dark:text-white">{pb.name}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await opsApi.updatePlaybook(pb.id, { dryRun: !pb.dryRun });
+                          await loadAll();
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${pb.dryRun ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30'}`}
+                      >
+                        {pb.dryRun ? 'DRY-RUN' : 'LIVE'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await opsApi.updatePlaybook(pb.id, { enabled: !pb.enabled });
+                          await loadAll();
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${pb.enabled ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30' : 'bg-slate-200 dark:bg-slate-800 text-slate-500 border-slate-700'}`}
+                      >
+                        {pb.enabled ? 'ENABLED' : 'PAUSED'}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-400">{pb.description}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="font-mono text-[11px] text-slate-500">
+                      trigger={pb.trigger.type} ({pb.trigger.threshold}) · actions=[{pb.actions.join(', ')}] · runs={pb.executionCount}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await opsApi.runPlaybook(pb.id);
+                          onAddToast?.('success', 'Playbook Executed', `Status: ${res.execution.status}`);
+                          await loadAll();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                      >
+                        <Play className="w-3 h-3" />
+                        Run
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await opsApi.deletePlaybook(pb.id);
+                          await loadAll();
+                        }}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Recent Playbook Executions</h3>
+              {executions.length === 0 ? (
+                <p className="text-xs text-slate-500 italic">No playbook runs recorded yet.</p>
+              ) : (
+                <div className="space-y-2 max-h-[380px] overflow-y-auto">
+                  {executions.slice(0, 15).map((ex) => (
+                    <div key={ex.id} className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs space-y-1">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{ex.playbookName}</span>
+                        <span className="font-mono text-[10px] text-emerald-500">{ex.dryRun ? 'dry-run' : ex.status}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">{ex.reason}</div>
+                      {ex.steps.map((s: any, idx: number) => (
+                        <div key={idx} className="text-[10px] font-mono text-slate-400">
+                          • {s.action}: {s.detail}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Multi-Cluster Kubernetes & SSH Federation */}
+      {subTab === 'federation' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateNode} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-end gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Node Name</label>
+              <input
+                type="text"
+                value={newNodeName}
+                onChange={(e) => setNewNodeName(e.target.value)}
+                placeholder="prod-us-east-k8s"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Type</label>
+              <select
+                value={newNodeKind}
+                onChange={(e) => setNewNodeKind(e.target.value as 'kubernetes' | 'ssh')}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="kubernetes">Kubernetes Cluster</option>
+                <option value="ssh">Remote SSH Host</option>
+              </select>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[11px] text-slate-500 mb-1">Endpoint / Hostname</label>
+              <input
+                type="text"
+                value={newNodeEndpoint}
+                onChange={(e) => setNewNodeEndpoint(e.target.value)}
+                placeholder={newNodeKind === 'kubernetes' ? 'https://k8s.example.com:6443' : '192.168.1.50'}
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Region</label>
+              <input
+                type="text"
+                value={newNodeRegion}
+                onChange={(e) => setNewNodeRegion(e.target.value)}
+                className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Vault Secret Ref</label>
+              <input
+                type="text"
+                value={newNodeSecretRef}
+                onChange={(e) => setNewNodeSecretRef(e.target.value)}
+                placeholder="SSH_NODE_KEY"
+                className="w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+              <Plus className="w-3.5 h-3.5" />
+              Register Node
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {nodes.map((node) => (
+              <div key={node.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                    <Server className="w-4 h-4 text-indigo-500" />
+                    {node.name}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono uppercase ${
+                      node.status === 'online'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                        : node.status === 'cordoned'
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                          : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {node.status}
+                  </span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-500 truncate">{node.kind} · {node.endpoint}</div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Region: <strong>{node.region}</strong> · {node.capacity.cpuCores} vCPU / {node.capacity.memoryGb}GB RAM
+                  {node.vaultSecretRef ? ` · Key: ${node.vaultSecretRef}` : ''}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await opsApi.probeNode(node.id);
+                      onAddToast?.('info', `Probed ${node.name}`, res.detail);
+                      await loadAll();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                  >
+                    Probe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await opsApi.updateNode(node.id, { cordoned: !node.cordoned });
+                      await loadAll();
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                  >
+                    {node.cordoned ? 'Uncordon' : 'Cordon'}
+                  </button>
+                  {node.kind !== 'local-docker' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await opsApi.deleteNode(node.id);
+                        await loadAll();
+                      }}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Alerting Webhooks (PagerDuty / Slack / Discord) */}
+      {subTab === 'webhooks' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateWebhook} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-end gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Integration Name</label>
+              <input
+                type="text"
+                value={newWhName}
+                onChange={(e) => setNewWhName(e.target.value)}
+                placeholder="Primary On-Call Slack"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Provider</label>
+              <select
+                value={newWhProvider}
+                onChange={(e) => setNewWhProvider(e.target.value as any)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="slack">Slack Incoming Webhook</option>
+                <option value="pagerduty">PagerDuty Events v2</option>
+                <option value="discord">Discord Webhook</option>
+                <option value="generic">Generic JSON Webhook</option>
+              </select>
+            </div>
+            <div className="flex-1 min-w-[220px]">
+              <label className="block text-[11px] text-slate-500 mb-1">HTTPS Webhook URL</label>
+              <input
+                type="url"
+                value={newWhUrl}
+                onChange={(e) => setNewWhUrl(e.target.value)}
+                placeholder={newWhProvider === 'pagerduty' ? 'https://events.pagerduty.com/v2/enqueue' : 'https://hooks.slack.com/services/...'}
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Min Severity</label>
+              <select
+                value={newWhSeverity}
+                onChange={(e) => setNewWhSeverity(e.target.value as any)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value="info">Info</option>
+                <option value="warning">Warning</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">Vault Secret Ref (Routing Key)</label>
+              <input
+                type="text"
+                value={newWhSecretRef}
+                onChange={(e) => setNewWhSecretRef(e.target.value)}
+                placeholder="PAGERDUTY_KEY"
+                className="w-36 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+              <Plus className="w-3.5 h-3.5" />
+              Add Webhook
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-2.5">
+              {webhooks.length === 0 ? (
+                <div className="p-6 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+                  No PagerDuty, Slack, or Discord alert webhooks configured yet.
+                </div>
+              ) : (
+                webhooks.map((wh) => (
+                  <div key={wh.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                        <Bell className="w-3.5 h-3.5 text-indigo-500" />
+                        {wh.name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded font-mono text-[10px] uppercase bg-indigo-500/10 text-indigo-500">
+                        {wh.provider} · {wh.minSeverity}+
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 truncate">{wh.urlPreview}</div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await opsApi.testWebhook(wh.id);
+                          onAddToast?.(res.delivery?.status === 'delivered' ? 'success' : 'info', 'Webhook Test', res.delivery?.message);
+                          await loadAll();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                      >
+                        Send Test
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await opsApi.deleteWebhook(wh.id);
+                          await loadAll();
+                        }}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 ml-auto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Delivery History</h3>
+              {deliveries.length === 0 ? (
+                <p className="text-xs text-slate-500 italic">No alerts dispatched yet.</p>
+              ) : (
+                deliveries.slice(0, 12).map((d) => (
+                  <div key={d.id} className="p-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] flex items-center justify-between gap-2">
+                    <span className="truncate font-medium">{d.webhookName}: {d.message}</span>
+                    <span className={`font-mono uppercase text-[10px] ${d.status === 'delivered' ? 'text-emerald-500' : 'text-amber-500'}`}>{d.status}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Time-Series Historical Trend Charts */}
+      {subTab === 'metrics' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {(['15m', '1h', '6h', '24h', '7d'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setMetricsRange(r)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border ${
+                    metricsRange === r
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <a
+              href={`/api/metrics/timeseries/export?range=${metricsRange}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </a>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-slate-500">Latency p50 / p95</div>
+              <div className="text-base font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                {metricsData?.summary?.latencyP50 ?? 0}ms / {metricsData?.summary?.latencyP95 ?? 0}ms
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-slate-500">Avg / Peak CPU</div>
+              <div className="text-base font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                {metricsData?.summary?.avgCpuPct ?? 0}% / {metricsData?.summary?.peakCpuPct ?? 0}%
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-slate-500">Avg Memory</div>
+              <div className="text-base font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                {metricsData?.summary?.avgMemoryMb ?? 0} MB
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="text-slate-500">Error Rate Avg</div>
+              <div className="text-base font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+                {metricsData?.summary?.avgErrorRatePct ?? 0}%
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Historical Latency Trend (ms)</h3>
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={(metricsData?.samples || []).map((s: any) => ({ ...s, label: new Date(s.epochMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }))}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
+                    <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                    <YAxis tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="avgLatencyMs" stroke="#6366f1" fill="#6366f1" fillOpacity={0.2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Fleet CPU Utilization (%)</h3>
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={(metricsData?.samples || []).map((s: any) => ({ ...s, label: new Date(s.epochMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }))}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
+                    <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                    <YAxis tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="cpuPct" stroke="#10b981" fill="#10b981" fillOpacity={0.2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

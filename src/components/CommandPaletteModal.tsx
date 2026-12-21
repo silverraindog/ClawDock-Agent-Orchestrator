@@ -41,6 +41,9 @@ const NAV_COMMANDS: Array<{ id: MainTab; label: string; subtitle: string }> = [
   { id: 'updates', label: 'Updates', subtitle: 'Verified container release checks' },
   { id: 'export', label: 'Codebase Export', subtitle: 'Browse & copy generated configs' },
   { id: 'diagnostics', label: 'API Diagnostics', subtitle: 'Backend parity & latency probes' },
+  { id: 'operations', label: 'Operations & Anomalies', subtitle: 'Playbooks, cluster federation, webhooks & historical metrics' },
+  { id: 'pipelines', label: 'Pipeline Builder', subtitle: 'Visual drag-and-drop MCP agent workflow DAG' },
+  { id: 'security', label: 'Security, Vault & RBAC', subtitle: 'Encrypted secrets, accounts, backups & compliance exports' },
 ];
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({

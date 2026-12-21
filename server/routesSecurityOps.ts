@@ -1,0 +1,361 @@
+/**
+ * Express routes for Encrypted Vault, Multi-Tenant RBAC & Auth, Automated Backups,
+ * and Compliance & Audit Reports.
+ */
+
+import express from 'express';
+import { defaultAuditStore } from './auditLog';
+import { getRequestId, isApiTokenGuardEnabled } from './middleware';
+import { parseCorsOrigins } from './security';
+import { defaultVaultStore } from './vaultStore';
+import { defaultRbacStore, type OperatorRole } from './rbacStore';
+import type { createBackupScheduler } from './backupScheduler';
+import {
+  complianceReportToCsv,
+  complianceReportToHtml,
+  generateComplianceReport,
+  type ComplianceFramework,
+} from './complianceReport';
+
+export interface SecurityOpsRouterDeps {
+  backupScheduler: ReturnType<typeof createBackupScheduler>;
+  getWebhookCount: () => number;
+  getPlaybookCount: () => number;
+  getAgentCounts: () => { running: number; total: number };
+  hasDockerControlChannel: () => boolean;
+}
+
+export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
+  const router = express.Router();
+
+  // ==========================
+  // Encrypted Persistent Vault
+  // ==========================
+  router.get('/api/vault/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, ...defaultVaultStore.getStatus() });
+  });
+
+  router.post('/api/vault/init', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+    const result = defaultVaultStore.initialize(String(req.body?.passphrase || ''));
+    if (!result.ok) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    defaultAuditStore.append({
+      action: 'vault.init',
+      category: 'security',
+      target: 'vault',
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: 'Initialized AES-256-GCM encrypted secrets vault',
+    });
+    res.json({ success: true, ...defaultVaultStore.getStatus() });
+  });
+
+  router.post('/api/vault/unlock', (req, res) => {
+    const result = defaultVaultStore.unlock(String(req.body?.passphrase || ''));
+    if (!result.ok) {
+      return res.status(401).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, ...defaultVaultStore.getStatus() });
+  });
+
+  router.post('/api/vault/lock', (_req, res) => {
+    defaultVaultStore.lock();
+    res.json({ success: true, ...defaultVaultStore.getStatus() });
+  });
+
+  router.get('/api/vault/secrets', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    res.json({
+      success: true,
+      status: defaultVaultStore.getStatus(),
+      secrets: defaultVaultStore.listSecrets(tenantId),
+    });
+  });
+
+  router.post('/api/vault/secrets', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+    const result = defaultVaultStore.upsertSecret({
+      id: req.body?.id,
+      name: req.body?.name,
+      value: req.body?.value,
+      category: req.body?.category,
+      description: req.body?.description,
+      tenantId: req.body?.tenantId,
+      agentScopes: req.body?.agentScopes,
+    });
+    if ('error' in result) {
+      return res.status(result.status || 400).json({ success: false, error: result.error });
+    }
+    defaultAuditStore.append({
+      action: 'vault.secret_save',
+      category: 'security',
+      target: result.secret.name,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Stored encrypted secret "${result.secret.name}" (v${result.secret.currentVersion})`,
+    });
+    res.json({ success: true, secret: result.secret });
+  });
+
+  router.post('/api/vault/secrets/:id/reveal', defaultRbacStore.requirePermission('vault:read'), (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = defaultVaultStore.revealSecret(req.params.id);
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    defaultAuditStore.append({
+      action: 'vault.secret_reveal',
+      category: 'security',
+      target: result.name,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Revealed secret "${result.name}"`,
+    });
+    res.json({ success: true, name: result.name, value: result.value });
+  });
+
+  router.delete('/api/vault/secrets/:id', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+    const deleted = defaultVaultStore.deleteSecret(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ success: false, error: 'Secret not found.' });
+    }
+    defaultAuditStore.append({
+      action: 'vault.secret_delete',
+      category: 'security',
+      target: req.params.id,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Deleted secret ${req.params.id} from vault`,
+    });
+    res.json({ success: true });
+  });
+
+  // ==========================
+  // Multi-Tenant RBAC & Auth
+  // ==========================
+  router.get('/api/rbac/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, ...defaultRbacStore.getStatus(req) });
+  });
+
+  router.post('/api/rbac/bootstrap', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = defaultRbacStore.bootstrapAdmin({
+      email: req.body?.email,
+      displayName: req.body?.displayName,
+      password: req.body?.password,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    defaultAuditStore.append({
+      action: 'rbac.owner_claimed',
+      category: 'security',
+      target: result.operator.email,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Claimed initial owner account (${result.operator.email})`,
+    });
+    res.json({ success: true, token: result.token, operator: result.operator, expiresAt: result.expiresAt });
+  });
+
+  router.post('/api/rbac/login', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = defaultRbacStore.login({
+      email: req.body?.email,
+      password: req.body?.password,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, token: result.token, operator: result.operator, expiresAt: result.expiresAt });
+  });
+
+  router.post('/api/rbac/logout', (req, res) => {
+    defaultRbacStore.logout(req);
+    res.json({ success: true });
+  });
+
+  router.get('/api/rbac/operators', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      operators: defaultRbacStore.listOperators(),
+      tenants: defaultRbacStore.listTenants(),
+    });
+  });
+
+  router.post('/api/rbac/operators', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = defaultRbacStore.createOperator({
+      email: req.body?.email,
+      displayName: req.body?.displayName,
+      password: req.body?.password,
+      role: (req.body?.role || 'viewer') as OperatorRole,
+      tenantIds: req.body?.tenantIds,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.status(201).json({ success: true, operator: result.operator });
+  });
+
+  router.patch('/api/rbac/operators/:id', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = defaultRbacStore.updateOperator(req.params.id, req.body || {});
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, operator: result.operator });
+  });
+
+  router.delete('/api/rbac/operators/:id', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = defaultRbacStore.deleteOperator(req.params.id);
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.json({ success: true });
+  });
+
+  router.post('/api/rbac/tenants', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = defaultRbacStore.createTenant({
+      name: req.body?.name,
+      slug: req.body?.slug,
+      description: req.body?.description,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.status(201).json({ success: true, tenant: result.tenant });
+  });
+
+  // ==========================
+  // Automated Backup Scheduler
+  // ==========================
+  router.get('/api/backups', (_req, res) => {
+    res.json({
+      success: true,
+      schedule: deps.backupScheduler.getConfig(),
+      snapshots: deps.backupScheduler.listSnapshots(),
+    });
+  });
+
+  router.put('/api/backups/schedule', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+    const schedule = deps.backupScheduler.updateConfig(req.body || {});
+    res.json({ success: true, schedule });
+  });
+
+  router.post('/api/backups/run', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+    const label = String(req.body?.label || 'Manual Snapshot').trim().slice(0, 80);
+    const snapshot = deps.backupScheduler.createSnapshot(label, 'manual');
+    defaultAuditStore.append({
+      action: 'backup.create',
+      category: 'system',
+      target: snapshot.id,
+      outcome: 'success',
+      status: 201,
+      requestId: getRequestId(req),
+      summary: `Created verified backup snapshot "${snapshot.label}" (${snapshot.sizeBytes} bytes)`,
+    });
+    res.status(201).json({
+      success: true,
+      snapshot,
+      schedule: deps.backupScheduler.getConfig(),
+    });
+  });
+
+  router.post('/api/backups/:id/verify', (req, res) => {
+    const result = deps.backupScheduler.verifySnapshot(req.params.id);
+    if (!result.ok) return res.status(404).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  });
+
+  router.post('/api/backups/:id/restore', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+    const result = deps.backupScheduler.restoreSnapshot(req.params.id);
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    defaultAuditStore.append({
+      action: 'backup.restore',
+      category: 'system',
+      target: req.params.id,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Restored backup snapshot "${result.label}" (${result.restoredSections.join(', ')})`,
+    });
+    res.json({ success: true, ...result });
+  });
+
+  router.get('/api/backups/:id/download', (req, res) => {
+    const found = deps.backupScheduler.readSnapshotRaw(req.params.id);
+    if (!found) return res.status(404).json({ success: false, error: 'Snapshot not found.' });
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="${found.meta.fileName}"`);
+    res.send(found.raw);
+  });
+
+  router.delete('/api/backups/:id', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+    const deleted = deps.backupScheduler.deleteSnapshot(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Snapshot not found.' });
+    res.json({ success: true });
+  });
+
+  // ==========================
+  // Compliance & Audit Reports
+  // ==========================
+  const buildCompliance = (fwRaw?: string) => {
+    const allowed = ['ALL', 'SOC2', 'ISO27001', 'CIS-Docker', 'OpsReadiness'];
+    const fw = allowed.includes(String(fwRaw)) ? (String(fwRaw) as ComplianceFramework | 'ALL') : 'ALL';
+    const counts = deps.getAgentCounts();
+    const backups = deps.backupScheduler.listSnapshots();
+    const bkpCfg = deps.backupScheduler.getConfig();
+    const audit = defaultAuditStore.query({ limit: 200 });
+    return generateComplianceReport(
+      {
+        vaultStatus: defaultVaultStore.getStatus(),
+        rbacStatus: defaultRbacStore.getStatus(),
+        backupCount: backups.length,
+        backupScheduleEnabled: bkpCfg.enabled,
+        lastBackupAt: bkpCfg.lastRunAt,
+        webhookCount: deps.getWebhookCount(),
+        playbookCount: deps.getPlaybookCount(),
+        tokenGuardEnabled: isApiTokenGuardEnabled(),
+        corsRestricted: !parseCorsOrigins().allowAll,
+        auditEntries: audit.logs,
+        runningAgents: counts.running,
+        totalAgents: counts.total,
+        dockerAvailable: deps.hasDockerControlChannel(),
+      },
+      fw
+    );
+  };
+
+  router.get('/api/compliance/report', (req, res) => {
+    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL');
+    res.json({ success: true, report });
+  });
+
+  router.get('/api/compliance/export', defaultRbacStore.requirePermission('compliance:export'), (req, res) => {
+    const format = String(req.query.format || 'json').toLowerCase();
+    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL');
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="clawdock-compliance-${report.reportId}.csv"`);
+      return res.send(complianceReportToCsv(report));
+    }
+    if (format === 'html') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="clawdock-compliance-${report.reportId}.html"`);
+      return res.send(complianceReportToHtml(report));
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="clawdock-compliance-${report.reportId}.json"`);
+    res.send(JSON.stringify(report, null, 2));
+  });
+
+  return router;
+}

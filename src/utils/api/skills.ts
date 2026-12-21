@@ -1,5 +1,6 @@
 import type { AgentId, AgentInstalledSkill, SkillItem } from '../../types';
 import { DEFAULT_AGENT_INSTALLED_SKILLS } from '../../data/agentDefaultSkills';
+import { getApiAuthHeaders } from './core';
 
 export interface AgentInstalledSkillsSummary {
   totalInstalled: number;
@@ -90,7 +91,7 @@ export async function upgradeAgentSkill(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}/upgrade`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify(targetVersion ? { targetVersion } : {}),
       }
     );
@@ -123,7 +124,7 @@ export async function reinstallAgentSkill(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}/reinstall`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -152,7 +153,7 @@ export async function upgradeAllAgentSkills(agentId: AgentId): Promise<AgentSkil
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/upgrade-all`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -184,7 +185,7 @@ export async function installSkillForAgent(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skill.id)}/install`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({
           name: skill.name,
           category: skill.category,
@@ -225,7 +226,7 @@ export async function uninstallSkillForAgent(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}`,
       {
         method: 'DELETE',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...getApiAuthHeaders() },
       }
     );
     const data = await res.json().catch(() => ({}));

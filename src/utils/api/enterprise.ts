@@ -1,0 +1,134 @@
+/**
+ * Domain API client for Operations, Automation, Pipelines, Vault, RBAC, Backups, and Compliance.
+ * Session bearer token is kept strictly in JS memory (never written to localStorage/sessionStorage).
+ */
+
+import { getApiAuthHeaders } from './core';
+
+let inMemoryOperatorToken = '';
+
+export function setOperatorSessionToken(token: string): void {
+  inMemoryOperatorToken = typeof token === 'string' ? token.trim() : '';
+}
+
+export function getOperatorSessionToken(): string {
+  return inMemoryOperatorToken;
+}
+
+export function buildEnterpriseHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    ...getApiAuthHeaders(),
+    ...(inMemoryOperatorToken ? { Authorization: `Bearer ${inMemoryOperatorToken}` } : {}),
+    ...extra,
+  };
+}
+
+async function apiJson<T = any>(url: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: buildEnterpriseHeaders(init.headers as Record<string, string>),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const vaultApi = {
+  status: () => apiJson('/api/vault/status'),
+  init: (passphrase: string) => apiJson('/api/vault/init', { method: 'POST', body: JSON.stringify({ passphrase }) }),
+  unlock: (passphrase: string) => apiJson('/api/vault/unlock', { method: 'POST', body: JSON.stringify({ passphrase }) }),
+  lock: () => apiJson('/api/vault/lock', { method: 'POST' }),
+  list: (tenantId?: string) => apiJson(`/api/vault/secrets${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
+  save: (payload: {
+    id?: string;
+    name: string;
+    value: string;
+    category: string;
+    description?: string;
+    tenantId?: string;
+  }) => apiJson('/api/vault/secrets', { method: 'POST', body: JSON.stringify(payload) }),
+  reveal: (id: string) => apiJson(`/api/vault/secrets/${encodeURIComponent(id)}/reveal`, { method: 'POST' }),
+  remove: (id: string) => apiJson(`/api/vault/secrets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
+export const rbacApi = {
+  status: () => apiJson('/api/rbac/status'),
+  bootstrap: async (payload: { email: string; displayName: string; password: string }) => {
+    const res = await apiJson('/api/rbac/bootstrap', { method: 'POST', body: JSON.stringify(payload) });
+    if (res.token) setOperatorSessionToken(res.token);
+    return res;
+  },
+  login: async (payload: { email: string; password: string }) => {
+    const res = await apiJson('/api/rbac/login', { method: 'POST', body: JSON.stringify(payload) });
+    if (res.token) setOperatorSessionToken(res.token);
+    return res;
+  },
+  logout: async () => {
+    const res = await apiJson('/api/rbac/logout', { method: 'POST' });
+    setOperatorSessionToken('');
+    return res;
+  },
+  operators: () => apiJson('/api/rbac/operators'),
+  createOperator: (payload: { email: string; displayName: string; password: string; role: string; tenantIds: string[] }) =>
+    apiJson('/api/rbac/operators', { method: 'POST', body: JSON.stringify(payload) }),
+  updateOperator: (id: string, patch: { role?: string; active?: boolean; tenantIds?: string[] }) =>
+    apiJson(`/api/rbac/operators/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteOperator: (id: string) => apiJson(`/api/rbac/operators/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createTenant: (payload: { name: string; slug: string; description?: string }) =>
+    apiJson('/api/rbac/tenants', { method: 'POST', body: JSON.stringify(payload) }),
+};
+
+export const backupsApi = {
+  list: () => apiJson('/api/backups'),
+  updateSchedule: (patch: Record<string, any>) =>
+    apiJson('/api/backups/schedule', { method: 'PUT', body: JSON.stringify(patch) }),
+  runNow: (label: string) => apiJson('/api/backups/run', { method: 'POST', body: JSON.stringify({ label }) }),
+  verify: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}/verify`, { method: 'POST' }),
+  restore: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  remove: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
+export const complianceApi = {
+  report: (framework = 'ALL') => apiJson(`/api/compliance/report?framework=${encodeURIComponent(framework)}`),
+};
+
+export const opsApi = {
+  anomalies: () => apiJson('/api/anomalies'),
+  playbooks: () => apiJson('/api/playbooks'),
+  createPlaybook: (payload: Record<string, any>) =>
+    apiJson('/api/playbooks', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePlaybook: (id: string, patch: Record<string, any>) =>
+    apiJson(`/api/playbooks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deletePlaybook: (id: string) => apiJson(`/api/playbooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runPlaybook: (id: string, opts?: { targetAgentId?: string; dryRun?: boolean; reason?: string }) =>
+    apiJson(`/api/playbooks/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify(opts || {}) }),
+  evaluatePlaybooks: () => apiJson('/api/playbooks/evaluate', { method: 'POST' }),
+  federationNodes: () => apiJson('/api/federation/nodes'),
+  createNode: (payload: Record<string, any>) =>
+    apiJson('/api/federation/nodes', { method: 'POST', body: JSON.stringify(payload) }),
+  updateNode: (id: string, patch: Record<string, any>) =>
+    apiJson(`/api/federation/nodes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteNode: (id: string) => apiJson(`/api/federation/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  probeNode: (id: string) => apiJson(`/api/federation/nodes/${encodeURIComponent(id)}/probe`, { method: 'POST' }),
+  webhooks: () => apiJson('/api/webhooks'),
+  createWebhook: (payload: Record<string, any>) =>
+    apiJson('/api/webhooks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateWebhook: (id: string, patch: Record<string, any>) =>
+    apiJson(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteWebhook: (id: string) => apiJson(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testWebhook: (id: string) => apiJson(`/api/webhooks/${encodeURIComponent(id)}/test`, { method: 'POST' }),
+  timeseries: (range = '24h') => apiJson(`/api/metrics/timeseries?range=${encodeURIComponent(range)}`),
+  pipelines: () => apiJson('/api/pipelines'),
+  savePipeline: (payload: Record<string, any>) =>
+    apiJson('/api/pipelines', { method: 'POST', body: JSON.stringify(payload) }),
+  deletePipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  dryRunPipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}/dry-run`, { method: 'POST' }),
+  getDashboardLayout: () => apiJson('/api/preferences/dashboard'),
+  saveDashboardLayout: (payload: Record<string, any>) =>
+    apiJson('/api/preferences/dashboard', { method: 'PUT', body: JSON.stringify(payload) }),
+};

@@ -1,5 +1,5 @@
 import type { LLMHealthReport } from '../../types';
-import { DEFAULT_LOCAL_MODELS, DEFAULT_PROVIDER_MODELS, type ModelOptionItem } from './core';
+import { DEFAULT_LOCAL_MODELS, DEFAULT_PROVIDER_MODELS, getApiAuthHeaders, type ModelOptionItem } from './core';
 import { fetchOfficialMcpCatalog } from './catalog';
 
 export async function fetchProxyModels(
@@ -19,7 +19,7 @@ export async function fetchProxyModels(
   try {
     const res = await fetch('/api/proxy/models', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ baseUrl, provider: cleanProvider, apiKey, agentId })
     });
     if (!res.ok) {
@@ -64,7 +64,7 @@ export async function testLLMConnection(
   try {
     const res = await fetch('/api/test-conn-v2', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
       body: JSON.stringify({ provider, apiKey, baseUrl })
     });
     const data = await res.json();
