@@ -510,6 +510,32 @@ async def log_requests(request, call_next):
             },
             headers=deny_headers,
         )
+    rbac_denial = routes_security_ops.enforce_api_mutation_rbac(request)
+    if rbac_denial is not None:
+        rbac_status, rbac_msg, rbac_perm = rbac_denial
+        meta = classify_api_mutation_audit(request.method, request.url.path, rbac_status)
+        append_audit_log(
+            action=meta["action"],
+            category=meta["category"],
+            target=meta["target"],
+            outcome="rejected",
+            status=rbac_status,
+            request_id=request_id,
+            actor=routes_security_ops.get_operator_actor_label(request, client_ip),
+            summary=f"{meta['summary']} [RBAC:{rbac_perm}]",
+        )
+        deny_headers = {"Cache-Control": "no-store", **(rate_headers or {})}
+        apply_security_headers(deny_headers, request_id, is_https=is_https)
+        return JSONResponse(
+            status_code=rbac_status,
+            content={
+                "error": rbac_msg,
+                "code": "AUTH_REQUIRED" if rbac_status == 401 else "FORBIDDEN",
+                "permission": rbac_perm,
+                "requestId": request_id,
+            },
+            headers=deny_headers,
+        )
     sensitive_request = request.url.path.startswith(("/api/zeroclaw/repair/", "/api/openclaw/repair/", "/api/picoclaw/launcher/", "/api/hermes/config", "/api/env-files"))
     if sensitive_request:
         origin = request.headers.get("origin")
@@ -561,7 +587,7 @@ async def log_requests(request, call_next):
                 outcome="success" if response.status_code < 400 else "error",
                 status=response.status_code,
                 request_id=request_id,
-                actor=client_ip,
+                actor=routes_security_ops.get_operator_actor_label(request, client_ip),
                 summary=audit_meta["summary"],
             )
         return response

@@ -3,24 +3,19 @@
  * Session bearer token is kept strictly in JS memory (never written to localStorage/sessionStorage).
  */
 
-import { getApiAuthHeaders } from './core';
+import {
+  getApiAuthHeaders,
+  getOperatorSessionToken,
+  setOperatorSessionToken,
+} from './core';
 
-let inMemoryOperatorToken = '';
-
-export function setOperatorSessionToken(token: string): void {
-  inMemoryOperatorToken = typeof token === 'string' ? token.trim() : '';
-}
-
-export function getOperatorSessionToken(): string {
-  return inMemoryOperatorToken;
-}
+export { getOperatorSessionToken, setOperatorSessionToken };
 
 export function buildEnterpriseHeaders(extra: Record<string, string> = {}): Record<string, string> {
   return {
     Accept: 'application/json',
     'Content-Type': 'application/json',
     ...getApiAuthHeaders(),
-    ...(inMemoryOperatorToken ? { Authorization: `Bearer ${inMemoryOperatorToken}` } : {}),
     ...extra,
   };
 }
@@ -58,12 +53,12 @@ export const vaultApi = {
 
 export const rbacApi = {
   status: () => apiJson('/api/rbac/status'),
-  bootstrap: async (payload: { email: string; displayName: string; password: string }) => {
+  bootstrap: async (payload: { email: string; displayName?: string; password: string }) => {
     const res = await apiJson('/api/rbac/bootstrap', { method: 'POST', body: JSON.stringify(payload) });
     if (res.token) setOperatorSessionToken(res.token);
     return res;
   },
-  login: async (payload: { email: string; password: string }) => {
+  login: async (payload: { email?: string; password: string }) => {
     const res = await apiJson('/api/rbac/login', { method: 'POST', body: JSON.stringify(payload) });
     if (res.token) setOperatorSessionToken(res.token);
     return res;
@@ -74,6 +69,7 @@ export const rbacApi = {
     return res;
   },
   operators: () => apiJson('/api/rbac/operators'),
+  listOperators: () => apiJson('/api/rbac/operators'),
   createOperator: (payload: { email: string; displayName: string; password: string; role: string; tenantIds: string[] }) =>
     apiJson('/api/rbac/operators', { method: 'POST', body: JSON.stringify(payload) }),
   updateOperator: (id: string, patch: { role?: string; active?: boolean; tenantIds?: string[] }) =>
@@ -81,6 +77,8 @@ export const rbacApi = {
   deleteOperator: (id: string) => apiJson(`/api/rbac/operators/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createTenant: (payload: { name: string; slug: string; description?: string }) =>
     apiJson('/api/rbac/tenants', { method: 'POST', body: JSON.stringify(payload) }),
+  switchTenant: (tenantId: string) =>
+    apiJson('/api/rbac/tenant', { method: 'POST', body: JSON.stringify({ tenantId }) }),
 };
 
 export const backupsApi = {
@@ -108,6 +106,9 @@ export const opsApi = {
   runPlaybook: (id: string, opts?: { targetAgentId?: string; dryRun?: boolean; reason?: string }) =>
     apiJson(`/api/playbooks/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify(opts || {}) }),
   evaluatePlaybooks: () => apiJson('/api/playbooks/evaluate', { method: 'POST' }),
+  getPlaybookScheduler: () => apiJson('/api/playbooks/scheduler'),
+  setPlaybookScheduler: (autoEvaluateEnabled: boolean) =>
+    apiJson('/api/playbooks/scheduler', { method: 'PUT', body: JSON.stringify({ autoEvaluateEnabled }) }),
   federationNodes: () => apiJson('/api/federation/nodes'),
   createNode: (payload: Record<string, any>) =>
     apiJson('/api/federation/nodes', { method: 'POST', body: JSON.stringify(payload) }),
@@ -128,6 +129,8 @@ export const opsApi = {
     apiJson('/api/pipelines', { method: 'POST', body: JSON.stringify(payload) }),
   deletePipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   dryRunPipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}/dry-run`, { method: 'POST' }),
+  runPipeline: (id: string, inputText = '') =>
+    apiJson(`/api/pipelines/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify({ inputText }) }),
   getDashboardLayout: () => apiJson('/api/preferences/dashboard'),
   saveDashboardLayout: (payload: Record<string, any>) =>
     apiJson('/api/preferences/dashboard', { method: 'PUT', body: JSON.stringify(payload) }),

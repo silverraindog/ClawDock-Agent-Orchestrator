@@ -31,6 +31,12 @@ export function resolvePrimaryNavTab(tab: MainTab): MainTab {
   if (tab === 'agent-skills' || tab === 'skills') {
     return 'skills';
   }
+  if (tab === 'agent-logs' || tab === 'console') {
+    return 'console';
+  }
+  if (tab === 'docker-paths' || tab === 'docker') {
+    return 'docker';
+  }
   return tab;
 }
 

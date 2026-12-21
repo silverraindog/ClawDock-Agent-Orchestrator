@@ -4,16 +4,16 @@
  */
 
 import express from 'express';
-import { defaultAuditStore } from './auditLog';
+import { createAuditStore, defaultAuditStore } from './auditLog';
 import { getRequestId } from './middleware';
 import { analyzeFleetAnomalies } from './anomalyDetector';
 import type { createPlaybooksStore, PlaybookExecutors } from './playbooksStore';
 import type { createFederationStore } from './federationStore';
 import type { createWebhooksStore } from './webhooksStore';
 import type { createMetricsStore, MetricsRange } from './metricsStore';
-import type { createPipelinesStore } from './pipelinesStore';
+import type { createPipelinesStore, PipelineLiveExecutors } from './pipelinesStore';
 import type { createDashboardLayoutStore } from './dashboardPresetsStore';
-import { defaultRbacStore } from './rbacStore';
+import { createRbacStore, defaultRbacStore } from './rbacStore';
 
 export interface AutomationRouterDeps {
   playbooksStore: ReturnType<typeof createPlaybooksStore>;
@@ -26,10 +26,15 @@ export interface AutomationRouterDeps {
   getServerRequestLogs: () => Array<{ status: number; durationMs: number; pathname: string; timestamp: string }>;
   hasDockerControlChannel: () => boolean;
   playbookExecutors: PlaybookExecutors;
+  pipelineExecutors?: PipelineLiveExecutors;
+  rbacStore?: ReturnType<typeof createRbacStore>;
+  auditStore?: ReturnType<typeof createAuditStore>;
 }
 
 export function createAutomationRouter(deps: AutomationRouterDeps) {
   const router = express.Router();
+  const rbacStore = deps.rbacStore ?? defaultRbacStore;
+  const auditStore = deps.auditStore ?? defaultAuditStore;
 
   // ==========================
   // Statistical Anomaly Detection
@@ -44,13 +49,23 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   router.get('/api/playbooks', (_req, res) => {
     const data = deps.playbooksStore.list();
-    res.json({ success: true, ...data });
+    res.json({ success: true, ...data, scheduler: deps.playbooksStore.getSchedulerConfig() });
   });
 
-  router.post('/api/playbooks', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+  router.get('/api/playbooks/scheduler', (_req, res) => {
+    res.json({ success: true, scheduler: deps.playbooksStore.getSchedulerConfig() });
+  });
+
+  router.put('/api/playbooks/scheduler', rbacStore.requirePermission('playbooks:manage'), (req, res) => {
+    const enabled = typeof req.body?.autoEvaluateEnabled === 'boolean' ? req.body.autoEvaluateEnabled : Boolean(req.body?.enabled);
+    const scheduler = deps.playbooksStore.setAutoEvaluate(enabled);
+    res.json({ success: true, scheduler });
+  });
+
+  router.post('/api/playbooks', rbacStore.requirePermission('playbooks:manage'), (req, res) => {
     const result = deps.playbooksStore.create(req.body || {});
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
-    defaultAuditStore.append({
+    auditStore.append({
       action: 'playbook.create',
       category: 'system',
       target: result.playbook.id,
@@ -62,19 +77,19 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     res.status(201).json({ success: true, playbook: result.playbook });
   });
 
-  router.patch('/api/playbooks/:id', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+  router.patch('/api/playbooks/:id', rbacStore.requirePermission('playbooks:manage'), (req, res) => {
     const result = deps.playbooksStore.update(req.params.id, req.body || {});
     if (!result.ok) return res.status(404).json({ success: false, error: result.error });
     res.json({ success: true, playbook: result.playbook });
   });
 
-  router.delete('/api/playbooks/:id', defaultRbacStore.requirePermission('playbooks:manage'), (req, res) => {
+  router.delete('/api/playbooks/:id', rbacStore.requirePermission('playbooks:manage'), (req, res) => {
     const deleted = deps.playbooksStore.remove(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, error: 'Playbook not found.' });
     res.json({ success: true });
   });
 
-  router.post('/api/playbooks/:id/run', defaultRbacStore.requirePermission('playbooks:manage'), async (req, res) => {
+  router.post('/api/playbooks/:id/run', rbacStore.requirePermission('playbooks:manage'), async (req, res) => {
     const result = await deps.playbooksStore.executePlaybook(req.params.id, deps.playbookExecutors, {
       targetAgentId: typeof req.body?.targetAgentId === 'string' ? req.body.targetAgentId : undefined,
       reason: typeof req.body?.reason === 'string' ? req.body.reason : 'Manual operator trigger',
@@ -93,7 +108,7 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     res.json({ success: true, execution: result.execution });
   });
 
-  router.post('/api/playbooks/evaluate', defaultRbacStore.requirePermission('playbooks:manage'), async (_req, res) => {
+  router.post('/api/playbooks/evaluate', rbacStore.requirePermission('playbooks:manage'), async (_req, res) => {
     const report = analyzeFleetAnomalies(deps.getAgentStates(), deps.getServerRequestLogs());
     const outcome = await deps.playbooksStore.evaluateAll(report, deps.playbookExecutors);
     res.json({ success: true, report, ...outcome });
@@ -106,19 +121,19 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     res.json({ success: true, nodes: deps.federationStore.list() });
   });
 
-  router.post('/api/federation/nodes', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+  router.post('/api/federation/nodes', rbacStore.requirePermission('config:write'), (req, res) => {
     const result = deps.federationStore.create(req.body || {});
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.status(201).json({ success: true, node: result.node });
   });
 
-  router.patch('/api/federation/nodes/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+  router.patch('/api/federation/nodes/:id', rbacStore.requirePermission('config:write'), (req, res) => {
     const result = deps.federationStore.update(req.params.id, req.body || {});
     if (!result.ok) return res.status(404).json({ success: false, error: result.error });
     res.json({ success: true, node: result.node });
   });
 
-  router.delete('/api/federation/nodes/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+  router.delete('/api/federation/nodes/:id', rbacStore.requirePermission('config:write'), (req, res) => {
     const deleted = deps.federationStore.remove(req.params.id);
     if (!deleted) return res.status(400).json({ success: false, error: 'Node not found or cannot delete primary local Docker node.' });
     res.json({ success: true });
@@ -137,25 +152,25 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     res.json({ success: true, ...deps.webhooksStore.list() });
   });
 
-  router.post('/api/webhooks', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+  router.post('/api/webhooks', rbacStore.requirePermission('webhooks:manage'), (req, res) => {
     const result = deps.webhooksStore.create(req.body || {});
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.status(201).json({ success: true, integration: result.integration });
   });
 
-  router.patch('/api/webhooks/:id', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+  router.patch('/api/webhooks/:id', rbacStore.requirePermission('webhooks:manage'), (req, res) => {
     const result = deps.webhooksStore.update(req.params.id, req.body || {});
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.json({ success: true, integration: result.integration });
   });
 
-  router.delete('/api/webhooks/:id', defaultRbacStore.requirePermission('webhooks:manage'), (req, res) => {
+  router.delete('/api/webhooks/:id', rbacStore.requirePermission('webhooks:manage'), (req, res) => {
     const deleted = deps.webhooksStore.remove(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, error: 'Webhook not found.' });
     res.json({ success: true });
   });
 
-  router.post('/api/webhooks/:id/test', defaultRbacStore.requirePermission('webhooks:manage'), async (req, res) => {
+  router.post('/api/webhooks/:id/test', rbacStore.requirePermission('webhooks:manage'), async (req, res) => {
     const result = await deps.webhooksStore.testById(req.params.id);
     if (!result.ok) return res.status(404).json({ success: false, error: result.error });
     res.json({ success: true, delivery: result.delivery });
@@ -183,13 +198,13 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     res.json({ success: true, pipelines: deps.pipelinesStore.list() });
   });
 
-  router.post('/api/pipelines', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+  router.post('/api/pipelines', rbacStore.requirePermission('config:write'), (req, res) => {
     const result = deps.pipelinesStore.save(req.body || {});
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.json({ success: true, pipeline: result.pipeline, executionOrder: result.executionOrder });
   });
 
-  router.delete('/api/pipelines/:id', defaultRbacStore.requirePermission('config:write'), (req, res) => {
+  router.delete('/api/pipelines/:id', rbacStore.requirePermission('config:write'), (req, res) => {
     const deleted = deps.pipelinesStore.remove(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, error: 'Pipeline not found.' });
     res.json({ success: true });
@@ -197,6 +212,13 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
 
   router.post('/api/pipelines/:id/dry-run', (req, res) => {
     const result = deps.pipelinesStore.dryRun(req.params.id);
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({ success: true, ...result });
+  });
+
+  router.post('/api/pipelines/:id/run', rbacStore.requirePermission('config:write'), async (req, res) => {
+    const inputText = typeof req.body?.inputText === 'string' ? req.body.inputText : '';
+    const result = await deps.pipelinesStore.runLive(req.params.id, inputText, deps.pipelineExecutors);
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.json({ success: true, ...result });
   });

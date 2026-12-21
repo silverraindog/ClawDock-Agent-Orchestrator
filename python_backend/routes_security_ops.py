@@ -102,6 +102,98 @@ def _require_rbac(request: Request, perm: str) -> Optional[JSONResponse]:
     return None
 
 
+def resolve_required_permission_for_path(req_path: str, method: str) -> Optional[str]:
+    upper = method.upper()
+    if upper not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if req_path in (
+        "/api/rbac/bootstrap",
+        "/api/rbac/login",
+        "/api/rbac/logout",
+        "/api/rbac/tenant",
+        "/api/vault/unlock",
+        "/api/vault/lock",
+        "/api/health",
+    ):
+        return None
+    if req_path.startswith("/api/vault/"):
+        return "vault:read" if req_path.endswith("/reveal") else "vault:write"
+    if req_path.startswith("/api/rbac/"):
+        return "rbac:manage"
+    if req_path.startswith("/api/backups"):
+        return "backups:restore"
+    if req_path.startswith("/api/playbooks"):
+        return "playbooks:manage"
+    if req_path.startswith("/api/webhooks"):
+        return "webhooks:manage"
+    if req_path.startswith("/api/compliance"):
+        return "compliance:export"
+    if (
+        req_path.startswith("/api/docker")
+        or re.match(r"^/api/agents/[^/]+/(start|stop|restart|exec|install)$", req_path)
+        or req_path == "/api/agents/restart-all"
+    ):
+        return "containers:exec"
+    if req_path.startswith((
+        "/api/save-config",
+        "/api/configs",
+        "/api/agents",
+        "/api/env-files",
+        "/api/mcp",
+        "/api/skills",
+        "/api/presets",
+        "/api/gateway",
+        "/api/everos",
+        "/api/memory-backend",
+        "/api/discord",
+        "/api/pipelines",
+        "/api/federation",
+        "/api/persistence",
+        "/api/updates",
+        "/api/audit-logs",
+        "/api/openclaw",
+        "/api/zeroclaw",
+        "/api/hermes",
+        "/api/picoclaw",
+    )):
+        return "config:write"
+    return None
+
+
+def enforce_api_mutation_rbac(request: Request) -> Optional[Tuple[int, str, str]]:
+    if not request.url.path.startswith("/api/"):
+        return None
+    perm = resolve_required_permission_for_path(request.url.path, request.method)
+    if not perm:
+        return None
+    rbac_data = _read_json(_safe_child("rbac.json"), {"operators": [], "tenants": []})
+    env_pass = os.getenv("CLAWDOCK_ADMIN_PASSCODE", "").strip()
+    operators = rbac_data.get("operators", [])
+    enforced = bool(env_pass) or any(op.get("active") for op in operators)
+    if not enforced:
+        return None
+    sess = _get_session(request)
+    if not sess:
+        return (401, f"Operator sign-in required ({perm}).", perm)
+    role_perms = {
+        "owner": {"config:read", "config:write", "containers:exec", "vault:read", "vault:write", "playbooks:manage", "webhooks:manage", "backups:restore", "rbac:manage", "compliance:export"},
+        "admin": {"config:read", "config:write", "containers:exec", "vault:read", "vault:write", "playbooks:manage", "webhooks:manage", "backups:restore", "rbac:manage", "compliance:export"},
+        "operator": {"config:read", "config:write", "containers:exec", "playbooks:manage", "webhooks:manage", "compliance:export"},
+        "viewer": {"config:read", "compliance:export"},
+    }
+    if perm not in role_perms.get(sess.get("role", "viewer"), set()):
+        return (403, f"Role \"{sess.get('role')}\" lacks required permission \"{perm}\".", perm)
+    return None
+
+
+def get_operator_actor_label(request: Request, fallback_ip: str = "unknown") -> str:
+    sess = _get_session(request)
+    if sess:
+        return f"{sess.get('email', 'operator')} ({sess.get('role', 'viewer')})"
+    return fallback_ip
+
+
+
 # ==========================
 # Encrypted Vault Endpoints
 # ==========================
@@ -425,6 +517,20 @@ def post_rbac_tenant(request: Request, payload: Dict[str, Any] = Body(default={}
     disk.setdefault("tenants", []).append(tenant)
     _write_json(path, disk)
     return JSONResponse(status_code=201, content={"success": True, "tenant": tenant})
+
+
+@router.post("/api/rbac/tenant")
+def post_rbac_switch_tenant(request: Request, payload: Dict[str, Any] = Body(default={})):
+    sess = _get_session(request)
+    if not sess:
+        return JSONResponse(status_code=401, content={"success": False, "error": "Operator sign-in required."})
+    tenant_id = str(payload.get("tenantId") or "").strip().lower()
+    disk = _read_json(_safe_child("rbac.json"), {"tenants": []})
+    target = next((t for t in disk.get("tenants", []) if t.get("id") == tenant_id or t.get("slug") == tenant_id), None)
+    if not target:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Workspace not found."})
+    sess["activeTenantId"] = target["id"]
+    return {"success": True, "activeTenantId": target["id"], "tenant": target}
 
 
 # ==========================

@@ -136,13 +136,11 @@ const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ def
 const MemoryHubTab = lazy(() => import('./components/MemoryHubTab').then(m => ({ default: m.MemoryHubTab })));
 const SkillsHubTab = lazy(() => import('./components/SkillsHubTab').then(m => ({ default: m.SkillsHubTab })));
 const MCPTab = lazy(() => import('./components/MCPTab').then(m => ({ default: m.MCPTab })));
-const DockerTab = lazy(() => import('./components/DockerTab').then(m => ({ default: m.DockerTab })));
-const ConsoleTab = lazy(() => import('./components/ConsoleTab').then(m => ({ default: m.ConsoleTab })));
+const DockerHubTab = lazy(() => import('./components/DockerHubTab').then(m => ({ default: m.DockerHubTab })));
+const ConsoleAndLogsHubTab = lazy(() => import('./components/ConsoleAndLogsHubTab').then(m => ({ default: m.ConsoleAndLogsHubTab })));
 const ExportTab = lazy(() => import('./components/ExportTab').then(m => ({ default: m.ExportTab })));
 const VerifiedUpdatesTab = lazy(() => import('./components/VerifiedUpdatesTab').then(m => ({ default: m.VerifiedUpdatesTab })));
 const DiagnosticsTab = lazy(() => import('./components/DiagnosticsTab').then(m => ({ default: m.DiagnosticsTab })));
-const AgentLogsTab = lazy(() => import('./components/AgentLogsTab').then(m => ({ default: m.AgentLogsTab })));
-const DockerPathsTab = lazy(() => import('./components/DockerPathsTab').then(m => ({ default: m.DockerPathsTab })));
 const GatewayTab = lazy(() => import('./components/GatewayTab').then(m => ({ default: m.GatewayTab })));
 const OperationsTab = lazy(() => import('./components/OperationsTab').then(m => ({ default: m.OperationsTab })));
 const PipelineBuilderTab = lazy(() => import('./components/PipelineBuilderTab').then(m => ({ default: m.PipelineBuilderTab })));
@@ -156,6 +154,7 @@ import { SimulationModeBanner } from './components/SimulationModeBanner';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ConfigBundleModal } from './components/ConfigBundleModal';
 import { RestartConfirmModal } from './components/RestartConfirmModal';
+import { OperatorAuthGate } from './components/auth/OperatorAuthGate';
 import { useToastQueue } from './hooks/useToastQueue';
 import { useDockerStatus } from './hooks/useDockerStatus';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -166,6 +165,8 @@ import { useGatewayStatus } from './hooks/useGatewayStatus';
 import { useAgentSkillsState } from './hooks/useAgentSkillsState';
 import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
 import { useUpdatesManager } from './hooks/useUpdatesManager';
+import { useOperatorSession } from './hooks/useOperatorSession';
+import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
 import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
 import { PreSaveValidationModal } from './components/config/PreSaveValidationModal';
@@ -179,6 +180,19 @@ import {
 import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
 
 export default function App() {
+  const {
+    rbacStatus,
+    session: operatorSession,
+    tenants,
+    loading: authLoading,
+    authBusy,
+    authError,
+    refreshSession,
+    bootstrapOwner,
+    loginOperator,
+    logoutOperator,
+    switchTenant,
+  } = useOperatorSession();
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
   const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
@@ -3008,7 +3022,7 @@ export default function App() {
                 </span>
                 {bottomNavItems.map((tab) => {
                   const Icon = tab.icon;
-                  const isActive = currentTab === tab.id;
+                  const isActive = isNavItemActive(currentTab, tab.id);
                   return (
                     <button
                       key={tab.id}
@@ -3276,8 +3290,10 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'docker' && (
-            <DockerTab
+          {(currentTab === 'docker' || currentTab === 'docker-paths') && (
+            <DockerHubTab
+              activeSection={currentTab === 'docker-paths' ? 'docker-paths' : 'docker'}
+              onChangeSection={(section) => setCurrentTab(section)}
               agents={agents}
               selectedAgentId={selectedAgentId}
               dockerInfo={dockerInfo}
@@ -3315,9 +3331,14 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'console' && (
-            <ConsoleTab
+          {(currentTab === 'console' || currentTab === 'agent-logs') && (
+            <ConsoleAndLogsHubTab
+              activeSection={currentTab === 'agent-logs' ? 'agent-logs' : 'console'}
+              onChangeSection={(section) => setCurrentTab(section)}
               agent={currentAgent}
+              agents={agents}
+              selectedAgentId={selectedAgentId}
+              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               messages={messages}
               execHistory={execHistory}
               bulkOperationLogs={bulkOperationLogs}
@@ -3330,20 +3351,8 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'agent-logs' && (
-            <AgentLogsTab
-              agents={agents}
-              selectedAgentId={selectedAgentId}
-              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-            />
-          )}
-
           {currentTab === 'export' && (
             <ExportTab onOpenConfigBackup={() => setIsConfigBundleOpen(true)} />
-          )}
-
-          {currentTab === 'docker-paths' && (
-            <DockerPathsTab onAddToast={addToast} />
           )}
 
           {currentTab === 'updates' && (
@@ -3374,7 +3383,7 @@ export default function App() {
               </span>
               {bottomNavItems.map((tab) => {
                 const Icon = tab.icon;
-                const isActive = currentTab === tab.id;
+                const isActive = isNavItemActive(currentTab, tab.id);
                 return (
                   <button
                     key={tab.id}

@@ -458,6 +458,127 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     return ROLE_PERMISSIONS[session.role]?.includes(permission) ?? false;
   };
 
+  const switchTenant = (req: Pick<Request, 'headers'>, tenantId: string) => {
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      return { ok: false as const, status: 401, error: 'Operator sign-in required.' };
+    }
+    const cleanId = String(tenantId || '').trim().toLowerCase();
+    const tenants = listTenants();
+    const target = tenants.find((t) => t.id === cleanId || t.slug === cleanId);
+    if (!target) {
+      return { ok: false as const, status: 404, error: `Workspace "${cleanId}" not found.` };
+    }
+    if (session.role !== 'owner' && session.role !== 'admin' && !session.tenantIds.includes(target.id)) {
+      return { ok: false as const, status: 403, error: `Access to workspace "${target.name}" is restricted.` };
+    }
+    session.activeTenantId = target.id;
+    return { ok: true as const, activeTenantId: target.id, tenant: target };
+  };
+
+  const resolveRequiredPermissionForPath = (reqPath: string, method: string): Permission | null => {
+    const upper = method.toUpperCase();
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(upper)) return null;
+    if (
+      reqPath === '/api/rbac/bootstrap' ||
+      reqPath === '/api/rbac/login' ||
+      reqPath === '/api/rbac/logout' ||
+      reqPath === '/api/rbac/tenant' ||
+      reqPath === '/api/vault/unlock' ||
+      reqPath === '/api/vault/lock' ||
+      reqPath === '/api/health'
+    ) {
+      return null;
+    }
+    if (reqPath.startsWith('/api/vault/')) {
+      return reqPath.endsWith('/reveal') ? 'vault:read' : 'vault:write';
+    }
+    if (reqPath.startsWith('/api/rbac/')) return 'rbac:manage';
+    if (reqPath.startsWith('/api/backups')) return 'backups:restore';
+    if (reqPath.startsWith('/api/playbooks')) return 'playbooks:manage';
+    if (reqPath.startsWith('/api/webhooks')) return 'webhooks:manage';
+    if (reqPath.startsWith('/api/compliance')) return 'compliance:export';
+    if (
+      reqPath.startsWith('/api/docker') ||
+      /^\/api\/agents\/[^/]+\/(start|stop|restart|exec|install)$/.test(reqPath) ||
+      reqPath === '/api/agents/restart-all'
+    ) {
+      return 'containers:exec';
+    }
+    if (
+      reqPath.startsWith('/api/save-config') ||
+      reqPath.startsWith('/api/configs') ||
+      reqPath.startsWith('/api/agents') ||
+      reqPath.startsWith('/api/env-files') ||
+      reqPath.startsWith('/api/mcp') ||
+      reqPath.startsWith('/api/skills') ||
+      reqPath.startsWith('/api/presets') ||
+      reqPath.startsWith('/api/gateway') ||
+      reqPath.startsWith('/api/everos') ||
+      reqPath.startsWith('/api/memory-backend') ||
+      reqPath.startsWith('/api/discord') ||
+      reqPath.startsWith('/api/pipelines') ||
+      reqPath.startsWith('/api/federation') ||
+      reqPath.startsWith('/api/persistence') ||
+      reqPath.startsWith('/api/updates') ||
+      reqPath.startsWith('/api/audit-logs') ||
+      reqPath.startsWith('/api/openclaw') ||
+      reqPath.startsWith('/api/zeroclaw') ||
+      reqPath.startsWith('/api/hermes') ||
+      reqPath.startsWith('/api/picoclaw')
+    ) {
+      return 'config:write';
+    }
+    return null;
+  };
+
+  const enforceApiMutationRbac = (options?: {
+    onRejected?: (info: { req: Request; status: number; permission: Permission; requestId: string }) => void;
+  }): RequestHandler => {
+    return (req: Request, res: Response, next: NextFunction) => {
+      if (!req.path.startsWith('/api/') || !isEnforced()) {
+        next();
+        return;
+      }
+      const perm = resolveRequiredPermissionForPath(req.path, req.method);
+      if (!perm) {
+        next();
+        return;
+      }
+      const session = getSessionFromRequest(req);
+      const requestId = getRequestId(req);
+      if (!session) {
+        res.setHeader('Cache-Control', 'no-store');
+        options?.onRejected?.({ req, status: 401, permission: perm, requestId });
+        res.status(401).json({
+          error: `Operator sign-in required (${perm}).`,
+          code: 'AUTH_REQUIRED',
+          permission: perm,
+          requestId,
+        });
+        return;
+      }
+      if (!hasPermission(session, perm)) {
+        options?.onRejected?.({ req, status: 403, permission: perm, requestId });
+        res.status(403).json({
+          error: `Role "${session.role}" lacks required permission "${perm}".`,
+          code: 'FORBIDDEN',
+          permission: perm,
+          requestId,
+        });
+        return;
+      }
+      (req as Request & { operatorSession?: SessionRecord }).operatorSession = session;
+      next();
+    };
+  };
+
+  const getOperatorActorLabel = (req: Pick<Request, 'headers'> & { ip?: string; socket?: { remoteAddress?: string } }): string => {
+    const sess = getSessionFromRequest(req);
+    if (sess) return `${sess.email} (${sess.role})`;
+    return String(req.ip || req.socket?.remoteAddress || 'unknown');
+  };
+
   const requirePermission = (permission: Permission): RequestHandler => {
     return (req: Request, res: Response, next: NextFunction) => {
       if (!isEnforced()) {
@@ -498,6 +619,7 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     logout,
     getSessionByToken,
     getSessionFromRequest,
+    switchTenant,
     listOperators,
     listTenants,
     createOperator,
@@ -506,6 +628,8 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     createTenant,
     hasPermission,
     requirePermission,
+    enforceApiMutationRbac,
+    getOperatorActorLabel,
   };
 }
 

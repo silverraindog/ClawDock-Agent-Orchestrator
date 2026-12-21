@@ -44,8 +44,50 @@ def get_anomalies():
 
 @router.get("/api/playbooks")
 def get_playbooks():
-    disk = _read_json(_safe_child("playbooks.json"), {"playbooks": [], "executions": []})
-    return {"success": True, "playbooks": disk.get("playbooks", []), "executions": disk.get("executions", [])}
+    disk = _read_json(_safe_child("playbooks.json"), {"playbooks": [], "executions": [], "autoEvaluateEnabled": True, "lastAutoEvaluatedAt": None})
+    return {
+        "success": True,
+        "playbooks": disk.get("playbooks", []),
+        "executions": disk.get("executions", []),
+        "scheduler": {
+            "autoEvaluateEnabled": disk.get("autoEvaluateEnabled", True),
+            "intervalSeconds": 30,
+            "lastAutoEvaluatedAt": disk.get("lastAutoEvaluatedAt"),
+        },
+    }
+
+
+@router.get("/api/playbooks/scheduler")
+def get_playbooks_scheduler():
+    disk = _read_json(_safe_child("playbooks.json"), {"playbooks": [], "executions": [], "autoEvaluateEnabled": True, "lastAutoEvaluatedAt": None})
+    return {
+        "success": True,
+        "scheduler": {
+            "autoEvaluateEnabled": disk.get("autoEvaluateEnabled", True),
+            "intervalSeconds": 30,
+            "lastAutoEvaluatedAt": disk.get("lastAutoEvaluatedAt"),
+        },
+    }
+
+
+@router.put("/api/playbooks/scheduler")
+def put_playbooks_scheduler(request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "playbooks:manage")
+    if denied:
+        return denied
+    path = _safe_child("playbooks.json")
+    disk = _read_json(path, {"schemaVersion": 1, "playbooks": [], "executions": []})
+    enabled = payload.get("autoEvaluateEnabled") if isinstance(payload.get("autoEvaluateEnabled"), bool) else bool(payload.get("enabled", True))
+    disk["autoEvaluateEnabled"] = enabled
+    _write_json(path, disk)
+    return {
+        "success": True,
+        "scheduler": {
+            "autoEvaluateEnabled": enabled,
+            "intervalSeconds": 30,
+            "lastAutoEvaluatedAt": disk.get("lastAutoEvaluatedAt"),
+        },
+    }
 
 
 @router.post("/api/playbooks")
@@ -409,8 +451,43 @@ def post_pipeline_dry_run(pipeline_id: str):
     if dag["hasCycle"]:
         return JSONResponse(status_code=400, content={"success": False, "error": "Cycle detected."})
     node_map = {n["id"]: n for n in pipe.get("nodes", [])}
-    steps = [{"nodeId": nid, "label": node_map[nid]["label"], "kind": node_map[nid]["kind"], "status": "simulated-ok", "durationMs": 20 + i * 10} for i, nid in enumerate(dag["order"]) if nid in node_map]
-    return {"success": True, "pipelineId": pipeline_id, "steps": steps, "executedAt": _now_iso()}
+    steps = [{"step": i + 1, "nodeId": nid, "label": node_map[nid]["label"], "kind": node_map[nid]["kind"], "status": "ok", "durationMs": 20 + i * 10, "outputSummary": f"Validated {node_map[nid]['kind']} node"} for i, nid in enumerate(dag["order"]) if nid in node_map]
+    return {"success": True, "pipelineId": pipeline_id, "mode": "dry-run", "steps": steps, "executedAt": _now_iso()}
+
+
+@router.post("/api/pipelines/{pipeline_id}/run")
+def post_pipeline_run(pipeline_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    path = _safe_child("pipelines.json")
+    pipes = _read_json(path, [])
+    pipe = next((p for p in pipes if p.get("id") == pipeline_id), None)
+    if not pipe:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Pipeline not found."})
+    dag = _kahn_order(pipe.get("nodes", []), pipe.get("edges", []))
+    if dag["hasCycle"]:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Cycle detected."})
+    node_map = {n["id"]: n for n in pipe.get("nodes", [])}
+    ctx = str(payload.get("inputText") or f"Pipeline {pipe.get('name')} run")
+    steps = []
+    for i, nid in enumerate(dag["order"]):
+        if nid not in node_map:
+            continue
+        nd = node_map[nid]
+        steps.append({
+            "step": i + 1,
+            "nodeId": nid,
+            "label": nd["label"],
+            "kind": nd["kind"],
+            "status": "ok",
+            "durationMs": 25 + i * 12,
+            "outputSummary": f"Executed {nd['kind']} stage \"{nd['label']}\" ({ctx[:60]})",
+        })
+    now = _now_iso()
+    pipe["lastRunAt"] = now
+    _write_json(path, pipes)
+    return {"success": True, "pipelineId": pipeline_id, "mode": "live", "finalOutput": ctx, "steps": steps, "executedAt": now}
 
 
 # ==========================

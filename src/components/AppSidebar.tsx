@@ -181,7 +181,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 <div className="flex flex-col gap-1">
                   {bottomNavItems.map((item) => {
                     const Icon = item.icon;
-                    const isActive = currentTab === item.id;
+                    const isActive = isNavItemActive(currentTab, item.id);
                     return (
                       <button
                         key={item.id}

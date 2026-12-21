@@ -10,8 +10,12 @@ import {
   Menu,
   AlertTriangle,
   Container,
-  Cpu
+  Cpu,
+  Building2,
+  LogOut,
+  ShieldCheck
 } from 'lucide-react';
+import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
 import { ApiHealthIndicator } from './ApiHealthIndicator';
 import { ContainerHealthBadge, ContainerHealthDot } from './ContainerHealthDot';
@@ -90,6 +94,10 @@ export interface NavbarProps {
   onOpenMobileMenu?: () => void;
   versionErrors?: Record<string, boolean>;
   onResyncVersion?: (agentId?: string) => void;
+  operatorSession?: OperatorSessionInfo | null;
+  tenants?: TenantWorkspace[];
+  onSwitchTenant?: (tenantId: string) => void;
+  onLogout?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -107,7 +115,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   updates = [],
   onOpenMobileMenu,
   versionErrors = {},
-  onResyncVersion
+  onResyncVersion,
+  operatorSession,
+  tenants = [],
+  onSwitchTenant,
+  onLogout,
 }) => {
   const currentAgent = agents.find(a => a.id === selectedAgentId) || agents[0];
   const isRunning = currentAgent?.status === 'running';
@@ -341,6 +353,54 @@ export const Navbar: React.FC<NavbarProps> = ({
           <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
           <span className="hidden xl:inline">Export</span>
         </button>
+
+        {/* Operator Session & Workspace Switcher */}
+        {operatorSession && (
+          <div className="hidden xl:flex items-center gap-1.5 pl-2 border-l border-slate-200 dark:border-slate-800">
+            {onSwitchTenant && (
+              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                <Building2 className="w-3 h-3 text-indigo-500 shrink-0" />
+                <select
+                  aria-label="Active workspace tenant"
+                  value={operatorSession.activeTenantId}
+                  onChange={(e) => onSwitchTenant(e.target.value)}
+                  className="bg-transparent text-slate-700 dark:text-slate-200 font-medium focus:outline-none cursor-pointer max-w-[130px]"
+                >
+                  {(operatorSession.tenantIds.length > 0 ? operatorSession.tenantIds : ['default']).map((tid) => {
+                    const match = tenants.find((t) => t.id === tid);
+                    return (
+                      <option key={tid} value={tid} className="bg-white dark:bg-slate-900">
+                        {match?.name || tid}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+            <div
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-[11px]"
+              title={`Signed in as ${operatorSession.email} (${operatorSession.role})`}
+            >
+              <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+              <span className="font-medium text-slate-800 dark:text-slate-200 max-w-[110px] truncate">
+                {operatorSession.displayName || operatorSession.email}
+              </span>
+              <span className="px-1 py-0.2 rounded text-[9px] font-mono uppercase bg-indigo-600 text-white">
+                {operatorSession.role}
+              </span>
+            </div>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-rose-500/10 text-slate-600 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-300 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+                title="Sign out and clear in-memory session token"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Live API Health Indicator */}
         <ApiHealthIndicator />

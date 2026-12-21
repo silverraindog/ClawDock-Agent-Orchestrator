@@ -71,7 +71,10 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
   const [edges, setEdges] = useState<PipelineEdge[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
-  const [dryRunSteps, setDryRunSteps] = useState<Array<{ step: number; nodeId: string; label: string; durationMs: number; outputSummary: string }>>([]);
+  const [dryRunSteps, setDryRunSteps] = useState<Array<{ step: number; nodeId: string; label: string; durationMs: number; outputSummary: string; status?: string }>>([]);
+  const [executionMode, setExecutionMode] = useState<'dry-run' | 'live'>('dry-run');
+  const [runInputText, setRunInputText] = useState('Inspect PR diff and sync telemetry memory');
+  const [runningLive, setRunningLive] = useState(false);
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -170,6 +173,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
       await opsApi.savePipeline({ id: activeId, name, description, nodes, edges });
       const res = await opsApi.dryRunPipeline(activeId);
       const steps = Array.isArray(res.steps) ? res.steps : [];
+      setExecutionMode('dry-run');
       setDryRunSteps(steps);
       steps.forEach((st: any, idx: number) => {
         window.setTimeout(() => setHighlightedNodeId(st.nodeId), idx * 450);
@@ -178,6 +182,27 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
       onAddToast?.('success', 'Pipeline Dry-Run Complete', `Executed ${steps.length} topological stages.`);
     } catch (err: any) {
       onAddToast?.('error', 'Dry-Run Failed', err?.message);
+    }
+  };
+
+  const handleRunLive = async () => {
+    if (!activeId) return;
+    setRunningLive(true);
+    try {
+      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges });
+      const res = await opsApi.runPipeline(activeId, runInputText);
+      const steps = Array.isArray(res.steps) ? res.steps : [];
+      setExecutionMode('live');
+      setDryRunSteps(steps);
+      steps.forEach((st: any, idx: number) => {
+        window.setTimeout(() => setHighlightedNodeId(st.nodeId), idx * 450);
+      });
+      window.setTimeout(() => setHighlightedNodeId(null), steps.length * 450 + 500);
+      onAddToast?.('success', 'Live Pipeline Executed', `Completed ${steps.length} live stages.`);
+    } catch (err: any) {
+      onAddToast?.('error', 'Live Run Failed', err?.message);
+    } finally {
+      setRunningLive(false);
     }
   };
 
@@ -249,10 +274,19 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
             type="button"
             onClick={handleDryRun}
             disabled={!activeId}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
           >
             <Play className="w-3.5 h-3.5" />
             Dry-Run
+          </button>
+          <button
+            type="button"
+            onClick={handleRunLive}
+            disabled={!activeId || runningLive}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            {runningLive ? 'Running...' : 'Run Live'}
           </button>
           <button
             type="button"
@@ -264,6 +298,16 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
             Save
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="text"
+          value={runInputText}
+          onChange={(e) => setRunInputText(e.target.value)}
+          placeholder="Live execution prompt / payload input"
+          className="flex-1 min-w-[260px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200"
+        />
       </div>
 
       {/* Node Palette & Metadata */}
@@ -457,15 +501,18 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
           {dryRunSteps.length > 0 && (
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                Dry-Run Execution Trace
+                {executionMode === 'live' ? 'Live Pipeline Trace' : 'Dry-Run Execution Trace'}
               </div>
               {dryRunSteps.map((st) => (
-                <div key={st.nodeId} className="flex items-center justify-between text-[11px] p-1.5 rounded bg-emerald-500/10 border border-emerald-500/20">
-                  <span className="inline-flex items-center gap-1 truncate font-medium text-emerald-800 dark:text-emerald-200">
-                    <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    {st.step}. {st.label}
-                  </span>
-                  <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">{st.durationMs}ms</span>
+                <div key={st.nodeId} className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 space-y-0.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 truncate font-medium text-emerald-800 dark:text-emerald-200">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      {st.step}. {st.label}
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">{st.durationMs}ms</span>
+                  </div>
+                  <div className="text-[10px] text-slate-600 dark:text-slate-300">{st.outputSummary}</div>
                 </div>
               ))}
             </div>

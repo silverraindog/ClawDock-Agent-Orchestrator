@@ -23,6 +23,7 @@ const UPDATES_KEY = 'clawdock_updates_v2';
 const PRESETS_KEY = 'clawdock_presets_v2';
 
 let inMemoryApiToken = '';
+let inMemoryOperatorToken = '';
 
 export function setApiClientToken(token: string): void {
   inMemoryApiToken = typeof token === 'string' ? token.trim() : '';
@@ -32,8 +33,19 @@ export function getApiClientToken(): string {
   return inMemoryApiToken;
 }
 
+export function setOperatorSessionToken(token: string): void {
+  inMemoryOperatorToken = typeof token === 'string' ? token.trim() : '';
+}
+
+export function getOperatorSessionToken(): string {
+  return inMemoryOperatorToken;
+}
+
 export function getApiAuthHeaders(): Record<string, string> {
-  return inMemoryApiToken ? { 'X-ClawDock-Token': inMemoryApiToken } : {};
+  const headers: Record<string, string> = {};
+  if (inMemoryApiToken) headers['X-ClawDock-Token'] = inMemoryApiToken;
+  if (inMemoryOperatorToken) headers.Authorization = `Bearer ${inMemoryOperatorToken}`;
+  return headers;
 }
 
 export interface ModelOptionItem {

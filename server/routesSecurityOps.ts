@@ -4,11 +4,11 @@
  */
 
 import express from 'express';
-import { defaultAuditStore } from './auditLog';
+import { createAuditStore, defaultAuditStore } from './auditLog';
 import { getRequestId, isApiTokenGuardEnabled } from './middleware';
 import { parseCorsOrigins } from './security';
-import { defaultVaultStore } from './vaultStore';
-import { defaultRbacStore, type OperatorRole } from './rbacStore';
+import { createVaultStore, defaultVaultStore } from './vaultStore';
+import { createRbacStore, defaultRbacStore, type OperatorRole } from './rbacStore';
 import type { createBackupScheduler } from './backupScheduler';
 import {
   complianceReportToCsv,
@@ -23,25 +23,31 @@ export interface SecurityOpsRouterDeps {
   getPlaybookCount: () => number;
   getAgentCounts: () => { running: number; total: number };
   hasDockerControlChannel: () => boolean;
+  rbacStore?: ReturnType<typeof createRbacStore>;
+  vaultStore?: ReturnType<typeof createVaultStore>;
+  auditStore?: ReturnType<typeof createAuditStore>;
 }
 
 export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   const router = express.Router();
+  const rbacStore = deps.rbacStore ?? defaultRbacStore;
+  const vaultStore = deps.vaultStore ?? defaultVaultStore;
+  const auditStore = deps.auditStore ?? defaultAuditStore;
 
   // ==========================
   // Encrypted Persistent Vault
   // ==========================
   router.get('/api/vault/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...defaultVaultStore.getStatus() });
+    res.json({ success: true, ...vaultStore.getStatus() });
   });
 
-  router.post('/api/vault/init', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+  router.post('/api/vault/init', rbacStore.requirePermission('vault:write'), (req, res) => {
     const result = defaultVaultStore.initialize(String(req.body?.passphrase || ''));
     if (!result.ok) {
       return res.status(400).json({ success: false, error: result.error });
     }
-    defaultAuditStore.append({
+    auditStore.append({
       action: 'vault.init',
       category: 'security',
       target: 'vault',
@@ -76,7 +82,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     });
   });
 
-  router.post('/api/vault/secrets', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+  router.post('/api/vault/secrets', rbacStore.requirePermission('vault:write'), (req, res) => {
     const result = defaultVaultStore.upsertSecret({
       id: req.body?.id,
       name: req.body?.name,
@@ -101,7 +107,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.json({ success: true, secret: result.secret });
   });
 
-  router.post('/api/vault/secrets/:id/reveal', defaultRbacStore.requirePermission('vault:read'), (req, res) => {
+  router.post('/api/vault/secrets/:id/reveal', rbacStore.requirePermission('vault:read'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const result = defaultVaultStore.revealSecret(req.params.id);
     if ('error' in result) {
@@ -119,7 +125,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.json({ success: true, name: result.name, value: result.value });
   });
 
-  router.delete('/api/vault/secrets/:id', defaultRbacStore.requirePermission('vault:write'), (req, res) => {
+  router.delete('/api/vault/secrets/:id', rbacStore.requirePermission('vault:write'), (req, res) => {
     const deleted = defaultVaultStore.deleteSecret(req.params.id);
     if (!deleted) {
       return res.status(404).json({ success: false, error: 'Secret not found.' });
@@ -141,12 +147,12 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   // ==========================
   router.get('/api/rbac/status', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ success: true, ...defaultRbacStore.getStatus(req) });
+    res.json({ success: true, ...rbacStore.getStatus(req) });
   });
 
   router.post('/api/rbac/bootstrap', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const result = defaultRbacStore.bootstrapAdmin({
+    const result = rbacStore.bootstrapAdmin({
       email: req.body?.email,
       displayName: req.body?.displayName,
       password: req.body?.password,
@@ -168,7 +174,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
 
   router.post('/api/rbac/login', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const result = defaultRbacStore.login({
+    const result = rbacStore.login({
       email: req.body?.email,
       password: req.body?.password,
     });
@@ -179,7 +185,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   });
 
   router.post('/api/rbac/logout', (req, res) => {
-    defaultRbacStore.logout(req);
+    rbacStore.logout(req);
     res.json({ success: true });
   });
 
@@ -187,13 +193,13 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       success: true,
-      operators: defaultRbacStore.listOperators(),
-      tenants: defaultRbacStore.listTenants(),
+      operators: rbacStore.listOperators(),
+      tenants: rbacStore.listTenants(),
     });
   });
 
-  router.post('/api/rbac/operators', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
-    const result = defaultRbacStore.createOperator({
+  router.post('/api/rbac/operators', rbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = rbacStore.createOperator({
       email: req.body?.email,
       displayName: req.body?.displayName,
       password: req.body?.password,
@@ -206,24 +212,24 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.status(201).json({ success: true, operator: result.operator });
   });
 
-  router.patch('/api/rbac/operators/:id', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
-    const result = defaultRbacStore.updateOperator(req.params.id, req.body || {});
+  router.patch('/api/rbac/operators/:id', rbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = rbacStore.updateOperator(req.params.id, req.body || {});
     if (!result.ok) {
       return res.status(result.status).json({ success: false, error: result.error });
     }
     res.json({ success: true, operator: result.operator });
   });
 
-  router.delete('/api/rbac/operators/:id', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
-    const result = defaultRbacStore.deleteOperator(req.params.id);
+  router.delete('/api/rbac/operators/:id', rbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = rbacStore.deleteOperator(req.params.id);
     if (!result.ok) {
       return res.status(result.status).json({ success: false, error: result.error });
     }
     res.json({ success: true });
   });
 
-  router.post('/api/rbac/tenants', defaultRbacStore.requirePermission('rbac:manage'), (req, res) => {
-    const result = defaultRbacStore.createTenant({
+  router.post('/api/rbac/tenants', rbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = rbacStore.createTenant({
       name: req.body?.name,
       slug: req.body?.slug,
       description: req.body?.description,
@@ -232,6 +238,14 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
       return res.status(result.status).json({ success: false, error: result.error });
     }
     res.status(201).json({ success: true, tenant: result.tenant });
+  });
+
+  router.post('/api/rbac/tenant', (req, res) => {
+    const result = rbacStore.switchTenant(req, String(req.body?.tenantId || ''));
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, activeTenantId: result.activeTenantId, tenant: result.tenant });
   });
 
   // ==========================
@@ -245,12 +259,12 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     });
   });
 
-  router.put('/api/backups/schedule', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+  router.put('/api/backups/schedule', rbacStore.requirePermission('backups:restore'), (req, res) => {
     const schedule = deps.backupScheduler.updateConfig(req.body || {});
     res.json({ success: true, schedule });
   });
 
-  router.post('/api/backups/run', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+  router.post('/api/backups/run', rbacStore.requirePermission('backups:restore'), (req, res) => {
     const label = String(req.body?.label || 'Manual Snapshot').trim().slice(0, 80);
     const snapshot = deps.backupScheduler.createSnapshot(label, 'manual');
     defaultAuditStore.append({
@@ -275,7 +289,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.json({ success: true, ...result });
   });
 
-  router.post('/api/backups/:id/restore', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+  router.post('/api/backups/:id/restore', rbacStore.requirePermission('backups:restore'), (req, res) => {
     const result = deps.backupScheduler.restoreSnapshot(req.params.id);
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     defaultAuditStore.append({
@@ -298,7 +312,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.send(found.raw);
   });
 
-  router.delete('/api/backups/:id', defaultRbacStore.requirePermission('backups:restore'), (req, res) => {
+  router.delete('/api/backups/:id', rbacStore.requirePermission('backups:restore'), (req, res) => {
     const deleted = deps.backupScheduler.deleteSnapshot(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, error: 'Snapshot not found.' });
     res.json({ success: true });
@@ -317,7 +331,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     return generateComplianceReport(
       {
         vaultStatus: defaultVaultStore.getStatus(),
-        rbacStatus: defaultRbacStore.getStatus(),
+        rbacStatus: rbacStore.getStatus(),
         backupCount: backups.length,
         backupScheduleEnabled: bkpCfg.enabled,
         lastBackupAt: bkpCfg.lastRunAt,
@@ -339,7 +353,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.json({ success: true, report });
   });
 
-  router.get('/api/compliance/export', defaultRbacStore.requirePermission('compliance:export'), (req, res) => {
+  router.get('/api/compliance/export', rbacStore.requirePermission('compliance:export'), (req, res) => {
     const format = String(req.query.format || 'json').toLowerCase();
     const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL');
     if (format === 'csv') {

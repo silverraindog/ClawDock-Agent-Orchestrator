@@ -43,6 +43,11 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
   // Playbooks
   const [playbooks, setPlaybooks] = useState<any[]>([]);
   const [executions, setExecutions] = useState<any[]>([]);
+  const [scheduler, setScheduler] = useState<{ autoEvaluateEnabled: boolean; intervalSeconds: number; lastAutoEvaluatedAt: string | null }>({
+    autoEvaluateEnabled: true,
+    intervalSeconds: 30,
+    lastAutoEvaluatedAt: null,
+  });
   const [newPbName, setNewPbName] = useState('');
   const [newPbTrigger, setNewPbTrigger] = useState('error_spike');
   const [newPbThreshold, setNewPbThreshold] = useState(3);
@@ -82,6 +87,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
       setAnomalyReport(anom.report || null);
       setPlaybooks(pb.playbooks || []);
       setExecutions(pb.executions || []);
+      if (pb.scheduler) setScheduler(pb.scheduler);
       setNodes(fed.nodes || []);
       setWebhooks(wh.integrations || []);
       setDeliveries(wh.deliveries || []);
@@ -309,6 +315,31 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ onAddToast }) => {
       {/* 2. Automated Incident Playbooks */}
       {subTab === 'playbooks' && (
         <div className="space-y-4">
+          <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <div className="font-bold text-slate-900 dark:text-white">Background Auto-Remediation Loop</div>
+              <div className="text-[11px] text-slate-500">
+                Evaluates fleet anomalies every {scheduler.intervalSeconds}s and triggers enabled playbooks (respecting cooldowns and Dry-Run flags).
+                {scheduler.lastAutoEvaluatedAt ? ` Last check: ${new Date(scheduler.lastAutoEvaluatedAt).toLocaleTimeString()}` : ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !scheduler.autoEvaluateEnabled;
+                const res = await opsApi.setPlaybookScheduler(next);
+                if (res.scheduler) setScheduler(res.scheduler);
+                onAddToast?.('info', 'Auto-Remediation Updated', next ? 'Background 30s evaluator active.' : 'Background evaluator paused.');
+              }}
+              className={`px-3 py-1.5 rounded-lg font-semibold border ${
+                scheduler.autoEvaluateEnabled
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+              }`}
+            >
+              {scheduler.autoEvaluateEnabled ? 'Auto-Loop Active' : 'Auto-Loop Paused'}
+            </button>
+          </div>
           <form onSubmit={handleCreatePlaybook} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-end gap-3 text-xs">
             <div className="flex-1 min-w-[200px]">
               <label className="block text-[11px] text-slate-500 mb-1">Playbook Name</label>

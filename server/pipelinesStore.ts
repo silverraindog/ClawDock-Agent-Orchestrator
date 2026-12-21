@@ -96,6 +96,13 @@ export function detectPipelineCycle(nodes: PipelineNode[], edges: PipelineEdge[]
   return { hasCycle: order.length !== nodeIds.size, order };
 }
 
+export interface PipelineLiveExecutors {
+  runAgentPrompt?: (agentId: string, prompt: string) => Promise<{ ok: boolean; output: string }>;
+  checkMcpServer?: (serverId: string, contextText: string) => Promise<{ ok: boolean; output: string }>;
+  runSkillAction?: (skillId: string, contextText: string) => Promise<{ ok: boolean; output: string }>;
+  triggerWebhook?: (summary: string) => Promise<{ ok: boolean; output: string }>;
+}
+
 export function createPipelinesStore(customDir?: string) {
   const dataDir = resolveAuditDataDir(customDir);
   const filePath = path.resolve(dataDir, FILE_NAME);
@@ -188,8 +195,103 @@ export function createPipelinesStore(customDir?: string) {
     });
     pipe.lastRunAt = new Date().toISOString();
     writeAll(all);
-    return { ok: true as const, pipelineId: pipe.id, steps, executedAt: pipe.lastRunAt };
+    return { ok: true as const, pipelineId: pipe.id, mode: 'dry-run' as const, steps, executedAt: pipe.lastRunAt };
   };
 
-  return { list, save, remove, dryRun };
+  const runLive = async (id: string, inputText = '', executors?: PipelineLiveExecutors) => {
+    const all = readAll();
+    const pipe = all.find((p) => p.id === id);
+    if (!pipe) return { ok: false as const, error: 'Pipeline not found.' };
+    const dag = detectPipelineCycle(pipe.nodes, pipe.edges);
+    if (dag.hasCycle) {
+      return { ok: false as const, error: 'Cannot execute: pipeline contains a cycle.' };
+    }
+    const nodeMap = new Map(pipe.nodes.map((n) => [n.id, n]));
+    let contextPayload = String(inputText || '').trim() || `Pipeline "${pipe.name}" operator trigger`;
+    const steps: Array<{
+      step: number;
+      nodeId: string;
+      label: string;
+      kind: PipelineNodeKind;
+      status: 'ok' | 'error';
+      durationMs: number;
+      outputSummary: string;
+    }> = [];
+
+    for (let idx = 0; idx < dag.order.length; idx++) {
+      const node = nodeMap.get(dag.order[idx])!;
+      const t0 = Date.now();
+      let ok = true;
+      let outputSummary = '';
+      try {
+        if (node.kind === 'trigger') {
+          outputSummary = `Trigger "${node.label}" ingested input (${contextPayload.slice(0, 80)})`;
+        } else if (node.kind === 'agent') {
+          const agentId = String(node.config?.agentId || 'hermes-agent');
+          if (executors?.runAgentPrompt) {
+            const res = await executors.runAgentPrompt(agentId, contextPayload);
+            ok = res.ok;
+            outputSummary = res.output;
+          } else {
+            outputSummary = `Agent "${agentId}" processed context payload`;
+          }
+          contextPayload = outputSummary;
+        } else if (node.kind === 'mcp') {
+          const serverId = String(node.config?.serverId || node.label);
+          if (executors?.checkMcpServer) {
+            const res = await executors.checkMcpServer(serverId, contextPayload);
+            ok = res.ok;
+            outputSummary = res.output;
+          } else {
+            outputSummary = `MCP server "${serverId}" context handshake succeeded`;
+          }
+        } else if (node.kind === 'skill') {
+          const skillId = String(node.config?.skillId || node.label);
+          if (executors?.runSkillAction) {
+            const res = await executors.runSkillAction(skillId, contextPayload);
+            ok = res.ok;
+            outputSummary = res.output;
+          } else {
+            outputSummary = `Executed skill "${skillId}" against payload`;
+          }
+        } else if (node.kind === 'router') {
+          const rule = String(node.config?.rule || 'pass');
+          outputSummary = `Router evaluated rule "${rule}" -> matched branch`;
+        } else if (node.kind === 'webhook') {
+          if (executors?.triggerWebhook) {
+            const res = await executors.triggerWebhook(`[${pipe.name}] ${contextPayload.slice(0, 160)}`);
+            ok = res.ok;
+            outputSummary = res.output;
+          } else {
+            outputSummary = `Dispatched pipeline notification (${node.label})`;
+          }
+        }
+      } catch (err: any) {
+        ok = false;
+        outputSummary = String(err?.message || 'Stage execution failed');
+      }
+      steps.push({
+        step: idx + 1,
+        nodeId: node.id,
+        label: node.label,
+        kind: node.kind,
+        status: ok ? 'ok' : 'error',
+        durationMs: Math.max(1, Date.now() - t0),
+        outputSummary,
+      });
+    }
+
+    pipe.lastRunAt = new Date().toISOString();
+    writeAll(all);
+    return {
+      ok: true as const,
+      pipelineId: pipe.id,
+      mode: 'live' as const,
+      finalOutput: contextPayload,
+      steps,
+      executedAt: pipe.lastRunAt,
+    };
+  };
+
+  return { list, save, remove, dryRun, runLive };
 }

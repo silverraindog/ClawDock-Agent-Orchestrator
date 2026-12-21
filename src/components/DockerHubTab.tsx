@@ -1,0 +1,99 @@
+import React from 'react';
+import { Container, FolderTree } from 'lucide-react';
+import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
+import { DockerTab } from './DockerTab';
+import { DockerPathsTab } from './DockerPathsTab';
+
+export interface DockerHubTabProps {
+  activeSection: 'docker' | 'docker-paths';
+  onChangeSection: (section: 'docker' | 'docker-paths') => void;
+  agents: AgentInfo[];
+  selectedAgentId: AgentId;
+  dockerInfo: DockerSystemInfo;
+  containerLogs: string[];
+  onStartAgent: (id: AgentId) => void;
+  onStopAgent: (id: AgentId) => void;
+  onRestartAgent: (id: AgentId) => void;
+  onRestartAllContainers?: () => void;
+  onInstallAgent: (id: AgentId) => void;
+  onRefreshDetect: () => void;
+  onOpenDiscovery: () => void;
+  onOpenOpenClawDoctor?: () => void;
+  onAddToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+}
+
+export const DockerHubTab: React.FC<DockerHubTabProps> = ({
+  activeSection,
+  onChangeSection,
+  agents,
+  selectedAgentId,
+  dockerInfo,
+  containerLogs,
+  onStartAgent,
+  onStopAgent,
+  onRestartAgent,
+  onRestartAllContainers,
+  onInstallAgent,
+  onRefreshDetect,
+  onOpenDiscovery,
+  onOpenOpenClawDoctor,
+  onAddToast,
+}) => {
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeSection('docker')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              activeSection === 'docker'
+                ? 'bg-indigo-600 text-white border-indigo-500'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <Container className="w-3.5 h-3.5" />
+            Docker Containers &amp; Stats
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSection('docker-paths')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              activeSection === 'docker-paths'
+                ? 'bg-indigo-600 text-white border-indigo-500'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <FolderTree className="w-3.5 h-3.5" />
+            Volume &amp; Compose Paths
+          </button>
+        </div>
+        <span className="text-[11px] text-slate-500 font-mono">
+          {dockerInfo.runningContainers}/{dockerInfo.totalContainers} running
+        </span>
+      </div>
+
+      {activeSection === 'docker' ? (
+        <DockerTab
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          dockerInfo={dockerInfo}
+          containerLogs={containerLogs}
+          onStartAgent={onStartAgent}
+          onStopAgent={onStopAgent}
+          onRestartAgent={onRestartAgent}
+          onRestartAllContainers={onRestartAllContainers}
+          onInstallAgent={onInstallAgent}
+          onRefreshDetect={onRefreshDetect}
+          onOpenDiscovery={onOpenDiscovery}
+          onOpenOpenClawDoctor={onOpenOpenClawDoctor}
+          onAddToast={onAddToast}
+        />
+      ) : (
+        <DockerPathsTab onAddToast={onAddToast} />
+      )}
+    </div>
+  );
+};
+
+export default DockerHubTab;

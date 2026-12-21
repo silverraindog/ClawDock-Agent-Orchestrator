@@ -57,6 +57,8 @@ export interface PlaybookExecutionRecord {
 
 interface PlaybooksDiskData {
   schemaVersion: 1;
+  autoEvaluateEnabled?: boolean;
+  lastAutoEvaluatedAt?: string | null;
   playbooks: IncidentPlaybook[];
   executions: PlaybookExecutionRecord[];
 }
@@ -141,13 +143,21 @@ export function createPlaybooksStore(customDir?: string) {
         if (parsed && Array.isArray(parsed.playbooks)) {
           return {
             schemaVersion: 1,
+            autoEvaluateEnabled: parsed.autoEvaluateEnabled !== false,
+            lastAutoEvaluatedAt: parsed.lastAutoEvaluatedAt || null,
             playbooks: parsed.playbooks,
             executions: Array.isArray(parsed.executions) ? parsed.executions : [],
           };
         }
       }
     } catch {}
-    return { schemaVersion: 1, playbooks: defaultPlaybooks(), executions: [] };
+    return {
+      schemaVersion: 1,
+      autoEvaluateEnabled: true,
+      lastAutoEvaluatedAt: null,
+      playbooks: defaultPlaybooks(),
+      executions: [],
+    };
   };
 
   const writeDisk = (data: PlaybooksDiskData) => {
@@ -159,6 +169,22 @@ export function createPlaybooksStore(customDir?: string) {
   };
 
   const list = () => readDisk();
+
+  const getSchedulerConfig = () => {
+    const disk = readDisk();
+    return {
+      autoEvaluateEnabled: disk.autoEvaluateEnabled !== false,
+      intervalSeconds: 30,
+      lastAutoEvaluatedAt: disk.lastAutoEvaluatedAt || null,
+    };
+  };
+
+  const setAutoEvaluate = (enabled: boolean) => {
+    const disk = readDisk();
+    disk.autoEvaluateEnabled = Boolean(enabled);
+    writeDisk(disk);
+    return getSchedulerConfig();
+  };
 
   const create = (input: Partial<IncidentPlaybook>) => {
     const name = String(input.name || '').trim().slice(0, 80);
@@ -345,11 +371,17 @@ export function createPlaybooksStore(customDir?: string) {
       }
     }
 
-    return { triggeredCount: triggered.length, executions: triggered };
+    const updatedDisk = readDisk();
+    updatedDisk.lastAutoEvaluatedAt = new Date().toISOString();
+    writeDisk(updatedDisk);
+
+    return { triggeredCount: triggered.length, executions: triggered, evaluatedAt: updatedDisk.lastAutoEvaluatedAt };
   };
 
   return {
     list,
+    getSchedulerConfig,
+    setAutoEvaluate,
     create,
     update,
     remove,
