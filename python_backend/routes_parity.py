@@ -318,6 +318,44 @@ def get_docker_connection_logs() -> Dict[str, Any]:
     }
 
 
+@router.get("/api/docker/socket-logs/stream")
+@router.get("/api/docker/connection-logs/stream")
+async def stream_docker_connection_logs(request: Request) -> StreamingResponse:
+    import asyncio
+    import time
+
+    async def event_gen():
+        last_sig = ""
+        ticks = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            logs = list(_docker_connection_logs)[:50]
+            first = logs[0] if logs else {}
+            sig = f"{len(_docker_connection_logs)}:{first.get('id', '')}:{first.get('timestamp', '')}:{first.get('success')}"
+            if sig != last_sig or ticks == 0:
+                last_sig = sig
+                payload = json.dumps({
+                    "success": True,
+                    "socketPath": resolve_docker_socket_path(),
+                    "sockets": ["/tmp/clawdock.sock", "/var/run/docker.sock"],
+                    "logs": logs,
+                    "total": len(_docker_connection_logs),
+                    "timestamp": _utc_iso(),
+                })
+                yield f"event: socket-logs\ndata: {payload}\n\n"
+            elif ticks % 5 == 0:
+                yield f": heartbeat {int(time.time() * 1000)}\n\n"
+            ticks += 1
+            await asyncio.sleep(3.0)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/api/docker/socket-diagnostic")
 @router.get("/api/docker/socket-diagnostic-readonly")
 @router.get("/api/docker/socket-health")
@@ -400,6 +438,25 @@ async def sync_docker_paths(request: Request) -> Dict[str, Any]:
 @router.get("/api/llm/health")
 def llm_health_alias() -> Dict[str, Any]:
     return {"available": False, "message": "LLM provider health monitoring is not available in the Python backend."}
+
+
+@router.get("/api/health/llm/stream")
+@router.get("/api/llm/health/stream")
+async def stream_llm_health_alias(request: Request) -> StreamingResponse:
+    async def event_gen():
+        payload = json.dumps({
+            "available": False,
+            "status": "unavailable",
+            "providers": [],
+            "message": "LLM provider health monitoring is not available in the Python backend.",
+        })
+        yield f"event: llm-health\ndata: {payload}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.api_route("/api/agents/openclaw/skills-sync", methods=["GET", "POST"])

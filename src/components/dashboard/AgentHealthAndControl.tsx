@@ -41,58 +41,19 @@ export const AgentHealthWidget: React.FC<{
   runningAgents: AgentInfo[];
   onRestartAgent?: (agentId: string) => void;
 }> = ({ runningAgents, onRestartAgent }) => {
-  // Store rolling latency data for each running agent
-  const [latencyData, setLatencyData] = React.useState<Record<string, { val: number; i: number }[]>>({});
-  const runningAgentsRef = React.useRef(runningAgents);
-  runningAgentsRef.current = runningAgents;
-  const runningKey = runningAgents.map(a => a.id).join(',');
-
-  React.useEffect(() => {
-    const currentAgents = runningAgentsRef.current;
-    if (currentAgents.length === 0) {
-      setLatencyData({});
-      return;
-    }
-
-    // Initialize history with existing history from agents or random stable defaults
-    const initialData: Record<string, { val: number; i: number }[]> = {};
-    currentAgents.forEach(agent => {
-      const history = agent.latencyHistory && agent.latencyHistory.length > 0 
-        ? agent.latencyHistory 
-        : [120, 130, 115, 140, 135, 122, 128, 145, 130, 138];
-      
-      initialData[agent.id] = history.map((val, idx) => ({ val, i: idx }));
+  const latencyData = React.useMemo(() => {
+    const data: Record<string, { val: number; i: number }[]> = {};
+    runningAgents.forEach((agent) => {
+      const history =
+        agent.latencyHistory && agent.latencyHistory.length > 0
+          ? agent.latencyHistory
+          : agent.avgLatencyMs && agent.avgLatencyMs > 0
+            ? [agent.avgLatencyMs]
+            : [];
+      data[agent.id] = history.slice(-15).map((val, idx) => ({ val, i: idx }));
     });
-    setLatencyData(initialData);
-
-    // Set up a real-time interval to simulate or fetch fresh latency updates every 3 seconds
-    const interval = setInterval(() => {
-      setLatencyData(prev => {
-        const next = { ...prev };
-        runningAgentsRef.current.forEach(agent => {
-          const currentList = prev[agent.id] || [];
-          const lastVal = currentList.length > 0 ? currentList[currentList.length - 1].val : 120;
-          
-          // Generate a natural random-walk latency fluctuation (stable around container baselines)
-          const delta = (Math.random() - 0.5) * 15;
-          let newVal = Math.round(lastVal + delta);
-          
-          // Constrain value to realistic bounds (e.g. 30ms - 400ms)
-          newVal = Math.max(30, Math.min(400, newVal));
-
-          const newList = [...currentList, { val: newVal, i: Date.now() }];
-          // Keep sliding window of last 15 points
-          if (newList.length > 15) {
-            newList.shift();
-          }
-          next[agent.id] = newList;
-        });
-        return next;
-      });
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [runningKey]);
+    return data;
+  }, [runningAgents]);
 
   if (runningAgents.length === 0) {
     return (
@@ -120,7 +81,7 @@ export const AgentHealthWidget: React.FC<{
         </div>
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          Realtime Polling (3s)
+          Live Agent Telemetry
         </span>
       </div>
 

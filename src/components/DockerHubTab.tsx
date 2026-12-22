@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Container, FileCode2, FolderTree } from 'lucide-react';
+import { Container, FileCode2, FolderTree, Stethoscope } from 'lucide-react';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
 import { DockerTab } from './DockerTab';
 import { DockerPathsTab } from './DockerPathsTab';
 import { ComposePreviewEditor } from './docker/ComposePreviewEditor';
+import { OpenClawDoctorDrawer } from './diagnostics/OpenClawDoctorDrawer';
 
 export interface DockerHubTabProps {
   activeSection: 'docker' | 'docker-paths';
@@ -45,6 +46,7 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
   isReadOnly = false,
 }) => {
   const [composePreviewActive, setComposePreviewActive] = useState(false);
+  const [doctorDrawerOpen, setDoctorDrawerOpen] = useState(false);
   const currentView = composePreviewActive ? 'compose-preview' : activeSection;
 
   return (
@@ -94,10 +96,30 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
             Compose &amp; Diagnostics
           </button>
         </div>
-        <span className="text-[11px] text-slate-500 font-mono">
-          {dockerInfo.runningContainers}/{dockerInfo.totalContainers} running
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="docker-hub-doctor-btn"
+            onClick={() => setDoctorDrawerOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer"
+          >
+            <Stethoscope className="w-3.5 h-3.5" />
+            OpenClaw Doctor
+          </button>
+          <span className="text-[11px] text-slate-500 font-mono">
+            {dockerInfo.runningContainers}/{dockerInfo.totalContainers} running
+          </span>
+        </div>
       </div>
+
+      <OpenClawDoctorDrawer
+        isOpen={doctorDrawerOpen}
+        onClose={() => setDoctorDrawerOpen(false)}
+        autoStartPreview={false}
+        isReadOnly={isReadOnly}
+        variant="inline"
+        onAddToast={onAddToast}
+      />
 
       {currentView === 'compose-preview' ? (
         <ComposePreviewEditor agents={agents} dockerInfo={dockerInfo} onAddToast={onAddToast} />

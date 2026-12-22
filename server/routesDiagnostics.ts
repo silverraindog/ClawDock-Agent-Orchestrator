@@ -74,6 +74,51 @@ export function createDiagnosticsRouter(deps: DiagnosticsRouterDeps): Router {
     });
   });
 
+  // Real-time Server-Sent Events (SSE) stream for server request logs
+  router.get('/api/diagnostics/request-logs/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    let closed = false;
+    let lastSignature = '';
+
+    const emitSnapshot = (force = false) => {
+      if (closed || res.writableEnded) return;
+      const list = deps.serverRequestLogs || [];
+      const first = list[0];
+      const signature = `${list.length}:${first?.id || ''}:${first?.status || 0}:${first?.timestamp || ''}`;
+      if (!force && signature === lastSignature) return;
+      lastSignature = signature;
+      const payload = JSON.stringify({
+        success: true,
+        logs: list,
+        total: list.length,
+        timestamp: new Date().toISOString(),
+      });
+      res.write(`event: request-logs\ndata: ${payload}\n\n`);
+    };
+
+    emitSnapshot(true);
+
+    const pollTimer = setInterval(() => emitSnapshot(false), 2000);
+    const heartbeatTimer = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      closed = true;
+      clearInterval(pollTimer);
+      clearInterval(heartbeatTimer);
+    });
+  });
+
   // Secret-redacted downloadable diagnostic support bundle
   router.get('/api/diagnostics/bundle', (req, res) => {
     const requestId = getRequestId(req);

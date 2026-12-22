@@ -29,6 +29,7 @@ export interface ServerRequestLog {
 }
 
 import { copyTextToClipboard } from '../utils/clipboard';
+import { useModalEscape } from '../utils/useModalEscape';
 
 export interface RequestLogsTableProps {
   logs?: ServerRequestLog[];
@@ -96,6 +97,8 @@ export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
   const [inspectingLog, setInspectingLog] = useState<ServerRequestLog | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const modalTitleId = useId();
+
+  useModalEscape(Boolean(inspectingLog), () => setInspectingLog(null));
 
   const handleCopy = (content: unknown, key: string) => {
     const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);

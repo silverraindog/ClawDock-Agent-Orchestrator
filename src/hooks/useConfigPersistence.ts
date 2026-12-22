@@ -746,8 +746,22 @@ export function useConfigPersistence({
           ...currentConfig.model,
           baseUrl: currentConfig.model.baseUrl || (isLocalOrCustom ? STATIC_OLLAMA_ENDPOINT : ''),
         },
-        fallback: currentConfig.fallback || {},
-        moa: (currentConfig.moa || {}) as any,
+        fallback: currentConfig.fallback || {
+          enabled: false,
+          strategy: 'on_offline',
+        },
+        moa: {
+          enabled: Boolean(currentConfig.moa?.enabled),
+          proposerModels: currentConfig.moa?.proposerModels || [],
+          aggregatorModel: currentConfig.moa?.aggregatorModel || '',
+          rounds: currentConfig.moa?.rounds ?? 1,
+          temperatureSpread: currentConfig.moa?.temperatureSpread ?? 0.2,
+          consensusThreshold: currentConfig.moa?.consensusThreshold ?? 0.7,
+          ...currentConfig.moa,
+          proposerEndpoints: { ...(currentConfig.moa?.proposerEndpoints || {}) },
+          providerEndpoints: { ...(currentConfig.moa?.providerEndpoints || {}) },
+          providerMapping: { ...(currentConfig.moa?.providerMapping || {}) },
+        },
       };
 
       if (!normalizedConfig.moa.proposerEndpoints) {
@@ -1036,7 +1050,7 @@ export function useConfigPersistence({
         );
         const commitResult = await commitState(
           selectedAgentId,
-          normalizedConfig as any,
+          normalizedConfig,
           {
             restartContainer,
             manualNativeContent: !!manualNativeContent,

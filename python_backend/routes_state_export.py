@@ -251,6 +251,44 @@ def get_diagnostics_request_logs():
     }
 
 
+@router.get("/api/diagnostics/request-logs/stream")
+async def stream_diagnostics_request_logs(request: Request):
+    import asyncio
+    import json
+    from starlette.responses import StreamingResponse
+
+    m = _m()
+
+    async def event_gen():
+        last_sig = ""
+        ticks = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            logs = list(m.REQUEST_LOGS)
+            first = logs[0] if logs else {}
+            sig = f"{len(logs)}:{first.get('id', '')}:{first.get('status', 0)}:{first.get('timestamp', '')}"
+            if sig != last_sig or ticks == 0:
+                last_sig = sig
+                payload = json.dumps({
+                    "success": True,
+                    "logs": logs,
+                    "total": len(logs),
+                    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                })
+                yield f"event: request-logs\ndata: {payload}\n\n"
+            elif ticks % 7 == 0:
+                yield f": heartbeat {int(time.time() * 1000)}\n\n"
+            ticks += 1
+            await asyncio.sleep(2.0)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/api/diagnostics/bundle")
 def get_diagnostics_bundle(request: Request, download: Optional[str] = None):
     import platform

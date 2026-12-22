@@ -131,7 +131,6 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
     paused: livePaused,
     initialHistory,
   });
-  // SSE stream endpoints: /metrics/stream, /logs/stream
 
   const lastUpdated = snapshot?.timestamp || null;
   const customWarnPct = persistedThresholds.memWarn;

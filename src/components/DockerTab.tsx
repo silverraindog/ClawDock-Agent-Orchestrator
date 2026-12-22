@@ -37,9 +37,8 @@ import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
 import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
 import { SelectedContainerMetricsDrawer } from './dashboard/SelectedContainerMetricsDrawer';
-// SSE stream endpoint: /metrics/stream
-
 import { useAgentTelemetryStream } from '../hooks/useAgentTelemetryStream';
+import { useDockerSocketLogsStream } from '../hooks/useDiagnosticsStreams';
 
 interface ContainerStatsChartProps {
   agent: AgentInfo;
@@ -792,30 +791,7 @@ volumes:
 };
 
 export const DockerConnectionLogSection: React.FC = () => {
-  const [logs, setLogs] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchConnectionLogs = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/docker/connection-logs');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setLogs(data.logs || []);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to fetch Docker connection logs');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchConnectionLogs();
-    const interval = setInterval(fetchConnectionLogs, 5000);
-    return () => clearInterval(interval);
-  }, []);
+  const { logs, loading, error, refresh } = useDockerSocketLogsStream(50);
 
   return (
     <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 space-y-4">
@@ -825,7 +801,7 @@ export const DockerConnectionLogSection: React.FC = () => {
           Docker Connection Log (Last {logs.length} Socket Attempts)
         </h3>
         <button
-          onClick={fetchConnectionLogs}
+          onClick={() => void refresh(false)}
           disabled={loading}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
         >
@@ -879,33 +855,8 @@ export const DockerConnectionLogSection: React.FC = () => {
 };
 
 export const SocketConnectionLogsSection: React.FC = () => {
-  const [logs, setLogs] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [probing, setProbing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchSocketLogs = async (probe = false) => {
-    if (probe) setProbing(true);
-    else setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(probe ? '/api/docker/socket-logs?probe=1' : '/api/docker/socket-logs');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setLogs((data.logs || []).slice(0, 50));
-    } catch (err: any) {
-      setError(err?.message || 'Failed to fetch socket connection logs');
-    } finally {
-      setLoading(false);
-      setProbing(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchSocketLogs(false);
-    const interval = setInterval(() => fetchSocketLogs(false), 5000);
-    return () => clearInterval(interval);
-  }, []);
+  const { logs, loading, probing, error, refresh } = useDockerSocketLogsStream(50);
+  const fetchSocketLogs = (probe = false) => void refresh(probe);
 
   return (
     <div id="socket-connection-logs-section" className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 space-y-4">

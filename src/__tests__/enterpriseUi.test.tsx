@@ -369,6 +369,14 @@ describe('Selected Dashboard Card & Deep Telemetry Drawer', () => {
   it('uses SSE EventSource streams instead of 3s or 5s setInterval HTTP polling in telemetry drawer and DockerTab chart', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
+    const streamHookSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/hooks/useAgentTelemetryStream.ts'),
+      'utf8'
+    );
+    const diagnosticsStreamHookSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/hooks/useDiagnosticsStreams.ts'),
+      'utf8'
+    );
     const drawerSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/dashboard/SelectedContainerMetricsDrawer.tsx'),
       'utf8'
@@ -378,12 +386,15 @@ describe('Selected Dashboard Card & Deep Telemetry Drawer', () => {
       'utf8'
     );
 
-    expect(drawerSrc).toContain('/metrics/stream');
+    expect(streamHookSrc).toContain('/metrics/stream');
+    expect(diagnosticsStreamHookSrc).toContain('/api/docker/socket-logs/stream');
+    expect(drawerSrc).toContain('useAgentTelemetryStream');
     expect(drawerSrc).toContain('/logs/stream');
     expect(drawerSrc).not.toMatch(/setInterval\([^)]*fetchMetrics/);
     expect(drawerSrc).not.toMatch(/setInterval\([^)]*fetchLogTail/);
-    expect(dockerTabSrc).toContain('/metrics/stream');
+    expect(dockerTabSrc).toContain('useDockerSocketLogsStream');
     expect(dockerTabSrc).not.toMatch(/setInterval\([^)]*fetchMetrics/);
+    expect(dockerTabSrc).not.toMatch(/setInterval\([^)]*fetchLogs/);
   });
 
   it('renders .dashboard-card.selected and expandable telemetry hint on selected container card in DockerTab', () => {

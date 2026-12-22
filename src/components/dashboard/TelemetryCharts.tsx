@@ -409,13 +409,13 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
 
   React.useEffect(() => {
     const currentAgent = agentRef.current;
-    const latList = currentAgent.latencyHistory && currentAgent.latencyHistory.length > 0 
-      ? currentAgent.latencyHistory 
-      : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126];
-    
+    const latList = currentAgent.latencyHistory && currentAgent.latencyHistory.length > 0
+      ? currentAgent.latencyHistory
+      : [currentAgent.avgLatencyMs || 120];
+
     const uptList = currentAgent.uptimeHistory && currentAgent.uptimeHistory.length > 0
       ? currentAgent.uptimeHistory
-      : [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+      : latList.map(() => (currentAgent.status === 'running' ? 1 : 0));
 
     const now = Date.now();
     const points = latList.map((lat, idx) => {
@@ -428,24 +428,7 @@ export const AgentUptimeLatencyTrendChart: React.FC<{ agent: AgentInfo }> = ({ a
       };
     });
     setChartData(points);
-
-    const interval = setInterval(() => {
-      const latestAgent = agentRef.current;
-      setChartData(prev => {
-        const lastLat = prev[prev.length - 1]?.latency || latestAgent.avgLatencyMs || 120;
-        const delta = (Math.random() - 0.5) * 12;
-        const newLat = Math.max(30, Math.min(350, Math.round(lastLat + delta)));
-        const newUpt = latestAgent.status === 'running' ? 100 : 0;
-        const timeStr = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        
-        const next = [...prev, { time: timeStr, latency: newLat, uptime: newUpt }];
-        if (next.length > 15) next.shift();
-        return next;
-      });
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [agent.id]);
+  }, [agent.id, agent.avgLatencyMs, agent.status, agent.latencyHistory, agent.uptimeHistory]);
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4">

@@ -20,9 +20,9 @@ import {
   Brain,
   ArrowRight,
 } from 'lucide-react';
-import { AgentFullConfig, AgentInfo, LLMHealthReport } from '../../types';
-import { fetchLLMHealth } from '../../utils/apiBridge';
+import { AgentFullConfig, AgentInfo } from '../../types';
 import { useAgentTelemetryStream } from '../../hooks/useAgentTelemetryStream';
+import { useLLMHealthStream } from '../../hooks/useDiagnosticsStreams';
 
 export const SystemHealthStatusIndicatorWidget: React.FC<{
   agent: AgentInfo;
@@ -122,38 +122,8 @@ export const LLMHealthMonitorWidget: React.FC<{
   allAgents?: AgentInfo[];
   config?: AgentFullConfig;
 }> = ({ onNavigateTab, activeProvider, fallbackProvider, currentAgent, allAgents = [], config }) => {
-  const [healthReport, setHealthReport] = React.useState<LLMHealthReport | null>(null);
-  const [loading, setLoading] = React.useState<boolean>(true);
-  const [refreshing, setRefreshing] = React.useState<boolean>(false);
+  const { healthReport, loading, refreshing, error, refresh: loadHealthData } = useLLMHealthStream();
   const [filter, setFilter] = React.useState<'all' | 'configured' | 'online' | 'issues' | 'fallbacks'>('all');
-  const [error, setError] = React.useState<string | null>(null);
-
-  const loadHealthData = React.useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setRefreshing(true);
-    try {
-      const data = await fetchLLMHealth(forceRefresh);
-      if (data) {
-        setHealthReport(data);
-        setError(null);
-      } else {
-        setError('Unable to fetch live LLM provider health status from /api/health.');
-      }
-    } catch (err: any) {
-      setHealthReport(null);
-      setError(err.message || 'LLM health monitor failed to connect.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    loadHealthData(false);
-    const interval = setInterval(() => {
-      loadHealthData(false);
-    }, 10000);
-    return () => clearInterval(interval);
-  }, [loadHealthData]);
 
   const providers = healthReport?.providers || [];
   const fallbackAgents = healthReport?.fallbackAgents || [];

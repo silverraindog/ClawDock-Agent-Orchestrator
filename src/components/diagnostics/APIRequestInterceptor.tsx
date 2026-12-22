@@ -8,6 +8,7 @@ import {
   CheckCircle2, Network, ShieldCheck,
 } from 'lucide-react';
 import { initGlobalRequestInterceptor } from '../../utils/requestInterceptorStore';
+import { useServerRequestLogsStream } from '../../hooks/useDiagnosticsStreams';
 
 export interface ServerRequestLog {
   id: string;
@@ -24,73 +25,10 @@ export interface ServerRequestLog {
 }
 
 /**
- * Window-accessible hook to read serverRequestLogs state from the backend
+ * Window-accessible hook to read serverRequestLogs state from the shared SSE stream
  */
 export function useServerRequestLogs() {
-  const [serverRequestLogs, setServerRequestLogs] = useState<ServerRequestLog[]>(() => {
-    if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
-      return (window as any).serverRequestLogs;
-    }
-    return [];
-  });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchLogs = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/diagnostics/request-logs');
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      const data = await res.json();
-      const logs: ServerRequestLog[] = data.logs || [];
-      setServerRequestLogs(logs);
-      if (typeof window !== 'undefined') {
-        (window as any).serverRequestLogs = logs;
-        (window as any).__SERVER_REQUEST_LOGS__ = logs;
-        window.dispatchEvent(new CustomEvent('serverRequestLogsUpdated', { detail: logs }));
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to fetch server request logs');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const clearLogs = async () => {
-    try {
-      await fetch('/api/diagnostics/clear', { method: 'POST' });
-      setServerRequestLogs([]);
-      if (typeof window !== 'undefined') {
-        (window as any).serverRequestLogs = [];
-        (window as any).__SERVER_REQUEST_LOGS__ = [];
-        window.dispatchEvent(new CustomEvent('serverRequestLogsUpdated', { detail: [] }));
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to clear logs');
-    }
-  };
-
-  useEffect(() => {
-    fetchLogs();
-    const interval = setInterval(fetchLogs, 4000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Expose hook and state on window for global access
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      (window as any).serverRequestLogs = serverRequestLogs;
-      (window as any).useServerRequestLogs = useServerRequestLogs;
-      (window as any).__SERVER_REQUEST_LOGS_STORE__ = {
-        getLogs: () => serverRequestLogs,
-        refresh: fetchLogs,
-        clear: clearLogs
-      };
-    }
-  }, [serverRequestLogs]);
-
-  return { serverRequestLogs, loading, error, refresh: fetchLogs, clearLogs };
+  return useServerRequestLogsStream();
 }
 
 export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ currentAgentId }) => {
@@ -107,7 +45,7 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
     return [];
   });
 
-  // Keep windowLogs in sync with window.serverRequestLogs
+  // Keep windowLogs in sync with window.serverRequestLogs via custom events (no polling interval)
   useEffect(() => {
     const handleSync = () => {
       if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
@@ -125,10 +63,8 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
       }
     };
     handleSync();
-    const interval = setInterval(handleSync, 3000);
     window.addEventListener('serverRequestLogsUpdated', handleSync);
     return () => {
-      clearInterval(interval);
       window.removeEventListener('serverRequestLogsUpdated', handleSync);
     };
   }, []);

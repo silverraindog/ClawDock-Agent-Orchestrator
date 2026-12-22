@@ -24,6 +24,7 @@ import { AgentInfo, ChatMessage } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
 import { WebSocketShellConsole } from './terminal/WebSocketShellConsole';
+import { useAgentLogStream } from '../hooks/useDiagnosticsStreams';
 
 interface ConsoleTabProps {
   agent: AgentInfo;
@@ -48,7 +49,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [liveStream, setLiveStream] = useState(false);
-  const [liveLogs, setLiveLogs] = useState<string[]>([]);
+  const liveLogs = useAgentLogStream(agent?.id, liveStream, 150);
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
   const [isBulkExpanded, setIsBulkExpanded] = useState(false);
   const [isCiExpanded, setIsCiExpanded] = useState(true);
@@ -82,34 +83,6 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   useEffect(() => {
     scrollToBottom();
   }, [messages, isThinking, autoScroll, liveStream, liveLogs]);
-
-  useEffect(() => {
-    if (!liveStream) return;
-
-    const fetchLogs = async () => {
-      if (!agent?.id) return;
-      try {
-        const res = await fetch(`/api/agents/${agent.id}/logs`, {
-          headers: { 'Accept': 'application/json' },
-          cache: 'no-store'
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const data = await res.json();
-          if (Array.isArray(data.logs)) {
-            setLiveLogs(data.logs);
-          }
-        }
-      } catch (err) {
-        console.warn('Error fetching logs:', err);
-      }
-    };
-
-    fetchLogs();
-    const interval = setInterval(fetchLogs, 2000);
-
-    return () => clearInterval(interval);
-  }, [liveStream, agent.id]);
 
   const handleCopyMessage = async (text: string, id: string) => {
     const ok = await copyTextToClipboard(text);

@@ -586,6 +586,53 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
     });
   });
 
+  // Real-time Server-Sent Events (SSE) stream for Docker socket & connection logs
+  router.get(['/api/docker/socket-logs/stream', '/api/docker/connection-logs/stream'], (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    let closed = false;
+    let lastSignature = '';
+
+    const emitSnapshot = (force = false) => {
+      if (closed || res.writableEnded) return;
+      const list = dockerConnectionLogs.slice(0, 50);
+      const first = list[0];
+      const signature = `${dockerConnectionLogs.length}:${first?.id || ''}:${first?.timestamp || ''}:${first?.success}`;
+      if (!force && signature === lastSignature) return;
+      lastSignature = signature;
+      const payload = JSON.stringify({
+        success: true,
+        socketPath: resolveDockerSocketPath(),
+        sockets: ['/tmp/clawdock.sock', '/var/run/docker.sock'],
+        logs: list,
+        total: dockerConnectionLogs.length,
+        timestamp: new Date().toISOString(),
+      });
+      res.write(`event: socket-logs\ndata: ${payload}\n\n`);
+    };
+
+    emitSnapshot(true);
+
+    const pollTimer = setInterval(() => emitSnapshot(false), 3000);
+    const heartbeatTimer = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      closed = true;
+      clearInterval(pollTimer);
+      clearInterval(heartbeatTimer);
+    });
+  });
+
   router.get('/api/docker/socket-diagnostic-readonly', (_req, res) => {
     const socketPath = resolveDockerSocketPath();
     const exists = fs.existsSync(socketPath);

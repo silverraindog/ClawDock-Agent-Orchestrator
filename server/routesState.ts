@@ -291,6 +291,44 @@ router.all(['/api/llm/health', '/api/health/llm', '/api/llm-health'], async (req
   }
 });
 
+router.get(['/api/health/llm/stream', '/api/llm/health/stream'], (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof (res as any).flushHeaders === 'function') {
+    (res as any).flushHeaders();
+  }
+
+  let closed = false;
+
+  const pushHealth = async () => {
+    if (closed || res.writableEnded) return;
+    try {
+      const health = await checkLLMProvidersHealth(false);
+      if (closed || res.writableEnded) return;
+      res.write(`event: llm-health\ndata: ${JSON.stringify(health)}\n\n`);
+    } catch (err: any) {
+      if (closed || res.writableEnded) return;
+      res.write(`event: llm-health-error\ndata: ${JSON.stringify({ error: err?.message || 'LLM health probe failed' })}\n\n`);
+    }
+  };
+
+  void pushHealth();
+  const timer = setInterval(() => void pushHealth(), 10000);
+  const heartbeat = setInterval(() => {
+    if (!closed && !res.writableEnded) {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    closed = true;
+    clearInterval(timer);
+    clearInterval(heartbeat);
+  });
+});
+
 router.get('/api/gateway/status', (_req, res) => {
   const persist = loadClawdockPersistence();
   const topGateway = persist?.gateway;

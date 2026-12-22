@@ -158,6 +158,7 @@ export interface MoAConfig {
   consensusThreshold: number;
   providerMapping?: Record<string, string>; // Maps model identifier to provider alias (e.g., 'local-ollama', 'remote-openrouter', 'remote-openai', 'remote-anthropic')
   providerEndpoints?: Record<string, string>; // Custom endpoint overrides per alias
+  proposerEndpoints?: Record<string, string>; // Optional endpoint overrides per proposer model
 }
 
 export interface FallbackConfig {

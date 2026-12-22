@@ -551,11 +551,12 @@ export default function App() {
 
   const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
 
+  const [openDoctorOnDiagnostics, setOpenDoctorOnDiagnostics] = useState(false);
+
   const handleFixOpenClaw = useCallback(() => {
-    addToast('info', 'OpenClaw Doctor', 'Running container diagnostics and health check repair...');
-    setTimeout(() => {
-      addToast('success', 'OpenClaw Restored', 'Container mounts and runtime configuration verified successfully.');
-    }, 1200);
+    setOpenDoctorOnDiagnostics(true);
+    setCurrentTab('diagnostics');
+    addToast('info', 'OpenClaw Doctor', 'Opening live doctor preview in Diagnostics.');
   }, [addToast]);
 
   const hasOpenModal =
@@ -1235,6 +1236,9 @@ export default function App() {
               activeTenantId={operatorSession?.activeTenantId}
               onAddToast={addToast}
               onFixOpenClaw={handleFixOpenClaw}
+              isReadOnly={isViewerOperator}
+              autoOpenDoctor={openDoctorOnDiagnostics}
+              onDoctorDrawerClosed={() => setOpenDoctorOnDiagnostics(false)}
               gatewayStatus={gatewayStatus}
               onSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
               handleSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}

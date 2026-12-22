@@ -1,5 +1,6 @@
 import React from 'react';
 import { VerifiedUpdatesTab } from './VerifiedUpdatesTab';
+import { useModalEscape } from '../utils/useModalEscape';
 import type { AgentId } from '../types';
 
 export interface UpdatesTabProps {
@@ -9,6 +10,7 @@ export interface UpdatesTabProps {
 }
 
 export const UpdatesTab: React.FC<UpdatesTabProps> = ({ selectedAgentId, isOpen = true, onClose }) => {
+  useModalEscape(Boolean(isOpen && onClose), () => onClose?.());
   if (!isOpen) return null;
   return (
     <div
