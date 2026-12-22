@@ -1,516 +1,350 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useId } from 'react';
 import {
   Activity,
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Layers,
   RefreshCw,
   Search,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Play,
-  Pause,
-  Download,
-  ChevronDown,
-  ChevronUp,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-  RotateCcw
+  Trash2,
+  X,
 } from 'lucide-react';
-
-export interface ServerRequestLog {
-  id: string;
-  timestamp: string;
-  method: string;
-  url: string;
-  pathname?: string;
-  status: number;
-  statusCode?: number;
-  durationMs?: number;
-  clientIp?: string;
-}
-
-export type SortField = 'timestamp' | 'method' | 'path' | 'status' | 'duration';
-export type SortDirection = 'asc' | 'desc';
+import type { ServerRequestLog } from './diagnostics/APIRequestInterceptor';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 export interface RequestLogsTableProps {
   logs?: ServerRequestLog[];
+  onSelectLog?: (log: ServerRequestLog) => void;
+  selectedLogId?: string | null;
+  onClearLogs?: () => void;
+  onRefreshLogs?: () => void;
   isLoading?: boolean;
-  onRefreshTriggered?: () => void;
-  className?: string;
 }
 
 export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
-  logs: externalLogs,
-  isLoading: externalLoading = false,
-  onRefreshTriggered,
-  className = ''
+  logs = [],
+  onSelectLog,
+  selectedLogId,
+  onClearLogs,
+  onRefreshLogs,
+  isLoading = false,
 }) => {
-  const [internalLogs, setInternalLogs] = useState<ServerRequestLog[]>([]);
-  const [internalLoading, setInternalLoading] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const [sortField, setSortField] = useState<SortField>('timestamp');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
-  const [statusFilter, setStatusFilter] = useState<'all' | '2xx' | '3xx' | '4xx' | '5xx'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
-  const [lastFetchedTime, setLastFetchedTime] = useState<string>('');
-  const [pollCount, setPollCount] = useState<number>(0);
+  const [filterQuery, setFilterQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'errors' | 'success'>('all');
+  const [inspectingLog, setInspectingLog] = useState<ServerRequestLog | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const modalTitleId = useId();
 
-  const isControlled = Array.isArray(externalLogs);
-  const rawLogs = isControlled ? externalLogs : internalLogs;
-  const isLoading = isControlled ? externalLoading : internalLoading;
-
-  // Standalone fetch when not controlled by parent component
-  const fetchRequestLogs = async (isManualClick: boolean = false) => {
-    if (isControlled) {
-      if (onRefreshTriggered) {
-        onRefreshTriggered();
+  const handleCopy = (content: unknown, key: string) => {
+    const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(null), 1500);
       }
-      return;
-    }
-
-    setInternalLoading(true);
-    const endpoint = '/api/diagnostics/request-logs';
-    const method = 'GET';
-
-    if (isManualClick) {
-      console.log('[RequestLogsTable] Request Payload:', {
-        endpoint,
-        method,
-        headers: { Accept: 'application/json' },
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    try {
-      const res = await fetch(endpoint, {
-        headers: { Accept: 'application/json' }
-      });
-
-      if (isManualClick) {
-        console.log('[RequestLogsTable] Response Status:', res.status, res.statusText, 'for', endpoint);
-      }
-
-      if (res.ok) {
-        const data = await res.json();
-        if (isManualClick) {
-          console.log('[RequestLogsTable] Full JSON Body:', data);
-        }
-        if (data && Array.isArray(data.logs)) {
-          setInternalLogs(data.logs);
-        }
-        setLastFetchedTime(new Date().toLocaleTimeString());
-        setPollCount((prev) => prev + 1);
-        if (onRefreshTriggered) {
-          onRefreshTriggered();
-        }
-      } else {
-        const errText = await res.text();
-        console.error('[RequestLogsTable] Error Response Body:', errText);
-      }
-    } catch (err: any) {
-      console.error('[RequestLogsTable] Network/Fetch Error:', err);
-    } finally {
-      setInternalLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (isControlled) return;
-
-    fetchRequestLogs(false);
-    if (!autoRefresh) return;
-    const interval = setInterval(() => fetchRequestLogs(false), 3000);
-    return () => clearInterval(interval);
-  }, [autoRefresh, isControlled]);
-
-  // Restrict to the last 50 recorded API requests from serverRequestLogs
-  const recent50Logs = useMemo(() => {
-    return rawLogs.slice(0, 50);
-  }, [rawLogs]);
-
-  // Filtering by status code and search query
-  const filteredLogs = useMemo(() => {
-    return recent50Logs.filter((log) => {
-      const status = log.status ?? log.statusCode ?? 200;
-      if (statusFilter === '2xx' && (status < 200 || status >= 300)) return false;
-      if (statusFilter === '3xx' && (status < 300 || status >= 400)) return false;
-      if (statusFilter === '4xx' && (status < 400 || status >= 500)) return false;
-      if (statusFilter === '5xx' && status < 500) return false;
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const path = (log.pathname || log.url || '').toLowerCase();
-        const method = (log.method || '').toLowerCase();
-        const statusStr = String(status);
-        const ip = (log.clientIp || '').toLowerCase();
-        const durationStr = `${log.durationMs ?? 0}ms`;
-
-        return (
-          path.includes(q) ||
-          method.includes(q) ||
-          statusStr.includes(q) ||
-          ip.includes(q) ||
-          durationStr.includes(q)
-        );
-      }
-      return true;
     });
-  }, [recent50Logs, statusFilter, searchQuery]);
-
-  // Sorting logic across Timestamp, Method, Path, Status Code, and Duration
-  const sortedLogs = useMemo(() => {
-    const result = [...filteredLogs];
-    result.sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'timestamp') {
-        const timeA = new Date(a.timestamp).getTime();
-        const timeB = new Date(b.timestamp).getTime();
-        cmp = (isNaN(timeA) ? 0 : timeA) - (isNaN(timeB) ? 0 : timeB);
-      } else if (sortField === 'method') {
-        cmp = (a.method || '').localeCompare(b.method || '');
-      } else if (sortField === 'path') {
-        const pathA = a.pathname || a.url || '';
-        const pathB = b.pathname || b.url || '';
-        cmp = pathA.localeCompare(pathB);
-      } else if (sortField === 'status') {
-        const statusA = a.status ?? a.statusCode ?? 200;
-        const statusB = b.status ?? b.statusCode ?? 200;
-        cmp = statusA - statusB;
-      } else if (sortField === 'duration') {
-        const durA = a.durationMs ?? 0;
-        const durB = b.durationMs ?? 0;
-        cmp = durA - durB;
-      }
-      return sortDirection === 'asc' ? cmp : -cmp;
-    });
-    return result;
-  }, [filteredLogs, sortField, sortDirection]);
-
-  const handleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(field);
-      setSortDirection(field === 'timestamp' || field === 'duration' ? 'desc' : 'asc');
-    }
   };
 
-  const resetSort = () => {
-    setSortField('timestamp');
-    setSortDirection('desc');
-  };
-
-  const exportLogsAsJson = () => {
-    const jsonStr = JSON.stringify(recent50Logs, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `server-request-logs-last-50-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const renderSortHeader = (label: string, field: SortField, align: 'left' | 'center' | 'right' = 'left') => {
-    const isSorted = sortField === field;
+  const filteredLogs = logs.filter((log) => {
+    if (statusFilter === 'errors' && log.status < 400) return false;
+    if (statusFilter === 'success' && log.status >= 400) return false;
+    if (!filterQuery) return true;
+    const q = filterQuery.toLowerCase();
     return (
-      <th
-        onClick={() => handleSort(field)}
-        className={`py-2.5 px-3.5 font-semibold cursor-pointer select-none transition-colors group ${
-          align === 'center' ? 'text-center' : align === 'right' ? 'text-right' : 'text-left'
-        } ${isSorted ? 'text-indigo-300' : 'text-slate-400 hover:text-slate-200'}`}
-        title={`Click to sort by ${label} (${isSorted && sortDirection === 'asc' ? 'descending' : 'ascending'})`}
-      >
-        <div
-          className={`inline-flex items-center gap-1.5 ${
-            align === 'center' ? 'justify-center' : align === 'right' ? 'justify-end' : 'justify-start'
-          }`}
-        >
-          <span>{label}</span>
-          <span className={`transition-opacity ${isSorted ? 'opacity-100 text-indigo-400' : 'opacity-40 group-hover:opacity-80'}`}>
-            {isSorted ? (
-              sortDirection === 'asc' ? (
-                <ArrowUp className="w-3.5 h-3.5" />
-              ) : (
-                <ArrowDown className="w-3.5 h-3.5" />
-              )
-            ) : (
-              <ArrowUpDown className="w-3.5 h-3.5" />
-            )}
-          </span>
-        </div>
-      </th>
+      log.url.toLowerCase().includes(q) ||
+      log.pathname.toLowerCase().includes(q) ||
+      log.method.toLowerCase().includes(q) ||
+      String(log.status).includes(q) ||
+      (log.id && log.id.toLowerCase().includes(q))
+    );
+  });
+
+  const getMethodBadgeClass = (method: string) => {
+    switch (method.toUpperCase()) {
+      case 'GET':
+        return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+      case 'POST':
+        return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30';
+      case 'PUT':
+      case 'PATCH':
+        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30';
+      case 'DELETE':
+        return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30';
+      default:
+        return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30';
+    }
+  };
+
+  const getStatusBadge = (status: number) => {
+    if (status >= 500) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+          <AlertCircle className="w-3 h-3" />
+          {status}
+        </span>
+      );
+    }
+    if (status >= 400) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+          <AlertTriangle className="w-3 h-3" />
+          {status}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+        <CheckCircle2 className="w-3 h-3" />
+        {status}
+      </span>
     );
   };
 
   return (
-    <div className={`p-6 rounded-2xl border border-slate-800 bg-slate-900/80 backdrop-blur-sm space-y-4 shadow-xl ${className}`}>
-      {/* Header with Title and Control Buttons */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
-        <div>
-          <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-indigo-400" />
-            <h3 className="text-base font-bold text-white tracking-tight">
-              Last 50 Recorded API Requests
-            </h3>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-semibold">
-              {recent50Logs.length} of 50 Requests
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Real-time audit log from <code className="text-indigo-300 font-mono text-[11px]">serverRequestLogs</code>. Click any column header to sort by Timestamp, Method, Path, Status Code, or Duration.
-            {lastFetchedTime && <span className="ml-2 text-slate-500">• Last synced {lastFetchedTime}</span>}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            id="refresh-request-logs-btn"
-            onClick={() => fetchRequestLogs(true)}
-            disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors disabled:opacity-50"
-            title="Refresh logs from /api/diagnostics/request-logs"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-indigo-400 ${isLoading ? 'animate-spin' : ''}`} />
-            {isLoading ? 'Fetching...' : 'Refresh Logs'}
-          </button>
-
-          {!isControlled && (
-            <button
-              id="toggle-auto-refresh-logs-btn"
-              onClick={() => setAutoRefresh(!autoRefresh)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                autoRefresh
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-slate-700 bg-slate-800 text-slate-400'
-              }`}
-              title={autoRefresh ? 'Pause 3s polling' : 'Resume 3s polling'}
-            >
-              {autoRefresh ? <Play className="w-3 h-3 text-emerald-400 fill-emerald-400" /> : <Pause className="w-3 h-3" />}
-              {autoRefresh ? 'Live Polling' : 'Paused'}
-            </button>
-          )}
-
-          <button
-            id="export-request-logs-btn"
-            onClick={exportLogsAsJson}
-            disabled={recent50Logs.length === 0}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors disabled:opacity-40"
-            title="Download last 50 request logs as JSON"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-400" />
-            Export JSON
-          </button>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar with Active Sort Pill */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
-        {/* Status Code Filter Buttons */}
-        <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 p-1 text-xs overflow-x-auto">
-          {(['all', '2xx', '3xx', '4xx', '5xx'] as const).map((filterKey) => (
-            <button
-              key={filterKey}
-              onClick={() => setStatusFilter(filterKey)}
-              className={`px-2.5 py-1 rounded text-xs font-mono uppercase transition-colors whitespace-nowrap ${
-                statusFilter === filterKey
-                  ? 'bg-indigo-600 text-white font-semibold shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {filterKey}
-            </button>
-          ))}
-        </div>
-
-        {/* Sort Status & Search Bar */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Active Sort Indicator */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
-            <span className="text-slate-500 font-mono text-[10px]">SORT:</span>
-            <span className="text-indigo-400 font-semibold capitalize font-mono text-[11px]">
-              {sortField} ({sortDirection.toUpperCase()})
-            </span>
-            {(sortField !== 'timestamp' || sortDirection !== 'desc') && (
-              <button
-                onClick={resetSort}
-                title="Reset to default sort (Timestamp Descending)"
-                className="ml-1 p-0.5 rounded text-slate-400 hover:text-white hover:bg-slate-800"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+    <div className="space-y-4">
+      {/* Table Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+        <div className="flex items-center gap-2 flex-1 max-w-md">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search path, method, status, duration..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 w-full sm:w-64"
+              value={filterQuery}
+              onChange={(e) => setFilterQuery(e.target.value)}
+              placeholder="Filter by method, pathname, status..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
           </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'errors' | 'success')}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          >
+            <option value="all">All statuses</option>
+            <option value="errors">Errors (≥400)</option>
+            <option value="success">Success (&lt;400)</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onRefreshLogs && (
+            <button
+              type="button"
+              onClick={onRefreshLogs}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          )}
+          {onClearLogs && (
+            <button
+              type="button"
+              onClick={onClearLogs}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-xs font-semibold text-rose-700 dark:text-rose-300 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Sortable Table View */}
-      {sortedLogs.length === 0 ? (
-        <div className="text-center py-12 rounded-xl border border-slate-800/80 bg-slate-950/60 text-slate-500 text-xs">
-          {recent50Logs.length === 0
-            ? 'No server requests logged yet. Trigger an API request or click "Probe Problematic Routes" above.'
-            : 'No requests match the selected filter or search term.'}
-        </div>
-      ) : (
-        <div className="overflow-x-auto max-h-[460px] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 shadow-inner scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="sticky top-0 z-10 bg-slate-900/95 backdrop-blur-sm border-b border-slate-800 shadow-sm">
-              <tr className="text-slate-400 font-mono text-[11px] uppercase tracking-wider">
-                {renderSortHeader('Timestamp', 'timestamp', 'left')}
-                {renderSortHeader('Method', 'method', 'left')}
-                {renderSortHeader('Path', 'path', 'left')}
-                {renderSortHeader('Status Code', 'status', 'center')}
-                {renderSortHeader('Duration', 'duration', 'right')}
-                <th className="py-2.5 px-3.5 font-semibold text-right">Client IP</th>
-                <th className="py-2.5 px-3.5 font-semibold text-right">Details</th>
+      {/* Table */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-2.5">Time</th>
+                <th className="px-4 py-2.5">Method</th>
+                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">Path</th>
+                <th className="px-4 py-2.5">Duration</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
-              {sortedLogs.map((log) => {
-                const status = log.status ?? log.statusCode ?? 200;
-                const is2xx = status >= 200 && status < 300;
-                const is3xx = status >= 300 && status < 400;
-                const is4xx = status >= 400 && status < 500;
-                const is5xx = status >= 500;
-                const duration = log.durationMs ?? 0;
-                const rowKey = log.id || `${log.method}_${log.url}_${log.timestamp}`;
-                const isExpanded = expandedLogId === rowKey;
-
-                const date = new Date(log.timestamp);
-                const formattedTime = isNaN(date.getTime())
-                  ? log.timestamp
-                  : date.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-                return (
-                  <React.Fragment key={rowKey}>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs font-mono">
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 text-xs italic">
+                    {logs.length === 0 ? 'No HTTP request logs captured yet.' : 'No logs matching current filter.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredLogs.map((log) => {
+                  const isSelected = selectedLogId === log.id;
+                  return (
                     <tr
-                      onClick={() => setExpandedLogId(isExpanded ? null : rowKey)}
-                      className="hover:bg-slate-900/50 cursor-pointer transition-colors"
+                      key={log.id}
+                      onClick={() => onSelectLog?.(log)}
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
+                        isSelected ? 'bg-indigo-50/60 dark:bg-indigo-950/30' : ''
+                      }`}
                     >
-                      {/* 1. Timestamp */}
-                      <td className="py-2 px-3.5 text-slate-300 text-[11px] tabular-nums whitespace-nowrap" title={log.timestamp}>
-                        {formattedTime}
+                      <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                        <span className="flex items-center gap-1.5">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          {log.timestamp}
+                        </span>
                       </td>
-
-                      {/* 2. Method */}
-                      <td className="py-2 px-3.5 font-bold">
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                            log.method === 'GET'
-                              ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20'
-                              : log.method === 'POST'
-                              ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
-                              : log.method === 'PUT'
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              : log.method === 'DELETE'
-                              ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
+                          className={`inline-flex px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${getMethodBadgeClass(
+                            log.method
+                          )}`}
                         >
                           {log.method}
                         </span>
                       </td>
-
-                      {/* 3. Path */}
-                      <td className="py-2 px-3.5 text-indigo-300 font-medium max-w-[280px] truncate" title={log.url}>
+                      <td className="px-4 py-2.5 whitespace-nowrap">{getStatusBadge(log.status)}</td>
+                      <td className="px-4 py-2.5 max-w-xs truncate text-slate-800 dark:text-slate-200" title={log.url}>
                         {log.pathname || log.url}
                       </td>
-
-                      {/* 4. Status Code */}
-                      <td className="py-2 px-3.5 text-center">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                            is2xx
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              : is3xx
-                              ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20'
-                              : is4xx
-                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                              : is5xx
-                              ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          {is2xx ? (
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                          ) : is4xx ? (
-                            <AlertTriangle className="w-3 h-3 text-amber-400" />
-                          ) : (
-                            <XCircle className="w-3 h-3 text-rose-400" />
-                          )}
-                          {status}
+                      <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                        <span className="flex items-center gap-1">
+                          <Activity className="w-3 h-3 text-indigo-400" />
+                          {log.durationMs}ms
                         </span>
                       </td>
-
-                      {/* 5. Duration */}
-                      <td className="py-2 px-3.5 text-right font-semibold">
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] tabular-nums ${
-                            duration < 30
-                              ? 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20'
-                              : duration < 100
-                              ? 'text-sky-300 bg-sky-500/10 border border-sky-500/20'
-                              : 'text-amber-300 bg-amber-500/10 border border-amber-500/20'
-                          }`}
-                        >
-                          {duration}ms
-                        </span>
-                      </td>
-
-                      {/* Client IP */}
-                      <td className="py-2 px-3.5 text-right text-slate-500 text-[11px] tabular-nums">
-                        {log.clientIp || '127.0.0.1'}
-                      </td>
-
-                      {/* Details toggle */}
-                      <td className="py-2 px-3.5 text-right text-slate-400">
-                        {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5 inline text-indigo-400" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 inline text-slate-600" />
-                        )}
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopy(log, `copy-${log.id}`);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="Copy JSON entry"
+                          >
+                            {copiedKey === `copy-${log.id}` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectingLog(log);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-sans font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Inspect
+                          </button>
+                        </div>
                       </td>
                     </tr>
-
-                    {isExpanded && (
-                      <tr className="bg-slate-900/70 border-b border-slate-800">
-                        <td colSpan={7} className="p-3">
-                          <div className="rounded-lg bg-slate-950 p-3 border border-slate-800/80 space-y-1.5 text-xs font-mono">
-                            <div className="flex items-center justify-between text-slate-400 pb-1 border-b border-slate-800">
-                              <span className="text-indigo-400 font-bold">Request Log ID: {log.id || 'N/A'}</span>
-                              <span>Full Timestamp: {log.timestamp}</span>
-                            </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1 text-slate-300">
-                              <div><span className="text-slate-500">Method:</span> {log.method}</div>
-                              <div><span className="text-slate-500">Status Code:</span> {status}</div>
-                              <div><span className="text-slate-500">Full URL:</span> {log.url}</div>
-                              <div><span className="text-slate-500">Pathname:</span> {log.pathname || log.url}</div>
-                              <div><span className="text-slate-500">Duration (durationMs):</span> {duration}ms</div>
-                              <div><span className="text-slate-500">Client IP:</span> {log.clientIp || '127.0.0.1'}</div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                );
-              })}
+                  );
+                })
+              )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Inspect Modal with full ARIA dialog attributes */}
+      {inspectingLog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={modalTitleId}
+          onClick={() => setInspectingLog(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-4 font-sans"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id={modalTitleId} className="text-sm font-bold text-slate-900 dark:text-white">
+                    Request Inspection: {inspectingLog.method} {inspectingLog.pathname}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    Captured at {inspectingLog.timestamp} · {inspectingLog.durationMs}ms duration
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectingLog(null)}
+                aria-label="Close inspection modal"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <span className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">Status Code</span>
+                <div>{getStatusBadge(inspectingLog.status)}</div>
+              </div>
+
+              <div>
+                <span className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">Target URL</span>
+                <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-950 font-mono text-[11px] break-all border border-slate-200 dark:border-slate-800">
+                  {inspectingLog.url}
+                </div>
+              </div>
+
+              {inspectingLog.payload && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Payload / Body</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(inspectingLog.payload, 'payload')}
+                      className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {copiedKey === 'payload' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                      Copy JSON
+                    </button>
+                  </div>
+                  <pre className="p-3 rounded-lg bg-slate-950 text-slate-200 font-mono text-[10px] overflow-x-auto max-h-48 border border-slate-800">
+                    {JSON.stringify(inspectingLog.payload, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              {inspectingLog.stackTrace && (
+                <div>
+                  <span className="font-semibold text-rose-600 dark:text-rose-400 block mb-1">Stack Trace</span>
+                  <pre className="p-3 rounded-lg bg-rose-950/20 text-rose-300 font-mono text-[10px] overflow-x-auto max-h-40 border border-rose-900/40 whitespace-pre-wrap">
+                    {inspectingLog.stackTrace}
+                  </pre>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInspectingLog(null)}
+                className="px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 };
+
+export default RequestLogsTable;
