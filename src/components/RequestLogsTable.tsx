@@ -14,7 +14,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ServerRequestLog } from './diagnostics/APIRequestInterceptor';
+export interface ServerRequestLog {
+  id: string;
+  timestamp: string;
+  method: string;
+  url: string;
+  pathname: string;
+  status: number;
+  durationMs: number;
+  clientIp?: string;
+  payload?: any;
+  requestHeaders?: Record<string, string>;
+  stackTrace?: string;
+}
+
 import { copyTextToClipboard } from '../utils/clipboard';
 
 export interface RequestLogsTableProps {
@@ -24,6 +37,50 @@ export interface RequestLogsTableProps {
   onClearLogs?: () => void;
   onRefreshLogs?: () => void;
   isLoading?: boolean;
+}
+
+export function filterRequestLogs(
+  logs: ServerRequestLog[],
+  filterQuery = '',
+  statusFilter: 'all' | 'errors' | 'success' = 'all'
+): ServerRequestLog[] {
+  return logs.filter((log) => {
+    if (statusFilter === 'errors' && log.status < 400) return false;
+    if (statusFilter === 'success' && log.status >= 400) return false;
+    if (!filterQuery) return true;
+    const q = filterQuery.toLowerCase();
+    return (
+      log.url.toLowerCase().includes(q) ||
+      log.pathname.toLowerCase().includes(q) ||
+      log.method.toLowerCase().includes(q) ||
+      String(log.status).includes(q) ||
+      (log.id && log.id.toLowerCase().includes(q))
+    );
+  });
+}
+
+export const filterLogs = filterRequestLogs;
+
+export function getMethodBadgeClass(method: string): string {
+  switch (method.toUpperCase()) {
+    case 'GET':
+      return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+    case 'POST':
+      return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30';
+    case 'PUT':
+    case 'PATCH':
+      return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30';
+    case 'DELETE':
+      return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30';
+    default:
+      return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30';
+  }
+}
+
+export function getStatusCategory(status: number): 'error' | 'warning' | 'success' {
+  if (status >= 500) return 'error';
+  if (status >= 400) return 'warning';
+  return 'success';
 }
 
 export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
@@ -50,35 +107,7 @@ export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
     });
   };
 
-  const filteredLogs = logs.filter((log) => {
-    if (statusFilter === 'errors' && log.status < 400) return false;
-    if (statusFilter === 'success' && log.status >= 400) return false;
-    if (!filterQuery) return true;
-    const q = filterQuery.toLowerCase();
-    return (
-      log.url.toLowerCase().includes(q) ||
-      log.pathname.toLowerCase().includes(q) ||
-      log.method.toLowerCase().includes(q) ||
-      String(log.status).includes(q) ||
-      (log.id && log.id.toLowerCase().includes(q))
-    );
-  });
-
-  const getMethodBadgeClass = (method: string) => {
-    switch (method.toUpperCase()) {
-      case 'GET':
-        return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
-      case 'POST':
-        return 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30';
-      case 'PUT':
-      case 'PATCH':
-        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30';
-      case 'DELETE':
-        return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30';
-      default:
-        return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30';
-    }
-  };
+  const filteredLogs = filterRequestLogs(logs, filterQuery, statusFilter);
 
   const getStatusBadge = (status: number) => {
     if (status >= 500) {
