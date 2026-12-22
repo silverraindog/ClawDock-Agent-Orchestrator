@@ -13,6 +13,8 @@ export interface AgentMetricsSnapshot {
   agentId: string;
   status: string;
   containerId?: string;
+  available?: boolean;
+  reason?: string;
   cpuUsagePct: number;
   memoryUsageMb: number;
   memoryUsagePct: number;
@@ -55,27 +57,47 @@ function notifyEntry(entry: StreamEntry) {
   }
 }
 
-export function normalizeMetricsSnapshot(raw: any, fallbackAgentId = ''): AgentMetricsSnapshot | null {
+export function normalizeMetricsSnapshot(raw: Record<string, unknown> | null | undefined, fallbackAgentId = ''): AgentMetricsSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
   const rawHist = Array.isArray(raw.history) ? raw.history : [];
-  const history: TelemetryHistoryPoint[] = rawHist.slice(-24).map((pt: any) => ({
-    time: String(pt?.time || new Date().toLocaleTimeString()),
-    cpu: Number(pt?.cpu ?? 0),
-    memoryMb: Number(pt?.memoryMb ?? pt?.memory ?? 0),
-    memoryPct: Number(pt?.memoryPct ?? 0),
-  }));
+  const history: TelemetryHistoryPoint[] = rawHist
+    .filter((pt): pt is Record<string, unknown> => Boolean(pt && typeof pt === 'object'))
+    .slice(-24)
+    .map((pt) => ({
+      time: String(pt.time || new Date().toLocaleTimeString()),
+      cpu: Number(pt.cpu ?? 0),
+      memoryMb: Number(pt.memoryMb ?? pt.memory ?? 0),
+      memoryPct: Number(pt.memoryPct ?? 0),
+    }));
   const latest = history.length > 0 ? history[history.length - 1] : null;
+  const rawCpu = raw.cpuUsagePct;
+  const rawMem = raw.memoryUsageMb;
+  const rawMemPct = raw.memoryUsagePct;
+  const hasExplicitUnavailable = raw.available === false;
+  const hasNumericMetrics =
+    !hasExplicitUnavailable &&
+    (typeof rawCpu === 'number' || typeof rawMem === 'number' || history.length > 0);
+  const status = String(raw.status || 'stopped');
   return {
     success: raw.success !== false,
     agentId: String(raw.agentId || fallbackAgentId),
-    status: String(raw.status || 'stopped'),
+    status,
     containerId: typeof raw.containerId === 'string' ? raw.containerId : undefined,
-    cpuUsagePct: Number(raw.cpuUsagePct ?? latest?.cpu ?? 0),
-    memoryUsageMb: Number(raw.memoryUsageMb ?? latest?.memoryMb ?? 0),
-    memoryUsagePct: Number(raw.memoryUsagePct ?? latest?.memoryPct ?? 0),
+    available: hasNumericMetrics,
+    reason:
+      typeof raw.reason === 'string'
+        ? raw.reason
+        : hasNumericMetrics
+          ? undefined
+          : status !== 'running'
+            ? 'Agent offline'
+            : 'Docker stats unavailable',
+    cpuUsagePct: hasNumericMetrics ? Number(rawCpu ?? latest?.cpu ?? 0) : 0,
+    memoryUsageMb: hasNumericMetrics ? Number(rawMem ?? latest?.memoryMb ?? 0) : 0,
+    memoryUsagePct: hasNumericMetrics ? Number(rawMemPct ?? latest?.memoryPct ?? 0) : 0,
     maxMemoryMb: typeof raw.maxMemoryMb === 'number' ? raw.maxMemoryMb : undefined,
     timestamp: String(raw.timestamp || latest?.time || new Date().toLocaleTimeString()),
-    history,
+    history: hasNumericMetrics ? history : [],
   };
 }
 

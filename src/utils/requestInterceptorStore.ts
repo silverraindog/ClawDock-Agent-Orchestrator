@@ -291,7 +291,7 @@ export function initGlobalRequestInterceptor(): void {
     });
   } catch {
     try {
-      (window as any).fetch = interceptedFetch;
+      (window as Window & { fetch: typeof fetch }).fetch = interceptedFetch;
     } catch (err) {
       console.warn('[Request Interceptor] Unable to monkey-patch window.fetch in this environment:', err);
     }

@@ -473,7 +473,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 />
                 <select
                   value={newOpRole}
-                  onChange={(e) => setNewOpRole(e.target.value as any)}
+                  onChange={(e) => setNewOpRole(e.target.value as 'admin' | 'operator' | 'viewer')}
                   className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                 >
                   <option value="admin">admin</option>

@@ -46,9 +46,9 @@ export const DiagnosticsTab = ({
   onDoctorDrawerClosed,
 }: {
   currentAgentId: string;
-  agent: any;
-  config: any;
-  onFixOpenClaw: any;
+  agent: AgentInfo;
+  config: AgentFullConfig;
+  onFixOpenClaw: () => Promise<void> | void;
   gatewayStatus?: GatewayOnboardingStatus;
   onSetupGateway?: () => Promise<void>;
   handleSetupGateway?: () => Promise<void>;

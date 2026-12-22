@@ -123,10 +123,10 @@ export async function fetchCheckpointHistory(): Promise<Record<string, LastKnown
 }
 
 
-export function validatePersistenceSchema(config: any): {
+export function validatePersistenceSchema(config: unknown): {
   isValid: boolean;
   mismatches: string[];
-  validatedConfigs?: any;
+  validatedConfigs?: { configs?: Record<string, Record<string, unknown>> };
 } {
   const mismatches: string[] = [];
 
@@ -134,19 +134,20 @@ export function validatePersistenceSchema(config: any): {
     return { isValid: false, mismatches: ['Invalid configuration object'] };
   }
 
-  if (!config.configs) {
+  const cfgObj = config as { configs?: Record<string, Record<string, unknown>> };
+  if (!cfgObj.configs || typeof cfgObj.configs !== 'object') {
     return { isValid: false, mismatches: ['Missing configs object'] };
   }
 
-  const validatedConfigs = config.configs as any;
+  const validatedConfigs = cfgObj.configs;
 
-  for (const [agentId, agentConfig] of Object.entries<any>(validatedConfigs)) {
+  for (const [agentId, agentConfig] of Object.entries(validatedConfigs)) {
     if (!agentConfig || typeof agentConfig !== 'object') {
       mismatches.push(`Agent '${agentId}' has invalid configuration`);
       continue;
     }
 
-    const model = agentConfig.model;
+    const model = agentConfig.model as { provider?: unknown; model?: unknown } | null | undefined;
     if (model === null || model === undefined) {
       agentConfig.model = { provider: '', model: '' };
       mismatches.push(`Agent '${agentId}' has missing/invalid model object`);
@@ -158,7 +159,7 @@ export function validatePersistenceSchema(config: any): {
   return {
     isValid: mismatches.length === 0,
     mismatches,
-    validatedConfigs: config
+    validatedConfigs: cfgObj
   };
 }
 

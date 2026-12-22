@@ -258,11 +258,24 @@ export function saveLocalPersistence(key: string, value: any): void {
   safeStorageSet(PERSISTENCE_KEY, current);
 }
 
-export function getLocalAgentStates(): Record<string, any> {
-  return safeStorageGet<Record<string, any>>(AGENT_STATES_KEY, {});
+export interface LocalAgentStateSnapshot {
+  status?: import('../../types').AgentStatus;
+  containerId?: string;
+  containerName?: string;
+  version?: string;
+  dockerImage?: string;
+  uptimeSeconds?: number;
+  uptimeHistory?: number[];
+  latencyHistory?: number[];
+  uptimePct?: number;
+  avgLatencyMs?: number;
 }
 
-export function saveLocalAgentStates(states: Record<string, any>): void {
+export function getLocalAgentStates(): Record<string, LocalAgentStateSnapshot> {
+  return safeStorageGet<Record<string, LocalAgentStateSnapshot>>(AGENT_STATES_KEY, {});
+}
+
+export function saveLocalAgentStates(states: Record<string, LocalAgentStateSnapshot>): void {
   safeStorageSet(AGENT_STATES_KEY, states);
 }
 

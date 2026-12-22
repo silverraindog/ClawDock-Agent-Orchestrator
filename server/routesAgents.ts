@@ -414,32 +414,45 @@ router.all('/api/agents/:id/exec', (req, res) => {
 // Install agent in Docker
 router.post('/api/agents/:id/install', (req, res) => {
   const agentId = req.params.id;
-  const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
-  const currentVersion = (deps.getAgentStates()[agentId] as any)?.version || 'v1.0.0';
-  const currentImage = (deps.getAgentStates()[agentId] as any)?.dockerImage || getAgentImageForVersion(agentId, currentVersion);
-  
+  if (!hasDockerControlChannel()) {
+    return res.status(503).json({
+      success: false,
+      error: `Docker control channel unavailable at ${resolveDockerSocketPath()}; cannot install ${agentId} without a real container runtime.`,
+    });
+  }
+
+  const target = resolveAgentContainerTarget(agentId);
+  const realContainerId = target?.isRealDocker && target?.containerId ? String(target.containerId) : '';
+  if (!realContainerId) {
+    return res.status(503).json({
+      success: false,
+      error: `No real Docker container was created or discovered for ${agentId}. Deploy the service via Docker Compose first.`,
+    });
+  }
+
+  const currentVersion = (deps.getAgentStates()[agentId] as { version?: string } | undefined)?.version || 'v1.0.0';
+  const currentImage = (deps.getAgentStates()[agentId] as { dockerImage?: string } | undefined)?.dockerImage || getAgentImageForVersion(agentId, currentVersion);
   const installedAt = new Date().toISOString();
   deps.getAgentStates()[agentId] = {
     status: 'running',
-    containerId: newContainerId,
+    containerId: realContainerId,
+    containerName: target.containerName || agentId,
     version: currentVersion,
     dockerImage: currentImage,
     startedAt: installedAt,
     uptimeSeconds: 0,
     logs: [
-      `[Docker Engine] Pulling image ${currentImage}...`,
-      `[Docker Engine] Layer sha256:8f01b verified (100%)`,
-      `[Docker Engine] Created container ${newContainerId} (${agentId})`,
-      `[Docker Engine] Mounted ${resolveDockerSocketPath()} and /workspace volumes`,
-      `[${agentId}] Daemon initialized and listening for incoming RPC connections.`
+      `[Docker Engine] Bound real container ${realContainerId} (${target.containerName || agentId})`,
+      `[Docker Engine] Image: ${currentImage}`,
     ]
   };
   savePersistentState();
 
-  res.json({
+  return res.json({
     success: true,
-    message: `Installed and started ${agentId} inside Docker container ${newContainerId} (${currentImage})`,
-    containerId: newContainerId,
+    message: `Bound and verified ${agentId} container ${realContainerId} (${currentImage})`,
+    containerId: realContainerId,
+    containerName: target.containerName || agentId,
     dockerImage: currentImage,
     version: currentVersion,
     status: 'running',
@@ -451,7 +464,7 @@ router.post('/api/agents/:id/install', (req, res) => {
 router.post('/api/agents/:id/start', (req, res) => {
   const agentId = req.params.id;
   if (!deps.getAgentStates()[agentId]) {
-    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: '', logs: [] };
   }
   if (agentId === 'openclaw') {
     const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
@@ -497,7 +510,7 @@ router.post('/api/agents/:id/start', (req, res) => {
 router.post('/api/agents/:id/restart', (req, res) => {
   const agentId = req.params.id;
   if (!deps.getAgentStates()[agentId]) {
-    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: 'c_' + Math.random().toString(36).substring(2, 8), logs: [] };
+    deps.getAgentStates()[agentId] = { status: 'stopped', containerId: '', logs: [] };
   }
   if (agentId === 'openclaw') {
     const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
@@ -927,32 +940,32 @@ const buildAgentMetricsSnapshot = (agentId: string) => {
   const status = current.status || 'stopped';
 
   if (!agentStatsHistory[agentId] || agentStatsHistory[agentId].length === 0) {
-    const points: { time: string; cpu: number; memoryMb: number; memoryPct: number }[] = [];
-    const now = Date.now();
-    for (let i = 11; i >= 0; i--) {
-      const t = new Date(now - i * 5000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      points.push(generateAgentPoint(agentId, status, t));
-    }
-    agentStatsHistory[agentId] = points;
+    const initial = generateAgentPoint(agentId, status);
+    agentStatsHistory[agentId] = initial && initial.available !== false ? [initial] : [];
   } else {
     const newPoint = generateAgentPoint(agentId, status);
-    agentStatsHistory[agentId].push(newPoint);
-    if (agentStatsHistory[agentId].length > 24) {
-      agentStatsHistory[agentId].shift();
+    if (newPoint && newPoint.available !== false) {
+      agentStatsHistory[agentId].push(newPoint);
+      if (agentStatsHistory[agentId].length > 24) {
+        agentStatsHistory[agentId].shift();
+      }
     }
   }
 
   const history = agentStatsHistory[agentId];
   const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
+  const available = latest?.available !== false && typeof latest?.cpu === 'number';
 
   return {
     success: true,
     agentId,
     status,
     containerId: current.containerId || '',
-    cpuUsagePct: latest?.cpu ?? 0,
-    memoryUsageMb: latest?.memoryMb ?? 0,
-    memoryUsagePct: latest?.memoryPct ?? 0,
+    available,
+    reason: available ? undefined : latest?.reason || (status !== 'running' ? 'Agent offline' : 'Docker stats unavailable'),
+    cpuUsagePct: available ? latest.cpu : null,
+    memoryUsageMb: available ? latest.memoryMb ?? null : null,
+    memoryUsagePct: available ? latest.memoryPct ?? null : null,
     timestamp: latest?.time ?? new Date().toLocaleTimeString(),
     history: history || [],
   };

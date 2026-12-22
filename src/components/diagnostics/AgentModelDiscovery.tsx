@@ -7,10 +7,19 @@ import {
 } from 'lucide-react';
 import { copyTextToClipboard } from '../../utils/clipboard';
 
+type DiscoveredModelEntry =
+  | string
+  | { value?: string; name?: string; model?: string; tag?: string; provider?: string };
+
+interface AgentDiscoveryWindow extends Window {
+  agentDiscoveredModels?: DiscoveredModelEntry[];
+  selectedDiscoveredModel?: string;
+}
+
 export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ currentAgentId }) => {
   const [agentId, setAgentId] = useState(currentAgentId || 'hermes-agent');
   const [loading, setLoading] = useState(false);
-  const [discoveredModels, setDiscoveredModels] = useState<any[]>([]);
+  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredModelEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const scanModels = async () => {
@@ -20,14 +29,14 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
       const res = await fetch(`/api/agents/${agentId}/models`);
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       const data = await res.json();
-      const models = data.models || data.data || [];
+      const models = (data.models || data.data || []) as DiscoveredModelEntry[];
       setDiscoveredModels(models);
       if (typeof window !== 'undefined') {
-        (window as any).agentDiscoveredModels = models;
+        (window as AgentDiscoveryWindow).agentDiscoveredModels = models;
         window.dispatchEvent(new CustomEvent('agentModelsDiscovered', { detail: { agentId, models } }));
       }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to discover models');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to discover models');
     } finally {
       setLoading(false);
     }
@@ -86,9 +95,9 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
               {loading ? 'Scanning provider model catalog...' : 'No models discovered yet. Click Scan Provider Models.'}
             </div>
           ) : (
-            discoveredModels.map((m: any, idx: number) => {
+            discoveredModels.map((m: DiscoveredModelEntry, idx: number) => {
               const name = typeof m === 'string' ? m : (m.value || m.name || m.model || 'unknown');
-              const tag = m.tag || m.provider || 'Live';
+              const tag = typeof m === 'string' ? 'Live' : (m.tag || m.provider || 'Live');
               return (
                 <div key={idx} className="p-3 bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -98,7 +107,7 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
                   <button
                     onClick={() => {
                       if (typeof window !== 'undefined') {
-                        (window as any).selectedDiscoveredModel = name;
+                        (window as AgentDiscoveryWindow).selectedDiscoveredModel = name;
                         window.dispatchEvent(new CustomEvent('selectedModelSuggested', { detail: { model: name, agentId } }));
                       }
                     }}

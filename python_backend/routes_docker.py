@@ -3,7 +3,6 @@
 import datetime
 import json
 import os
-import random
 import subprocess
 import time
 from pathlib import Path
@@ -168,14 +167,43 @@ def cleanup_docker_system():
 
 @router.get("/api/resources")
 async def get_system_resources():
+    m = _m()
+    socket_path = resolve_docker_socket_path()
+    socket_exists = os.path.exists(socket_path)
     resources = {}
     for agent_id in ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]:
+        state = m.AGENT_STATES.get(agent_id) or {}
+        status = state.get("status", "stopped")
+        cpu_pct: Optional[float] = None
+        mem_mb: Optional[float] = None
+        mem_pct: Optional[float] = None
+        available = False
+        reason = "Agent offline" if status != "running" else "Docker stats unavailable"
+        if socket_exists and status == "running":
+            get_stats = getattr(m.docker_mgr, "get_container_stats", None)
+            if callable(get_stats):
+                try:
+                    stats = get_stats(agent_id)
+                    if isinstance(stats, dict) and stats.get("available"):
+                        cpu_pct = stats.get("cpuUsagePct")
+                        mem_mb = stats.get("memoryUsageMb")
+                        mem_pct = stats.get("memoryUsagePct")
+                        available = cpu_pct is not None or mem_mb is not None
+                        reason = ""
+                except Exception:
+                    available = False
         resources[agent_id] = {
-            "cpuUsagePct": round(random.uniform(5, 25), 1),
-            "memoryUsageMb": round(random.uniform(100, 300), 1),
+            "agentId": agent_id,
+            "status": status,
+            "available": available,
+            "reason": reason or None,
+            "cpuUsagePct": cpu_pct,
+            "memoryUsageMb": mem_mb,
+            "memoryUsagePct": mem_pct,
         }
     return {
         "success": True,
+        "available": any(v["available"] for v in resources.values()),
         "resources": resources,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }

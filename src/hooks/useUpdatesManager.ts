@@ -161,7 +161,7 @@ export function useUpdatesManager({
           }, 700);
 
           const localMap: Record<string, {
-            status: string;
+            status: AgentInfo['status'];
             containerId?: string;
             containerName?: string;
             version?: string;
@@ -314,7 +314,7 @@ export function useUpdatesManager({
       }, 700);
 
       const localMap: Record<string, {
-        status: string;
+        status: AgentInfo['status'];
         containerId?: string;
         containerName?: string;
         version?: string;

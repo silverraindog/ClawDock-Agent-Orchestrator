@@ -1,12 +1,25 @@
-import type { AgentId } from '../../types';
+import type { AgentId, AgentStatus } from '../../types';
 import { getApiAuthHeaders, logApiFailure, type AgentExecResult } from './core';
 
-export async function fetchRuntimeAgentStates(): Promise<Record<string, any>> {
+export interface RuntimeAgentStateEntry {
+  status?: AgentStatus;
+  containerId?: string;
+  containerName?: string;
+  version?: string;
+  dockerImage?: string;
+  uptimeSeconds?: number;
+  uptimeHistory?: number[];
+  latencyHistory?: number[];
+  uptimePct?: number;
+  avgLatencyMs?: number;
+}
+
+export async function fetchRuntimeAgentStates(): Promise<Record<string, RuntimeAgentStateEntry>> {
   try {
     const res = await fetch('/api/state', { headers: { Accept: 'application/json' } });
     if (!res.ok) return {};
     const data = await res.json();
-    return data?.agentStates || {};
+    return (data?.agentStates || {}) as Record<string, RuntimeAgentStateEntry>;
   } catch {
     return {};
   }

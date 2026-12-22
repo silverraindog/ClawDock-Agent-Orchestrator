@@ -50,7 +50,7 @@ export const MemoryStoragePathSection: React.FC<MemoryStoragePathSectionProps> =
             onChange={(e) =>
               onUpdateStorage({
                 ...storage,
-                memoryBackend: e.target.value as any,
+                memoryBackend: e.target.value as AgentFullConfig['storage']['memoryBackend'],
               })
             }
             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200"

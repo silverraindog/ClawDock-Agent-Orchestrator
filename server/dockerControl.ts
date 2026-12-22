@@ -196,19 +196,108 @@ export function getAgentBaseStats(agentId: string) {
   }
 }
 
-export function generateAgentPoint(agentId: string, status: string, customTime?: string) {
+export interface AgentTelemetryPoint {
+  time: string;
+  cpu: number | null;
+  memoryMb: number | null;
+  memoryPct: number | null;
+  available: boolean;
+  reason?: string;
+}
+
+export function generateAgentPoint(agentId: string, status: string, customTime?: string): AgentTelemetryPoint {
   const timeStr =
     customTime || new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   if (status !== 'running') {
-    return { time: timeStr, cpu: 0, memoryMb: 0, memoryPct: 0 };
+    return { time: timeStr, cpu: null, memoryMb: null, memoryPct: null, available: false, reason: 'Agent offline' };
   }
-  const { baseCpu, baseMemMb, maxMemMb } = getAgentBaseStats(agentId);
-  const jitterCpu = +(baseCpu + (Math.random() - 0.5) * 4).toFixed(1);
-  const cpu = Math.max(0.2, jitterCpu);
-  const jitterMem = +(baseMemMb + (Math.random() - 0.5) * 8).toFixed(1);
-  const memoryMb = Math.max(1.0, jitterMem);
-  const memoryPct = +((memoryMb / maxMemMb) * 100).toFixed(1);
-  return { time: timeStr, cpu, memoryMb, memoryPct };
+  const maxMemMb = getAgentBaseStats(agentId).maxMemMb;
+  void maxMemMb;
+  return {
+    time: timeStr,
+    cpu: null,
+    memoryMb: null,
+    memoryPct: null,
+    available: false,
+    reason: 'Docker stats unavailable',
+  };
+}
+
+/**
+ * Fetches a single non-streaming stats snapshot from the local Docker socket if available.
+ * Returns null when the Docker control channel is unreachable or container stats fail.
+ */
+export function queryDockerContainerStats(target: string): Promise<AgentTelemetryPoint | null> {
+  return new Promise((resolve) => {
+    if (!target || !isSafeContainerRef(target)) return resolve(null);
+    const socketPath = resolveDockerSocketPath();
+    if (!fs.existsSync(socketPath)) return resolve(null);
+
+    const req = http.request(
+      {
+        socketPath,
+        path: `/v1.45/containers/${encodeURIComponent(target)}/stats?stream=false`,
+        method: 'GET',
+        headers: { Host: 'localhost' },
+        timeout: 1800,
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+              return resolve(null);
+            }
+            const parsed = JSON.parse(data);
+            const cpuDelta =
+              (parsed?.cpu_stats?.cpu_usage?.total_usage ?? 0) -
+              (parsed?.precpu_stats?.cpu_usage?.total_usage ?? 0);
+            const systemDelta =
+              (parsed?.cpu_stats?.system_cpu_usage ?? 0) -
+              (parsed?.precpu_stats?.system_cpu_usage ?? 0);
+            const onlineCpus =
+              parsed?.cpu_stats?.online_cpus ||
+              (Array.isArray(parsed?.cpu_stats?.cpu_usage?.percpu_usage)
+                ? parsed.cpu_stats.cpu_usage.percpu_usage.length
+                : 1);
+            const cpuPct =
+              systemDelta > 0 && cpuDelta >= 0
+                ? Number(((cpuDelta / systemDelta) * onlineCpus * 100).toFixed(1))
+                : null;
+            const memUsage = typeof parsed?.memory_stats?.usage === 'number' ? parsed.memory_stats.usage : null;
+            const memLimit = typeof parsed?.memory_stats?.limit === 'number' && parsed.memory_stats.limit > 0
+              ? parsed.memory_stats.limit
+              : null;
+            const memoryMb = memUsage !== null ? Number((memUsage / (1024 * 1024)).toFixed(1)) : null;
+            const memoryPct =
+              memUsage !== null && memLimit !== null
+                ? Number(((memUsage / memLimit) * 100).toFixed(1))
+                : null;
+            if (cpuPct === null && memoryMb === null) return resolve(null);
+            resolve({
+              time: new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+              cpu: cpuPct,
+              memoryMb,
+              memoryPct,
+              available: true,
+            });
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.end();
+  });
 }
 
 export function queryDockerSocket(): Promise<DockerContainerRaw[]> {

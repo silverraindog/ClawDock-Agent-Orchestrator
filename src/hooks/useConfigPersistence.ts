@@ -12,6 +12,7 @@ import type { MainTab } from '../config/navigation';
 import type { SaveConfirmationState } from '../components/AuthorizeContainerModal';
 import type { InjectionStatusInfo } from '../components/ConfigInjectionAlert';
 import type { VerboseLogData } from '../components/VerboseLogInspector';
+import { fetchAndInjectConfigHelper } from './configPersistence/injectConfigHelper';
 import {
   commitState,
   getApiAuthHeaders,
@@ -63,7 +64,7 @@ export interface UseConfigPersistenceDeps {
   setInjectionAlert: (agentId: AgentId, info: InjectionStatusInfo | null) => void;
   setInjectionVerboseLogForAgent: (agentId: AgentId, logData: VerboseLogData | null) => void;
   updateAgentConfigWithHistory: (agentId: AgentId, nextCfg: AgentFullConfig) => void;
-  logPersistenceStateForGatewayWrite: (contextLabel: string, expectedGateway?: any) => Promise<void>;
+  logPersistenceStateForGatewayWrite: (contextLabel: string, expectedGateway?: unknown) => Promise<void>;
   addToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -102,408 +103,14 @@ export function useConfigPersistence({
 
   // Trigger docker exec command via backend to read config file and inject into state
   const fetchAndInjectConfig = async (agentId: AgentId) => {
-    const startTime = Date.now();
-    const timestamp = new Date().toLocaleTimeString();
-    const verboseLogs: string[] = [];
-
-    verboseLogs.push(
-      `[${timestamp}] [INIT] Initiating Container Exec config injection for agent: "${agentId}"`
-    );
-
-    setInjectionAlert(agentId, {
-      status: 'validating',
+    await fetchAndInjectConfigHelper({
       agentId,
-      title: 'Validating & Injecting Configuration...',
-      message: `Establishing connection with ${agentId} container and verifying configuration schema integrity.`,
-      timestamp,
+      setConfigs,
+      setSavedConfigs,
+      setInjectionAlert,
+      setInjectionVerboseLogForAgent,
+      addToast,
     });
-
-    try {
-      addToast(
-        'info',
-        'Verifying Connectivity',
-        `Pinging backend health & checking container connectivity for ${agentId}...`
-      );
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [PROBE] Checking backend health endpoint /api/health...`
-      );
-
-      let healthRes: Response;
-      try {
-        healthRes = await fetch('/api/health');
-      } catch (netErr: any) {
-        throw new NetworkTransportError(
-          `Could not establish connection to backend API: ${netErr.message || 'Server offline or unreachable'}`,
-          0,
-          '/api/health',
-          agentId
-        );
-      }
-
-      if (!healthRes.ok) {
-        throw new NetworkTransportError(
-          `Backend health check failed with HTTP status ${healthRes.status}`,
-          healthRes.status,
-          '/api/health',
-          agentId
-        );
-      }
-
-      const healthData = await healthRes.json().catch(() => ({}));
-      if (healthData.status !== 'ok') {
-        throw new NetworkTransportError(
-          'Backend health check returned non-OK status payload',
-          healthRes.status,
-          '/api/health',
-          agentId
-        );
-      }
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [HTTP] Health check passed: HTTP ${healthRes.status} (status: ok)`
-      );
-
-      try {
-        const detectRes = await fetch(`/api/agents/${agentId}/detect`);
-        if (detectRes.ok) {
-          const detectData = await detectRes.json();
-          verboseLogs.push(
-            `[${new Date().toLocaleTimeString()}] [DETECT] Container status for ${agentId}: ${detectData.status}`
-          );
-          if (detectData.status !== 'running' && detectData.status !== 'detected_local') {
-            addToast(
-              'info',
-              'Container Offline',
-              `Container for ${agentId} is offline or stopped. Reading mounted configuration file.`
-            );
-          }
-        }
-      } catch {}
-
-      const endpoint = `/api/agents/${agentId}/docker-exec-config`;
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [HTTP] Requesting container exec config from ${endpoint}...`
-      );
-
-      let res: Response;
-      try {
-        res = await fetch(endpoint, { method: 'POST' });
-        if (res.status === 405) {
-          verboseLogs.push(
-            `[${new Date().toLocaleTimeString()}] [WARN] POST returned 405 Method Not Allowed. Retrying with GET...`
-          );
-          console.warn(
-            `[Config Injection] POST ${endpoint} returned 405 Method Not Allowed. Falling back to GET...`
-          );
-          res = await fetch(endpoint, { method: 'GET' });
-        }
-      } catch (netErr: any) {
-        try {
-          verboseLogs.push(
-            `[${new Date().toLocaleTimeString()}] [RETRY] Network retry with GET ${endpoint}...`
-          );
-          res = await fetch(endpoint, { method: 'GET' });
-        } catch {
-          throw new NetworkTransportError(
-            `Failed network request to ${endpoint}: ${netErr.message || 'Host network error'}`,
-            0,
-            endpoint,
-            agentId
-          );
-        }
-      }
-
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [HTTP] ${endpoint} responded with HTTP ${res.status} ${res.statusText}`
-      );
-
-      if (!res.ok) {
-        throw new NetworkTransportError(
-          `HTTP error ${res.status} returned by ${endpoint}`,
-          res.status,
-          endpoint,
-          agentId
-        );
-      }
-
-      let data: any;
-      try {
-        data = await res.json();
-      } catch {
-        throw new SchemaValidationError(
-          'Failed to parse JSON response from container config injection.',
-          ['Invalid JSON structure received from docker-exec-config API endpoint.'],
-          agentId
-        );
-      }
-
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [PARSE] JSON response successfully parsed (keys: ${Object.keys(data).join(', ')})`
-      );
-
-      if (!data || !data.success) {
-        throw new NetworkTransportError(
-          data?.error || `Container exec returned unsuccessful status for ${agentId}.`,
-          res.status,
-          endpoint,
-          agentId
-        );
-      }
-
-      let candidateConfig = data.configSchema || data.config || (data.model ? data : null);
-      if (!candidateConfig) {
-        throw new SchemaValidationError(
-          'No valid configuration schema object found in response payload.',
-          ['Payload is missing "configSchema", "config", and root schema object.'],
-          agentId
-        );
-      }
-
-      let detectedOpenClawVer: 'v1' | 'v2' = 'v1';
-      if (agentId === 'openclaw') {
-        detectedOpenClawVer =
-          data.detectedOpenClawVersion ||
-          data.schemaVersion ||
-          candidateConfig.schemaVersion ||
-          candidateConfig.openclawFormatVersion ||
-          (data.nativeContent ? detectOpenClawConfigFormat(data.nativeContent, data.version) : 'v1');
-
-        verboseLogs.push(
-          `[${new Date().toLocaleTimeString()}] [VERSION_DETECT] Container metadata identified OpenClaw format: ${detectedOpenClawVer.toUpperCase()} (${detectedOpenClawVer === 'v2' ? 'RFC draft-07 Enterprise Gateway' : 'Classic Flat Schema'})`
-        );
-        candidateConfig.schemaVersion = detectedOpenClawVer;
-        candidateConfig.openclawFormatVersion = detectedOpenClawVer;
-      }
-
-      if (data.nativeContent) {
-        candidateConfig = enhanceConfigWithNative(
-          candidateConfig,
-          data.nativeContent,
-          data.nativeFormat || 'yaml',
-          agentId,
-          agentId === 'openclaw' ? detectedOpenClawVer : undefined
-        );
-        verboseLogs.push(
-          `[${new Date().toLocaleTimeString()}] [NATIVE_SYNC] Synced native configuration file (${data.nativeFormat || 'yaml'}): Model=${candidateConfig.model.model} (${candidateConfig.model.provider}), BaseURL=${candidateConfig.model.baseUrl || 'none'}, Context=${candidateConfig.model.contextWindow}, MoA Aggregator=${candidateConfig.moa.aggregatorModel}`
-        );
-      }
-
-      const staticIpEndpoint = 'http://192.168.1.49:11434';
-      if (
-        agentId === 'hermes-agent' ||
-        candidateConfig.moa?.enabled ||
-        candidateConfig.model?.baseUrl?.includes('192.168.1.49') ||
-        candidateConfig.model?.baseUrl === 'moa://local'
-      ) {
-        if (
-          !candidateConfig.model.baseUrl ||
-          candidateConfig.model.baseUrl === 'moa://local' ||
-          candidateConfig.model.baseUrl.includes('local')
-        ) {
-          candidateConfig.model.baseUrl = staticIpEndpoint;
-        }
-        if (!candidateConfig.moa.providerEndpoints) {
-          candidateConfig.moa.providerEndpoints = {};
-        }
-        if (!candidateConfig.moa.proposerEndpoints) {
-          candidateConfig.moa.proposerEndpoints = {};
-        }
-        candidateConfig.moa.providerEndpoints['local-ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['custom'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['custom:ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['moa'] = staticIpEndpoint;
-
-        if (!candidateConfig.moa.providerMapping) {
-          candidateConfig.moa.providerMapping = {};
-        }
-
-        delete candidateConfig.moa.providerMapping['latest'];
-        delete candidateConfig.moa.providerMapping['16b'];
-
-        const currentAgg =
-          candidateConfig.moa.aggregatorModel || candidateConfig.model.model || 'gemma4-soul:latest';
-        let cleanAgg =
-          currentAgg === 'default' || !currentAgg
-            ? candidateConfig.model.model || 'gemma4-soul:latest'
-            : currentAgg;
-        if (cleanAgg === 'latest') cleanAgg = 'gemma4-soul:latest';
-        if (cleanAgg === '16b') cleanAgg = 'deepseek-coder-v2:16b';
-        candidateConfig.moa.aggregatorModel = cleanAgg;
-
-        candidateConfig.moa.providerMapping[cleanAgg] = 'custom';
-        candidateConfig.moa.providerEndpoints[cleanAgg] = staticIpEndpoint;
-
-        if (!candidateConfig.moa.proposerModels || candidateConfig.moa.proposerModels.length === 0) {
-          candidateConfig.moa.proposerModels = [
-            'gemma4-soul:latest',
-            'deepseek-coder-v2:16b',
-            'qwen2-5-coder-7b-32k:latest',
-          ];
-        }
-
-        candidateConfig.moa.proposerModels = candidateConfig.moa.proposerModels
-          .map((proposer: any) => {
-            let prop =
-              typeof proposer === 'string' ? proposer : proposer?.model || proposer?.name;
-            if (prop === 'latest') prop = 'gemma4-soul:latest';
-            if (prop === '16b') prop = 'deepseek-coder-v2:16b';
-            if (prop) {
-              candidateConfig.moa.providerMapping[prop] = 'custom';
-              candidateConfig.moa.proposerEndpoints[prop] = staticIpEndpoint;
-              candidateConfig.moa.providerEndpoints[prop] = staticIpEndpoint;
-            }
-            return prop;
-          })
-          .filter(Boolean);
-
-        Object.keys(candidateConfig.moa.proposerEndpoints).forEach((key) => {
-          candidateConfig.moa.proposerEndpoints[key] = staticIpEndpoint;
-        });
-
-        candidateConfig.providerMapping = {
-          ...(candidateConfig.providerMapping || {}),
-          ...candidateConfig.moa.providerMapping,
-        };
-        delete candidateConfig.providerMapping['latest'];
-        delete candidateConfig.providerMapping['16b'];
-
-        let candidateStr = JSON.stringify(candidateConfig);
-        candidateStr = candidateStr.replace(/moa:\/\/local\/?/g, staticIpEndpoint);
-        candidateConfig = JSON.parse(candidateStr);
-
-        verboseLogs.push(
-          `[${new Date().toLocaleTimeString()}] [MOA_LOCAL_RESOLVE] Enforced MOA aggregator (${candidateConfig.moa.aggregatorModel}) and proposer endpoints resolved to static IP: http://192.168.1.49:11434 (provider: custom)`
-        );
-      }
-
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [SOURCE] Detected source: "${data.source || 'docker_exec'}", Path: "${data.filePath || 'container'}"`
-      );
-
-      const validation = validateAgentConfig(candidateConfig, agentId);
-      if (!validation.isValid) {
-        verboseLogs.push(
-          `[${new Date().toLocaleTimeString()}] [VALIDATION_ERROR] Schema validation failed with ${validation.errors.length} errors`
-        );
-        throw new SchemaValidationError(
-          `Configuration schema validation failed for ${agentId}. State was NOT modified.`,
-          validation.errors,
-          agentId
-        );
-      }
-
-      const appliedConfig = validation.normalizedConfig || candidateConfig;
-      if (agentId === 'openclaw') {
-        appliedConfig.schemaVersion = detectedOpenClawVer;
-        appliedConfig.openclawFormatVersion = detectedOpenClawVer;
-      }
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [VALIDATION] Schema passed (${appliedConfig.schemaVersion || 'v1'}). Model: ${appliedConfig.model?.provider}/${appliedConfig.model?.model} (temp: ${appliedConfig.model?.temperature})`
-      );
-      verboseLogs.push(
-        `[${new Date().toLocaleTimeString()}] [APPLY] Updating active application state for ${agentId}...`
-      );
-
-      setConfigs((prev) => ({
-        ...prev,
-        [agentId]: appliedConfig,
-      }));
-      setSavedConfigs((prev) => ({
-        ...prev,
-        [agentId]: JSON.parse(JSON.stringify(appliedConfig)),
-      }));
-      verboseLogs.push(`[${timestamp}] [DONE] Completed in ${Date.now() - startTime}ms.`);
-
-      setInjectionVerboseLogForAgent(agentId, {
-        action: 'Inject from Container Exec',
-        agentId,
-        logs: verboseLogs,
-        rawJson: data,
-        timestamp,
-        source: data.source || 'docker_exec',
-        filePath: data.filePath || `data/clawdock/${agentId}`,
-        status: 'success',
-        elapsedMs: Date.now() - startTime,
-      });
-
-      setInjectionAlert(agentId, {
-        status: 'success',
-        agentId,
-        title: 'Configuration Validated & Injected',
-        message: `Successfully read and injected valid container configuration for ${agentId} (${data.source || 'docker-exec'}).`,
-        warnings: validation.warnings,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-
-      addToast(
-        'success',
-        'Docker Exec Config Injected',
-        `Read and validated container native config for ${agentId}, replacing default values.`
-      );
-    } catch (e: any) {
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [ERROR] ${e.message}`);
-
-      console.error(`[ClawDock Config Injection ERROR] Agent ${agentId}:`, e?.message || e);
-
-      setInjectionVerboseLogForAgent(agentId, {
-        action: 'Inject from Container Exec (Failed)',
-        agentId,
-        logs: verboseLogs,
-        rawJson: {
-          error: e.message,
-          statusCode: e.statusCode,
-          endpoint: e.endpoint,
-          schemaErrors: e.schemaErrors,
-        },
-        timestamp: new Date().toLocaleTimeString(),
-        status: 'error',
-        elapsedMs: Date.now() - startTime,
-      });
-
-      if (e instanceof SchemaValidationError) {
-        setInjectionAlert(agentId, {
-          status: 'schema_error',
-          agentId,
-          title: 'Validation Schema Error',
-          message: e.message,
-          schemaErrors: e.schemaErrors,
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        addToast(
-          'error',
-          'Validation Schema Error',
-          `Schema validation failed for ${agentId}: ${e.schemaErrors.slice(0, 2).join('; ')}`
-        );
-      } else if (e instanceof NetworkTransportError) {
-        setInjectionAlert(agentId, {
-          status: 'network_error',
-          agentId,
-          title: 'Network Transport Error',
-          message: e.message,
-          statusCode: e.statusCode,
-          endpoint: e.endpoint,
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        addToast(
-          'error',
-          'Network Connection Error',
-          `Could not read container config for ${agentId}: ${e.message}`
-        );
-      } else {
-        setInjectionAlert(agentId, {
-          status: 'network_error',
-          agentId,
-          title: 'Injection Failure',
-          message: e.message || 'An unexpected error occurred during config injection.',
-          timestamp: new Date().toLocaleTimeString(),
-        });
-        addToast(
-          'error',
-          'Injection Failed',
-          `Could not read container config for ${agentId}: ${e.message || 'Network error'}`
-        );
-      }
-    }
   };
 
   const handleTestConnection = async (provider?: string, apiKey?: string, baseUrl?: string) => {
@@ -778,13 +385,17 @@ export function useConfigPersistence({
       normalizedConfig.moa.providerEndpoints['ollama'] = STATIC_OLLAMA_ENDPOINT;
       normalizedConfig.moa.providerEndpoints['custom'] = STATIC_OLLAMA_ENDPOINT;
 
-      const currentAgg =
+      const currentAgg: unknown =
         normalizedConfig.moa.aggregatorModel || normalizedConfig.model.model || 'gemma4-soul:latest';
+      const currentAggObj =
+        typeof currentAgg === 'object' && currentAgg !== null
+          ? (currentAgg as { model?: string })
+          : null;
       let cleanAgg =
         typeof currentAgg === 'string' && currentAgg !== 'default' && currentAgg
           ? currentAgg
-          : typeof currentAgg === 'object' && (currentAgg as any).model
-            ? (currentAgg as any).model
+          : currentAggObj?.model
+            ? currentAggObj.model
             : normalizedConfig.model.model || 'gemma4-soul:latest';
       if (cleanAgg === 'latest') cleanAgg = 'gemma4-soul:latest';
       if (cleanAgg === '16b') cleanAgg = 'deepseek-coder-v2:16b';
@@ -807,10 +418,12 @@ export function useConfigPersistence({
         ].filter((v, i, a) => a.indexOf(v) === i);
       }
 
-      normalizedConfig.moa.proposerModels = normalizedConfig.moa.proposerModels
-        .map((proposer: any) => {
+      normalizedConfig.moa.proposerModels = (
+        normalizedConfig.moa.proposerModels as Array<string | { model?: string; name?: string }>
+      )
+        .map((proposer) => {
           let propName =
-            typeof proposer === 'string' ? proposer : proposer?.model || proposer?.name;
+            typeof proposer === 'string' ? proposer : proposer?.model || proposer?.name || '';
           if (propName === 'latest') propName = 'gemma4-soul:latest';
           if (propName === '16b') propName = 'deepseek-coder-v2:16b';
           if (propName) {
@@ -972,11 +585,14 @@ export function useConfigPersistence({
 
       const isGatewayRelatedWrite =
         selectedAgentId === 'openclaw' ||
-        Boolean((normalizedConfig as any)?.gateway) ||
+        Boolean(normalizedConfig.gateway) ||
         Boolean(preservedOpenClawGateway);
 
       try {
-        const persistBodyObj: Record<string, any> = {
+        const persistBodyObj: {
+          configs: Record<AgentId, AgentFullConfig>;
+          gateway?: typeof preservedOpenClawGateway;
+        } = {
           configs: updatedConfigs,
           ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {}),
         };

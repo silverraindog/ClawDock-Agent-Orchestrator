@@ -118,6 +118,7 @@ import {
 import {
   AGENT_CONTAINER_MAPPING,
   ALLOWED_LOG_AGENT_IDS,
+  type AgentTelemetryPoint,
   SAFE_CONTAINER_REF_RE,
   clampLogTail,
   computeAgentUptimeSeconds,
@@ -2401,7 +2402,7 @@ function resolveAgentContainerTarget(agentId: string) {
   return resolveAgentContainerTargetForState(agentStates, agentId);
 }
 const cachedContainerTargets = new Map<string, { expiresAt: number; value: ReturnType<typeof resolveAgentContainerTarget> }>();
-const agentStatsHistory: Record<string, { time: string; cpu: number; memoryMb: number; memoryPct: number }[]> = {};
+const agentStatsHistory: Record<string, AgentTelemetryPoint[]> = {};
 
 // Agent real-time CPU & Memory stats endpoint
 
@@ -2415,34 +2416,35 @@ const agentStatsHistory: Record<string, { time: string; cpu: number; memoryMb: n
 
 // Updates and GitHub sync routes live in server/routesUpdates.ts
 
-// Record telemetry every 30 seconds
+// Record observed telemetry every 30 seconds (no synthetic random values)
 setInterval(() => {
+  const recentLogs = serverRequestLogs.slice(0, 60);
+
   for (const agentId of Object.keys(agentStates)) {
     const state = agentStates[agentId];
     const isUp = state.status === 'running' ? 1 : 0;
-    
-    // Simulate latency based on status
-    let latency = 0;
-    if (isUp) {
-      const baseLatency = agentId === 'picoclaw' ? 40 : agentId === 'zeroclaw' ? 60 : agentId === 'openclaw' ? 90 : 140;
-      latency = baseLatency + Math.floor(Math.random() * 30);
-    }
 
     if (!state.uptimeHistory) state.uptimeHistory = [];
     if (!state.latencyHistory) state.latencyHistory = [];
 
     state.uptimeHistory.push(isUp);
-    state.latencyHistory.push(latency);
-
-    // Keep last 20 points
     if (state.uptimeHistory.length > 20) state.uptimeHistory.shift();
-    if (state.latencyHistory.length > 20) state.latencyHistory.shift();
 
-    // Calculate averages
-    const upCount = state.uptimeHistory.filter(v => v === 1).length;
+    // Only record observed latency from recent real requests targeting this agent
+    const agentLog = recentLogs.find((r) => {
+      const reqPath = String(r.pathname || r.url || '');
+      const dur = typeof r.durationMs === 'number' ? r.durationMs : null;
+      return dur !== null && dur > 0 && reqPath.includes(`/api/agents/${agentId}`);
+    });
+    if (agentLog && typeof agentLog.durationMs === 'number') {
+      state.latencyHistory.push(Math.round(agentLog.durationMs));
+      if (state.latencyHistory.length > 20) state.latencyHistory.shift();
+    }
+
+    const upCount = state.uptimeHistory.filter((v) => v === 1).length;
     state.uptimePct = parseFloat(((upCount / state.uptimeHistory.length) * 100).toFixed(1));
-    
-    const activeLatencies = state.latencyHistory.filter(v => v > 0);
+
+    const activeLatencies = state.latencyHistory.filter((v) => typeof v === 'number' && v > 0);
     if (activeLatencies.length > 0) {
       const sum = activeLatencies.reduce((a, b) => a + b, 0);
       state.avgLatencyMs = Math.round(sum / activeLatencies.length);
@@ -2452,22 +2454,43 @@ setInterval(() => {
   }
 
   const allAgents = Object.values(agentStates);
-  const runningAgents = allAgents.filter(a => a.status === 'running').length;
-  const avgLat = allAgents.length > 0
-    ? Math.round(allAgents.reduce((acc, a) => acc + (a.avgLatencyMs || 0), 0) / Math.max(1, runningAgents || allAgents.length))
+  const runningAgents = allAgents.filter((a) => a.status === 'running').length;
+  const observedLatencies = allAgents
+    .map((a) => a.avgLatencyMs || 0)
+    .filter((v) => v > 0);
+  const avgLat = observedLatencies.length > 0
+    ? Math.round(observedLatencies.reduce((acc, v) => acc + v, 0) / observedLatencies.length)
     : 0;
-  const recentLogs = serverRequestLogs.slice(0, 60);
-  const recentErrors = recentLogs.filter(r => r.status >= 500).length;
+  const recentErrors = recentLogs.filter((r) => r.status >= 500).length;
   const errPct = recentLogs.length > 0 ? Number(((recentErrors / recentLogs.length) * 100).toFixed(2)) : 0;
-  metricsStore.recordSample({
-    cpuPct: Number((8 + runningAgents * 5.2 + Math.random() * 3).toFixed(1)),
-    memoryMb: Number((120 + runningAgents * 64 + Math.random() * 12).toFixed(1)),
-    avgLatencyMs: avgLat,
-    errorRatePct: errPct,
-    requestsPerMin: Math.max(1, recentLogs.length),
-    runningAgents,
-    totalAgents: allAgents.length,
-  });
+
+  let totalCpu = 0;
+  let totalMem = 0;
+  let hasRealStats = false;
+  for (const agentId of Object.keys(agentStates)) {
+    const hist = agentStatsHistory[agentId];
+    const latest = Array.isArray(hist) && hist.length > 0 ? hist[hist.length - 1] : null;
+    if (latest && latest.available !== false && typeof latest.cpu === 'number') {
+      totalCpu += latest.cpu;
+      hasRealStats = true;
+    }
+    if (latest && latest.available !== false && typeof latest.memoryMb === 'number') {
+      totalMem += latest.memoryMb;
+      hasRealStats = true;
+    }
+  }
+
+  if (hasRealStats || recentLogs.length > 0) {
+    metricsStore.recordSample({
+      cpuPct: hasRealStats ? Number(totalCpu.toFixed(1)) : 0,
+      memoryMb: hasRealStats ? Number(totalMem.toFixed(1)) : 0,
+      avgLatencyMs: avgLat,
+      errorRatePct: errPct,
+      requestsPerMin: recentLogs.length,
+      runningAgents,
+      totalAgents: allAgents.length,
+    });
+  }
 
   if (playbooksStore.getSchedulerConfig().autoEvaluateEnabled) {
     try {

@@ -171,8 +171,8 @@ export const ComposePreviewEditor: React.FC<ComposePreviewEditorProps> = ({
                 <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-400">
                   <span>Port: :{ag.defaultPort || 8080}</span>
                   <span>Image: {(ag.dockerImage || 'default').split('/').pop()}</span>
-                  <span>CPU: {ag.cpuUsagePct ?? 0}%</span>
-                  <span>Memory: {ag.memoryUsageMb ?? 0} MB</span>
+                  <span>CPU: {ag.status !== 'running' ? 'Offline' : !dockerInfo.dockerAvailable || ag.cpuUsagePct === undefined || ag.cpuUsagePct === null ? 'N/A' : `${ag.cpuUsagePct}%`}</span>
+                  <span>Memory: {ag.status !== 'running' ? 'Offline' : !dockerInfo.dockerAvailable || ag.memoryUsageMb === undefined || ag.memoryUsageMb === null ? 'N/A' : `${ag.memoryUsageMb} MB`}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <button

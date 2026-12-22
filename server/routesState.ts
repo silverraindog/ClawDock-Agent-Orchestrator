@@ -534,12 +534,15 @@ router.get(['/api/resources', '/api/docker/resources', '/api/agents/resources'],
       const st = deps.getAgentStates()[id] || { status: 'stopped' };
       const history = agentStatsHistory[id] || [];
       const latest = history[history.length - 1] || generateAgentPoint(id, st.status);
+      const available = latest?.available !== false && typeof latest?.cpu === 'number';
       resources[id] = {
         agentId: id,
         status: st.status,
-        cpuUsagePct: latest?.cpu ?? 0,
-        memoryUsageMb: latest?.memoryMb ?? 0,
-        memoryUsagePct: latest?.memoryPct ?? 0
+        available,
+        reason: available ? undefined : latest?.reason || (st.status !== 'running' ? 'Agent offline' : 'Docker stats unavailable'),
+        cpuUsagePct: available ? latest.cpu : null,
+        memoryUsageMb: available ? latest.memoryMb ?? null : null,
+        memoryUsagePct: available ? latest.memoryPct ?? null : null,
       };
     }
     res.json({ success: true, resources, timestamp: new Date().toISOString() });

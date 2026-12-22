@@ -42,6 +42,8 @@ import {
   buildDefaultStorageForBackend,
   type MemoryBackendPresetMeta,
 } from './memory/memoryBackendCatalog';
+import { MemoryEngineSelector } from './memory/MemoryEngineSelector';
+import { FleetMemoryOverviewTable } from './memory/FleetMemoryOverviewTable';
 
 export {
   MEMORY_BACKEND_META,
@@ -464,70 +466,13 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
       {/* Main Editor Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Engine Selector */}
-        <div className="lg:col-span-5 bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Storage Engine</h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                Select how {currentAgent?.name || selectedAgentId} persists long-term context.
-              </p>
-            </div>
-            <button
-              type="button"
-              data-testid="reset-memory-preset-btn"
-              onClick={handleResetEnginePreset}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Fill recommended path and endpoint defaults for the selected engine"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Engine Defaults</span>
-            </button>
-          </div>
-
-          <div className="space-y-2 pt-1">
-            {MEMORY_BACKEND_ORDER.map((engineId) => {
-              const meta = MEMORY_BACKEND_META[engineId];
-              const isSelected = rawStorage.memoryBackend === engineId;
-              const Icon =
-                engineId === 'everos'
-                  ? Brain
-                  : engineId === 'sqlite'
-                  ? HardDrive
-                  : engineId === 'chroma'
-                  ? Layers
-                  : engineId === 'redis'
-                  ? Server
-                  : FileText;
-              return (
-                <button
-                  key={engineId}
-                  type="button"
-                  data-testid={`memory-engine-option-${engineId}`}
-                  onClick={() => handleSelectEngine(engineId)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
-                    isSelected
-                      ? 'bg-indigo-600/15 border-indigo-500/60 text-slate-900 dark:text-white'
-                      : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-400'}`} />
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">{meta.label}</span>
-                    </div>
-                    <code className={`text-[10px] font-mono shrink-0 ${isSelected ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500'}`}>
-                      {engineId}
-                    </code>
-                  </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">{meta.tagline}</p>
-                  <div className="text-[10px] text-slate-500 font-mono">
-                    {meta.highlights.join(' · ')}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <MemoryEngineSelector
+          agentLabel={currentAgent?.name || selectedAgentId}
+          selectedAgentId={selectedAgentId}
+          activeBackend={rawStorage.memoryBackend}
+          onSelectEngine={handleSelectEngine}
+          onResetEnginePreset={handleResetEnginePreset}
+        />
 
         {/* Right: Parameters & Verification */}
         <div className="lg:col-span-7 bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
@@ -1025,84 +970,12 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
 
       {/* Fleet Memory Overview Table (Standalone Mode) */}
       {!embedded && (
-        <div className="bg-white/90 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Fleet Memory Matrix</h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                Live memory backend configuration across every orchestrated agent container.
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
-                  <th className="px-5 py-3 font-medium">Agent</th>
-                  <th className="px-4 py-3 font-medium">Backend Engine</th>
-                  <th className="px-4 py-3 font-medium">Storage Path</th>
-                  <th className="px-4 py-3 font-medium">Endpoint URI</th>
-                  <th className="px-4 py-3 font-medium text-right">Cache (MB)</th>
-                  <th className="px-4 py-3 font-medium text-right">Summarize</th>
-                  <th className="px-4 py-3 font-medium text-right">Max Turns</th>
-                  <th className="px-5 py-3 font-medium text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
-                {activeList.map((ag) => {
-                  const st = configs[ag.id]?.storage || DEFAULT_CONFIGS[ag.id]?.storage;
-                  const meta = MEMORY_BACKEND_META[st?.memoryBackend || 'everos'] || MEMORY_BACKEND_META.everos;
-                  const isCurrent = ag.id === selectedAgentId;
-                  return (
-                    <tr
-                      key={ag.id}
-                      className={`transition-colors ${
-                        isCurrent ? 'bg-indigo-600/10' : 'hover:bg-slate-100/80 dark:hover:bg-slate-900/80'
-                      }`}
-                    >
-                      <td className="px-5 py-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                        <span className="inline-flex items-center gap-2">
-                          <ContainerHealthDot status={ag.status} size="xs" />
-                          <span>{ag.name}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-indigo-700 dark:text-indigo-300 font-medium whitespace-nowrap">
-                        {meta.label}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">{st?.dbPath || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-400">{st?.vectorDbUrl || 'local'}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-indigo-700 dark:text-indigo-300 text-right">
-                        {st?.embeddingCacheSizeMb ?? getRecommendedEmbeddingCacheMb(ag.id, st?.memoryBackend || 'everos')} MB
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                        {st?.autoSummarizeInterval ?? 25}
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 text-right">
-                        {st?.maxHistoryTurns ?? 100}
-                      </td>
-                      <td className="px-5 py-3 text-right whitespace-nowrap">
-                        {onSelectAgent && (
-                          <button
-                            type="button"
-                            onClick={() => onSelectAgent(ag.id)}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                              isCurrent
-                                ? 'bg-indigo-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
-                            }`}
-                          >
-                            {isCurrent ? 'Editing' : 'Configure'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <FleetMemoryOverviewTable
+          agents={activeList}
+          configs={configs}
+          selectedAgentId={selectedAgentId}
+          onSelectAgent={onSelectAgent}
+        />
       )}
     </div>
   );

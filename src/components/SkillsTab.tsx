@@ -49,7 +49,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
 
   // New Skill form state
   const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillCat, setNewSkillCat] = useState<any>('coding');
+  const [newSkillCat, setNewSkillCat] = useState<SkillItem['category']>('coding');
   const [newSkillDesc, setNewSkillDesc] = useState('');
   const [newSkillMd, setNewSkillMd] = useState('');
 
@@ -250,7 +250,7 @@ export const SkillsTab: React.FC<SkillsTabProps> = ({
                   </label>
                   <select
                     value={newSkillCat}
-                    onChange={(e) => setNewSkillCat(e.target.value as any)}
+                    onChange={(e) => setNewSkillCat(e.target.value as SkillItem['category'])}
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   >
                     <option value="coding">Coding &amp; Files</option>

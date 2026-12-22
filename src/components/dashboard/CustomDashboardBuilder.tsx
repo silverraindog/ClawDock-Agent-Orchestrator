@@ -247,7 +247,7 @@ export const CustomDashboardBuilder: React.FC<CustomDashboardBuilderProps> = ({
                   <select
                     value={w.span}
                     onChange={(e) =>
-                      setWidgets((prev) => prev.map((it) => (it.id === w.id ? { ...it, span: e.target.value as any } : it)))
+                      setWidgets((prev) => prev.map((it) => (it.id === w.id ? { ...it, span: e.target.value as WidgetItem['span'] } : it)))
                     }
                     className="px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[10px]"
                   >

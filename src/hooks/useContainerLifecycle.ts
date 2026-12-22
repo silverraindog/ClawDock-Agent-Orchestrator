@@ -1,6 +1,12 @@
 import { useCallback, useState } from 'react';
 import type React from 'react';
-import type { AgentId, AgentInfo, DiscoveredContainer } from '../types';
+import type { AgentId, AgentInfo, AgentStatus, DiscoveredContainer } from '../types';
+
+interface DetectAgentPayload {
+  status?: AgentStatus;
+  containerId?: string;
+  uptimeSeconds?: number;
+}
 import { INITIAL_AGENTS } from '../data/defaults';
 import { SUPPORTED_AGENT_IDS } from '../utils/configPreflight';
 import {
@@ -52,13 +58,13 @@ export function useContainerLifecycle({
     setIsDetecting(true);
     try {
       const res = await fetch(`/api/agents/${targetId}/detect`);
-      const data = await res.json();
+      const data = (await res.json()) as DetectAgentPayload;
 
       setAgents((prev) => {
         let changed = false;
         const next = prev.map((a) => {
           if (a.id === targetId) {
-            const nextStatus = data.status as any;
+            const nextStatus: AgentStatus = data.status || a.status;
             const nextCid = data.containerId || a.containerId;
             const nextUptime =
               typeof data.uptimeSeconds === 'number'
@@ -107,14 +113,14 @@ export function useContainerLifecycle({
           try {
             const res = await fetch(`/api/agents/${encodeURIComponent(id)}/detect`);
             if (!res.ok) return null;
-            const data = await res.json();
+            const data = (await res.json()) as DetectAgentPayload;
             return { id, data };
           } catch {
             return null;
           }
         })
       );
-      const byId = new Map<AgentId, any>();
+      const byId = new Map<AgentId, DetectAgentPayload>();
       for (const r of results) {
         if (r) byId.set(r.id, r.data);
       }
@@ -125,7 +131,7 @@ export function useContainerLifecycle({
           const next = base.map((a) => {
             const data = byId.get(a.id);
             if (!data) return a;
-            const nextStatus = (data.status as any) || a.status;
+            const nextStatus: AgentStatus = data.status || a.status;
             const nextCid = data.containerId || a.containerId;
             const nextUptime =
               typeof data.uptimeSeconds === 'number'

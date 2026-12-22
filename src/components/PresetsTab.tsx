@@ -105,7 +105,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
     fallbackModel: string;
     fallbackStrategy: 'on_offline' | 'on_error' | 'on_latency';
     // System
-    systemPreset: string;
+    systemPreset: AgentFullConfig['system']['preset'];
     systemPrompt: string;
   }>({
     name: '',
@@ -267,7 +267,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
       } : {}),
       ...(formData.includeSystem ? {
         system: {
-          preset: formData.systemPreset as any,
+          preset: formData.systemPreset,
           systemPrompt: formData.systemPrompt,
           autoFormatCode: true
         }
@@ -349,10 +349,10 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
 
   const handleImportJson = () => {
     try {
-      const parsed = JSON.parse(jsonImportText);
+      const parsed = JSON.parse(jsonImportText) as ModelPresetSnapshot[];
       if (Array.isArray(parsed) && parsed.length > 0) {
         // Merge or replace
-        const merged = [...parsed, ...presets.filter(p => !parsed.some((np: any) => np.id === p.id))];
+        const merged = [...parsed, ...presets.filter(p => !parsed.some((np) => np?.id === p.id))];
         onSavePresets(merged);
         setJsonImportText('');
         setIsImporting(false);
@@ -360,8 +360,8 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
       } else {
         throw new Error('Import payload must be a JSON array of preset objects.');
       }
-    } catch (err: any) {
-      onAddToast('error', 'Import Failed', err.message || 'Invalid JSON format.');
+    } catch (err: unknown) {
+      onAddToast('error', 'Import Failed', err instanceof Error ? err.message : 'Invalid JSON format.');
     }
   };
 
@@ -792,7 +792,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                   <label className="font-semibold text-slate-700 dark:text-slate-300">Category</label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
+                    onChange={(e) => setFormData({ ...formData, category: e.target.value as PresetCategory })}
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   >
                     <option value="coding">Fast Coding</option>
@@ -889,7 +889,7 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
                     <label className="font-medium text-slate-600 dark:text-slate-400">Reasoning Effort</label>
                     <select
                       value={formData.reasoningEffort}
-                      onChange={(e) => setFormData({ ...formData, reasoningEffort: e.target.value as any })}
+                      onChange={(e) => setFormData({ ...formData, reasoningEffort: e.target.value as ReasoningEffort })}
                       className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-slate-800 dark:text-slate-200 uppercase text-[11px]"
                     >
                       <option value="none">None</option>

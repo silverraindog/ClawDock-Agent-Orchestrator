@@ -62,7 +62,7 @@ const D3Sparkline = ({ data, color, domain }: { data: number[], color: string, d
       .attr('fill', 'none')
       .attr('stroke', color)
       .attr('stroke-width', 2)
-      .attr('d', line as any);
+      .attr('d', line(data) || '');
   }, [data, color, domain]);
 
   return <svg ref={ref} width="100%" height="30" viewBox="0 0 100 30" preserveAspectRatio="none" />;
@@ -72,41 +72,56 @@ const ResourceMonitorCard: React.FC<{
   agent: AgentInfo;
   onRestartAgent?: (agentId: string) => void;
 }> = ({ agent, onRestartAgent }) => {
-  const { history } = useAgentTelemetryStream(agent.id, { enabled: true });
-  const data =
-    history.length > 0
-      ? history.slice(-15).map((pt) => ({ cpu: pt.cpu, mem: pt.memoryMb }))
-      : Array.from({ length: 10 }).map(() => ({
-          cpu: agent.cpuUsagePct ?? 12,
-          mem: agent.memoryUsageMb ?? 50,
-        }));
-  const latest = data[data.length - 1] || { cpu: 0, mem: 0 };
+  const { history, snapshot } = useAgentTelemetryStream(agent.id, { enabled: true });
+  const hasRealHistory = history.length > 0 && snapshot?.available !== false;
+  const data = hasRealHistory
+    ? history.slice(-15).map((pt) => ({ cpu: pt.cpu, mem: pt.memoryMb }))
+    : [];
+  const latest = data.length > 0 ? data[data.length - 1] : null;
+  const isOffline = agent.status !== 'running';
 
   return (
     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col gap-3">
       <div className="flex justify-between items-center text-xs font-bold text-slate-800 dark:text-slate-200">
         <div className="flex items-center gap-2">
           <span>{agent.name}</span>
+          {!latest && (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+              {isOffline ? 'Offline' : 'N/A'}
+            </span>
+          )}
         </div>
-        <span className="font-mono text-[10px] text-slate-500">{agent.containerId}</span>
+        <span className="font-mono text-[10px] text-slate-500">{agent.containerId || 'unbound'}</span>
       </div>
       <div className="flex gap-4">
         <div className="flex-1 space-y-1">
           <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
             <span>CPU</span>
-            <span className={`font-mono ${latest.cpu > 85 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`}>{latest.cpu.toFixed(1)}%</span>
+            <span className={`font-mono ${latest && latest.cpu > 85 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`}>
+              {latest ? `${latest.cpu.toFixed(1)}%` : isOffline ? 'Offline' : 'N/A'}
+            </span>
           </div>
-          <div className="h-8">
-            <D3Sparkline data={data.map(d => d.cpu)} color={latest.cpu > 85 ? '#f43f5e' : '#6366f1'} domain={[0, 100]} />
+          <div className="h-8 flex items-center">
+            {data.length >= 2 ? (
+              <D3Sparkline data={data.map(d => d.cpu)} color={latest && latest.cpu > 85 ? '#f43f5e' : '#6366f1'} domain={[0, 100]} />
+            ) : (
+              <span className="text-[10px] font-mono text-slate-400">Stats unavailable</span>
+            )}
           </div>
         </div>
         <div className="flex-1 space-y-1">
           <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
             <span>Mem</span>
-            <span className={`font-mono ${latest.mem > 850 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{latest.mem.toFixed(0)}MB</span>
+            <span className={`font-mono ${latest && latest.mem > 850 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {latest ? `${latest.mem.toFixed(0)}MB` : isOffline ? 'Offline' : 'N/A'}
+            </span>
           </div>
-          <div className="h-8">
-            <D3Sparkline data={data.map(d => d.mem)} color={latest.mem > 850 ? '#f43f5e' : '#10b981'} domain={[0, 1000]} />
+          <div className="h-8 flex items-center">
+            {data.length >= 2 ? (
+              <D3Sparkline data={data.map(d => d.mem)} color={latest && latest.mem > 850 ? '#f43f5e' : '#10b981'} domain={[0, 1000]} />
+            ) : (
+              <span className="text-[10px] font-mono text-slate-400">Stats unavailable</span>
+            )}
           </div>
         </div>
       </div>
@@ -270,12 +285,14 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
               CPU Usage
             </div>
             <div className="text-lg font-bold text-cyan-700 dark:text-cyan-300 font-mono mt-0.5">
-              {currentCpu.toFixed(1)}%
+              {snapshot?.available === false || !snapshot
+                ? status !== 'running' ? 'Offline' : 'N/A'
+                : `${currentCpu.toFixed(1)}%`}
             </div>
           </div>
           <div className="text-right">
             <span className="text-[10px] text-slate-500 font-mono">
-              {status === 'running' ? 'Active Container' : 'Idle'}
+              {status !== 'running' ? 'Offline' : snapshot?.available === false ? 'Stats N/A' : 'Active Container'}
             </span>
           </div>
         </div>
@@ -287,12 +304,16 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
               Memory (RAM)
             </div>
             <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 font-mono mt-0.5">
-              {currentMemMb.toFixed(1)} MB
+              {snapshot?.available === false || !snapshot
+                ? status !== 'running' ? 'Offline' : 'N/A'
+                : `${currentMemMb.toFixed(1)} MB`}
             </div>
           </div>
           <div className="text-right">
             <span className="text-[10px] text-slate-500 font-mono">
-              {currentMemPct.toFixed(1)}% limit
+              {snapshot?.available === false || !snapshot
+                ? status !== 'running' ? 'Offline' : 'Stats N/A'
+                : `${currentMemPct.toFixed(1)}% limit`}
             </span>
           </div>
         </div>
@@ -301,16 +322,20 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
           <div>
             <div className="text-[11px] uppercase font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              Polling Stream
+              SSE Telemetry
             </div>
             <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300 font-mono mt-1">
-              Every 3.0s
+              {snapshot?.available === false ? 'Waiting for stats' : 'Live Stream'}
             </div>
           </div>
           <div className="text-right">
-            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live
+            <span className={`inline-flex items-center gap-1 text-[10px] font-bold ${
+              status !== 'running' ? 'text-slate-500' : snapshot?.available === false ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${
+                status !== 'running' ? 'bg-slate-400' : snapshot?.available === false ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
+              }`} />
+              {status !== 'running' ? 'Offline' : snapshot?.available === false ? 'N/A' : 'Live'}
             </span>
           </div>
         </div>
@@ -326,6 +351,15 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
         ) : error && statsHistory.length === 0 ? (
           <div className="h-full flex items-center justify-center text-rose-600 dark:text-rose-400 text-xs">
             {error}
+          </div>
+        ) : statsHistory.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center px-4">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {status !== 'running' ? 'Agent is offline' : 'Docker stats unavailable (N/A)'}
+            </span>
+            <span className="text-[11px] text-slate-500 mt-1">
+              {snapshot?.reason || 'No real container metrics have been reported yet.'}
+            </span>
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">

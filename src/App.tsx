@@ -157,7 +157,7 @@ export default function App() {
           const ver = extractedVer || s.version || a.version;
           return {
             ...a,
-            status: (s.status as any) || a.status,
+            status: s.status || a.status,
             containerId: s.containerId !== undefined ? s.containerId : a.containerId,
             containerName: s.containerName || a.containerName,
             version: ver,

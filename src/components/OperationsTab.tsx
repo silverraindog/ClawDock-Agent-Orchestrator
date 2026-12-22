@@ -663,7 +663,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
               <label className="block text-[11px] text-slate-500 mb-1">Provider</label>
               <select
                 value={newWhProvider}
-                onChange={(e) => setNewWhProvider(e.target.value as any)}
+                onChange={(e) => setNewWhProvider(e.target.value as 'slack' | 'pagerduty' | 'discord' | 'generic')}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
                 <option value="slack">Slack Incoming Webhook</option>
@@ -686,7 +686,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
               <label className="block text-[11px] text-slate-500 mb-1">Min Severity</label>
               <select
                 value={newWhSeverity}
-                onChange={(e) => setNewWhSeverity(e.target.value as any)}
+                onChange={(e) => setNewWhSeverity(e.target.value as 'info' | 'warning' | 'critical')}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
                 <option value="info">Info</option>

@@ -440,7 +440,14 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       const imported: MCPServerConfig[] = [];
       for (const [key, config] of Object.entries(serversObj)) {
         if (typeof config !== 'object' || config === null) continue;
-        const c = config as any;
+        const c = config as {
+          transport?: MCPServerConfig['transport'];
+          url?: string;
+          command?: string;
+          args?: unknown;
+          env?: Record<string, string>;
+          toolsProvided?: unknown;
+        };
 
         imported.push({
           id: `mcp-${key.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`,
@@ -448,13 +455,13 @@ export const MCPTab: React.FC<MCPTabProps> = ({
           description: `Imported MCP server for ${key}`,
           transport: c.transport || (c.url ? 'sse' : 'stdio'),
           command: c.command || 'npx',
-          args: Array.isArray(c.args) ? c.args : [],
+          args: Array.isArray(c.args) ? (c.args as string[]) : [],
           env: c.env || {},
           url: c.url,
           enabled: true,
           category: 'Imported',
           status: 'connected',
-          toolsProvided: Array.isArray(c.toolsProvided) ? c.toolsProvided : ['imported_tool']
+          toolsProvided: Array.isArray(c.toolsProvided) ? (c.toolsProvided as string[]) : ['imported_tool']
         });
       }
 
@@ -463,8 +470,8 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       } else {
         setParsedImportServers(imported);
       }
-    } catch (err: any) {
-      setJsonError(`JSON Syntax Error: ${err.message}`);
+    } catch (err: unknown) {
+      setJsonError(`JSON Syntax Error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 

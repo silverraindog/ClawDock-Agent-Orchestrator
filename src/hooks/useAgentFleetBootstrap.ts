@@ -183,11 +183,11 @@ export function useAgentFleetBootstrap({
             const updated = combinedList.map((a) => {
               const st = agentStates[a.id];
               if (st) {
-                const ver = (st as any).version || a.version;
+                const ver = st.version || a.version;
                 const img =
-                  (st as any).dockerImage ||
+                  st.dockerImage ||
                   (ver ? a.dockerImage.replace(/:[^:]+$/, `:${ver}`) : a.dockerImage);
-                const nextStatus = st.status as any;
+                const nextStatus = st.status || a.status;
                 if (nextStatus === 'running') {
                   consecutivePingFailuresRef.current.set(a.id, 0);
                 }
@@ -198,8 +198,8 @@ export function useAgentFleetBootstrap({
                 const nextUptimePct = st.uptimePct ?? a.uptimePct;
                 const nextAvgLatencyMs = st.avgLatencyMs ?? a.avgLatencyMs;
                 const serverUptime =
-                  typeof (st as any).uptimeSeconds === 'number'
-                    ? (st as any).uptimeSeconds
+                  typeof st.uptimeSeconds === 'number'
+                    ? st.uptimeSeconds
                     : undefined;
                 const shouldSyncUptime =
                   serverUptime !== undefined &&

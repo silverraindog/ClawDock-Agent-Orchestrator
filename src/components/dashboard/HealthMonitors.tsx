@@ -29,13 +29,34 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
 }> = ({ agent }) => {
   const { snapshot, streamStatus } = useAgentTelemetryStream(agent?.id);
 
-  const cpu = snapshot?.cpuUsagePct ?? 15;
-  const memPct = snapshot?.memoryUsagePct ?? 25;
-  const memMb = snapshot?.memoryUsageMb ?? 120;
-  const healthScore = Math.max(0, Math.min(100, Math.round(100 - ((cpu * 0.5) + (memPct * 0.5)))));
-  
-  const statusColor = healthScore >= 85 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : healthScore >= 60 ? 'text-amber-400 bg-amber-500/10 border-amber-500/20' : 'text-rose-400 bg-rose-500/10 border-rose-500/20';
-  const statusLabel = healthScore >= 85 ? 'SYSTEM OPTIMAL' : healthScore >= 60 ? 'STABLE OPERATION' : 'PERFORMANCE DEGRADED';
+  const isRunning = agent.status === 'running';
+  const hasMetrics = Boolean(snapshot && snapshot.available !== false);
+  const cpu = hasMetrics ? snapshot!.cpuUsagePct : null;
+  const memPct = hasMetrics ? snapshot!.memoryUsagePct : null;
+  const memMb = hasMetrics ? snapshot!.memoryUsageMb : null;
+  const healthScore =
+    hasMetrics && cpu !== null && memPct !== null
+      ? Math.max(0, Math.min(100, Math.round(100 - ((cpu * 0.5) + (memPct * 0.5)))))
+      : null;
+
+  const statusColor = !isRunning
+    ? 'text-slate-500 bg-slate-500/10 border-slate-500/20'
+    : healthScore === null
+      ? 'text-amber-500 bg-amber-500/10 border-amber-500/20'
+      : healthScore >= 85
+        ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+        : healthScore >= 60
+          ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
+          : 'text-rose-400 bg-rose-500/10 border-rose-500/20';
+  const statusLabel = !isRunning
+    ? 'OFFLINE'
+    : healthScore === null
+      ? 'METRICS N/A'
+      : healthScore >= 85
+        ? 'SYSTEM OPTIMAL'
+        : healthScore >= 60
+          ? 'STABLE OPERATION'
+          : 'PERFORMANCE DEGRADED';
 
   return (
     <div id="system-health-status-indicator-widget" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4 shadow-xl">
@@ -50,12 +71,12 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
                 System-Health Status Indicator ({agent.name})
               </h3>
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono border ${statusColor}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${healthScore >= 85 ? 'bg-emerald-400 animate-pulse' : healthScore >= 60 ? 'bg-amber-400' : 'bg-rose-400'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${!isRunning ? 'bg-slate-400' : healthScore === null ? 'bg-amber-400' : healthScore >= 85 ? 'bg-emerald-400 animate-pulse' : healthScore >= 60 ? 'bg-amber-400' : 'bg-rose-400'}`} />
                 {statusLabel}
               </span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Real-time SSE telemetry stream via <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/metrics/stream</code> computing dynamic health score (0-100%).
+              Real-time SSE telemetry stream via <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/metrics/stream</code>{hasMetrics ? ' computing dynamic health score (0-100%).' : ' — waiting for live container stats.'}
             </p>
           </div>
         </div>
@@ -63,22 +84,24 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
         <div className="flex items-center gap-3">
           <div className="text-right">
             <div className="text-2xl font-extrabold font-mono text-slate-900 dark:text-white">
-              {healthScore}%
+              {healthScore !== null ? `${healthScore}%` : isRunning ? 'N/A' : 'Offline'}
             </div>
             <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Health Index</div>
           </div>
           <div className="w-16 h-16 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center relative overflow-hidden">
-            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 64 64" preserveAspectRatio="none" aria-hidden="true">
-              <rect
-                x="0"
-                y={64 - Math.round((healthScore / 100) * 64)}
-                width="64"
-                height={Math.round((healthScore / 100) * 64)}
-                className={healthScore >= 85 ? 'fill-emerald-500/20' : healthScore >= 60 ? 'fill-amber-500/20' : 'fill-rose-500/20'}
-              />
-            </svg>
-            <span className={`text-xs font-bold font-mono relative z-10 ${healthScore >= 85 ? 'text-emerald-600 dark:text-emerald-400' : healthScore >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`}>
-              {healthScore}%
+            {healthScore !== null && (
+              <svg className="absolute inset-0 w-full h-full" viewBox="0 0 64 64" preserveAspectRatio="none" aria-hidden="true">
+                <rect
+                  x="0"
+                  y={64 - Math.round((healthScore / 100) * 64)}
+                  width="64"
+                  height={Math.round((healthScore / 100) * 64)}
+                  className={healthScore >= 85 ? 'fill-emerald-500/20' : healthScore >= 60 ? 'fill-amber-500/20' : 'fill-rose-500/20'}
+                />
+              </svg>
+            )}
+            <span className={`text-xs font-bold font-mono relative z-10 ${healthScore === null ? 'text-slate-500' : healthScore >= 85 ? 'text-emerald-600 dark:text-emerald-400' : healthScore >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`}>
+              {healthScore !== null ? `${healthScore}%` : isRunning ? 'N/A' : 'OFF'}
             </span>
           </div>
         </div>
@@ -88,25 +111,29 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
             <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">CPU Usage Trend</div>
-            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">{cpu}%</div>
+            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+              {cpu !== null ? `${cpu}%` : isRunning ? 'N/A' : 'Offline'}
+            </div>
           </div>
-          <div className={`w-2.5 h-2.5 rounded-full ${cpu > 80 ? 'bg-rose-500 animate-ping' : 'bg-emerald-500'}`} />
+          <div className={`w-2.5 h-2.5 rounded-full ${cpu === null ? 'bg-slate-400' : cpu > 80 ? 'bg-rose-500 animate-ping' : 'bg-emerald-500'}`} />
         </div>
         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
             <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Memory Pressure</div>
-            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">{memMb} MB ({memPct.toFixed(1)}%)</div>
+            <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5">
+              {memMb !== null && memPct !== null ? `${memMb} MB (${memPct.toFixed(1)}%)` : isRunning ? 'N/A' : 'Offline'}
+            </div>
           </div>
-          <div className={`w-2.5 h-2.5 rounded-full ${memPct > 80 ? 'bg-rose-500 animate-ping' : 'bg-indigo-500'}`} />
+          <div className={`w-2.5 h-2.5 rounded-full ${memPct === null ? 'bg-slate-400' : memPct > 80 ? 'bg-rose-500 animate-ping' : 'bg-indigo-500'}`} />
         </div>
         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
             <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Stream Status</div>
-            <div className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-              {streamStatus === 'reconnecting' ? 'SSE Reconnecting' : 'SSE Live (/metrics/stream)'}
+            <div className={`text-sm font-bold font-mono mt-0.5 ${streamStatus === 'unavailable' ? 'text-slate-500' : streamStatus === 'reconnecting' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {streamStatus === 'unavailable' ? 'Offline' : streamStatus === 'reconnecting' ? 'SSE Reconnecting' : hasMetrics ? 'SSE Live (/metrics/stream)' : 'SSE Connected (N/A)'}
             </div>
           </div>
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+          <div className={`w-2.5 h-2.5 rounded-full ${streamStatus === 'unavailable' ? 'bg-slate-400' : streamStatus === 'reconnecting' ? 'bg-amber-400' : hasMetrics ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
         </div>
       </div>
     </div>
