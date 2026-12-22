@@ -18,6 +18,7 @@ export interface ConfigHeaderToolbarProps {
   fileName: string;
   isSaving: boolean;
   saveDisabled: boolean;
+  isReadOnly?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   undoCount?: number;
@@ -40,6 +41,7 @@ export const ConfigHeaderToolbar: React.FC<ConfigHeaderToolbarProps> = ({
   fileName,
   isSaving,
   saveDisabled,
+  isReadOnly = false,
   canUndo = false,
   canRedo = false,
   undoCount = 0,
@@ -73,6 +75,14 @@ export const ConfigHeaderToolbar: React.FC<ConfigHeaderToolbarProps> = ({
             >
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
               <span>{dirtyCount > 0 ? `${dirtyCount} unsaved` : 'Unsaved'}</span>
+            </span>
+          )}
+          {isReadOnly && (
+            <span
+              data-testid="config-readonly-badge"
+              className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+            >
+              Read-Only Viewer
             </span>
           )}
         </div>
@@ -156,8 +166,9 @@ export const ConfigHeaderToolbar: React.FC<ConfigHeaderToolbarProps> = ({
         {onSaveLastKnownGoodCheckpoint && (
           <button
             type="button"
+            disabled={isReadOnly}
             onClick={() => onSaveLastKnownGoodCheckpoint(agentId, 'Pinned from ConfigTab')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <BookmarkCheck className="w-3.5 h-3.5" />
             <span>Pin Checkpoint</span>
@@ -166,8 +177,9 @@ export const ConfigHeaderToolbar: React.FC<ConfigHeaderToolbarProps> = ({
 
         <button
           type="button"
+          disabled={isReadOnly}
           onClick={onResetDefaults}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Defaults</span>

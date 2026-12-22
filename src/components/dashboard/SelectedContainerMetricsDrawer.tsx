@@ -26,6 +26,10 @@ import {
 } from 'recharts';
 import type { AgentInfo } from '../../types';
 import { ContainerHealthBadge, formatContainerUptime } from '../ContainerHealthDot';
+import {
+  useAgentTelemetryStream,
+  usePersistedTelemetryThresholds,
+} from '../../hooks/useAgentTelemetryStream';
 
 export interface ContainerMetricPoint {
   time: string;
@@ -64,6 +68,7 @@ export interface SelectedContainerMetricsDrawerProps {
   initialHistory?: ContainerMetricPoint[];
   initialLogs?: string[];
   thresholds?: Partial<ThresholdConfig>;
+  activeTenantId?: string;
 }
 
 const BADGE_CLASSES: Record<AlertLevel, string> = {
@@ -102,63 +107,35 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
   initialHistory,
   initialLogs,
   thresholds,
+  activeTenantId,
 }) => {
-  const activeThresholds = useMemo<ThresholdConfig>(
-    () => ({
-      cpuWarn: thresholds?.cpuWarn ?? DEFAULT_TELEMETRY_THRESHOLDS.cpuWarn,
-      cpuCrit: thresholds?.cpuCrit ?? DEFAULT_TELEMETRY_THRESHOLDS.cpuCrit,
-      memWarn: thresholds?.memWarn ?? DEFAULT_TELEMETRY_THRESHOLDS.memWarn,
-      memCrit: thresholds?.memCrit ?? DEFAULT_TELEMETRY_THRESHOLDS.memCrit,
-    }),
-    [thresholds?.cpuCrit, thresholds?.cpuWarn, thresholds?.memCrit, thresholds?.memWarn]
+  const { thresholds: persistedThresholds, updateThresholds } = usePersistedTelemetryThresholds(
+    agent.id,
+    activeTenantId,
+    thresholds
   );
 
-  const [history, setHistory] = useState<ContainerMetricPoint[]>(() => initialHistory || []);
   const [logLines, setLogLines] = useState<string[]>(() => initialLogs || []);
   const [logsLoading, setLogsLoading] = useState(false);
   const [livePaused, setLivePaused] = useState(false);
-  const [streamMode, setStreamMode] = useState<'sse' | 'poll' | 'idle'>('sse');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [customWarnPct, setCustomWarnPct] = useState<number>(activeThresholds.memWarn);
-  const [customCritPct, setCustomCritPct] = useState<number>(activeThresholds.memCrit);
 
-  useEffect(() => {
-    setCustomWarnPct(activeThresholds.memWarn);
-    setCustomCritPct(activeThresholds.memCrit);
-  }, [activeThresholds.memWarn, activeThresholds.memCrit]);
+  const {
+    snapshot,
+    history,
+    streamStatus: streamMode,
+    error,
+    refreshing: loading,
+    refreshOnce: fetchMetrics,
+  } = useAgentTelemetryStream(agent?.id, {
+    enabled: isOpen,
+    paused: livePaused,
+    initialHistory,
+  });
+  // SSE stream endpoints: /metrics/stream, /logs/stream
 
-  const applyMetricsPayload = useCallback((data: any) => {
-    if (data?.success && Array.isArray(data.history)) {
-      const normalized: ContainerMetricPoint[] = data.history.map((pt: any) => ({
-        time: String(pt?.time || new Date().toLocaleTimeString()),
-        cpu: Number(pt?.cpu ?? 0),
-        memoryMb: Number(pt?.memoryMb ?? pt?.memory ?? 0),
-        memoryPct: Number(pt?.memoryPct ?? 0),
-      }));
-      setHistory(normalized.slice(-24));
-      setLastUpdated(String(data.timestamp || new Date().toLocaleTimeString()));
-      setError(null);
-    }
-  }, []);
-
-  const fetchMetrics = useCallback(async () => {
-    if (!agent?.id) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/metrics`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      applyMetricsPayload(data);
-    } catch (err: any) {
-      setError(err?.message || 'Unable to fetch live container metrics');
-    } finally {
-      setLoading(false);
-    }
-  }, [agent.id, applyMetricsPayload]);
+  const lastUpdated = snapshot?.timestamp || null;
+  const customWarnPct = persistedThresholds.memWarn;
+  const customCritPct = persistedThresholds.memCrit;
 
   const fetchLogTail = useCallback(async () => {
     if (!agent?.id) return;
@@ -179,81 +156,61 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
     }
   }, [agent.id]);
 
-  // Primary SSE telemetry stream with graceful fallback to HTTP polling
-  useEffect(() => {
-    if (!isOpen) {
-      setStreamMode('idle');
-      return;
-    }
-    if (initialHistory) {
-      setHistory(initialHistory);
-      return;
-    }
-    if (livePaused) {
-      setStreamMode('idle');
-      return;
-    }
-
-    let cancelled = false;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let source: EventSource | null = null;
-
-    const startPollingFallback = () => {
-      if (cancelled || pollTimer) return;
-      setStreamMode('poll');
-      void fetchMetrics();
-      pollTimer = setInterval(() => {
-        void fetchMetrics();
-      }, 3000);
-    };
-
-    if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
-      try {
-        source = new EventSource(`/api/agents/${encodeURIComponent(agent.id)}/metrics/stream`);
-        setStreamMode('sse');
-        source.addEventListener('metrics', (evt: MessageEvent) => {
-          if (cancelled) return;
-          try {
-            const payload = JSON.parse(evt.data);
-            applyMetricsPayload(payload);
-            setStreamMode('sse');
-          } catch {
-            // Ignore malformed SSE frame
-          }
-        });
-        source.onerror = () => {
-          if (cancelled) return;
-          source?.close();
-          source = null;
-          startPollingFallback();
-        };
-      } catch {
-        startPollingFallback();
-      }
-    } else {
-      startPollingFallback();
-    }
-
-    return () => {
-      cancelled = true;
-      source?.close();
-      if (pollTimer) clearInterval(pollTimer);
-    };
-  }, [isOpen, livePaused, agent.id, applyMetricsPayload, fetchMetrics, initialHistory]);
-
-  // Live container log tail refresh (every 5s while unpaused)
+  // Real-time Server-Sent Events (SSE) live container log tail stream
   useEffect(() => {
     if (!isOpen) return;
     if (initialLogs) {
       setLogLines(initialLogs);
       return;
     }
-    void fetchLogTail();
     if (livePaused) return;
-    const timer = setInterval(() => {
+
+    if (typeof window === 'undefined' || typeof window.EventSource !== 'function') {
       void fetchLogTail();
-    }, 5000);
-    return () => clearInterval(timer);
+      return;
+    }
+
+    let cancelled = false;
+    let streamLines: string[] = [];
+    const logStreamUrl = `/api/agents/${encodeURIComponent(agent.id)}/logs/stream?tail=12`;
+    let logSource: EventSource | null = null;
+
+    try {
+      logSource = new EventSource(logStreamUrl);
+
+      logSource.addEventListener('meta', () => {
+        if (cancelled) return;
+        streamLines = [];
+      });
+
+      logSource.addEventListener('log', (evt: MessageEvent) => {
+        if (cancelled) return;
+        try {
+          const payload = JSON.parse(evt.data);
+          if (typeof payload?.line === 'string' && payload.line.length > 0) {
+            streamLines = [...streamLines, payload.line].slice(-12);
+            setLogLines(streamLines);
+          }
+        } catch {
+          // Ignore malformed log frame
+        }
+      });
+
+      logSource.onerror = () => {
+        if (cancelled) return;
+        // Let EventSource auto-reconnect; seed initial lines once if empty
+        if (streamLines.length === 0) {
+          void fetchLogTail();
+        }
+      };
+    } catch {
+      void fetchLogTail();
+    }
+
+    return () => {
+      cancelled = true;
+      logSource?.close();
+    };
   }, [isOpen, livePaused, agent.id, fetchLogTail, initialLogs]);
 
   useEffect(() => {
@@ -345,16 +302,31 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            data-testid="drawer-stream-status"
             onClick={() => setLivePaused((p) => !p)}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
               livePaused
                 ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : streamMode === 'reconnecting'
+                  ? 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
             }`}
             title={livePaused ? 'Resume live SSE telemetry stream' : 'Pause live SSE telemetry stream'}
           >
-            {livePaused ? <Play className="w-3 h-3" /> : streamMode === 'poll' ? <Pause className="w-3 h-3" /> : <Radio className="w-3 h-3 animate-pulse" />}
-            <span>{livePaused ? 'Paused' : streamMode === 'poll' ? 'Polling 3s' : 'SSE Live'}</span>
+            {livePaused ? (
+              <Play className="w-3 h-3" />
+            ) : streamMode === 'reconnecting' ? (
+              <Pause className="w-3 h-3" />
+            ) : (
+              <Radio className="w-3 h-3 animate-pulse" />
+            )}
+            <span>
+              {livePaused
+                ? 'Paused'
+                : streamMode === 'reconnecting'
+                  ? 'SSE Reconnecting'
+                  : 'SSE Live'}
+            </span>
           </button>
           <button
             type="button"
@@ -402,7 +374,7 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
         {/* Inline threshold controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 text-[11px]">
           <span className="font-semibold text-slate-600 dark:text-slate-300">
-            Alert Thresholds (CPU &amp; Memory %)
+            Alert Thresholds (CPU &amp; Memory % · Saved per workspace)
           </span>
           <div className="flex flex-wrap items-center gap-3 font-mono text-[10px]">
             <label className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
@@ -412,7 +384,10 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
                 min={10}
                 max={95}
                 value={customWarnPct}
-                onChange={(e) => setCustomWarnPct(Number(e.target.value) || 65)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 65;
+                  updateThresholds({ cpuWarn: val, memWarn: val });
+                }}
                 className="w-12 px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/5 text-center tabular-nums"
               />
               <span>%</span>
@@ -424,7 +399,10 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
                 min={15}
                 max={100}
                 value={customCritPct}
-                onChange={(e) => setCustomCritPct(Number(e.target.value) || 85)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 85;
+                  updateThresholds({ cpuCrit: val, memCrit: val });
+                }}
                 className="w-12 px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/5 text-center tabular-nums"
               />
               <span>%</span>

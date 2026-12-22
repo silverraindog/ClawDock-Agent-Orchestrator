@@ -39,6 +39,7 @@ export interface FleetOverviewTabProps {
   dockerInfo: DockerSystemInfo;
   gatewayStatus?: GatewayOnboardingStatus;
   isSimulatedMode?: boolean;
+  isReadOnly?: boolean;
   onDetectAll: () => Promise<void> | void;
   onStartAgent: (agentId: AgentId) => Promise<void> | void;
   onStopAgent: (agentId: AgentId) => Promise<void> | void;
@@ -62,6 +63,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   dockerInfo,
   gatewayStatus,
   isSimulatedMode = false,
+  isReadOnly = false,
   onDetectAll,
   onStartAgent,
   onStopAgent,
@@ -302,7 +304,8 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
               <button
                 type="button"
                 data-testid="fleet-discard-all-btn"
-                disabled={metrics.unsavedAgents === 0}
+                disabled={isReadOnly || metrics.unsavedAgents === 0}
+                title={isReadOnly ? 'Read-only viewer role cannot discard drafts' : 'Discard unsaved edits'}
                 onClick={() => {
                   setConfirmRestartAll(false);
                   setConfirmDiscardAll((prev) => !prev);
@@ -317,12 +320,13 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
             <button
               type="button"
               data-testid="fleet-restart-all-btn"
-              disabled={isRestartingAll}
+              disabled={isReadOnly || isRestartingAll}
+              title={isReadOnly ? 'Read-only viewer role cannot restart containers' : 'Restart all containers'}
               onClick={() => {
                 setConfirmDiscardAll(false);
                 setConfirmRestartAll((prev) => !prev);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-300/70 dark:border-rose-500/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-300/70 dark:border-rose-500/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RotateCw className={`w-3.5 h-3.5 ${isRestartingAll ? 'animate-spin' : ''}`} />
               <span>Restart All</span>
@@ -683,30 +687,33 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
                             {isRunning ? (
                               <button
                                 type="button"
+                                disabled={isReadOnly}
                                 onClick={() => void onStopAgent(row.id)}
-                                title={`Stop ${row.name}`}
+                                title={isReadOnly ? 'Read-only viewer role cannot stop containers' : `Stop ${row.name}`}
                                 aria-label={`Stop ${row.name}`}
-                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <Square className="w-3.5 h-3.5" />
                               </button>
                             ) : (
                               <button
                                 type="button"
+                                disabled={isReadOnly}
                                 onClick={() => void onStartAgent(row.id)}
-                                title={`Start ${row.name}`}
+                                title={isReadOnly ? 'Read-only viewer role cannot start containers' : `Start ${row.name}`}
                                 aria-label={`Start ${row.name}`}
-                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <Play className="w-3.5 h-3.5" />
                               </button>
                             )}
                             <button
                               type="button"
+                              disabled={isReadOnly}
                               onClick={() => onRestartAgent(row.id)}
-                              title={`Restart ${row.name}`}
+                              title={isReadOnly ? 'Read-only viewer role cannot restart containers' : `Restart ${row.name}`}
                               aria-label={`Restart ${row.name}`}
-                              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <RotateCw className="w-3.5 h-3.5" />
                             </button>

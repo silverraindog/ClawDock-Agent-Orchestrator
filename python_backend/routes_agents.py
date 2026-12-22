@@ -965,10 +965,13 @@ def stream_agent_metrics(agent_id: str):
         }
 
     def event_generator():
+        yield "retry: 2500\n\n"
         ticks = 0
         while ticks < 120:
             yield f"event: metrics\ndata: {json.dumps(snapshot())}\n\n"
             ticks += 1
+            if ticks % 6 == 0:
+                yield ": keepalive\n\n"
             time.sleep(2.5)
 
     return StreamingResponse(

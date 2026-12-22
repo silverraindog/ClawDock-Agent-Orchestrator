@@ -27,6 +27,7 @@ export interface BackupSnapshotMeta {
   fileName: string;
   label: string;
   trigger: 'manual' | 'scheduled';
+  tenantId?: string;
   createdAt: string;
   sizeBytes: number;
   sha256: string;
@@ -130,9 +131,24 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
     return resolved;
   };
 
-  const createSnapshot = (label = 'Manual Snapshot', trigger: 'manual' | 'scheduled' = 'manual'): BackupSnapshotMeta => {
+  const normalizeTenantId = (tenantId?: string): string => {
+    const clean = typeof tenantId === 'string' ? tenantId.trim() : '';
+    return clean && clean !== 'all' ? clean.slice(0, 64) : 'default';
+  };
+
+  const matchesTenant = (meta: BackupSnapshotMeta, tenantId?: string): boolean => {
+    if (!tenantId || tenantId === 'all') return true;
+    return (meta.tenantId || 'default') === tenantId;
+  };
+
+  const createSnapshot = (
+    label = 'Manual Snapshot',
+    trigger: 'manual' | 'scheduled' = 'manual',
+    tenantId = 'default'
+  ): BackupSnapshotMeta => {
     ensureDirs();
     const cfg = readConfig();
+    const scopedTenantId = normalizeTenantId(tenantId);
     const id = `bkp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const fileName = `${id}.json`;
     const targetPath = resolveSnapshotFile(fileName)!;
@@ -148,6 +164,7 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
       id,
       label: String(label || 'Snapshot').slice(0, 80),
       trigger,
+      tenantId: scopedTenantId,
       createdAt,
       sections,
       data: payload,
@@ -161,6 +178,7 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
       fileName,
       label: envelope.label,
       trigger,
+      tenantId: scopedTenantId,
       createdAt,
       sizeBytes: Buffer.byteLength(serialized, 'utf8'),
       sha256,
@@ -190,20 +208,24 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
     return meta;
   };
 
-  const listSnapshots = (): BackupSnapshotMeta[] => readIndex();
+  const listSnapshots = (tenantId?: string): BackupSnapshotMeta[] => {
+    const all = readIndex();
+    if (!tenantId || tenantId === 'all') return all;
+    return all.filter((m) => matchesTenant(m, tenantId));
+  };
 
-  const readSnapshotRaw = (id: string): { meta: BackupSnapshotMeta; raw: string } | null => {
+  const readSnapshotRaw = (id: string, tenantId?: string): { meta: BackupSnapshotMeta; raw: string } | null => {
     if (!SAFE_BACKUP_ID_RE.test(id)) return null;
     const meta = readIndex().find((m) => m.id === id);
-    if (!meta) return null;
+    if (!meta || !matchesTenant(meta, tenantId)) return null;
     const targetPath = resolveSnapshotFile(meta.fileName);
     if (!targetPath || !fs.existsSync(targetPath)) return null;
     const raw = fs.readFileSync(targetPath, 'utf8');
     return { meta, raw };
   };
 
-  const verifySnapshot = (id: string) => {
-    const found = readSnapshotRaw(id);
+  const verifySnapshot = (id: string, tenantId?: string) => {
+    const found = readSnapshotRaw(id, tenantId);
     if (!found) return { ok: false as const, error: 'Snapshot not found.' };
     const actualSha = crypto.createHash('sha256').update(found.raw, 'utf8').digest('hex');
     const valid = actualSha === found.meta.sha256;
@@ -219,8 +241,8 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
     };
   };
 
-  const restoreSnapshot = (id: string) => {
-    const found = readSnapshotRaw(id);
+  const restoreSnapshot = (id: string, tenantId?: string) => {
+    const found = readSnapshotRaw(id, tenantId);
     if (!found) return { ok: false as const, error: 'Snapshot not found.' };
     const actualSha = crypto.createHash('sha256').update(found.raw, 'utf8').digest('hex');
     if (actualSha !== found.meta.sha256) {
@@ -233,15 +255,16 @@ export function createBackupScheduler(collectors: BackupCollectors, customDir?: 
       ok: true as const,
       id,
       label: found.meta.label,
+      tenantId: found.meta.tenantId || 'default',
       restoredSections: result.restoredSections,
     };
   };
 
-  const deleteSnapshot = (id: string): boolean => {
+  const deleteSnapshot = (id: string, tenantId?: string): boolean => {
     if (!SAFE_BACKUP_ID_RE.test(id)) return false;
     const index = readIndex();
     const target = index.find((m) => m.id === id);
-    if (!target) return false;
+    if (!target || !matchesTenant(target, tenantId)) return false;
     const p = resolveSnapshotFile(target.fileName);
     if (p && fs.existsSync(p)) {
       try {

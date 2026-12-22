@@ -29,6 +29,20 @@ export interface TenantWorkspace {
   allowedAgents?: string[];
 }
 
+export function hasOperatorPermission(
+  session: OperatorSessionInfo | null | undefined,
+  permission: string
+): boolean {
+  if (!session) return true;
+  return Array.isArray(session.permissions) ? session.permissions.includes(permission) : false;
+}
+
+export function isReadOnlyViewerSession(
+  session: OperatorSessionInfo | null | undefined
+): boolean {
+  return Boolean(session && session.role === 'viewer');
+}
+
 export function useOperatorSession() {
   const [status, setStatus] = useState<OperatorRbacStatus | null>(null);
   const [tenants, setTenants] = useState<TenantWorkspace[]>([

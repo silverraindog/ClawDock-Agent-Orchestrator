@@ -177,6 +177,7 @@ export interface ConfigTabProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onResetToSaved?: () => void;
+  isReadOnly?: boolean;
 }
 
 type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'memory-backend' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
@@ -214,7 +215,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   dirtyCount = 0,
   onUndo,
   onRedo,
-  onResetToSaved
+  onResetToSaved,
+  isReadOnly = false,
 }) => {
   const safeConfig: AgentFullConfig = config || DEFAULT_CONFIGS[agentId] || DEFAULT_CONFIGS['hermes-agent'];
   const activeAgent = allAgents.find(a => a.id === agentId);
@@ -414,7 +416,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         agentName={activeAgent?.name || agentId}
         fileName={nativeMeta?.fileName || 'config.yaml'}
         isSaving={isSaving}
-        saveDisabled={isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
+        isReadOnly={isReadOnly}
+        saveDisabled={isReadOnly || isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
         canUndo={canUndo}
         canRedo={canRedo}
         undoCount={undoCount}

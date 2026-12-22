@@ -21,6 +21,8 @@ export interface DockerHubTabProps {
   onOpenDiscovery: () => void;
   onOpenOpenClawDoctor?: () => void;
   onAddToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  activeTenantId?: string;
+  isReadOnly?: boolean;
 }
 
 export const DockerHubTab: React.FC<DockerHubTabProps> = ({
@@ -39,6 +41,8 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
   onOpenDiscovery,
   onOpenOpenClawDoctor,
   onAddToast,
+  activeTenantId,
+  isReadOnly = false,
 }) => {
   const [composePreviewActive, setComposePreviewActive] = useState(false);
   const currentView = composePreviewActive ? 'compose-preview' : activeSection;
@@ -112,6 +116,8 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
           onOpenDiscovery={onOpenDiscovery}
           onOpenOpenClawDoctor={onOpenOpenClawDoctor}
           onAddToast={onAddToast}
+          activeTenantId={activeTenantId}
+          isReadOnly={isReadOnly}
         />
       ) : (
         <DockerPathsTab onAddToast={onAddToast} />

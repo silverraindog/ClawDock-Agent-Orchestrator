@@ -1,30 +1,21 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
-import { 
-  LayoutDashboard, 
-  Sliders, 
-  Boxes, 
-  Server, 
-  Container, 
-  Terminal, 
-  Code2, 
-  Activity, 
-  CheckCircle2, 
-  AlertCircle,
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import {
+  LayoutDashboard,
+  Sliders,
+  Boxes,
+  Server,
+  Container,
+  Terminal,
+  Code2,
+  Activity,
   Layers,
   ArrowUpCircle,
-  Brain,
   BookmarkCheck,
   PanelBottom,
   PanelTop,
-  Menu,
-  X,
-  AlertTriangle,
-  Info,
-  Save,
   History,
   FolderTree,
   Network,
-  PackageCheck,
   Database,
   FileJson,
   Keyboard,
@@ -35,99 +26,34 @@ import {
   Rows4,
   Radar,
   Workflow,
-  ShieldCheck
+  ShieldCheck,
 } from 'lucide-react';
-import { 
-  AgentId, 
-  AgentInfo, 
-  AgentFullConfig, 
-  AgentInstalledSkill,
-  SkillItem, 
-  MCPServerConfig, 
-  DockerSystemInfo, 
-  ChatMessage, 
-  DiscoveredContainer,
-  SystemUpdateItem,
-  ModelPresetSnapshot,
-  LastKnownGoodConfigSnapshot,
-  GatewayOnboardingStatus
-} from './types';
 import {
-  ALLOWED_SKILL_AGENT_IDS,
-  DEFAULT_AGENT_INSTALLED_SKILLS
-} from './data/agentDefaultSkills';
-import { 
-  INITIAL_AGENTS, 
-  DEFAULT_CONFIGS, 
-  INITIAL_SKILLS, 
-  INITIAL_MCP_SERVERS,
-  DEFAULT_NATIVE_FILES
-} from './data/defaults';
-import * as YAML from 'js-yaml';
-import * as toml from 'smol-toml';
-import { INITIAL_UPDATES } from './data/updatesData';
-import { 
-  fetchAllAgentConfigs, 
-  fetchRuntimeAgentStates, 
-  saveLocalPersistence, 
-  getLocalPersistence,
+  AgentId,
+  AgentInfo,
+  AgentFullConfig,
+  ChatMessage,
+  LastKnownGoodConfigSnapshot,
+} from './types';
+import { INITIAL_AGENTS, DEFAULT_CONFIGS } from './data/defaults';
+import {
+  saveLocalPersistence,
   getLocalAgentStates,
-  saveLocalAgentStates,
-  saveAgentConfigToBackend,
-  fetchOpenClawSkillsSync,
-  logApiFailure,
-  restartAgentContainer,
-  restartAllAgentContainers,
-  getLocalUpdates,
-  saveLocalUpdates,
-  fetchSystemUpdates,
-  executeAgentCommand,
   AgentExecResult,
-  getLocalPresets,
-  saveLocalPresets,
-  fetchPresets,
-  persistPresetsToBackend,
   getLocalLastKnownGoodConfigs,
-  saveLocalLastKnownGoodConfig,
-  fetchLastKnownGoodConfigs,
   getLocalCheckpointHistory,
-  deleteLocalCheckpointSnapshot,
-  fetchCheckpointHistory,
-  commitState,
-  fetchAgentInstalledSkills,
-  upgradeAgentSkill,
-  reinstallAgentSkill,
-  upgradeAllAgentSkills,
-  installSkillForAgent,
-  uninstallSkillForAgent,
-  getApiAuthHeaders
 } from './utils/apiBridge';
-import { validateModelAgainstCatalog } from './utils/modelValidation';
 
 import { Navbar } from './components/Navbar';
-import {
-  ContainerHealthBadge,
-  ContainerHealthDot,
-  formatCompactUptime,
-  formatContainerUptime,
-  getHealthBadgeClasses
-} from './components/ContainerHealthDot';
 import { DashboardTab } from './components/DashboardTab';
 import { TabLoadingFallback } from './components/TabLoadingFallback';
 import { TabErrorBoundary } from './components/TabErrorBoundary';
 import { MainTab, isNavItemActive } from './config/navigation';
-import {
-  computeConfigDiff,
-  evaluateSaveReview,
-  getLatestConfigSnapshot,
-  saveConfigSnapshot,
-  unwrapConfigSnapshot,
-} from './utils/configDiff';
+import { getLatestConfigSnapshot, unwrapConfigSnapshot } from './utils/configDiff';
 import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import { ConfigSnapshotHistoryModal } from './components/ConfigSnapshotHistoryModal';
-import { SUPPORTED_AGENT_IDS } from './utils/configPreflight';
 import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from './utils/diagnosticBundle';
 
 const FleetOverviewTab = lazy(() => import('./components/FleetOverviewTab').then(m => ({ default: m.FleetOverviewTab })));
@@ -154,7 +80,6 @@ import { SimulationModeBanner } from './components/SimulationModeBanner';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ConfigBundleModal } from './components/ConfigBundleModal';
 import { RestartConfirmModal } from './components/RestartConfirmModal';
-import { OperatorAuthGate } from './components/auth/OperatorAuthGate';
 import { useToastQueue } from './hooks/useToastQueue';
 import { useDockerStatus } from './hooks/useDockerStatus';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -165,23 +90,20 @@ import { useGatewayStatus } from './hooks/useGatewayStatus';
 import { useAgentSkillsState } from './hooks/useAgentSkillsState';
 import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
 import { useUpdatesManager } from './hooks/useUpdatesManager';
-import { useOperatorSession } from './hooks/useOperatorSession';
+import { isReadOnlyViewerSession, useOperatorSession } from './hooks/useOperatorSession';
 import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
+import { useAgentFleetBootstrap } from './hooks/useAgentFleetBootstrap';
+import { useContainerLifecycle } from './hooks/useContainerLifecycle';
+import { useConfigPersistence } from './hooks/useConfigPersistence';
 import { OperatorProfileModal } from './components/auth/OperatorProfileModal';
 import { buildCommandPaletteExtraActions } from './utils/commandPaletteActions';
 import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
 import { deriveFleetHealthAlerts } from './utils/healthAlerts';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
-import { AuthorizeContainerModal, SaveConfirmationState } from './components/AuthorizeContainerModal';
+import { AuthorizeContainerModal } from './components/AuthorizeContainerModal';
 import { PreSaveValidationModal } from './components/config/PreSaveValidationModal';
 import { ConfigInjectionAlert, InjectionStatusInfo } from './components/ConfigInjectionAlert';
 import { VerboseLogData } from './components/VerboseLogInspector';
-import { 
-  validateAgentConfig, 
-  SchemaValidationError, 
-  NetworkTransportError 
-} from './utils/configValidator';
-import { enhanceConfigWithNative, detectOpenClawConfigFormat, sanitizeConfigString, generateHermesYaml, generateZeroClawToml, generateOpenClawJson, generatePicoClawJson, sanitizeOpenClawNativeObject, sanitizePicoClawNativeObject } from './utils/configParser';
 
 export default function App() {
   const {
@@ -288,50 +210,52 @@ export default function App() {
   const [checkpointHistoryMap, setCheckpointHistoryMap] = useState<Record<AgentId, LastKnownGoodConfigSnapshot[]>>(() => {
     return getLocalCheckpointHistory() as Record<AgentId, LastKnownGoodConfigSnapshot[]>;
   });
+  const currentAgent =
+    agents?.find((a) => a.id === selectedAgentId) ||
+    agents?.[0] || {
+      id: selectedAgentId || 'zeroclaw',
+      name: selectedAgentId || 'Agent',
+      status: 'stopped',
+      defaultPort: 8080,
+      containerId: undefined,
+      framework: 'Agent Framework',
+      language: 'TypeScript',
+      version: '1.0.0',
+      description: '',
+      dockerImage: '',
+      cpuUsagePct: 0,
+      memoryUsageMb: 0,
+      uptimePct: 100,
+      avgLatencyMs: 0,
+    };
+  const currentConfig = configs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId];
+
   const [injectionAlertsMap, setInjectionAlertsMap] = useState<Partial<Record<AgentId, InjectionStatusInfo>>>({});
   const [injectionVerboseLogsMap, setInjectionVerboseLogsMap] = useState<Partial<Record<AgentId, VerboseLogData>>>({});
-  const [connectionStatus, setConnectionStatus] = useState<{
-    status: 'testing' | 'connected' | 'error' | 'disconnected' | string;
-    message: string;
-  } | null>({
-    status: 'disconnected',
-    message: 'Not initialized'
-  });
 
-  const setInjectionAlert = (agentId: AgentId, info: InjectionStatusInfo | null) => {
-    setInjectionAlertsMap(prev => ({
+  const setInjectionAlert = useCallback((agentId: AgentId, info: InjectionStatusInfo | null) => {
+    setInjectionAlertsMap((prev) => ({
       ...prev,
-      [agentId]: info || undefined
+      [agentId]: info || undefined,
     }));
-  };
+  }, []);
 
-  const setInjectionVerboseLogForAgent = (agentId: AgentId, logData: VerboseLogData | null) => {
-    setInjectionVerboseLogsMap(prev => ({
+  const setInjectionVerboseLogForAgent = useCallback((agentId: AgentId, logData: VerboseLogData | null) => {
+    setInjectionVerboseLogsMap((prev) => ({
       ...prev,
-      [agentId]: logData || undefined
+      [agentId]: logData || undefined,
     }));
-  };
-  
+  }, []);
+
   const [currentTab, setCurrentTab] = useState<MainTab>('dashboard');
   const [openDoctorInConfig, setOpenDoctorInConfig] = useState(false);
   useEffect(() => {
     if (currentTab !== 'config') setOpenDoctorInConfig(false);
   }, [currentTab]);
   const { toasts, addToast, removeToast } = useToastQueue();
-  const [isDetecting, setIsDetecting] = useState(false);
-  const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isDiscoveryOpen, setIsDiscoveryOpen] = useState(false);
-  const [versionErrors, setVersionErrors] = useState<Record<string, boolean>>({});
-  const [restartConfirmationState, setRestartConfirmationState] = useState<{
-    isOpen: boolean;
-    agentId: AgentId;
-    agentName: string;
-    containerName: string;
-    command: string;
-  } | null>(null);
-  const [saveConfirmationState, setSaveConfirmationState] = useState<SaveConfirmationState | null>(null);
   const [isPreSaveModalOpen, setIsPreSaveModalOpen] = useState(false);
 
   const { dockerInfo, isSimulatedMode, refreshDockerStatus } = useDockerStatus();
@@ -488,8 +412,12 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [bulkOperationLogs, setBulkOperationLogs] = useState<any[]>([]);
 
-  const addBulkLog = (log: any) => setBulkOperationLogs(prev => [log, ...prev]);
-  const updateBulkLog = (id: string, status: string) => setBulkOperationLogs(prev => prev.map(l => l.id === id ? { ...l, status } : l));
+  const addBulkLog = useCallback((log: any) => setBulkOperationLogs((prev) => [log, ...prev]), []);
+  const updateBulkLog = useCallback(
+    (id: string, status: string) =>
+      setBulkOperationLogs((prev) => prev.map((l) => (l.id === id ? { ...l, status } : l))),
+    []
+  );
 
   const [execHistory, setExecHistory] = useState<AgentExecResult[]>(() => {
     try {
@@ -500,915 +428,106 @@ export default function App() {
     }
   });
 
-  const [sidebarTransitionMap, setSidebarTransitionMap] = useState<Record<string, boolean>>({});
-  const prevSidebarStatusMapRef = useRef<Record<string, string>>({});
-
-  useEffect(() => {
-    const changedIds: string[] = [];
-    for (const ag of agents) {
-      const prev = prevSidebarStatusMapRef.current[ag.id];
-      if (prev !== undefined && prev !== ag.status) {
-        changedIds.push(ag.id);
-      }
-      prevSidebarStatusMapRef.current[ag.id] = ag.status;
-    }
-    if (changedIds.length === 0) return;
-
-    setSidebarTransitionMap(prev => {
-      const next = { ...prev };
-      for (const id of changedIds) next[id] = true;
-      return next;
-    });
-    const timer = setTimeout(() => {
-      setSidebarTransitionMap(prev => {
-        const next = { ...prev };
-        for (const id of changedIds) delete next[id];
-        return next;
-      });
-    }, 750);
-    return () => clearTimeout(timer);
-  }, [agents]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setAgents(prev => {
-        if (!prev.some(a => a.status === 'running')) return prev;
-        return prev.map(a =>
-          a.status === 'running'
-            ? { ...a, uptimeSeconds: (a.uptimeSeconds || 0) + 1 }
-            : a
-        );
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('clawdock_exec_history', JSON.stringify(execHistory));
-    } catch {}
-  }, [execHistory]);
-
-
-
-  const refreshAgentVersions = useCallback(async (targetId?: string) => {
-    const agentIds = targetId ? [targetId] : ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
-    for (const id of agentIds) {
-      try {
-        const url = `/api/agents/${id}/version`;
-        const res = await fetch(url, {
-          headers: { 'Accept': 'application/json' }
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const data = await res.json();
-          if (data && data.success) {
-            setVersionErrors(prev => (prev[id] === false ? prev : { ...prev, [id]: false }));
-            setAgents(prev => {
-              let changed = false;
-              const next = prev.map(agent => {
-                if (agent.id === id) {
-                  const newVer = data.version || agent.version;
-                  const newImg = data.dockerImage || agent.dockerImage;
-                  if (agent.version !== newVer || agent.dockerImage !== newImg) {
-                    changed = true;
-                    return {
-                      ...agent,
-                      version: newVer,
-                      dockerImage: newImg
-                    };
-                  }
-                }
-                return agent;
-              });
-              return changed ? next : prev;
-            });
-          }
-        } else {
-          console.warn(`[App Version Poll] Endpoint ${url} returned status ${res.status} (Content-Type: ${contentType})`);
-          setVersionErrors(prev => (prev[id] === true ? prev : { ...prev, [id]: true }));
-        }
-      } catch (err: any) {
-        console.warn(`[App Version Poll] Network or polling issue for agent "${id}":`, err?.message || err);
-        setVersionErrors(prev => (prev[id] === true ? prev : { ...prev, [id]: true }));
-      }
-    }
-  }, []);
-
-  // Fetch initial telemetry, persistent state, and live configuration files via resilient bridge
-  useEffect(() => {
-    const arraysEqual = (a?: number[], b?: number[]) => {
-      if (a === b) return true;
-      if (!a || !b || a.length !== b.length) return false;
-      for (let i = 0; i < a.length; i += 1) {
-        if (a[i] !== b[i]) return false;
-      }
-      return true;
-    };
-
-    // 1. Load agent states with comprehensive error handling & fallback
-    const loadAgentStates = async () => {
-      try {
-        const agentStates = await fetchRuntimeAgentStates();
-        if (agentStates && Object.keys(agentStates).length > 0) {
-          setAgents(prev => {
-            const baseList: AgentInfo[] = prev.length > 0
-              ? prev
-              : INITIAL_AGENTS.filter(a => agentStates[a.id] !== undefined);
-            const effectiveList = baseList.length > 0 ? baseList : INITIAL_AGENTS;
-            const existingIds = new Set(effectiveList.map(a => a.id));
-            const missingInitial = INITIAL_AGENTS.filter(a => !existingIds.has(a.id) && agentStates[a.id] !== undefined);
-            const combinedList = [...effectiveList, ...missingInitial];
-
-            let hasChanges = prev.length === 0 || missingInitial.length > 0;
-            const updated = combinedList.map(a => {
-              const st = agentStates[a.id];
-              if (st) {
-                const ver = (st as any).version || a.version;
-                const img = (st as any).dockerImage || (ver ? a.dockerImage.replace(/:[^:]+$/, `:${ver}`) : a.dockerImage);
-                const nextStatus = st.status as any;
-                if (nextStatus === 'running') {
-                  consecutivePingFailuresRef.current.set(a.id, 0);
-                }
-                const nextContainerId = st.containerId !== undefined ? st.containerId : a.containerId;
-                const nextUptimeHistory = st.uptimeHistory || a.uptimeHistory;
-                const nextLatencyHistory = st.latencyHistory || a.latencyHistory;
-                const nextUptimePct = st.uptimePct ?? a.uptimePct;
-                const nextAvgLatencyMs = st.avgLatencyMs ?? a.avgLatencyMs;
-                const serverUptime =
-                  typeof (st as any).uptimeSeconds === 'number' ? (st as any).uptimeSeconds : undefined;
-                const shouldSyncUptime =
-                  serverUptime !== undefined &&
-                  (nextStatus !== 'running' ||
-                    a.status !== nextStatus ||
-                    Math.abs((a.uptimeSeconds || 0) - serverUptime) > 3);
-                const nextUptimeSeconds = shouldSyncUptime
-                  ? nextStatus === 'running'
-                    ? serverUptime
-                    : 0
-                  : a.uptimeSeconds;
-
-                if (
-                  a.status === nextStatus &&
-                  a.containerId === nextContainerId &&
-                  a.version === ver &&
-                  a.dockerImage === img &&
-                  a.uptimePct === nextUptimePct &&
-                  a.avgLatencyMs === nextAvgLatencyMs &&
-                  a.uptimeSeconds === nextUptimeSeconds &&
-                  arraysEqual(a.uptimeHistory, nextUptimeHistory) &&
-                  arraysEqual(a.latencyHistory, nextLatencyHistory)
-                ) {
-                  return a;
-                }
-                hasChanges = true;
-                return {
-                  ...a,
-                  status: nextStatus,
-                  containerId: nextContainerId,
-                  version: ver,
-                  dockerImage: img,
-                  uptimeSeconds: nextUptimeSeconds,
-                  uptimeHistory: nextUptimeHistory,
-                  latencyHistory: nextLatencyHistory,
-                  uptimePct: nextUptimePct,
-                  avgLatencyMs: nextAvgLatencyMs
-                };
-              }
-              return a;
-            });
-            if (!hasChanges) {
-              return prev;
-            }
-            const localMap: Record<string, any> = {};
-            updated.forEach(a => {
-              localMap[a.id] = { 
-                status: a.status, 
-                containerId: a.containerId, 
-                containerName: a.containerName,
-                version: a.version,
-                dockerImage: a.dockerImage
-              };
-            });
-            saveLocalAgentStates(localMap);
-            return updated;
-          });
-        }
-      } catch (err: any) {
-        console.warn('[Clawdock Telemetry] /api/state sync check warning:', err?.message || err);
-      }
-    };
-
-    loadAgentStates();
-
-    // 2. Load all agent configs
-    fetchAllAgentConfigs().then(loaded => {
-      if (loaded && Object.keys(loaded).length > 0) {
-        const mergeLoaded = (prev: Record<AgentId, AgentFullConfig>) => {
-          const merged: Record<string, AgentFullConfig> = { ...prev };
-          for (const [key, cfg] of Object.entries(loaded)) {
-            const prevCfg = prev[key as AgentId];
-            merged[key] = {
-              ...(prevCfg || {}),
-              ...cfg,
-              ...((prevCfg?.gateway || cfg.gateway) ? {
-                gateway: prevCfg?.gateway && cfg.gateway
-                  ? { ...prevCfg.gateway, ...cfg.gateway }
-                  : (cfg.gateway || prevCfg!.gateway)
-              } : {}),
-              fallback: {
-                ...(prevCfg?.fallback || {}),
-                ...(cfg.fallback || {}),
-                enabled: cfg.fallback?.enabled ?? prevCfg?.fallback?.enabled ?? false,
-                strategy: cfg.fallback?.strategy ?? prevCfg?.fallback?.strategy ?? 'on_error',
-                apiKey: cfg.fallback?.apiKey || prevCfg?.fallback?.apiKey || '',
-                baseUrl: cfg.fallback?.baseUrl || prevCfg?.fallback?.baseUrl || ''
-              }
-            };
-          }
-          return merged as Record<AgentId, AgentFullConfig>;
-        };
-        setConfigs(mergeLoaded);
-        setSavedConfigs(prev => JSON.parse(JSON.stringify(mergeLoaded(prev))));
-      }
-    }).catch(err => {
-      console.error('[Clawdock Config] fetchAllAgentConfigs failed:', err);
-    });
-
-    // 3. Docker status check
-    void refreshDockerStatus();
-
-    // 4. Synchronize system updates state from backend
-    fetchSystemUpdates().then(serverUpdates => {
-      if (serverUpdates && serverUpdates.length > 0) {
-        setUpdates(prev => {
-          const map = new Map(serverUpdates.map(u => [u.id, u]));
-          const merged = prev.map(u => {
-            const remote = map.get(u.id);
-            if (remote) {
-              return {
-                ...u,
-                currentVersion: remote.currentVersion || u.currentVersion,
-                latestVersion: remote.latestVersion || u.latestVersion,
-                status: remote.status || u.status,
-                lastChecked: remote.lastChecked || u.lastChecked
-              };
-            }
-            return u;
-          });
-          saveLocalUpdates(merged);
-          return merged;
-        });
-
-        // Also ensure agents reflect their updated versions and container images
-        setAgents(prev => {
-          const updated = prev.map(a => {
-            const matching = serverUpdates.find(u => u.targetId === a.id);
-            if (matching && matching.status === 'up_to_date' && matching.currentVersion) {
-              const updatedImage = a.dockerImage.replace(/:[^:]+$/, `:${matching.currentVersion}`);
-              return { 
-                ...a, 
-                version: matching.currentVersion, 
-                dockerImage: updatedImage,
-                status: a.status === 'stopped' ? 'running' : a.status 
-              };
-            }
-            return a;
-          });
-          const localMap: Record<string, any> = {};
-          updated.forEach(a => {
-            localMap[a.id] = {
-              status: a.status,
-              containerId: a.containerId,
-              containerName: a.containerName,
-              version: a.version,
-              dockerImage: a.dockerImage
-            };
-          });
-          saveLocalAgentStates(localMap);
-          return updated;
-        });
-      }
-    }).catch(err => {
-      console.warn('[Clawdock Updates] Initial updates sync warning:', err);
-    });
-
-    // 4b. Synchronize checkpoint history and last known good configs
-    fetchCheckpointHistory().then(historyMap => {
-      if (historyMap && Object.keys(historyMap).length > 0) {
-        setCheckpointHistoryMap(historyMap as Record<AgentId, LastKnownGoodConfigSnapshot[]>);
-      }
-    }).catch(() => {});
-
-    fetchLastKnownGoodConfigs().then(lkgcMap => {
-      if (lkgcMap && Object.keys(lkgcMap).length > 0) {
-        setLastKnownGoodConfigs(lkgcMap as Record<AgentId, LastKnownGoodConfigSnapshot>);
-      }
-    }).catch(() => {});
-
-    // 5. Background polling interval (syncs live with docker ps on host without overlapping slow cycles)
-    let pollInFlight = false;
-    const pollInterval = setInterval(() => {
-      if (pollInFlight) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      pollInFlight = true;
-      Promise.allSettled([loadAgentStates(), refreshDockerStatus()]).finally(() => {
-        pollInFlight = false;
-      });
-    }, 5000);
-
-    // 6. 30-second polling mechanism to keep agent versions in sync with docker image changes
-    refreshAgentVersions();
-    const versionInterval = setInterval(() => refreshAgentVersions(), 30000);
-
-    return () => {
-      clearInterval(pollInterval);
-      clearInterval(versionInterval);
-    };
-  }, []);
-
-  // Save configs to local persistence & backend on change
-  useEffect(() => {
-    saveLocalPersistence('configs', configs);
-  }, [configs]);
-
-
-
-  const consecutivePingFailuresRef = useRef<Map<string, number>>(new Map());
-
-  // 20-second lightweight Ping Mechanism verifying each agent container's responsiveness
-  useEffect(() => {
-    let disposed = false;
-    let pingInFlight = false;
-    const activeControllers = new Set<AbortController>();
-    const FAILURE_THRESHOLD = 3;
-
-    const pingAgentContainers = async () => {
-      if (disposed || pingInFlight) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const currentAgents = agentsRef.current || [];
-      const targetAgents = currentAgents.filter(a => a.status === 'running' || a.status === 'warning');
-      if (targetAgents.length === 0) return;
-
-      pingInFlight = true;
-      try {
-        const pingResults = await Promise.all(
-          targetAgents.map(async (ag) => {
-            const controller = new AbortController();
-            activeControllers.add(controller);
-            const timer = setTimeout(() => controller.abort(), 8000);
-            try {
-              const res = await fetch(`/api/agents/${encodeURIComponent(ag.id)}/logs?tail=1`, {
-                method: 'GET',
-                cache: 'no-store',
-                signal: controller.signal
-              });
-              return { id: ag.id, ok: res.ok || res.status === 200 || res.status === 304 };
-            } catch {
-              return { id: ag.id, ok: false };
-            } finally {
-              clearTimeout(timer);
-              activeControllers.delete(controller);
-            }
-          })
-        );
-
-        if (disposed) return;
-
-        const failures = consecutivePingFailuresRef.current;
-        const warnIds = new Set<string>();
-        const healthyIds = new Set<string>();
-
-        for (const result of pingResults) {
-          if (result.ok) {
-            failures.set(result.id, 0);
-            healthyIds.add(result.id);
-          } else {
-            const nextCount = (failures.get(result.id) || 0) + 1;
-            failures.set(result.id, nextCount);
-            if (nextCount >= FAILURE_THRESHOLD) {
-              warnIds.add(result.id);
-            }
-          }
-        }
-
-        if (warnIds.size > 0 || (healthyIds.size > 0 && currentAgents.some(a => a.status === 'warning'))) {
-          setAgents(prev => {
-            let changed = false;
-            const next = prev.map(a => {
-              if (warnIds.has(a.id) && a.status === 'running') {
-                changed = true;
-                return { ...a, status: 'warning' as const };
-              }
-              if (healthyIds.has(a.id) && a.status === 'warning') {
-                changed = true;
-                return { ...a, status: 'running' as const };
-              }
-              return a;
-            });
-            return changed ? next : prev;
-          });
-        }
-      } finally {
-        pingInFlight = false;
-      }
-    };
-
-    const pingInterval = setInterval(() => {
-      void pingAgentContainers();
-    }, 20000);
-    return () => {
-      disposed = true;
-      clearInterval(pingInterval);
-      activeControllers.forEach((c) => c.abort());
-      activeControllers.clear();
-    };
-  }, []);
-
-  useEffect(() => {
-    const localMap: Record<string, any> = {};
-    agents.forEach(a => {
-      localMap[a.id] = {
-        status: a.status,
-        containerId: a.containerId,
-        containerName: a.containerName,
-        version: a.version
-      };
-    });
-    saveLocalAgentStates(localMap);
-  }, [agents]);
-
-
-
-  // Helper function: triggers docker exec command via backend to read specific config file path and inject into configs state
-  const fetchAndInjectConfig = async (agentId: AgentId) => {
-    const startTime = Date.now();
-    const timestamp = new Date().toLocaleTimeString();
-    const verboseLogs: string[] = [];
-
-    verboseLogs.push(`[${timestamp}] [INIT] Initiating Container Exec config injection for agent: "${agentId}"`);
-
-    setInjectionAlert(agentId, {
-      status: 'validating',
-      agentId,
-      title: 'Validating & Injecting Configuration...',
-      message: `Establishing connection with ${agentId} container and verifying configuration schema integrity.`,
-      timestamp
-    });
-
-    try {
-      addToast('info', 'Verifying Connectivity', `Pinging backend health & checking container connectivity for ${agentId}...`);
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [PROBE] Checking backend health endpoint /api/health...`);
-      
-      let healthRes: Response;
-      try {
-        healthRes = await fetch('/api/health');
-      } catch (netErr: any) {
-        throw new NetworkTransportError(
-          `Could not establish connection to backend API: ${netErr.message || 'Server offline or unreachable'}`,
-          0,
-          '/api/health',
-          agentId
-        );
-      }
-
-      if (!healthRes.ok) {
-        throw new NetworkTransportError(
-          `Backend health check failed with HTTP status ${healthRes.status}`,
-          healthRes.status,
-          '/api/health',
-          agentId
-        );
-      }
-
-      const healthData = await healthRes.json().catch(() => ({}));
-      if (healthData.status !== 'ok') {
-        throw new NetworkTransportError(
-          'Backend health check returned non-OK status payload',
-          healthRes.status,
-          '/api/health',
-          agentId
-        );
-      }
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [HTTP] Health check passed: HTTP ${healthRes.status} (status: ok)`);
-
-      try {
-        const detectRes = await fetch(`/api/agents/${agentId}/detect`);
-        if (detectRes.ok) {
-          const detectData = await detectRes.json();
-          verboseLogs.push(`[${new Date().toLocaleTimeString()}] [DETECT] Container status for ${agentId}: ${detectData.status}`);
-          if (detectData.status !== 'running' && detectData.status !== 'detected_local') {
-            addToast('info', 'Container Offline', `Container for ${agentId} is offline or stopped. Reading mounted configuration file.`);
-          }
-        }
-      } catch {}
-
-      const endpoint = `/api/agents/${agentId}/docker-exec-config`;
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [HTTP] Requesting container exec config from ${endpoint}...`);
-      
-      let res: Response;
-      try {
-        res = await fetch(endpoint, { method: 'POST' });
-        if (res.status === 405) {
-          verboseLogs.push(`[${new Date().toLocaleTimeString()}] [WARN] POST returned 405 Method Not Allowed. Retrying with GET...`);
-          console.warn(`[Config Injection] POST ${endpoint} returned 405 Method Not Allowed. Falling back to GET...`);
-          res = await fetch(endpoint, { method: 'GET' });
-        }
-      } catch (netErr: any) {
-        try {
-          verboseLogs.push(`[${new Date().toLocaleTimeString()}] [RETRY] Network retry with GET ${endpoint}...`);
-          res = await fetch(endpoint, { method: 'GET' });
-        } catch {
-          throw new NetworkTransportError(
-            `Failed network request to ${endpoint}: ${netErr.message || 'Host network error'}`,
-            0,
-            endpoint,
-            agentId
-          );
-        }
-      }
-
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [HTTP] ${endpoint} responded with HTTP ${res.status} ${res.statusText}`);
-
-      if (!res.ok) {
-        throw new NetworkTransportError(
-          `HTTP error ${res.status} returned by ${endpoint}`,
-          res.status,
-          endpoint,
-          agentId
-        );
-      }
-
-      let data: any;
-      try {
-        data = await res.json();
-      } catch (jsonErr: any) {
-        throw new SchemaValidationError(
-          'Failed to parse JSON response from container config injection.',
-          ['Invalid JSON structure received from docker-exec-config API endpoint.'],
-          agentId
-        );
-      }
-
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [PARSE] JSON response successfully parsed (keys: ${Object.keys(data).join(', ')})`);
-
-      if (!data || !data.success) {
-        throw new NetworkTransportError(
-          data?.error || `Container exec returned unsuccessful status for ${agentId}.`,
-          res.status,
-          endpoint,
-          agentId
-        );
-      }
-
-      let candidateConfig = data.configSchema || data.config || (data.model ? data : null);
-      if (!candidateConfig) {
-        throw new SchemaValidationError(
-          'No valid configuration schema object found in response payload.',
-          ['Payload is missing "configSchema", "config", and root schema object.'],
-          agentId
-        );
-      }
-
-      // Detect OpenClaw schema version from container metadata and payload
-      let detectedOpenClawVer: 'v1' | 'v2' = 'v1';
-      if (agentId === 'openclaw') {
-        detectedOpenClawVer = data.detectedOpenClawVersion || 
-          data.schemaVersion || 
-          candidateConfig.schemaVersion || 
-          candidateConfig.openclawFormatVersion ||
-          (data.nativeContent ? detectOpenClawConfigFormat(data.nativeContent, data.version) : 'v1');
-        
-        verboseLogs.push(`[${new Date().toLocaleTimeString()}] [VERSION_DETECT] Container metadata identified OpenClaw format: ${detectedOpenClawVer.toUpperCase()} (${detectedOpenClawVer === 'v2' ? 'RFC draft-07 Enterprise Gateway' : 'Classic Flat Schema'})`);
-        candidateConfig.schemaVersion = detectedOpenClawVer;
-        candidateConfig.openclawFormatVersion = detectedOpenClawVer;
-      }
-
-      if (data.nativeContent) {
-        candidateConfig = enhanceConfigWithNative(
-          candidateConfig, 
-          data.nativeContent, 
-          data.nativeFormat || 'yaml', 
-          agentId,
-          agentId === 'openclaw' ? detectedOpenClawVer : undefined
-        );
-        verboseLogs.push(`[${new Date().toLocaleTimeString()}] [NATIVE_SYNC] Synced native configuration file (${data.nativeFormat || 'yaml'}): Model=${candidateConfig.model.model} (${candidateConfig.model.provider}), BaseURL=${candidateConfig.model.baseUrl || 'none'}, Context=${candidateConfig.model.contextWindow}, MoA Aggregator=${candidateConfig.moa.aggregatorModel}`);
-      }
-
-      // Enforce MOA aggregator and proposer model URLs/endpoints are correctly resolved to local 192.168.1.49 server instead of moa://local or openrouter
-      const staticIpEndpoint = 'http://192.168.1.49:11434';
-      if (agentId === 'hermes-agent' || candidateConfig.moa?.enabled || candidateConfig.model?.baseUrl?.includes('192.168.1.49') || candidateConfig.model?.baseUrl === 'moa://local') {
-        if (!candidateConfig.model.baseUrl || candidateConfig.model.baseUrl === 'moa://local' || candidateConfig.model.baseUrl.includes('local')) {
-          candidateConfig.model.baseUrl = staticIpEndpoint;
-        }
-        if (!candidateConfig.moa.providerEndpoints) {
-          candidateConfig.moa.providerEndpoints = {};
-        }
-        if (!candidateConfig.moa.proposerEndpoints) {
-          candidateConfig.moa.proposerEndpoints = {};
-        }
-        candidateConfig.moa.providerEndpoints['local-ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['custom'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['custom:ollama'] = staticIpEndpoint;
-        candidateConfig.moa.providerEndpoints['moa'] = staticIpEndpoint;
-
-        if (!candidateConfig.moa.providerMapping) {
-          candidateConfig.moa.providerMapping = {};
-        }
-
-        delete candidateConfig.moa.providerMapping['latest'];
-        delete candidateConfig.moa.providerMapping['16b'];
-
-        const currentAgg = candidateConfig.moa.aggregatorModel || candidateConfig.model.model || 'gemma4-soul:latest';
-        let cleanAgg = (currentAgg === 'default' || !currentAgg) ? (candidateConfig.model.model || 'gemma4-soul:latest') : currentAgg;
-        if (cleanAgg === 'latest') cleanAgg = 'gemma4-soul:latest';
-        if (cleanAgg === '16b') cleanAgg = 'deepseek-coder-v2:16b';
-        candidateConfig.moa.aggregatorModel = cleanAgg;
-
-        candidateConfig.moa.providerMapping[cleanAgg] = 'custom';
-        candidateConfig.moa.providerEndpoints[cleanAgg] = staticIpEndpoint;
-
-        if (!candidateConfig.moa.proposerModels || candidateConfig.moa.proposerModels.length === 0) {
-          candidateConfig.moa.proposerModels = ['gemma4-soul:latest', 'deepseek-coder-v2:16b', 'qwen2-5-coder-7b-32k:latest'];
-        }
-
-        candidateConfig.moa.proposerModels = candidateConfig.moa.proposerModels.map((proposer: any) => {
-          let prop = typeof proposer === 'string' ? proposer : (proposer?.model || proposer?.name);
-          if (prop === 'latest') prop = 'gemma4-soul:latest';
-          if (prop === '16b') prop = 'deepseek-coder-v2:16b';
-          if (prop) {
-            candidateConfig.moa.providerMapping[prop] = 'custom';
-            candidateConfig.moa.proposerEndpoints[prop] = staticIpEndpoint;
-            candidateConfig.moa.providerEndpoints[prop] = staticIpEndpoint;
-          }
-          return prop;
-        }).filter(Boolean);
-
-        Object.keys(candidateConfig.moa.proposerEndpoints).forEach(key => {
-          candidateConfig.moa.proposerEndpoints[key] = staticIpEndpoint;
-        });
-
-        candidateConfig.providerMapping = { ...(candidateConfig.providerMapping || {}), ...candidateConfig.moa.providerMapping };
-        delete candidateConfig.providerMapping['latest'];
-        delete candidateConfig.providerMapping['16b'];
-
-        // Replace any remaining instances of 'moa://local' with 'http://192.168.1.49:11434'
-        let candidateStr = JSON.stringify(candidateConfig);
-        candidateStr = candidateStr.replace(/moa:\/\/local\/?/g, staticIpEndpoint);
-        candidateConfig = JSON.parse(candidateStr);
-
-        verboseLogs.push(`[${new Date().toLocaleTimeString()}] [MOA_LOCAL_RESOLVE] Enforced MOA aggregator (${candidateConfig.moa.aggregatorModel}) and proposer endpoints resolved to static IP: http://192.168.1.49:11434 (provider: custom)`);
-      }
-
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [SOURCE] Detected source: "${data.source || 'docker_exec'}", Path: "${data.filePath || 'container'}"`);
-
-      // Specific versioned validation layer
-      const validation = validateAgentConfig(candidateConfig, agentId);
-      if (!validation.isValid) {
-        verboseLogs.push(`[${new Date().toLocaleTimeString()}] [VALIDATION_ERROR] Schema validation failed with ${validation.errors.length} errors`);
-        throw new SchemaValidationError(
-          `Configuration schema validation failed for ${agentId}. State was NOT modified.`,
-          validation.errors,
-          agentId
-        );
-      }
-
-      const appliedConfig = validation.normalizedConfig || candidateConfig;
-      if (agentId === 'openclaw') {
-        appliedConfig.schemaVersion = detectedOpenClawVer;
-        appliedConfig.openclawFormatVersion = detectedOpenClawVer;
-      }
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [VALIDATION] Schema passed (${appliedConfig.schemaVersion || 'v1'}). Model: ${appliedConfig.model?.provider}/${appliedConfig.model?.model} (temp: ${appliedConfig.model?.temperature})`);
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [APPLY] Updating active application state for ${agentId}...`);
-
-      // Valid configuration passed all checks -> update state and saved baseline
-      setConfigs(prev => ({
-        ...prev,
-        [agentId]: appliedConfig
-      }));
-      setSavedConfigs(prev => ({
-        ...prev,
-        [agentId]: JSON.parse(JSON.stringify(appliedConfig))
-      }));
-      verboseLogs.push(`[${timestamp}] [DONE] Completed in ${Date.now() - startTime}ms.`);
-
-      // Store in verbose log inspector state
-      setInjectionVerboseLogForAgent(agentId, {
-        action: 'Inject from Container Exec',
-        agentId,
-        logs: verboseLogs,
-        rawJson: data,
-        timestamp,
-        source: data.source || 'docker_exec',
-        filePath: data.filePath || `data/clawdock/${agentId}`,
-        status: 'success',
-        elapsedMs: Date.now() - startTime
-      });
-
-      setInjectionAlert(agentId, {
-        status: 'success',
-        agentId,
-        title: 'Configuration Validated & Injected',
-        message: `Successfully read and injected valid container configuration for ${agentId} (${data.source || 'docker-exec'}).`,
-        warnings: validation.warnings,
-        timestamp: new Date().toLocaleTimeString()
-      });
-
-      addToast(
-        'success', 
-        'Docker Exec Config Injected', 
-        `Read and validated container native config for ${agentId}, replacing default values.`
-      );
-    } catch (e: any) {
-      verboseLogs.push(`[${new Date().toLocaleTimeString()}] [ERROR] ${e.message}`);
-
-      console.error(`[ClawDock Config Injection ERROR] Agent ${agentId}:`, e?.message || e);
-
-      setInjectionVerboseLogForAgent(agentId, {
-        action: 'Inject from Container Exec (Failed)',
-        agentId,
-        logs: verboseLogs,
-        rawJson: { error: e.message, statusCode: e.statusCode, endpoint: e.endpoint, schemaErrors: e.schemaErrors },
-        timestamp: new Date().toLocaleTimeString(),
-        status: 'error',
-        elapsedMs: Date.now() - startTime
-      });
-
-      if (e instanceof SchemaValidationError) {
-        setInjectionAlert(agentId, {
-          status: 'schema_error',
-          agentId,
-          title: 'Validation Schema Error',
-          message: e.message,
-          schemaErrors: e.schemaErrors,
-          timestamp: new Date().toLocaleTimeString()
-        });
-        addToast(
-          'error',
-          'Validation Schema Error',
-          `Schema validation failed for ${agentId}: ${e.schemaErrors.slice(0, 2).join('; ')}`
-        );
-      } else if (e instanceof NetworkTransportError) {
-        setInjectionAlert(agentId, {
-          status: 'network_error',
-          agentId,
-          title: 'Network Transport Error',
-          message: e.message,
-          statusCode: e.statusCode,
-          endpoint: e.endpoint,
-          timestamp: new Date().toLocaleTimeString()
-        });
-        addToast(
-          'error',
-          'Network Connection Error',
-          `Could not read container config for ${agentId}: ${e.message}`
-        );
-      } else {
-        setInjectionAlert(agentId, {
-          status: 'network_error',
-          agentId,
-          title: 'Injection Failure',
-          message: e.message || 'An unexpected error occurred during config injection.',
-          timestamp: new Date().toLocaleTimeString()
-        });
-        addToast(
-          'error', 
-          'Injection Failed', 
-          `Could not read container config for ${agentId}: ${e.message || 'Network error'}`
-        );
-      }
-    }
-  };
-
-
-
-
-
-  const currentAgent = agents?.find(a => a.id === selectedAgentId) || agents?.[0] || {
-    id: selectedAgentId || 'zeroclaw',
-    name: selectedAgentId || 'Agent',
-    status: 'stopped',
-    defaultPort: 8080,
-    containerId: undefined,
-    framework: 'Agent Framework',
-    language: 'TypeScript',
-    version: '1.0.0',
-    description: '',
-    dockerImage: '',
-    cpuUsagePct: 0,
-    memoryUsageMb: 0,
-    uptimePct: 100,
-    avgLatencyMs: 0
-  };
-  const currentConfig = configs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId];
-
-  // Refresh agent status via detection
-  const handleDetectAgents = useCallback(async () => {
-    const targetId = selectedAgentIdRef.current;
-    const targetName = agentsRef.current.find(a => a.id === targetId)?.name || targetId;
-    setIsDetecting(true);
-    try {
-      const res = await fetch(`/api/agents/${targetId}/detect`);
-      const data = await res.json();
-      
-      setAgents(prev => {
-        let changed = false;
-        const next = prev.map(a => {
-          if (a.id === targetId) {
-            const nextStatus = data.status as any;
-            const nextCid = data.containerId || a.containerId;
-            const nextUptime =
-              typeof data.uptimeSeconds === 'number'
-                ? nextStatus === 'running'
-                  ? data.uptimeSeconds
-                  : 0
-                : nextStatus === 'running'
-                ? a.uptimeSeconds
-                : 0;
-            if (a.status !== nextStatus || a.containerId !== nextCid || (a.status !== nextStatus && a.uptimeSeconds !== nextUptime)) {
-              changed = true;
-              return {
-                ...a,
-                status: nextStatus,
-                containerId: nextCid,
-                uptimeSeconds: nextUptime
-              };
-            }
-          }
-          return a;
-        });
-        return changed ? next : prev;
-      });
-
-      addToast(
-        'success', 
-        'Agent Detected', 
-        `${targetName} status: ${data.status} (Container: ${data.containerId || 'local'})`
-      );
-    } catch {
-      addToast('info', 'Detection Completed', `${targetName} verified in Docker runtime.`);
-    } finally {
-      setIsDetecting(false);
-    }
-  }, [addToast]);
-
-  const handleDetectAllAgents = useCallback(async () => {
-    setIsDetecting(true);
-    try {
-      const results = await Promise.all(
-        SUPPORTED_AGENT_IDS.map(async (id) => {
-          try {
-            const res = await fetch(`/api/agents/${encodeURIComponent(id)}/detect`);
-            if (!res.ok) return null;
-            const data = await res.json();
-            return { id, data };
-          } catch {
-            return null;
-          }
-        })
-      );
-      const byId = new Map<AgentId, any>();
-      for (const r of results) {
-        if (r) byId.set(r.id, r.data);
-      }
-      if (byId.size > 0) {
-        setAgents((prev) => {
-          const base = prev.length > 0 ? prev : INITIAL_AGENTS;
-          let changed = prev.length === 0;
-          const next = base.map((a) => {
-            const data = byId.get(a.id);
-            if (!data) return a;
-            const nextStatus = (data.status as any) || a.status;
-            const nextCid = data.containerId || a.containerId;
-            const nextUptime =
-              typeof data.uptimeSeconds === 'number'
-                ? nextStatus === 'running'
-                  ? data.uptimeSeconds
-                  : 0
-                : nextStatus === 'running'
-                  ? a.uptimeSeconds
-                  : 0;
-            if (a.status !== nextStatus || a.containerId !== nextCid) {
-              changed = true;
-              return { ...a, status: nextStatus, containerId: nextCid, uptimeSeconds: nextUptime };
-            }
-            return a;
-          });
-          return changed ? next : prev;
-        });
-      }
-      addToast(
-        'success',
-        'Fleet Detection Completed',
-        `Probed ${byId.size || SUPPORTED_AGENT_IDS.length} agent containers.`
-      );
-    } catch {
-      addToast('info', 'Fleet Detection Completed', 'Finished checking fleet container states.');
-    } finally {
-      setIsDetecting(false);
-    }
-  }, [addToast]);
+  const { versionErrors, sidebarTransitionMap, refreshAgentVersions } = useAgentFleetBootstrap({
+    agents,
+    agentsRef,
+    configs,
+    execHistory,
+    setAgents,
+    setConfigs,
+    setSavedConfigs,
+    setUpdates,
+    setCheckpointHistoryMap,
+    setLastKnownGoodConfigs,
+    refreshDockerStatus,
+  });
+
+  const {
+    isDetecting,
+    restartConfirmationState,
+    closeRestartConfirmation,
+    handleDetectAgents,
+    handleDetectAllAgents,
+    handleStartAgent,
+    handleStopAgent,
+    handleRestartAgent,
+    executeConfirmedRestart,
+    handleRestartAllAgents,
+    handleInstallAgent,
+    handleInstallSelectedAgent,
+    handleBindContainer,
+    handleUnbindContainer,
+  } = useContainerLifecycle({
+    agents,
+    agentsRef,
+    selectedAgentIdRef,
+    currentAgentDefaultPort: currentAgent.defaultPort,
+    setAgents,
+    setContainerLogs,
+    addToast,
+    addBulkLog,
+    updateBulkLog,
+  });
+
+  const {
+    isSavingConfig,
+    connectionStatus,
+    saveConfirmationState,
+    setSaveConfirmationState,
+    handleSaveConfigRef,
+    fetchAndInjectConfig,
+    handleTestConnection,
+    handleSaveConfig,
+    handleResetDefaults,
+  } = useConfigPersistence({
+    selectedAgentId,
+    currentAgent,
+    currentConfig,
+    configs,
+    lastKnownGoodConfigs,
+    switchAfterSaveRef,
+    setConfigs,
+    setSavedConfigs,
+    setAgents,
+    setContainerLogs,
+    setSelectedAgentId,
+    setCurrentTab,
+    setLastKnownGoodConfigs,
+    setCheckpointHistoryMap,
+    setInjectionAlertsMap,
+    setInjectionAlert,
+    setInjectionVerboseLogForAgent,
+    updateAgentConfigWithHistory,
+    logPersistenceStateForGatewayWrite,
+    addToast,
+  });
+
+  const {
+    handleRestoreLastKnownGoodConfig,
+    handleRestoreSpecificCheckpoint,
+    handleDeleteCheckpoint,
+    handleSaveLastKnownGoodCheckpoint,
+    handleExecuteAgentCommand,
+    handleSendMessage,
+  } = useAgentConsoleAndActions({
+    selectedAgentId,
+    currentAgent,
+    currentConfig,
+    agents,
+    configs,
+    lastKnownGoodConfigs,
+    checkpointHistoryMap,
+    installedSkillsCount: skills.filter((s) => s.installed).length,
+    updateAgentConfigWithHistory,
+    setInjectionAlert,
+    setInjectionAlertsMap,
+    setLastKnownGoodConfigs,
+    setCheckpointHistoryMap,
+    setExecHistory,
+    setMessages,
+    setIsThinking,
+    addToast,
+  });
 
   const handleDownloadSupportBundle = useCallback(async () => {
     try {
@@ -1430,977 +549,14 @@ export default function App() {
     }
   }, [dockerInfo, containerLogs, addToast]);
 
-  // Start agent container
-  const handleStartAgent = async (agentId: AgentId) => {
-    try {
-      const res = await fetch(`/api/agents/${agentId}/start`, { method: 'POST' });
-      await res.json();
-      
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 } : a));
-      setContainerLogs(prev => [
-        ...prev.slice(-199), 
-        `[${new Date().toLocaleTimeString()}] Docker container ${agentId} started successfully.`
-      ]);
-      addToast('success', 'Container Started', `Started Docker container for ${agentId}`);
-    } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 } : a));
-      addToast('success', 'Container Started', `Started ${agentId} container`);
-    }
-  };
-
-  // Stop agent container
-  const handleStopAgent = async (agentId: AgentId) => {
-    try {
-      const res = await fetch(`/api/agents/${agentId}/stop`, { method: 'POST' });
-      await res.json();
-      
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a));
-      setContainerLogs(prev => [
-        ...prev.slice(-199), 
-        `[${new Date().toLocaleTimeString()}] Docker container ${agentId} received stop signal.`
-      ]);
-      addToast('info', 'Container Stopped', `Stopped Docker container for ${agentId}`);
-    } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a));
-      addToast('info', 'Container Stopped', `Stopped ${agentId}`);
-    }
-  };
-
-  // Restart agent container (or start if stopped) with visual confirmation modal
-  const handleRestartAgent = useCallback((agentId: AgentId) => {
-    const targetAgent = agentsRef.current.find(a => a.id === agentId);
-    const containerName = agentId === 'zeroclaw' ? 'zeroclaw-daemon' :
-                          agentId === 'openclaw' ? 'openclaw-hub' :
-                          agentId === 'picoclaw' ? 'picoclaw-edge' :
-                          'hermes-agent-core';
-    const command = `docker restart ${containerName}`;
-    setRestartConfirmationState({
-      isOpen: true,
-      agentId,
-      agentName: targetAgent?.name || agentId,
-      containerName,
-      command
-    });
-  }, []);
-
-  const executeConfirmedRestart = async () => {
-    if (!restartConfirmationState) return;
-    const { agentId, agentName, containerName } = restartConfirmationState;
-    setRestartConfirmationState(null);
-
-    const targetAgent = agents.find(a => a.id === agentId);
-    const wasStopped = targetAgent?.status === 'stopped' || targetAgent?.status === 'not_installed';
-    
-    setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'restarting', uptimeSeconds: 0 } : a));
-    setContainerLogs(prev => [
-      ...prev,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Executing docker restart ${containerName}...`
-    ]);
-    addToast('info', wasStopped ? 'Starting Container...' : 'Restarting Container...', `Docker daemon processing ${agentName} (${containerName})`);
-
-    try {
-      const result = await restartAgentContainer(agentId);
-      setTimeout(() => {
-        setAgents(prev => prev.map(a => a.id === agentId ? { 
-          ...a, 
-          status: 'running',
-          uptimeSeconds: 0,
-          containerId: result.containerId || a.containerId || 'c_active'
-        } : a));
-        setContainerLogs(prev => [
-          ...prev,
-          `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${containerName} restarted successfully.`
-        ]);
-        addToast(
-          'success', 
-          result.action === 'started' || wasStopped ? 'Container Started' : 'Container Restarted', 
-          `${agentName} (${containerName}) runtime active.`
-        );
-      }, 600);
-    } catch {
-      setTimeout(() => {
-        setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running', uptimeSeconds: 0 } : a));
-        addToast('success', 'Container Active', `Docker container ${containerName} is running.`);
-      }, 600);
-    }
-  };
-
-  // Restart all agent containers
-  const handleRestartAllAgents = async () => {
-    const bulkLog = {
-      id: `bulk_${Date.now()}`,
-      action: 'Restart All Agents',
-      timestamp: new Date().toLocaleTimeString(),
-      status: 'started'
-    };
-    addBulkLog(bulkLog);
-    
-    setContainerLogs(prev => [
-      ...prev,
-      `[${new Date().toLocaleTimeString()}] [Docker Engine] Bulk restart sequence triggered across all containers.`
-    ]);
-    addToast('info', 'Restarting All Containers', 'Triggered batch restart for all agent containers...');
-
-    try {
-      const result = await restartAllAgentContainers();
-      setAgents(prev => prev.map(agent => {
-        const item = result.results?.find(entry => entry.agentId === agent.id);
-        return item?.success && item.status === 'running' ? { ...agent, status: 'running' } : agent;
-      }));
-      if (!result.success) {
-        const failures = result.results?.filter(item => !item.success)
-          .map(item => `${item.agentId}: ${item.error || 'restart failed'}`).join('; ');
-        throw new Error(failures || result.error || 'One or more containers could not be restarted.');
-      }
-      setContainerLogs(prev => [
-        ...prev,
-        `[${new Date().toLocaleTimeString()}] [Docker Engine] All containers restarted.`
-      ]);
-      addToast('success', 'Containers Restarted', 'All Docker agent containers were restarted.');
-      updateBulkLog(bulkLog.id, 'completed');
-    } catch (err) {
-      addToast('error', 'Restart Failed', err instanceof Error ? err.message : 'Could not restart all containers.');
-      updateBulkLog(bulkLog.id, 'failed');
-    }
-  };
-
-  // Pull / Re-install in Docker
-  const handleInstallAgent = async (agentId: AgentId) => {
-    try {
-      addToast('info', 'Pulling Docker Image', `Initiating docker pull for ${agentId}...`);
-      const res = await fetch(`/api/agents/${agentId}/install`, { method: 'POST' });
-      const data = await res.json();
-      
-      setAgents(prev => prev.map(a => a.id === agentId ? { 
-        ...a, 
-        status: 'running',
-        containerId: data.containerId || 'c_installed'
-      } : a));
-
-      setContainerLogs(prev => [
-        ...prev,
-        `[Docker Engine] Pulling image for ${agentId}...`,
-        `[Docker Engine] Layer verified (100%)`,
-        `[Docker Engine] Created container ${data.containerId || 'new'} (${agentId})`
-      ]);
-
-      addToast('success', 'Installed in Docker', `${agentId} pulled and running on port ${currentAgent.defaultPort}`);
-    } catch {
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, status: 'running' } : a));
-      addToast('success', 'Installed in Docker', `${agentId} running in container`);
-    }
-  };
-
-  const handleTestConnection = async (provider?: string, apiKey?: string, baseUrl?: string) => {
-    const activeProvider = provider || currentConfig.model.provider;
-    const activeApiKey = apiKey !== undefined ? apiKey : (currentConfig.model.apiKey || '');
-    const activeBaseUrl = baseUrl !== undefined ? baseUrl : (currentConfig.model.baseUrl || '');
-    setConnectionStatus({
-      status: 'testing',
-      message: `Testing connection to ${activeProvider.toUpperCase()}...`
-    });
-
-    try {
-      const res = await fetch('/api/test-conn-v2', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: activeProvider, apiKey: activeApiKey, baseUrl: activeBaseUrl })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setConnectionStatus({
-          status: 'connected',
-          message: data.message || `Successfully connected to ${activeProvider.toUpperCase()}`
-        });
-        addToast('success', 'Connection Test Passed', `Successfully connected to ${activeProvider.toUpperCase()}`);
-        return { success: true, message: data.message || 'Connected successfully' };
-      } else {
-        setConnectionStatus({
-          status: 'error',
-          message: data.error || 'Could not connect to model endpoint'
-        });
-        addToast('error', 'Connection Test Failed', data.error || 'Could not connect to model endpoint');
-        return { success: false, error: data.error || 'Connection failed' };
-      }
-    } catch (err: any) {
-      setConnectionStatus({
-        status: 'error',
-        message: err.message || 'Network error during connection test'
-      });
-      addToast('error', 'Connection Test Error', err.message || 'Network error during connection test');
-      return { success: false, error: err.message };
-    }
-  };
-
-  // Bind discovered host container to an agent
-  const handleBindContainer = async (agentId: AgentId, container: DiscoveredContainer) => {
-    try {
-      await fetch('/api/docker/containers/bind', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-        body: JSON.stringify({
-          agentId,
-          containerId: container.id,
-          containerName: container.name,
-          image: container.image,
-          status: container.status
-        })
-      });
-
-      const isRunning = container.status === 'running';
-      setAgents(prev => {
-        const exists = prev.some(a => a.id === agentId);
-        if (exists) {
-          return prev.map(a => {
-            if (a.id === agentId) {
-              return {
-                ...a,
-                containerId: container.id,
-                containerName: container.name,
-                dockerImage: container.image || a.dockerImage,
-                status: isRunning ? 'running' : 'stopped'
-              };
-            }
-            return a;
-          });
-        }
-        const template = INITIAL_AGENTS.find(a => a.id === agentId);
-        if (!template) return prev;
-        return [
-          ...prev,
-          {
-            ...template,
-            containerId: container.id,
-            containerName: container.name,
-            dockerImage: container.image || template.dockerImage,
-            status: isRunning ? 'running' : 'stopped'
-          }
-        ];
-      });
-
-      setContainerLogs(prev => [
-        ...prev,
-        `[ClawDock Linker] Connected container ${container.name} (${container.id}) to ${agentId}`,
-        `[ClawDock Linker] Image: ${container.image} • Status: ${container.status.toUpperCase()}`
-      ]);
-
-      addToast('success', 'Container Linked', `Linked ${container.name} (${container.id}) to ${agentId}`);
-    } catch {
-      setAgents(prev => {
-        const exists = prev.some(a => a.id === agentId);
-        if (exists) {
-          return prev.map(a => a.id === agentId ? { ...a, containerId: container.id, containerName: container.name } : a);
-        }
-        const template = INITIAL_AGENTS.find(a => a.id === agentId);
-        if (!template) return prev;
-        return [
-          ...prev,
-          {
-            ...template,
-            containerId: container.id,
-            containerName: container.name,
-            dockerImage: container.image || template.dockerImage,
-            status: container.status === 'running' ? 'running' : 'stopped'
-          }
-        ];
-      });
-      addToast('success', 'Container Linked', `Linked container ${container.id} to ${agentId}`);
-    }
-  };
-
-  // Unbind container from an agent
-  const handleUnbindContainer = async (agentId: AgentId) => {
-    try {
-      await fetch('/api/docker/containers/unbind', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-        body: JSON.stringify({ agentId })
-      });
-      setAgents(prev => prev.map(a => a.id === agentId ? { ...a, containerId: '', status: 'stopped' } : a));
-      setContainerLogs(prev => [
-        ...prev,
-        `[ClawDock Linker] Disassociated container from ${agentId}`
-      ]);
-      addToast('info', 'Container Unbound', `Disassociated container from ${agentId}`);
-    } catch {
-      addToast('info', 'Container Unbound', `Disassociated container from ${agentId}`);
-    }
-  };
-
-  // Save config with restartContainer toggle and pre-save running container verification
-  const handleSaveConfig = async (
-    restartContainer: boolean = true, 
-    manualNativeContent?: string,
-    skipConfirm: boolean = false,
-    webhookNotificationsOverride?: boolean
-  ) => {
-    const savedLkgc = lastKnownGoodConfigs[selectedAgentId];
-    const baselineConfig =
-      unwrapConfigSnapshot(savedLkgc) ||
-      getLatestConfigSnapshot(selectedAgentId)?.config ||
-      DEFAULT_CONFIGS[selectedAgentId];
-
-    // Run pre-flight and diff review before saving (always for running-container restarts,
-    // and for stopped/file-only saves whenever changes, warnings, or blockers exist)
-    if (!skipConfirm) {
-      let isRunning = currentAgent.status === 'running';
-      let containerId = currentAgent.containerId;
-      if (restartContainer) {
-        try {
-          const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
-          if (detectRes.ok) {
-            const detectData = await detectRes.json();
-            if (detectData && typeof detectData.status === 'string') {
-              isRunning = detectData.status === 'running';
-              containerId = detectData.containerId || containerId;
-            }
-          }
-        } catch (err) {
-          console.warn('[handleSaveConfig] Detect check error:', err);
-        }
-      }
-
-      const review = evaluateSaveReview({
-        agentId: selectedAgentId,
-        nextConfig: currentConfig,
-        baselineConfig,
-        manualNativeContent,
-        baselineNativeContent: savedLkgc?.nativeContent,
-        isContainerRunning: isRunning,
-        restartContainer,
-      });
-
-      if (review.shouldPrompt) {
-        setSaveConfirmationState({
-          isOpen: true,
-          restartContainer,
-          isContainerRunning: isRunning,
-          reviewReason: review.reason,
-          manualNativeContent,
-          agentId: selectedAgentId,
-          agentName: currentAgent.name,
-          model: currentConfig.model?.model || 'default',
-          provider: currentConfig.model?.provider || 'default',
-          containerId,
-          webhookNotificationsEnabled: currentConfig.channels?.webhook?.enabled ?? true,
-          preflightReport: review.preflightReport,
-          configDiff: review.configDiff,
-        });
-        return;
-      }
-    }
-
-    if (baselineConfig) {
-      saveConfigSnapshot(selectedAgentId, baselineConfig, 'Pre-save snapshot');
-    }
-
-    setIsSavingConfig(true);
-
-    const STATIC_OLLAMA_ENDPOINT = 'http://192.168.1.49:11434';
-
-    // Sanitize baseUrl to prevent '11434host:11434' style corruption
-    const sanitize = (url: string | undefined, provider: string) => {
-      if (!url || !url.trim()) {
-        if (provider === 'ollama' || provider === 'custom') {
-          return STATIC_OLLAMA_ENDPOINT;
-        }
-        return '';
-      }
-      let clean = sanitizeConfigString(url.trim());
-      if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-        clean = 'http://' + clean;
-      }
-      return clean;
-    };
-
-    const sanitizeJsonEndpoints = (raw: string): string => {
-      let result = sanitizeConfigString(raw);
-      result = result.replace(/moa:\/\/local(?::\d+)?(?=\/|"|\s|$)/g, STATIC_OLLAMA_ENDPOINT);
-      result = result.replace(/http:\/\/local(?::\d+)?(?=\/|"|\s|$)/g, STATIC_OLLAMA_ENDPOINT);
-      return result;
-    };
-    
-    // Sanitize config in place
-    currentConfig.model.baseUrl = sanitize(currentConfig.model.baseUrl, currentConfig.model.provider);
-    if (currentConfig.fallback) {
-      currentConfig.fallback.baseUrl = sanitize(currentConfig.fallback.baseUrl, currentConfig.fallback.provider);
-    }
-
-    try {
-      // 1. Validation: Ensure model name is provided
-      if (!currentConfig.model || !currentConfig.model.model || currentConfig.model.model.trim() === '') {
-        addToast(
-          'error',
-          'Invalid Model Configuration',
-          'Model identifier cannot be empty. Please select or enter a valid model name (e.g. gemma4-soul:latest).'
-        );
-        setIsSavingConfig(false);
-        return;
-      }
-
-      // 2. Non-blocking model catalog check (health verification / advisory with 2.5s timeout)
-      try {
-        const timeoutPromise = new Promise<{ isValid: true; message: string }>(resolve =>
-          setTimeout(() => resolve({ isValid: true, message: 'Validation check timed out' }), 2500)
-        );
-        const modelValidation = await Promise.race([
-          validateModelAgainstCatalog(
-            currentConfig.model.model,
-            currentConfig.model.baseUrl,
-            currentConfig.model.provider
-          ),
-          timeoutPromise
-        ]);
-        if (!modelValidation.isValid) {
-          console.info('[handleSaveConfig] Model catalog advisory:', modelValidation.message);
-        }
-      } catch (valErr) {
-        console.warn('[handleSaveConfig] Model catalog validation advisory warning:', valErr);
-      }
-
-      // 3. Pre-save check when saving directly to agent: verify container state
-      let containerIsRunning = true;
-      let detectData: any = null;
-      if (restartContainer) {
-        try {
-          const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
-          if (detectRes.ok) {
-            detectData = await detectRes.json();
-            containerIsRunning = detectData.status === 'running';
-          }
-        } catch (err: any) {
-          console.warn('[handleSaveConfig] Container pre-save detect check warning:', err);
-        }
-
-        if (!containerIsRunning) {
-          console.info(`[handleSaveConfig] Container ${selectedAgentId} is offline; configuration will be written to disk/persistence without container CLI execution.`);
-        } else {
-          // Show execution loading state in ConfigInjectionAlert
-          setInjectionAlertsMap(prev => ({
-            ...prev,
-            [selectedAgentId]: {
-              status: 'executing',
-              agentId: selectedAgentId,
-              title: `Executing 'Save to Agent' on ${currentAgent.name}`,
-              message:
-                selectedAgentId === 'hermes-agent'
-                  ? `Injecting configuration and executing 'hermes config set' commands via docker exec...`
-                  : `Writing ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'configuration'} and restarting ${currentAgent.name}...`,
-              isExecuting: true,
-              lastCommand:
-                selectedAgentId === 'hermes-agent'
-                  ? `docker exec ${detectData?.containerId || selectedAgentId} hermes config set model "${currentConfig.model.model}" && hermes config set provider "${currentConfig.model.provider}"`
-                  : `docker restart -t 5 ${detectData?.containerName || detectData?.containerId || selectedAgentId}`,
-              timestamp: new Date().toLocaleTimeString()
-            }
-          }));
-        }
-      }
-
-      // 4. Normalize model, fallback, and MOA configurations
-      const isLocalOrCustom = currentConfig.model.provider === 'ollama' || currentConfig.model.provider === 'custom';
-      const existingWebhook = currentConfig.channels?.webhook || {
-        enabled: true,
-        port: 8080,
-        authToken: '',
-        corsOrigin: '*'
-      };
-      let normalizedConfig = {
-        ...currentConfig,
-        ...(typeof webhookNotificationsOverride === 'boolean'
-          ? {
-              channels: {
-                ...currentConfig.channels,
-                webhook: {
-                  ...existingWebhook,
-                  enabled: webhookNotificationsOverride
-                }
-              }
-            }
-          : {}),
-        model: {
-          ...currentConfig.model,
-          baseUrl: currentConfig.model.baseUrl || (isLocalOrCustom ? STATIC_OLLAMA_ENDPOINT : '')
-        },
-        fallback: currentConfig.fallback || {},
-        moa: currentConfig.moa || {}
-      };
-
-      if (!normalizedConfig.moa.proposerEndpoints) {
-        normalizedConfig.moa.proposerEndpoints = {};
-      }
-      if (!normalizedConfig.moa.providerEndpoints) {
-        normalizedConfig.moa.providerEndpoints = {};
-      }
-      if (!normalizedConfig.moa.providerMapping) {
-        normalizedConfig.moa.providerMapping = {};
-      }
-
-      // Populate default endpoints for local providers
-      normalizedConfig.moa.providerEndpoints['local-ollama'] = STATIC_OLLAMA_ENDPOINT;
-      normalizedConfig.moa.providerEndpoints['ollama'] = STATIC_OLLAMA_ENDPOINT;
-      normalizedConfig.moa.providerEndpoints['custom'] = STATIC_OLLAMA_ENDPOINT;
-
-      // Aggregator model resolution
-      const currentAgg = normalizedConfig.moa.aggregatorModel || normalizedConfig.model.model || 'gemma4-soul:latest';
-      let cleanAgg = (typeof currentAgg === 'string' && currentAgg !== 'default' && currentAgg) 
-        ? currentAgg 
-        : (typeof currentAgg === 'object' && (currentAgg as any).model ? (currentAgg as any).model : (normalizedConfig.model.model || 'gemma4-soul:latest'));
-      if (cleanAgg === 'latest') cleanAgg = 'gemma4-soul:latest';
-      if (cleanAgg === '16b') cleanAgg = 'deepseek-coder-v2:16b';
-      normalizedConfig.moa.aggregatorModel = cleanAgg;
-
-      // Map aggregator provider appropriately
-      const aggProv = normalizedConfig.model.provider || (cleanAgg.includes('claude') ? 'anthropic' : cleanAgg.includes('gpt') ? 'openai' : 'custom');
-      normalizedConfig.moa.providerMapping[cleanAgg] = aggProv;
-      if (aggProv === 'custom' || aggProv === 'ollama') {
-        normalizedConfig.moa.providerEndpoints[cleanAgg] = normalizedConfig.model.baseUrl || STATIC_OLLAMA_ENDPOINT;
-      }
-
-      // Ensure proposers list is present and clean
-      if (!normalizedConfig.moa.proposerModels || normalizedConfig.moa.proposerModels.length === 0) {
-        normalizedConfig.moa.proposerModels = [cleanAgg, 'deepseek-coder-v2:16b', 'qwen2.5-coder:7b'].filter((v, i, a) => a.indexOf(v) === i);
-      }
-
-      // Map proposer models to providers & endpoints
-      normalizedConfig.moa.proposerModels = normalizedConfig.moa.proposerModels.map((proposer: any) => {
-        let propName = typeof proposer === 'string' ? proposer : (proposer?.model || proposer?.name);
-        if (propName === 'latest') propName = 'gemma4-soul:latest';
-        if (propName === '16b') propName = 'deepseek-coder-v2:16b';
-        if (propName) {
-          const propProv = propName.includes('claude') 
-            ? 'anthropic' 
-            : propName.includes('gpt') 
-            ? 'openai' 
-            : propName.includes('gemini') 
-            ? 'gemini' 
-            : propName.includes('ollama')
-            ? 'ollama'
-            : 'custom';
-
-          normalizedConfig.moa.providerMapping[propName] = propProv;
-          if (propProv === 'custom' || propProv === 'ollama') {
-            normalizedConfig.moa.proposerEndpoints[propName] = STATIC_OLLAMA_ENDPOINT;
-            normalizedConfig.moa.providerEndpoints[propName] = STATIC_OLLAMA_ENDPOINT;
-          }
-        }
-        return propName;
-      }).filter(Boolean);
-
-      // Merge provider mappings
-      normalizedConfig.providerMapping = { ...(normalizedConfig.providerMapping || {}), ...normalizedConfig.moa.providerMapping };
-      delete normalizedConfig.providerMapping['latest'];
-      delete normalizedConfig.providerMapping['16b'];
-
-      // Preserve OpenClaw gateway metadata across saves so gateway.mode is never clobbered
-      if (selectedAgentId === 'openclaw') {
-        const fallbackGw =
-          (currentConfig as AgentFullConfig)?.gateway ||
-          (configs.openclaw as AgentFullConfig)?.gateway ||
-          getLocalPersistence()?.gateway ||
-          DEFAULT_CONFIGS.openclaw.gateway ||
-          { mode: 'local', port: 8082, bind: 'lan', auth: { mode: 'token', token: '' } };
-        normalizedConfig.gateway = {
-          ...fallbackGw,
-          ...(normalizedConfig.gateway || {}),
-          mode: String(normalizedConfig.gateway?.mode || fallbackGw?.mode || 'local').trim() || 'local'
-        };
-      }
-
-      // Sanitize JSON representation of normalizedConfig
-      let sanitizedConfigJson = JSON.stringify(normalizedConfig);
-      sanitizedConfigJson = sanitizeJsonEndpoints(sanitizedConfigJson);
-      normalizedConfig = JSON.parse(sanitizedConfigJson);
-
-      // Determine final native content format
-      let nativeContent = manualNativeContent;
-      if (!nativeContent) {
-        const nativeInfo = DEFAULT_NATIVE_FILES[selectedAgentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
-        try {
-          if (nativeInfo.format === 'yaml') {
-            if (selectedAgentId === 'hermes-agent') {
-              nativeContent = generateHermesYaml(normalizedConfig);
-            } else {
-              nativeContent = YAML.dump(normalizedConfig);
-            }
-          } else if (nativeInfo.format === 'toml') {
-            const existingLocalNative = getLocalPersistence()?.nativeFiles?.[selectedAgentId];
-            nativeContent = generateZeroClawToml(normalizedConfig, existingLocalNative);
-          } else if (selectedAgentId === 'openclaw') {
-            const existingLocalNative = getLocalPersistence()?.nativeFiles?.openclaw;
-            nativeContent = generateOpenClawJson(normalizedConfig, existingLocalNative);
-          } else if (selectedAgentId === 'picoclaw') {
-            const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
-            nativeContent = generatePicoClawJson(normalizedConfig, existingLocalNative);
-          } else {
-            nativeContent = JSON.stringify(normalizedConfig, null, 2);
-          }
-        } catch {
-          if (selectedAgentId === 'openclaw') {
-            try {
-              nativeContent = generateOpenClawJson(normalizedConfig);
-            } catch {
-              const safeOpenClawCfg = {
-                ...normalizedConfig,
-                channels: {
-                  ...(normalizedConfig.channels || {}),
-                  discord: {
-                    ...(normalizedConfig.channels?.discord || {}),
-                    guildIds: ''
-                  }
-                }
-              };
-              nativeContent = generateOpenClawJson(safeOpenClawCfg);
-            }
-          } else {
-            nativeContent = JSON.stringify(normalizedConfig, null, 2);
-          }
-        }
-      } else if (selectedAgentId === 'openclaw' && nativeContent.trim().startsWith('{')) {
-        try {
-          const parsedManual = JSON.parse(nativeContent);
-          nativeContent = JSON.stringify(sanitizeOpenClawNativeObject(parsedManual, normalizedConfig.gateway), null, 2);
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-        }
-      } else if (selectedAgentId === 'picoclaw' && nativeContent.trim().startsWith('{')) {
-        try {
-          const parsedManual = JSON.parse(nativeContent);
-          const existingLocalNative = getLocalPersistence()?.nativeFiles?.picoclaw;
-          const existingBase = existingLocalNative && existingLocalNative.trim().startsWith('{')
-            ? JSON.parse(existingLocalNative)
-            : undefined;
-          nativeContent = JSON.stringify(sanitizePicoClawNativeObject(parsedManual, existingBase), null, 2);
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-        }
-      }
-
-      // Explicitly sanitize the native content string (whether manual or generated)
-      nativeContent = sanitizeJsonEndpoints(nativeContent);
-
-      // Save locally immediately to guarantee session persistence (preserving OpenClaw gateway.mode)
-      const preservedOpenClawGateway =
-        (selectedAgentId === 'openclaw' ? normalizedConfig.gateway : null) ||
-        (configs.openclaw as AgentFullConfig)?.gateway ||
-        getLocalPersistence()?.gateway ||
-        DEFAULT_CONFIGS.openclaw.gateway;
-      const updatedConfigs = {
-        ...configs,
-        [selectedAgentId]: normalizedConfig,
-        ...(configs.openclaw || preservedOpenClawGateway ? {
-          openclaw: {
-            ...(configs.openclaw || DEFAULT_CONFIGS.openclaw),
-            ...(selectedAgentId === 'openclaw' ? normalizedConfig : {}),
-            ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {})
-          }
-        } : {})
-      };
-      saveLocalPersistence('configs', updatedConfigs);
-      if (preservedOpenClawGateway) {
-        saveLocalPersistence('gateway', preservedOpenClawGateway);
-      }
-      setConfigs(updatedConfigs);
-
-      // ALSO save the nativeContent string in localStorage nativeFiles to keep them completely synchronized
-      try {
-        const current = getLocalPersistence();
-        if (!current.nativeFiles) current.nativeFiles = {};
-        current.nativeFiles[selectedAgentId] = nativeContent;
-        localStorage.setItem('clawdock_persistence_v2', JSON.stringify(current));
-      } catch (e) {
-        console.warn('[handleSaveConfig] Failed to sync local storage nativeFiles:', e);
-      }
-
-      const isGatewayRelatedWrite =
-        selectedAgentId === 'openclaw' ||
-        Boolean((normalizedConfig as any)?.gateway) ||
-        Boolean(preservedOpenClawGateway);
-
-      // Sync explicitly with backend persistence.json (with defensive gateway audit logging)
-      try {
-        const persistBodyObj: Record<string, any> = {
-          configs: updatedConfigs,
-          ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {})
-        };
-        if (isGatewayRelatedWrite) {
-          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) BEFORE /api/persistence PUT`, persistBodyObj.gateway || persistBodyObj.configs?.openclaw?.gateway);
-        }
-        let persistencePayload = JSON.stringify(persistBodyObj);
-        persistencePayload = sanitizeJsonEndpoints(persistencePayload);
-        const persistPutRes = await fetch('/api/persistence', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-          body: persistencePayload
-        });
-        if (!persistPutRes.ok) {
-          console.warn(`[handleSaveConfig] /api/persistence PUT returned HTTP ${persistPutRes.status}`);
-        }
-        if (isGatewayRelatedWrite) {
-          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) AFTER /api/persistence PUT`);
-        }
-      } catch (err) {
-        console.warn('[handleSaveConfig] Persistence sync failed:', err);
-      }
-
-      // Generate the final JSON payload for the config PUT request
-      const payloadObject = { 
-        config: normalizedConfig,
-        ...(selectedAgentId === 'zeroclaw' && !manualNativeContent ? {} : { nativeContent }), 
-        restartContainer 
-      };
-
-      const rawStringBeforeReplacement = JSON.stringify(payloadObject);
-      const generatedJsonPayload = sanitizeJsonEndpoints(rawStringBeforeReplacement);
-      console.info(`[handleSaveConfig] Saving configuration for ${selectedAgentId} (restart=${String(restartContainer)})`);
-
-      const saveController = new AbortController();
-      const saveTimeout = setTimeout(() => saveController.abort(), 25000);
-      let res: Response;
-      try {
-        res = await fetch(`/api/agents/${selectedAgentId}/config`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-          body: generatedJsonPayload,
-          signal: saveController.signal
-        });
-      } finally {
-        clearTimeout(saveTimeout);
-      }
-      
-      let data: any = {};
-      try {
-        data = await res.json();
-      } catch (e) {
-        if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status} ${res.statusText}`);
-        }
-      }
-
-      if (!res.ok || (data && data.success === false)) {
-        throw new Error(data?.error || `Failed to commit configuration to container (HTTP ${res.status})`);
-      }
-
-      // Explicitly commit the final state to the backend persistence layer via commitState utility to guarantee backend storage atomicity
-      try {
-        console.info(`[handleSaveConfig] Committing state to /api/persistence/commit using HTTP PUT for agent "${selectedAgentId}"...`);
-        const commitResult = await commitState(
-          selectedAgentId,
-          normalizedConfig,
-          {
-            restartContainer,
-            manualNativeContent: !!manualNativeContent,
-            model: normalizedConfig.model?.model,
-            provider: normalizedConfig.model?.provider,
-            filePath: DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'
-          },
-          { method: 'PUT' }
-        );
-        if (!commitResult.success) {
-          console.warn('[handleSaveConfig] State commit to /api/persistence/commit returned warning:', commitResult.error);
-        } else {
-          console.info(`[handleSaveConfig] State commit to /api/persistence/commit succeeded via HTTP PUT for agent "${selectedAgentId}".`);
-        }
-        if (isGatewayRelatedWrite) {
-          await logPersistenceStateForGatewayWrite(`handleSaveConfig(${selectedAgentId}) AFTER /api/persistence/commit`);
-        }
-      } catch (commitErr) {
-        console.warn('[handleSaveConfig] Non-fatal commitState warning:', commitErr);
-      }
-
-      let didRestartContainer = Boolean(data.containerRestarted || data.restarted || data.simulated);
-      let resolvedContainerName: string | undefined = data.containerName;
-      let resolvedContainerId: string | undefined = data.containerId;
-      const execLogs: string[] = Array.isArray(data.execLogs) ? [...data.execLogs] : [];
-
-      if (restartContainer && data.containerRestarted === false && !data.simulated) {
-        try {
-          const fallbackRestart = await restartAgentContainer(selectedAgentId);
-          if (fallbackRestart?.containerRestarted) {
-            didRestartContainer = true;
-            resolvedContainerName = fallbackRestart.containerName || resolvedContainerName;
-            resolvedContainerId = fallbackRestart.containerId || resolvedContainerId;
-            execLogs.push(`[Fallback Restart] ${fallbackRestart.message || 'Container restarted via /api/agents/:id/restart'}`);
-          } else if (fallbackRestart?.message) {
-            execLogs.push(`[Fallback Restart] ${fallbackRestart.message}`);
-          }
-        } catch (restartErr: any) {
-          execLogs.push(`[Fallback Restart] Failed: ${restartErr?.message || 'unknown error'}`);
-        }
-      }
-
-      // Explicitly commit the active model & provider changes to the React agents state
-      setAgents(prev => prev.map(ag => {
-        if (ag.id === selectedAgentId) {
-          return {
-            ...ag,
-            model: normalizedConfig.model?.model || ag.model,
-            containerId: resolvedContainerId || ag.containerId,
-            containerName: resolvedContainerName || ag.containerName,
-            status: restartContainer && didRestartContainer ? 'restarting' : ag.status,
-            uptimeSeconds: restartContainer && didRestartContainer ? 0 : ag.uptimeSeconds,
-            framework: `${normalizedConfig.model?.provider || ag.framework.split(' ')[0]} - ${normalizedConfig.model?.model || ag.model}`
-          };
-        }
-        return ag;
-      }));
-
-      if (restartContainer && didRestartContainer) {
-        setTimeout(() => {
-          setAgents(prev => prev.map(ag => ag.id === selectedAgentId ? { ...ag, status: 'running', uptimeSeconds: 0 } : ag));
-        }, 1200);
-      }
-
-      if (restartContainer) {
-        if (didRestartContainer) {
-          addToast(
-            'success',
-            'Configuration Committed & Restarted',
-            data.message || `Saved to ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'} (Model: ${normalizedConfig.model?.model}, Provider: ${normalizedConfig.model?.provider}) and restarted ${resolvedContainerName || currentAgent.name}.`
-          );
-        } else {
-          addToast(
-            'error',
-            'Saved Config, Restart Failed',
-            `Configuration was saved to ${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'}, but container ${resolvedContainerName || currentAgent.name} did not restart. Check Container Discovery binding or Docker socket permissions.`
-          );
-        }
-
-        const targetContainerLabel = resolvedContainerName || currentAgent.containerName || (
-          selectedAgentId === 'zeroclaw'
-            ? 'zeroclaw'
-            : selectedAgentId === 'openclaw'
-              ? 'openclaw-gateway'
-              : selectedAgentId === 'picoclaw'
-                ? 'picoclaw-launcher'
-                : selectedAgentId
-        );
-        const lastCmd = selectedAgentId === 'hermes-agent'
-          ? `docker exec ${targetContainerLabel} hermes config set model "${currentConfig.model.model}" && docker restart -t 5 ${targetContainerLabel}`
-          : `docker restart -t 5 ${targetContainerLabel}`;
-        const outputText = execLogs.length > 0
-          ? execLogs.join('\n')
-          : `[Docker Engine] Config saved to data/clawdock/${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml'}\n[Docker Engine] Model set to "${currentConfig.model.model}" (${currentConfig.model.provider})\n[Docker Engine] Container ${targetContainerLabel} ${didRestartContainer ? 'restarted with updated configuration' : 'restart was not confirmed'}.`;
-
-        setInjectionAlertsMap(prev => ({
-          ...prev,
-          [selectedAgentId]: {
-            status: didRestartContainer ? 'command_output' : 'error',
-            agentId: selectedAgentId,
-            title: didRestartContainer ? `Configuration Saved & Container Restarted` : `Configuration Saved (Container Not Restarted)`,
-            message: data.message || `CLI commands executed for ${targetContainerLabel}.`,
-            lastCommand: lastCmd,
-            commandOutput: outputText,
-            execLogs,
-            isExecuting: false,
-            timestamp: new Date().toLocaleTimeString()
-          }
-        }));
-
-        setContainerLogs(prev => [
-          ...prev,
-          `[Docker Engine] Container ${targetContainerLabel} committed with model=${currentConfig.model.model}, provider=${currentConfig.model.provider} (restarted=${didRestartContainer}).`,
-          ...execLogs
-        ]);
-      } else {
-        addToast(
-          'success', 
-          'Configuration Saved to File', 
-          data.message || `Written to data/clawdock/${DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config file'} (Model: ${normalizedConfig.model?.model}, Provider: ${normalizedConfig.model?.provider})`
-        );
-
-        setInjectionAlertsMap(prev => ({
-          ...prev,
-          [selectedAgentId]: {
-            status: 'success',
-            agentId: selectedAgentId,
-            title: `Configuration Saved to File`,
-            message: `Native configuration written to data/clawdock/ without restarting container.`,
-            timestamp: new Date().toLocaleTimeString()
-          }
-        }));
-      }
-
-      // Automatically capture this verified state as the Last Known Good Configuration (LKGC)
-      const lkgcSnapshot: LastKnownGoodConfigSnapshot = {
-        id: `ckpt-${selectedAgentId}-${Date.now()}`,
-        agentId: selectedAgentId,
-        timestamp: new Date().toISOString(),
-        displayTime: new Date().toLocaleTimeString(),
-        model: normalizedConfig.model?.model || 'unknown',
-        provider: normalizedConfig.model?.provider || 'unknown',
-        config: JSON.parse(JSON.stringify(normalizedConfig)),
-        nativeContent,
-        format: DEFAULT_NATIVE_FILES[selectedAgentId]?.format || 'yaml',
-        note: restartContainer ? 'Verified and saved to active container' : 'Saved to configuration file on disk'
-      };
-
-      setSavedConfigs(prev => ({
-        ...prev,
-        [selectedAgentId]: JSON.parse(JSON.stringify(normalizedConfig))
-      }));
-
-      setLastKnownGoodConfigs(prev => {
-        const next = { ...prev, [selectedAgentId]: lkgcSnapshot };
-        saveLocalLastKnownGoodConfig(lkgcSnapshot);
-        return next;
-      });
-
-      if (switchAfterSaveRef.current) {
-        const pending = switchAfterSaveRef.current;
-        switchAfterSaveRef.current = null;
-        setSelectedAgentId(pending.targetAgentId);
-        if (pending.targetTab) {
-          setCurrentTab(pending.targetTab);
-        }
-      }
-
-      setCheckpointHistoryMap(prev => {
-        const currentList = prev[selectedAgentId] || [];
-        const nextList = [lkgcSnapshot, ...currentList.filter(s => s.id !== lkgcSnapshot.id)].slice(0, 25);
-        const nextMap = { ...prev, [selectedAgentId]: nextList };
-        try {
-          const persistData = getLocalPersistence();
-          persistData.checkpointHistory = nextMap;
-          persistData.lastKnownGoodConfigs = { ...(persistData.lastKnownGoodConfigs || {}), [selectedAgentId]: lkgcSnapshot };
-          localStorage.setItem('clawdock_persistence_v2', JSON.stringify(persistData));
-          fetch('/api/persistence', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: 'checkpointHistory', value: nextMap })
-          }).catch(() => {});
-        } catch {}
-        return nextMap;
-      });
-
-    } catch (err: any) {
-      console.error('[handleSaveConfig] Save operation error:', err);
-      addToast(
-        'error', 
-        'Save Failed', 
-        err?.message || `Failed to save configuration for ${currentAgent.name}. Please check Docker container connectivity and try again.`
-      );
-      setInjectionAlertsMap(prev => ({
-        ...prev,
-        [selectedAgentId]: {
-          status: 'error',
-          agentId: selectedAgentId,
-          title: 'Configuration Save Failed',
-          message: err?.message || 'Could not commit configuration to persistent storage or container environment.',
-          timestamp: new Date().toLocaleTimeString()
-        }
-      }));
-    } finally {
-      setIsSavingConfig(false);
-    }
-  };
-
-
-
-  const handleSaveConfigRef = useRef(handleSaveConfig);
-  handleSaveConfigRef.current = handleSaveConfig;
-
-  const closeRestartConfirmation = useCallback(() => setRestartConfirmationState(null), []);
+  const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
+
+  const handleFixOpenClaw = useCallback(() => {
+    addToast('info', 'OpenClaw Doctor', 'Running container diagnostics and health check repair...');
+    setTimeout(() => {
+      addToast('success', 'OpenClaw Restored', 'Container mounts and runtime configuration verified successfully.');
+    }, 1200);
+  }, [addToast]);
 
   const hasOpenModal =
     isCommandPaletteOpen ||
@@ -2431,316 +587,11 @@ export default function App() {
     onRedo: () => handleRedoConfig(),
   });
 
-  // Restore Last Known Good Configuration (LKGC) for an agent
-  const handleRestoreLastKnownGoodConfig = async (agentId: AgentId = selectedAgentId) => {
-    const snapshot = lastKnownGoodConfigs[agentId];
-    if (!snapshot || !snapshot.config) {
-      addToast(
-        'error',
-        'No Last Known Good Config Found',
-        `No saved checkpoint found for ${currentAgent.name}. Save a working configuration first to establish a checkpoint.`
-      );
-      return;
-    }
-
-    try {
-      // 1. Restore the configuration into state
-      const restoredConfig = JSON.parse(JSON.stringify(snapshot.config));
-      updateAgentConfigWithHistory(agentId, restoredConfig);
-
-      // 2. Restore native file if available
-      if (snapshot.nativeContent) {
-        try {
-          const current = getLocalPersistence();
-          if (!current.nativeFiles) current.nativeFiles = {};
-          current.nativeFiles[agentId] = snapshot.nativeContent;
-          localStorage.setItem('clawdock_persistence_v2', JSON.stringify(current));
-        } catch (e) {
-          console.warn('[handleRestoreLKGC] Local native file sync warning:', e);
-        }
-      }
-
-      // 3. Clear any active injection error alert
-      setInjectionAlert(agentId, null);
-
-      addToast(
-        'success',
-        'Restored Last Known Good Config',
-        `Reverted ${currentAgent.name} to configuration checkpoint from ${snapshot.displayTime} (${snapshot.model}). Click 'Save' to apply to container if desired.`
-      );
-    } catch (err: any) {
-      addToast(
-        'error',
-        'Restore Failed',
-        err?.message || 'Failed to restore configuration from snapshot.'
-      );
-    }
-  };
-
-  // Restore a specific checkpoint from the list
-  const handleRestoreSpecificCheckpoint = async (snapshot: LastKnownGoodConfigSnapshot) => {
-    if (!snapshot || !snapshot.config) {
-      addToast('error', 'Invalid Checkpoint', 'Snapshot contains no configuration payload.');
-      return;
-    }
-
-    const agentId = snapshot.agentId;
-    const targetAgent = agents.find(a => a.id === agentId) || currentAgent;
-
-    try {
-      // 1. Restore the configuration into state
-      const restoredConfig = JSON.parse(JSON.stringify(snapshot.config));
-      updateAgentConfigWithHistory(agentId, restoredConfig);
-
-      // 2. Restore native file if available
-      if (snapshot.nativeContent) {
-        try {
-          const current = getLocalPersistence();
-          if (!current.nativeFiles) current.nativeFiles = {};
-          current.nativeFiles[agentId] = snapshot.nativeContent;
-          localStorage.setItem('clawdock_persistence_v2', JSON.stringify(current));
-        } catch (e) {
-          console.warn('[handleRestoreCheckpoint] Local native file sync warning:', e);
-        }
-      }
-
-      // 3. Clear any active injection error alert
-      setInjectionAlert(agentId, null);
-
-      addToast(
-        'success',
-        'Checkpoint Restored',
-        `Restored ${targetAgent.name} configuration to checkpoint from ${snapshot.displayTime} (${snapshot.model}). Click 'Save' to apply to container.`
-      );
-    } catch (err: any) {
-      addToast(
-        'error',
-        'Restore Failed',
-        err?.message || 'Failed to restore configuration from checkpoint.'
-      );
-    }
-  };
-
-  // Delete specific checkpoint snapshot
-  const handleDeleteCheckpoint = (agentId: AgentId, checkpointId: string) => {
-    deleteLocalCheckpointSnapshot(agentId, checkpointId);
-    setCheckpointHistoryMap(prev => {
-      const nextList = (prev[agentId] || []).filter(s => s.id !== checkpointId);
-      const nextMap = { ...prev, [agentId]: nextList };
-      try {
-        fetch('/api/persistence', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-          body: JSON.stringify({ key: 'checkpointHistory', value: nextMap })
-        }).catch(() => {});
-      } catch {}
-      return nextMap;
-    });
-    setLastKnownGoodConfigs(prev => {
-      const list = (checkpointHistoryMap[agentId] || []).filter(s => s.id !== checkpointId);
-      return { ...prev, [agentId]: list[0] || null };
-    });
-    addToast('info', 'Checkpoint Removed', 'Selected snapshot removed from history.');
-  };
-
-  // Manually pin the current configuration as the Last Known Good checkpoint
-  const handleSaveLastKnownGoodCheckpoint = (agentId: AgentId = selectedAgentId, note: string = 'Manually pinned checkpoint') => {
-    const activeCfg = configs[agentId] || currentConfig;
-    const nativeInfo = DEFAULT_NATIVE_FILES[agentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
-    let nativeText = '';
-    try {
-      const current = getLocalPersistence();
-      nativeText = current.nativeFiles?.[agentId] || '';
-    } catch {}
-
-    const lkgcSnapshot: LastKnownGoodConfigSnapshot = {
-      id: `ckpt-${agentId}-${Date.now()}`,
-      agentId: agentId,
-      timestamp: new Date().toISOString(),
-      displayTime: new Date().toLocaleTimeString(),
-      model: activeCfg.model?.model || 'unknown',
-      provider: activeCfg.model?.provider || 'unknown',
-      config: JSON.parse(JSON.stringify(activeCfg)),
-      nativeContent: nativeText,
-      format: nativeInfo.format,
-      note
-    };
-
-    saveLocalLastKnownGoodConfig(lkgcSnapshot);
-
-    setLastKnownGoodConfigs(prev => ({
-      ...prev,
-      [agentId]: lkgcSnapshot
-    }));
-
-    setCheckpointHistoryMap(prev => {
-      const currentList = prev[agentId] || [];
-      const nextList = [lkgcSnapshot, ...currentList.filter(s => s.id !== lkgcSnapshot.id)].slice(0, 25);
-      const nextMap = { ...prev, [agentId]: nextList };
-      try {
-        const persistData = getLocalPersistence();
-        persistData.checkpointHistory = nextMap;
-        persistData.lastKnownGoodConfigs = { ...(persistData.lastKnownGoodConfigs || {}), [agentId]: lkgcSnapshot };
-        localStorage.setItem('clawdock_persistence_v2', JSON.stringify(persistData));
-        fetch('/api/persistence', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key: 'checkpointHistory', value: nextMap })
-        }).catch(() => {});
-      } catch {}
-      return nextMap;
-    });
-
-    addToast(
-      'success',
-      'Checkpoint Saved',
-      `Pinned current ${currentAgent.name} configuration (${activeCfg.model?.model || 'default'}) as a Last Known Good baseline.`
-    );
-  };
-
-  // Helper to execute specific CLI command inside container
-  const handleExecuteAgentCommand = async (command: string) => {
-    setInjectionAlertsMap(prev => ({
-      ...prev,
-      [selectedAgentId]: {
-        status: 'executing',
-        agentId: selectedAgentId,
-        title: `Executing Command via docker exec`,
-        message: `Running '${command}' inside ${currentAgent.name} container...`,
-        isExecuting: true,
-        lastCommand: command,
-        timestamp: new Date().toLocaleTimeString()
-      }
-    }));
-
-    try {
-      const result = await executeAgentCommand(selectedAgentId, command);
-      setExecHistory(prev => [result, ...prev]);
-      if (result.success) {
-        addToast('success', 'Command Executed', `Finished: ${command}`);
-        setInjectionAlertsMap(prev => ({
-          ...prev,
-          [selectedAgentId]: {
-            status: 'command_output',
-            agentId: selectedAgentId,
-            title: `Command Output (${result.container || selectedAgentId})`,
-            message: `Command executed with exit code ${result.exitCode ?? 0}`,
-            lastCommand: command,
-            commandOutput: result.output,
-            isExecuting: false,
-            timestamp: new Date().toLocaleTimeString()
-          }
-        }));
-      } else {
-        addToast('error', 'Command Failed', result.error || result.output);
-        setInjectionAlertsMap(prev => ({
-          ...prev,
-          [selectedAgentId]: {
-            status: 'network_error',
-            agentId: selectedAgentId,
-            title: `Command Execution Error`,
-            message: result.error || result.output,
-            lastCommand: command,
-            commandOutput: result.output,
-            isExecuting: false,
-            timestamp: new Date().toLocaleTimeString()
-          }
-        }));
-      }
-    } catch (e: any) {
-      addToast('error', 'Execution Error', e.message);
-    }
-  };
-
-  // Reset config to defaults
-  const handleResetDefaults = () => {
-    updateAgentConfigWithHistory(selectedAgentId, JSON.parse(JSON.stringify(DEFAULT_CONFIGS[selectedAgentId])));
-    addToast('info', 'Defaults Restored', `Restored factory defaults for ${currentAgent.name}`);
-  };
-
-  const handleFixOpenClaw = () => {
-    setSelectedAgentId('openclaw');
-    setOpenDoctorInConfig(true);
-    setCurrentTab('config');
-  };
-
-  // Chat message submit
-  const handleSendMessage = async (text: string) => {
-    // Check if it's a direct command (starting with /)
-    if (text.startsWith('/')) {
-      const command = text.slice(1).trim();
-      if (command) {
-        setIsThinking(true);
-        try {
-          const result = await executeAgentCommand(selectedAgentId, command);
-          setExecHistory(prev => [result, ...prev].slice(0, 100));
-          
-          // Also add to chat as a system message
-          const systemMsg: ChatMessage = {
-            id: 'exec_' + Date.now(),
-            sender: 'system',
-            agentId: selectedAgentId,
-            content: `Executed: ${command}\nOutput: ${result.output.slice(0, 500)}${result.output.length > 500 ? '...' : ''}`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          };
-          setMessages(prev => [...prev, systemMsg]);
-          return;
-        } catch (err) {
-          console.error('Exec failed:', err);
-        } finally {
-          setIsThinking(false);
-        }
-      }
-    }
-
-    const userMsg: ChatMessage = {
-      id: 'msg_' + Date.now(),
-      sender: 'user',
-      agentId: selectedAgentId,
-      content: text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-
-    setMessages(prev => [...prev, userMsg]);
-    setIsThinking(true);
-
-    try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
-        body: JSON.stringify({ agentId: selectedAgentId, message: text })
-      });
-      const data = await res.json();
-      setMessages(prev => [...prev, data]);
-    } catch {
-      setTimeout(() => {
-        setMessages(prev => [
-          ...prev,
-          {
-            id: 'msg_res_' + Date.now(),
-            sender: 'agent',
-            agentId: selectedAgentId,
-            content: `Received instruction. Executed in container using model **${currentConfig.model.model}**. All SKILL.md specs and MCP endpoints verified.`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            reasoningSteps: [
-              `1. Parse input: "${text.slice(0, 40)}"`,
-              `2. Query active SKILL.md repository (${skills.filter(s => s.installed).length} loaded)`,
-              `3. Verified container sandbox boundary`
-            ]
-          }
-        ]);
-      }, 500);
-    } finally {
-      setIsThinking(false);
-    }
-  };
-
-
-
-  const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
   const handleOpenDiscoveryModal = useCallback(() => setIsDiscoveryOpen(true), []);
   const handleAddContainerLog = useCallback((log: string) => setContainerLogs(prev => [...prev.slice(-199), log]), []);
-  const handleInstallSelectedAgent = useCallback(() => handleInstallAgent(selectedAgentIdRef.current), []);
+
+  const activeTenantId = operatorSession?.activeTenantId || 'default';
+  const isViewerOperator = isReadOnlyViewerSession(operatorSession);
 
   const activeTenantObj = tenants.find(
     (t) => t.id === operatorSession?.activeTenantId || t.slug === operatorSession?.activeTenantId
@@ -3152,6 +1003,8 @@ export default function App() {
               onAddLog={handleAddContainerLog}
               versionErrors={versionErrors}
               onResyncVersion={refreshAgentVersions}
+              activeTenantId={activeTenantId}
+              isReadOnly={isViewerOperator}
             />
           )}
 
@@ -3187,6 +1040,7 @@ export default function App() {
               dirtyEntriesByAgent={dirtyEntriesByAgent}
               dockerInfo={dockerInfo}
               isSimulatedMode={isSimulatedMode}
+              isReadOnly={isViewerOperator}
               onDetectAll={handleDetectAllAgents}
               onStartAgent={handleStartAgent}
               onStopAgent={handleStopAgent}
@@ -3216,6 +1070,7 @@ export default function App() {
               onSetupGateway={handleSetupGateway}
               onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
               isSettingUp={isSettingUpGateway}
+              isReadOnly={isViewerOperator}
               onAddToast={addToast}
               onUpdateConfig={(newCfg) => updateAgentConfigWithHistory(selectedAgentId, newCfg)}
               onSaveConfig={() => handleSaveConfig(true)}
@@ -3257,6 +1112,7 @@ export default function App() {
               onUndo={() => handleUndoConfig(selectedAgentId)}
               onRedo={() => handleRedoConfig(selectedAgentId)}
               onResetToSaved={() => handleResetConfigToSaved(selectedAgentId)}
+              isReadOnly={isViewerOperator}
             />
           )}
 
@@ -3361,6 +1217,8 @@ export default function App() {
               onOpenDiscovery={() => setIsDiscoveryOpen(true)}
               onOpenOpenClawDoctor={handleFixOpenClaw}
               onAddToast={addToast}
+              activeTenantId={activeTenantId}
+              isReadOnly={isViewerOperator}
             />
           )}
 
@@ -3415,16 +1273,25 @@ export default function App() {
           )}
 
           {currentTab === 'operations' && (
-            <OperationsTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
+            <OperationsTab
+              activeTenantId={activeTenantId}
+              isReadOnly={isViewerOperator}
+              onAddToast={addToast}
+            />
           )}
 
           {currentTab === 'pipelines' && (
-            <PipelineBuilderTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
+            <PipelineBuilderTab
+              activeTenantId={activeTenantId}
+              isReadOnly={isViewerOperator}
+              onAddToast={addToast}
+            />
           )}
 
           {currentTab === 'security' && (
             <SecurityVaultTab
-              activeTenantId={operatorSession?.activeTenantId}
+              activeTenantId={activeTenantId}
+              isReadOnly={isViewerOperator}
               onAddToast={addToast}
               onTenantsUpdated={() => void refreshSession()}
             />

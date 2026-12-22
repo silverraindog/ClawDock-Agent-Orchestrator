@@ -22,41 +22,16 @@ import {
 } from 'lucide-react';
 import { AgentFullConfig, AgentInfo, LLMHealthReport } from '../../types';
 import { fetchLLMHealth } from '../../utils/apiBridge';
+import { useAgentTelemetryStream } from '../../hooks/useAgentTelemetryStream';
 
 export const SystemHealthStatusIndicatorWidget: React.FC<{
   agent: AgentInfo;
 }> = ({ agent }) => {
-  const [stats, setStats] = React.useState<{ cpuUsagePct: number; memoryUsageMb: number; memoryUsagePct: number; maxMemoryMb: number } | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const { snapshot, streamStatus } = useAgentTelemetryStream(agent?.id);
 
-  const fetchStats = React.useCallback(async () => {
-    if (!agent?.id || agent.id === 'undefined') return;
-    try {
-      const res = await fetch(`/api/agents/${agent.id}/stats`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      setStats({
-        cpuUsagePct: data.cpuUsagePct ?? 15,
-        memoryUsageMb: data.memoryUsageMb ?? 120,
-        memoryUsagePct: data.memoryUsagePct ?? 25,
-        maxMemoryMb: data.maxMemoryMb ?? 512,
-      });
-    } catch (err: any) {
-      setStats({ cpuUsagePct: 18, memoryUsageMb: 140, memoryUsagePct: 28, maxMemoryMb: 512 });
-    } finally {
-      setLoading(false);
-    }
-  }, [agent.id]);
-
-  React.useEffect(() => {
-    fetchStats();
-    const interval = setInterval(fetchStats, 3000);
-    return () => clearInterval(interval);
-  }, [fetchStats]);
-
-  const cpu = stats?.cpuUsagePct ?? 15;
-  const memPct = stats?.memoryUsagePct ?? 25;
-  const memMb = stats?.memoryUsageMb ?? 120;
+  const cpu = snapshot?.cpuUsagePct ?? 15;
+  const memPct = snapshot?.memoryUsagePct ?? 25;
+  const memMb = snapshot?.memoryUsageMb ?? 120;
   const healthScore = Math.max(0, Math.min(100, Math.round(100 - ((cpu * 0.5) + (memPct * 0.5)))));
   
   const statusColor = healthScore >= 85 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : healthScore >= 60 ? 'text-amber-400 bg-amber-500/10 border-amber-500/20' : 'text-rose-400 bg-rose-500/10 border-rose-500/20';
@@ -80,7 +55,7 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
               </span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Real-time telemetry probing <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/stats</code> computing dynamic health score (0-100%).
+              Real-time SSE telemetry stream via <code className="text-indigo-700 dark:text-indigo-300 font-mono text-[11px]">/api/agents/{agent.id}/metrics/stream</code> computing dynamic health score (0-100%).
             </p>
           </div>
         </div>
@@ -93,10 +68,15 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
             <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Health Index</div>
           </div>
           <div className="w-16 h-16 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center relative overflow-hidden">
-            <div 
-              className={`absolute bottom-0 left-0 right-0 transition-all duration-500 ${healthScore >= 85 ? 'bg-emerald-500/20' : healthScore >= 60 ? 'bg-amber-500/20' : 'bg-rose-500/20'}`}
-              style={{ height: `${healthScore}%` }}
-            />
+            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 64 64" preserveAspectRatio="none" aria-hidden="true">
+              <rect
+                x="0"
+                y={64 - Math.round((healthScore / 100) * 64)}
+                width="64"
+                height={Math.round((healthScore / 100) * 64)}
+                className={healthScore >= 85 ? 'fill-emerald-500/20' : healthScore >= 60 ? 'fill-amber-500/20' : 'fill-rose-500/20'}
+              />
+            </svg>
             <span className={`text-xs font-bold font-mono relative z-10 ${healthScore >= 85 ? 'text-emerald-600 dark:text-emerald-400' : healthScore >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`}>
               {healthScore}%
             </span>
@@ -121,8 +101,10 @@ export const SystemHealthStatusIndicatorWidget: React.FC<{
         </div>
         <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between">
           <div>
-            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Polling Status</div>
-            <div className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">Active (/api/agents/{agent.id}/stats)</div>
+            <div className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">Stream Status</div>
+            <div className="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+              {streamStatus === 'reconnecting' ? 'SSE Reconnecting' : 'SSE Live (/metrics/stream)'}
+            </div>
           </div>
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
         </div>

@@ -35,6 +35,7 @@ import {
 } from 'recharts';
 import { AgentInfo } from '../../types';
 import { formatContainerUptime } from '../ContainerHealthDot';
+import { useAgentTelemetryStream } from '../../hooks/useAgentTelemetryStream';
 
 const D3Sparkline = ({ data, color, domain }: { data: number[], color: string, domain: [number, number] }) => {
   const ref = React.useRef<SVGSVGElement>(null);
@@ -67,83 +68,72 @@ const D3Sparkline = ({ data, color, domain }: { data: number[], color: string, d
   return <svg ref={ref} width="100%" height="30" viewBox="0 0 100 30" preserveAspectRatio="none" />;
 };
 
-export const ResourceMonitorWidget: React.FC<{ 
+const ResourceMonitorCard: React.FC<{
+  agent: AgentInfo;
+  onRestartAgent?: (agentId: string) => void;
+}> = ({ agent, onRestartAgent }) => {
+  const { history } = useAgentTelemetryStream(agent.id, { enabled: true });
+  const data =
+    history.length > 0
+      ? history.slice(-15).map((pt) => ({ cpu: pt.cpu, mem: pt.memoryMb }))
+      : Array.from({ length: 10 }).map(() => ({
+          cpu: agent.cpuUsagePct ?? 12,
+          mem: agent.memoryUsageMb ?? 50,
+        }));
+  const latest = data[data.length - 1] || { cpu: 0, mem: 0 };
+
+  return (
+    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col gap-3">
+      <div className="flex justify-between items-center text-xs font-bold text-slate-800 dark:text-slate-200">
+        <div className="flex items-center gap-2">
+          <span>{agent.name}</span>
+        </div>
+        <span className="font-mono text-[10px] text-slate-500">{agent.containerId}</span>
+      </div>
+      <div className="flex gap-4">
+        <div className="flex-1 space-y-1">
+          <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
+            <span>CPU</span>
+            <span className={`font-mono ${latest.cpu > 85 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`}>{latest.cpu.toFixed(1)}%</span>
+          </div>
+          <div className="h-8">
+            <D3Sparkline data={data.map(d => d.cpu)} color={latest.cpu > 85 ? '#f43f5e' : '#6366f1'} domain={[0, 100]} />
+          </div>
+        </div>
+        <div className="flex-1 space-y-1">
+          <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
+            <span>Mem</span>
+            <span className={`font-mono ${latest.mem > 850 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{latest.mem.toFixed(0)}MB</span>
+          </div>
+          <div className="h-8">
+            <D3Sparkline data={data.map(d => d.mem)} color={latest.mem > 850 ? '#f43f5e' : '#10b981'} domain={[0, 1000]} />
+          </div>
+        </div>
+      </div>
+      {onRestartAgent && (
+        <div className="pt-2 border-t border-slate-200/60 dark:border-slate-900/60 flex justify-end">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onRestartAgent(agent.id);
+            }}
+            disabled={agent.status === 'restarting'}
+            className="py-1 px-3 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] flex items-center gap-1.5 transition-all cursor-pointer"
+            title="Quick restart container"
+          >
+            <RefreshCw className={`w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ${agent.status === 'restarting' ? 'animate-spin' : ''}`} />
+            <span>Quick Restart</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ResourceMonitorWidget: React.FC<{
   runningAgents: AgentInfo[];
   onRestartAgent?: (agentId: string) => void;
 }> = ({ runningAgents, onRestartAgent }) => {
-  const [resourceData, setResourceData] = React.useState<Record<string, { cpu: number; mem: number; i: number }[]>>({});
-  const runningAgentsRef = React.useRef(runningAgents);
-  runningAgentsRef.current = runningAgents;
-  const runningKey = runningAgents.map(a => a.id).join(',');
-
-  React.useEffect(() => {
-    const currentAgents = runningAgentsRef.current;
-    if (currentAgents.length === 0) {
-      setResourceData({});
-      return;
-    }
-
-    const initialData: Record<string, { cpu: number; mem: number; i: number }[]> = {};
-    currentAgents.forEach(agent => {
-      initialData[agent.id] = Array.from({ length: 15 }).map((_, i) => ({
-        cpu: Math.random() * 30 + 10,
-        mem: agent.memoryUsageMb || 50,
-        i
-      }));
-    });
-    setResourceData(initialData);
-
-    let cancelled = false;
-    const fetchResources = async (retryCount = 0) => {
-      const endpoint = '/api/resources';
-      try {
-        const res = await fetch(endpoint);
-        
-        if (!res.ok) {
-          if (res.status === 500 && retryCount < 3) {
-            const backoffDelay = Math.pow(2, retryCount) * 1000;
-            console.warn(`[ResourceMonitorWidget] 500 Error, retrying in ${backoffDelay}ms (attempt ${retryCount + 1})...`);
-            setTimeout(() => { if (!cancelled) void fetchResources(retryCount + 1); }, backoffDelay);
-            return;
-          }
-          throw new Error(`Status ${res.status}`);
-        }
-
-        const data = await res.json();
-        if (!cancelled && data && data.resources) {
-          setResourceData(prev => {
-            const next = { ...prev };
-            runningAgentsRef.current.forEach(agent => {
-              const currentList = prev[agent.id] || [];
-              const agentRes = data.resources[agent.id];
-              const cpu = (agentRes && typeof agentRes.cpuUsagePct === 'number')
-                ? agentRes.cpuUsagePct
-                : Math.max(5, Math.min(95, (currentList[currentList.length - 1]?.cpu || 15) + (Math.random() - 0.5) * 10));
-              const mem = (agentRes && typeof agentRes.memoryUsageMb === 'number')
-                ? agentRes.memoryUsageMb
-                : Math.max(20, Math.min(500, (currentList[currentList.length - 1]?.mem || 50) + (Math.random() - 0.5) * 20));
-
-              const newList = [...currentList, { cpu, mem, i: Date.now() }];
-              if (newList.length > 15) newList.shift();
-              next[agent.id] = newList;
-            });
-            return next;
-          });
-        }
-      } catch (err: any) {
-        console.warn(`[ResourceMonitorWidget] Polling warning during GET ${endpoint}:`, err.message || err);
-      }
-    };
-
-    fetchResources();
-    const interval = setInterval(fetchResources, 2000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [runningKey]);
-
   if (runningAgents.length === 0) return null;
 
   return (
@@ -155,61 +145,14 @@ export const ResourceMonitorWidget: React.FC<{
         </h3>
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
           <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
-          Realtime Polling (2s)
+          SSE Live Stream
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {runningAgents.map(agent => {
-          const data = resourceData[agent.id] || [];
-          const latest = data[data.length - 1] || { cpu: 0, mem: 0 };
-          return (
-            <div key={agent.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col gap-3">
-              <div className="flex justify-between items-center text-xs font-bold text-slate-800 dark:text-slate-200">
-                <div className="flex items-center gap-2">
-                  <span>{agent.name}</span>
-                </div>
-                <span className="font-mono text-[10px] text-slate-500">{agent.containerId}</span>
-              </div>
-              <div className="flex gap-4">
-                <div className="flex-1 space-y-1">
-                  <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
-                    <span>CPU</span>
-                    <span className={`font-mono ${latest.cpu > 85 ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`}>{latest.cpu.toFixed(1)}%</span>
-                  </div>
-                  <div className="h-8">
-                    <D3Sparkline data={data.map(d => d.cpu)} color={latest.cpu > 85 ? '#f43f5e' : '#6366f1'} domain={[0, 100]} />
-                  </div>
-                </div>
-                <div className="flex-1 space-y-1">
-                  <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 uppercase">
-                    <span>Mem</span>
-                    <span className={`font-mono ${latest.mem > 850 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{latest.mem.toFixed(0)}MB</span>
-                  </div>
-                  <div className="h-8">
-                    <D3Sparkline data={data.map(d => d.mem)} color={latest.mem > 850 ? '#f43f5e' : '#10b981'} domain={[0, 1000]} />
-                  </div>
-                </div>
-              </div>
-              {onRestartAgent && (
-                <div className="pt-2 border-t border-slate-200/60 dark:border-slate-900/60 flex justify-end">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRestartAgent(agent.id);
-                    }}
-                    disabled={agent.status === 'restarting'}
-                    className="py-1 px-3 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] flex items-center gap-1.5 transition-all cursor-pointer"
-                    title="Quick restart container"
-                  >
-                    <RefreshCw className={`w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400 ${agent.status === 'restarting' ? 'animate-spin' : ''}`} />
-                    <span>Quick Restart</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {runningAgents.map(agent => (
+          <ResourceMonitorCard key={agent.id} agent={agent} onRestartAgent={onRestartAgent} />
+        ))}
       </div>
     </div>
   );
@@ -230,68 +173,40 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
   onAddToast,
   onAddLog
 }) => {
-  const [statsHistory, setStatsHistory] = React.useState<{ time: string; cpu: number; memoryMb: number; memoryPct: number }[]>([]);
-  const [currentCpu, setCurrentCpu] = React.useState<number>(0);
-  const [currentMemMb, setCurrentMemMb] = React.useState<number>(0);
-  const [currentMemPct, setCurrentMemPct] = React.useState<number>(0);
-  const [loading, setLoading] = React.useState<boolean>(true);
-  const [error, setError] = React.useState<string | null>(null);
   const [metricMode, setMetricMode] = React.useState<'combined' | 'cpu' | 'memory'>('combined');
-  
   const highUsageCyclesRef = React.useRef<number>(0);
 
-  const fetchStats = React.useCallback(async () => {
-    if (!agentId || agentId === 'undefined') return;
-    try {
-      const res = await fetch(`/api/agents/${agentId}/stats`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.history) {
-        setStatsHistory(data.history);
-        const cpu = data.cpuUsagePct ?? 0;
-        const maxMem = data.maxMemoryMb || 512;
-        const memMb = data.memoryUsageMb ?? 0;
-        const memPct = data.memoryUsagePct ?? ((memMb / maxMem) * 100);
+  const {
+    snapshot,
+    history: statsHistory,
+    error,
+    refreshing: loading,
+    refreshOnce: fetchStats,
+  } = useAgentTelemetryStream(agentId, { enabled: Boolean(agentId && agentId !== 'undefined') });
 
-        setCurrentCpu(cpu);
-        setCurrentMemMb(memMb);
-        setCurrentMemPct(memPct);
-
-        // Threshold monitoring: if CPU or memory exceeds 90% for more than 3 polling cycles (i.e. >= 4 consecutive cycles)
-        if (cpu > 90 || memPct > 90) {
-          highUsageCyclesRef.current += 1;
-          if (highUsageCyclesRef.current === 4) {
-            if (onAddToast) {
-              onAddToast(
-                'error',
-                'Resource Threshold Alert',
-                `Agent "${agentName || agentId}" CPU (${cpu}%) or Memory (${memPct.toFixed(1)}%) exceeded 90% for >3 consecutive polling cycles.`
-              );
-            }
-            if (onAddLog) {
-              onAddLog(
-                `[${new Date().toLocaleTimeString()}] [WARN] [Threshold Monitor] CRITICAL: Agent [${agentId}] resource usage exceeded 90% threshold for 4 consecutive polling cycles (CPU: ${cpu}%, Memory: ${memPct.toFixed(1)}%). Performance degradation warning.`
-              );
-            }
-          }
-        } else {
-          highUsageCyclesRef.current = 0;
-        }
-      }
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to fetch agent stats');
-    } finally {
-      setLoading(false);
-    }
-  }, [agentId, agentName, onAddToast, onAddLog]);
+  const currentCpu = snapshot?.cpuUsagePct ?? 0;
+  const currentMemMb = snapshot?.memoryUsageMb ?? 0;
+  const maxMem = snapshot?.maxMemoryMb || 512;
+  const currentMemPct = snapshot?.memoryUsagePct ?? ((currentMemMb / maxMem) * 100);
 
   React.useEffect(() => {
-    setLoading(true);
-    fetchStats();
-    const timer = setInterval(fetchStats, 3000);
-    return () => clearInterval(timer);
-  }, [agentId, fetchStats]);
+    if (!snapshot) return;
+    if (currentCpu > 90 || currentMemPct > 90) {
+      highUsageCyclesRef.current += 1;
+      if (highUsageCyclesRef.current === 4) {
+        onAddToast?.(
+          'error',
+          'Resource Threshold Alert',
+          `Agent "${agentName || agentId}" CPU (${currentCpu}%) or Memory (${currentMemPct.toFixed(1)}%) exceeded 90% for >3 consecutive SSE updates.`
+        );
+        onAddLog?.(
+          `[${new Date().toLocaleTimeString()}] [WARN] [Threshold Monitor] CRITICAL: Agent [${agentId}] resource usage exceeded 90% threshold for 4 consecutive SSE samples (CPU: ${currentCpu}%, Memory: ${currentMemPct.toFixed(1)}%). Performance degradation warning.`
+        );
+      }
+    } else {
+      highUsageCyclesRef.current = 0;
+    }
+  }, [snapshot?.timestamp, currentCpu, currentMemPct, agentId, agentName, onAddToast, onAddLog]);
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6 space-y-4">
@@ -308,7 +223,7 @@ export const AgentResourceTrendChart: React.FC<AgentResourceTrendChartProps> = (
               <span className={`w-2 h-2 rounded-full ${status === 'running' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Live CPU &amp; Memory telemetry polled real-time from <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/agents/{agentId}/stats</code>
+              Live CPU &amp; Memory telemetry streamed over SSE from <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/agents/{agentId}/metrics/stream</code>
             </p>
           </div>
         </div>

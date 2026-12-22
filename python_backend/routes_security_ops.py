@@ -663,10 +663,25 @@ def delete_rbac_session(session_id: str, request: Request):
 # ==========================
 # Backup Scheduler Endpoints
 # ==========================
+def _resolve_backup_tenant(request: Request, tenant_param: Optional[str] = None, body_tenant: Optional[str] = None) -> Optional[str]:
+    cand = (tenant_param or body_tenant or "").strip()
+    if cand == "all":
+        return None
+    if cand:
+        return cand
+    sess = _get_session(request)
+    if sess and sess.get("activeTenantId"):
+        return str(sess["activeTenantId"])
+    return None
+
+
 @router.get("/api/backups")
-def get_backups():
+def get_backups(request: Request, tenantId: Optional[str] = None):
     cfg = _read_json(_safe_child("backup-schedule.json"), {"enabled": False, "preset": "daily", "retentionCount": 14, "includeAuditLog": True, "includeVaultCiphertext": True, "storageLabel": "local:data/clawdock/backups", "lastRunAt": None, "nextRunAt": None})
     index = _read_json(_safe_child("backups/index.json"), [])
+    scope = _resolve_backup_tenant(request, tenantId)
+    if scope:
+        index = [m for m in index if (m.get("tenantId") or "default") == scope]
     return {"success": True, "schedule": cfg, "snapshots": index}
 
 
@@ -689,14 +704,15 @@ def post_backups_run(request: Request, payload: Dict[str, Any] = Body(default={}
     denied = _require_rbac(request, "backups:restore")
     if denied:
         return denied
+    tenant_id = _resolve_backup_tenant(request, None, payload.get("tenantId")) or "default"
     snap_id = f"bkp_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
     file_name = f"{snap_id}.json"
-    envelope = {"format": "clawdock-backup-v1", "id": snap_id, "label": str(payload.get("label") or "Manual Snapshot")[:80], "trigger": "manual", "createdAt": _now_iso(), "sections": ["audit"], "data": {"audit": query_audit_logs(limit=100)}}
+    envelope = {"format": "clawdock-backup-v1", "id": snap_id, "label": str(payload.get("label") or "Manual Snapshot")[:80], "trigger": "manual", "tenantId": tenant_id, "createdAt": _now_iso(), "sections": ["audit"], "data": {"audit": query_audit_logs(limit=100, tenant_id=tenant_id)}}
     raw = json.dumps(envelope, indent=2)
     target = _safe_child(f"backups/{file_name}")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(raw, encoding="utf-8")
-    meta = {"id": snap_id, "fileName": file_name, "label": envelope["label"], "trigger": "manual", "createdAt": envelope["createdAt"], "sizeBytes": len(raw.encode("utf-8")), "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "sections": ["audit"], "verified": True}
+    meta = {"id": snap_id, "fileName": file_name, "label": envelope["label"], "trigger": "manual", "tenantId": tenant_id, "createdAt": envelope["createdAt"], "sizeBytes": len(raw.encode("utf-8")), "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(), "sections": ["audit"], "verified": True}
     idx_path = _safe_child("backups/index.json")
     idx = [meta, *_read_json(idx_path, [])]
     _write_json(idx_path, idx)
@@ -704,12 +720,13 @@ def post_backups_run(request: Request, payload: Dict[str, Any] = Body(default={}
 
 
 @router.post("/api/backups/{backup_id}/verify")
-def post_backup_verify(backup_id: str):
+def post_backup_verify(backup_id: str, request: Request, tenantId: Optional[str] = None):
     if not SAFE_ID_RE.match(backup_id):
         return JSONResponse(status_code=404, content={"success": False, "error": "Snapshot not found."})
     idx = _read_json(_safe_child("backups/index.json"), [])
     meta = next((m for m in idx if m.get("id") == backup_id), None)
-    if not meta:
+    scope = _resolve_backup_tenant(request, tenantId)
+    if not meta or (scope and (meta.get("tenantId") or "default") != scope):
         return JSONResponse(status_code=404, content={"success": False, "error": "Snapshot not found."})
     file_path = _safe_child(f"backups/{Path(meta['fileName']).name}")
     if not file_path.exists():
@@ -720,11 +737,11 @@ def post_backup_verify(backup_id: str):
 
 
 @router.post("/api/backups/{backup_id}/restore")
-def post_backup_restore(backup_id: str, request: Request):
+def post_backup_restore(backup_id: str, request: Request, tenantId: Optional[str] = None):
     denied = _require_rbac(request, "backups:restore")
     if denied:
         return denied
-    v = post_backup_verify(backup_id)
+    v = post_backup_verify(backup_id, request, tenantId)
     if isinstance(v, JSONResponse):
         return v
     if not v["valid"]:
@@ -733,12 +750,13 @@ def post_backup_restore(backup_id: str, request: Request):
 
 
 @router.get("/api/backups/{backup_id}/download")
-def get_backup_download(backup_id: str):
+def get_backup_download(backup_id: str, request: Request, tenantId: Optional[str] = None):
     if not SAFE_ID_RE.match(backup_id):
         return JSONResponse(status_code=404, content={"success": False, "error": "Snapshot not found."})
     idx = _read_json(_safe_child("backups/index.json"), [])
     meta = next((m for m in idx if m.get("id") == backup_id), None)
-    if not meta:
+    scope = _resolve_backup_tenant(request, tenantId)
+    if not meta or (scope and (meta.get("tenantId") or "default") != scope):
         return JSONResponse(status_code=404, content={"success": False, "error": "Snapshot not found."})
     file_path = _safe_child(f"backups/{Path(meta['fileName']).name}")
     if not file_path.exists():
@@ -747,14 +765,15 @@ def get_backup_download(backup_id: str):
 
 
 @router.delete("/api/backups/{backup_id}")
-def delete_backup(backup_id: str, request: Request):
+def delete_backup(backup_id: str, request: Request, tenantId: Optional[str] = None):
     denied = _require_rbac(request, "backups:restore")
     if denied:
         return denied
     idx_path = _safe_child("backups/index.json")
     idx = _read_json(idx_path, [])
     target = next((m for m in idx if m.get("id") == backup_id), None)
-    if not target:
+    scope = _resolve_backup_tenant(request, tenantId)
+    if not target or (scope and (target.get("tenantId") or "default") != scope):
         return JSONResponse(status_code=404, content={"success": False, "error": "Snapshot not found."})
     fp = _safe_child(f"backups/{Path(target['fileName']).name}")
     if fp.exists():
@@ -769,7 +788,8 @@ def delete_backup(backup_id: str, request: Request):
 def _build_compliance(framework: str = "ALL", tenant_id: Optional[str] = None) -> Dict[str, Any]:
     vault = _vault_status_payload()
     rbac = _read_json(_safe_child("rbac.json"), {"operators": []})
-    backups = _read_json(_safe_child("backups/index.json"), [])
+    all_backups = _read_json(_safe_child("backups/index.json"), [])
+    backups = [m for m in all_backups if not tenant_id or tenant_id == "all" or (m.get("tenantId") or "default") == tenant_id]
     audit = query_audit_logs(limit=200, tenant_id=tenant_id)
     controls = [
         {"id": "SOC2-CC6.1", "framework": "SOC2", "title": "Encrypted Secrets Storage (AES-256-GCM)", "status": "pass" if vault["initialized"] else "warn", "evidence": f"Vault secrets={vault['secretCount']}"},

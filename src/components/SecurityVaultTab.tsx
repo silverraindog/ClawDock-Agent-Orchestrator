@@ -22,9 +22,10 @@ interface SecurityVaultTabProps {
   activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
   onTenantsUpdated?: () => void;
+  isReadOnly?: boolean;
 }
 
-export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenantId, onAddToast, onTenantsUpdated }) => {
+export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenantId, onAddToast, onTenantsUpdated, isReadOnly = false }) => {
   const [subTab, setSubTab] = useState<SecuritySubTab>('vault');
   const [showAllTenants, setShowAllTenants] = useState(false);
 
@@ -59,16 +60,28 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
   const [framework, setFramework] = useState('ALL');
   const [report, setReport] = useState<any>(null);
 
-  const effectiveTenantId = showAllTenants ? undefined : (activeTenantId || rbacStatus?.session?.activeTenantId || 'default');
+  const effectiveTenantId = showAllTenants ? 'all' : (activeTenantId || rbacStatus?.session?.activeTenantId || 'default');
+  const sessionPermissions: string[] = Array.isArray(rbacStatus?.session?.permissions) ? rbacStatus.session.permissions : [];
+  const hasPerm = (perm: string) => {
+    if (isReadOnly) return false;
+    if (!rbacStatus?.session) return true;
+    return sessionPermissions.includes(perm);
+  };
+  const isViewerMode = isReadOnly || rbacStatus?.session?.role === 'viewer';
+  const canVaultWrite = hasPerm('vault:write');
+  const canVaultRead = hasPerm('vault:read');
+  const canManageRbac = hasPerm('rbac:manage');
+  const canManageBackups = hasPerm('backups:restore');
 
   const loadAll = async (fw = framework, tenantScope = effectiveTenantId) => {
+    const apiScope = tenantScope === 'all' ? undefined : tenantScope;
     try {
       const [vs, rs, ops, bk, cmp] = await Promise.all([
-        vaultApi.list(tenantScope),
+        vaultApi.list(apiScope),
         rbacApi.status(),
         rbacApi.operators(),
-        backupsApi.list(),
-        complianceApi.report(fw, tenantScope),
+        backupsApi.list(tenantScope),
+        complianceApi.report(fw, apiScope),
       ]);
       setVaultStatus(vs.status || null);
       setSecrets(vs.secrets || []);
@@ -162,12 +175,20 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs">
+          {isViewerMode && (
+            <span
+              data-testid="security-viewer-readonly-badge"
+              className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono font-semibold text-[11px]"
+            >
+              Read-Only Viewer Mode
+            </span>
+          )}
           {activeTenantId && (
             <button
               type="button"
               onClick={() => setShowAllTenants((v) => !v)}
               className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]"
-              title="Toggle between active workspace vault secrets and all workspaces"
+              title="Toggle between active workspace vault secrets/backups and all workspaces"
             >
               Scope: {showAllTenants ? 'All Workspaces' : activeTenantId}
             </button>
@@ -249,12 +270,18 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 <input
                   type="password"
                   value={vaultPassphrase}
+                  disabled={isViewerMode && !vaultStatus?.initialized}
                   onChange={(e) => setVaultPassphrase(e.target.value)}
                   placeholder="Enter passphrase or configure CLAWDOCK_VAULT_KEY"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
                 />
               </div>
-              <button type="submit" className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+              <button
+                type="submit"
+                disabled={isViewerMode}
+                title={isViewerMode ? 'Read-only viewer role cannot initialize or unlock vault secrets' : undefined}
+                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
+              >
                 {vaultStatus?.initialized ? 'Unlock Vault' : 'Initialize Vault'}
               </button>
             </form>
@@ -265,17 +292,19 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 <input
                   type="text"
                   value={secretName}
+                  disabled={!canVaultWrite}
                   onChange={(e) => setSecretName(e.target.value)}
                   placeholder="OPENAI_API_KEY"
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-48 font-mono"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-48 font-mono disabled:opacity-50"
                 />
               </div>
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">Category</label>
                 <select
                   value={secretCategory}
+                  disabled={!canVaultWrite}
                   onChange={(e) => setSecretCategory(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
                 >
                   <option value="llm">LLM Provider Key</option>
                   <option value="webhook">Webhook / PagerDuty</option>
@@ -291,12 +320,18 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 <input
                   type="password"
                   value={secretValue}
+                  disabled={!canVaultWrite}
                   onChange={(e) => setSecretValue(e.target.value)}
                   placeholder="Paste API key or routing token..."
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono disabled:opacity-50"
                 />
               </div>
-              <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">
+              <button
+                type="submit"
+                disabled={!canVaultWrite}
+                title={!canVaultWrite ? 'Read-only role lacks vault:write permission' : undefined}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
+              >
                 <Plus className="w-3.5 h-3.5" />
                 Store Secret
               </button>
@@ -322,7 +357,8 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={!vaultStatus?.unlocked}
+                      disabled={!vaultStatus?.unlocked || !canVaultRead}
+                      title={!canVaultRead ? 'Current role cannot reveal secret values' : undefined}
                       onClick={async () => {
                         if (revealedMap[sec.id]) {
                           setRevealedMap((prev) => {
@@ -335,18 +371,19 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                         const res = await vaultApi.reveal(sec.id);
                         setRevealedMap((prev) => ({ ...prev, [sec.id]: res.value }));
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       {revealedMap[sec.id] ? 'Hide' : 'Reveal'}
                     </button>
                     <button
                       type="button"
+                      disabled={!canVaultWrite}
                       onClick={async () => {
                         await vaultApi.remove(sec.id);
                         await loadAll();
                       }}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -581,6 +618,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 <input
                   type="checkbox"
                   checked={Boolean(backupSchedule?.enabled)}
+                  disabled={!canManageBackups}
                   onChange={async (e) => {
                     await backupsApi.updateSchedule({ enabled: e.target.checked });
                     await loadAll();
@@ -590,11 +628,12 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
               </label>
               <select
                 value={backupSchedule?.preset || 'daily'}
+                disabled={!canManageBackups}
                 onChange={async (e) => {
                   await backupsApi.updateSchedule({ preset: e.target.value });
                   await loadAll();
                 }}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
               >
                 <option value="hourly">Hourly</option>
                 <option value="every_6h">Every 6 Hours</option>
@@ -602,26 +641,29 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 <option value="weekly">Weekly</option>
               </select>
               <span className="text-slate-500 font-mono">
-                Retention: {backupSchedule?.retentionCount ?? 14} · Target: {backupSchedule?.storageLabel}
+                Workspace: {showAllTenants ? 'All' : (activeTenantId || rbacStatus?.session?.activeTenantId || 'default')} · Retention: {backupSchedule?.retentionCount ?? 14}
               </span>
             </div>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={backupLabel}
+                disabled={!canManageBackups}
                 onChange={(e) => setBackupLabel(e.target.value)}
                 placeholder="Snapshot label..."
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-44 disabled:opacity-50"
               />
               <button
                 type="button"
+                disabled={!canManageBackups}
                 onClick={async () => {
-                  await backupsApi.runNow(backupLabel || 'Manual Snapshot');
+                  const targetTenant = activeTenantId || rbacStatus?.session?.activeTenantId || 'default';
+                  await backupsApi.runNow(backupLabel || 'Manual Snapshot', targetTenant);
                   setBackupLabel('');
-                  onAddToast?.('success', 'Snapshot Created', 'SHA-256 verified backup archive saved.');
+                  onAddToast?.('success', 'Snapshot Created', `SHA-256 verified backup saved for workspace "${targetTenant}".`);
                   await loadAll();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
               >
                 Create Snapshot Now
               </button>
@@ -631,14 +673,18 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
           <div className="space-y-2">
             {snapshots.length === 0 ? (
               <div className="p-6 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
-                No backup snapshots stored yet. Click "Create Snapshot Now" to archive configs, audit logs, and encrypted vault ciphertext.
+                No backup snapshots stored yet for {showAllTenants ? 'any workspace' : `workspace "${effectiveTenantId}"`}. Click "Create Snapshot Now" to archive configs, audit logs, and encrypted vault ciphertext.
               </div>
             ) : (
               snapshots.map((snap) => (
                 <div key={snap.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      {snap.label} <span className="font-mono text-[10px] text-slate-500">({snap.trigger})</span>
+                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>{snap.label}</span>
+                      <span className="font-mono text-[10px] text-slate-500">({snap.trigger})</span>
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-mono text-[10px]">
+                        {snap.tenantId || 'default'}
+                      </span>
                     </div>
                     <div className="font-mono text-[11px] text-slate-500">
                       {new Date(snap.createdAt).toLocaleString()} · {(snap.sizeBytes / 1024).toFixed(1)} KB · sha256:{snap.sha256.slice(0, 12)}…
@@ -648,7 +694,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                     <button
                       type="button"
                       onClick={async () => {
-                        const res = await backupsApi.verify(snap.id);
+                        const res = await backupsApi.verify(snap.id, effectiveTenantId);
                         onAddToast?.(res.valid ? 'success' : 'error', 'Integrity Check', res.valid ? 'SHA-256 checksum verified.' : 'Checksum mismatch!');
                       }}
                       className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700"
@@ -656,7 +702,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                       Verify
                     </button>
                     <a
-                      href={`/api/backups/${encodeURIComponent(snap.id)}/download`}
+                      href={`/api/backups/${encodeURIComponent(snap.id)}/download${effectiveTenantId ? `?tenantId=${encodeURIComponent(effectiveTenantId)}` : ''}`}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700"
                     >
                       <Download className="w-3 h-3" />
@@ -664,22 +710,24 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                     </a>
                     <button
                       type="button"
+                      disabled={!canManageBackups}
                       onClick={async () => {
-                        const res = await backupsApi.restore(snap.id);
+                        const res = await backupsApi.restore(snap.id, effectiveTenantId);
                         onAddToast?.('success', 'Snapshot Restored', `Sections: ${res.restoredSections.join(', ')}`);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <RotateCcw className="w-3 h-3" />
                       Restore
                     </button>
                     <button
                       type="button"
+                      disabled={!canManageBackups}
                       onClick={async () => {
-                        await backupsApi.remove(snap.id);
+                        await backupsApi.remove(snap.id, effectiveTenantId);
                         await loadAll();
                       }}
-                      className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg"
+                      className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg disabled:opacity-35 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

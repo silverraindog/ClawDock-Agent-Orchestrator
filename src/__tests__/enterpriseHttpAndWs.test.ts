@@ -670,9 +670,23 @@ describe('Live Express HTTP + RBAC + Pipeline + Rate Limit Integration', () => {
     const firstChunk = await reader.read();
     const sseText = new TextDecoder().decode(firstChunk.value);
     sseController.abort();
+    expect(sseText).toContain('retry: 2500');
     expect(sseText).toContain('event: metrics');
     expect(sseText).toContain('"agentId":"hermes-agent"');
     expect(sseText).toContain('"cpuUsagePct":18.4');
+
+    const logSseController = new AbortController();
+    const logSseRes = await fetch(`${baseUrl}/api/agents/hermes-agent/logs/stream?tail=12`, {
+      signal: logSseController.signal,
+    });
+    expect(logSseRes.status).toBe(200);
+    expect(logSseRes.headers.get('content-type')).toContain('text/event-stream');
+    const logReader = logSseRes.body!.getReader();
+    const firstLogChunk = await logReader.read();
+    const logSseText = new TextDecoder().decode(firstLogChunk.value);
+    logSseController.abort();
+    expect(logSseText).toContain('event: meta');
+    expect(logSseText).toContain('event: log');
 
     // 2. Tenant-scoped pipelines
     const pipeRes = await fetch(`${baseUrl}/api/pipelines`, {

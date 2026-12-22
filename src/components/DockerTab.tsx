@@ -37,42 +37,21 @@ import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
 import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
 import { SelectedContainerMetricsDrawer } from './dashboard/SelectedContainerMetricsDrawer';
+// SSE stream endpoint: /metrics/stream
+
+import { useAgentTelemetryStream } from '../hooks/useAgentTelemetryStream';
 
 interface ContainerStatsChartProps {
   agent: AgentInfo;
 }
 
 export const ContainerStatsChart: React.FC<ContainerStatsChartProps> = ({ agent }) => {
-  const [history, setHistory] = useState<{ time: string; cpu: number; memory: number }[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchMetrics = async () => {
-    try {
-      const res = await fetch(`/api/agents/${agent.id}/metrics`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      
-      if (data.success && data.history) {
-        // Map backend history to chart format
-        const chartData = data.history.map((h: any) => ({
-          time: h.time || new Date().toLocaleTimeString(),
-          cpu: h.cpu,
-          memory: h.memoryMb || h.memory
-        }));
-        setHistory(chartData.slice(-15)); // Keep last 15 points
-        setError(null);
-      }
-    } catch (err: any) {
-      console.warn(`[ContainerStatsChart] Failed to fetch metrics for ${agent.id}:`, err.message);
-      setError(err.message);
-    }
-  };
-
-  useEffect(() => {
-    fetchMetrics();
-    const interval = setInterval(fetchMetrics, 3000);
-    return () => clearInterval(interval);
-  }, [agent.id, agent.status]);
+  const { history: rawHistory, error } = useAgentTelemetryStream(agent.id, { enabled: true });
+  const history = rawHistory.slice(-15).map((h) => ({
+    time: h.time,
+    cpu: h.cpu,
+    memory: h.memoryMb,
+  }));
 
   const latestCpu = history.length > 0 ? history[history.length - 1].cpu : 0;
   const latestMem = history.length > 0 ? history[history.length - 1].memory : 0;
@@ -140,6 +119,8 @@ interface DockerTabProps {
   onOpenDiscovery: () => void;
   onOpenOpenClawDoctor: () => void;
   onAddToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  activeTenantId?: string;
+  isReadOnly?: boolean;
 }
 
 export const DockerTab: React.FC<DockerTabProps> = ({
@@ -155,7 +136,9 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   onRefreshDetect,
   onOpenDiscovery,
   onOpenOpenClawDoctor,
-  onAddToast
+  onAddToast,
+  activeTenantId,
+  isReadOnly = false,
 }) => {
   const [copiedCompose, setCopiedCompose] = useState(false);
   const [logFilter, setLogFilter] = useState('');
@@ -415,8 +398,9 @@ volumes:
               <button
                 id="docker-tab-restart-all-btn"
                 onClick={onRestartAllContainers}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
-                title="Restart all running/stopped agent containers"
+                disabled={isReadOnly}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                title={isReadOnly ? 'Read-only viewer role cannot restart containers' : 'Restart all running/stopped agent containers'}
               >
                 <RotateCw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>Restart All Containers</span>
@@ -425,9 +409,9 @@ volumes:
             <button
               id="docker-tab-cleanup-btn"
               onClick={handleDockerCleanup}
-              disabled={isCleaningUp}
-              title="Execute 'docker system prune -f' to reclaim space from unused containers, networks, and dangling images"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              disabled={isCleaningUp || isReadOnly}
+              title={isReadOnly ? 'Read-only viewer role cannot prune Docker resources' : "Execute 'docker system prune -f' to reclaim space from unused containers, networks, and dangling images"}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <Trash2 className={`w-3.5 h-3.5 text-rose-600 dark:text-rose-400 ${isCleaningUp ? 'animate-pulse' : ''}`} />
               <span>{isCleaningUp ? 'Pruning...' : 'Cleanup'}</span>
@@ -685,7 +669,9 @@ volumes:
                       <button
                         id={`docker-agent-stop-btn-${agent.id}`}
                         onClick={() => onStopAgent(agent.id)}
-                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition-colors"
+                        disabled={isReadOnly}
+                        title={isReadOnly ? 'Read-only viewer role cannot stop containers' : 'Stop Container'}
+                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 border border-amber-500/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Square className="w-3 h-3 fill-current" />
                         Stop
@@ -694,7 +680,9 @@ volumes:
                       <button
                         id={`docker-agent-start-btn-${agent.id}`}
                         onClick={() => onStartAgent(agent.id)}
-                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/30 transition-colors"
+                        disabled={isReadOnly}
+                        title={isReadOnly ? 'Read-only viewer role cannot start containers' : 'Start Container'}
+                        className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         Start
@@ -705,9 +693,9 @@ volumes:
                     <button
                       id={`docker-agent-restart-btn-${agent.id}`}
                       onClick={() => onRestartAgent(agent.id)}
-                      disabled={agent.status === 'restarting'}
-                      className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white hover:bg-indigo-500/20 border border-indigo-500/30 transition-colors disabled:opacity-50"
-                      title={agent?.status === 'running' ? `Restart ${agent?.name || 'Agent'} Container` : `Start / Restart ${agent?.name || 'Agent'} Container`}
+                      disabled={agent.status === 'restarting' || isReadOnly}
+                      className="flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white hover:bg-indigo-500/20 border border-indigo-500/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={isReadOnly ? 'Read-only viewer role cannot restart containers' : (agent?.status === 'running' ? `Restart ${agent?.name || 'Agent'} Container` : `Start / Restart ${agent?.name || 'Agent'} Container`)}
                     >
                       <RotateCw className={`w-3 h-3 ${agent.status === 'restarting' ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
                       <span>{agent.status === 'restarting' ? 'Restarting...' : 'Restart'}</span>
@@ -715,8 +703,9 @@ volumes:
 
                     <button
                       onClick={() => onInstallAgent(agent.id)}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors"
-                      title="Pull latest image & recreate"
+                      disabled={isReadOnly}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={isReadOnly ? 'Read-only viewer role cannot pull images' : 'Pull latest image & recreate'}
                     >
                       <RotateCw className="w-3 h-3" />
                       Re-pull
@@ -726,8 +715,9 @@ volumes:
                       <button
                         id="openclaw-card-doctor-fix-btn"
                         onClick={onOpenOpenClawDoctor}
-                        className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
-                        title="Review OpenClaw doctor"
+                        disabled={isReadOnly}
+                        className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={isReadOnly ? 'Read-only viewer role' : 'Review OpenClaw doctor'}
                       >
                         <RotateCw className="w-3.5 h-3.5" />
                         <span>Open doctor</span>
@@ -751,7 +741,8 @@ volumes:
             agent={currentAgent}
             isOpen={isDrawerOpen}
             onClose={() => setIsDrawerOpen(false)}
-            onRestartAgent={onRestartAgent}
+            onRestartAgent={isReadOnly ? undefined : onRestartAgent}
+            activeTenantId={activeTenantId}
           />
         )}
       </div>

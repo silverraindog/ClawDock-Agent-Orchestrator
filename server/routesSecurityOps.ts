@@ -314,11 +314,22 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   // ==========================
   // Automated Backup Scheduler
   // ==========================
-  router.get('/api/backups', (_req, res) => {
+  const resolveBackupTenantScope = (req: express.Request): string | undefined => {
+    const q = typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : '';
+    if (q === 'all') return undefined;
+    if (q) return q;
+    const b = typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim() : '';
+    if (b === 'all') return undefined;
+    if (b) return b;
+    return rbacStore.getSessionFromRequest(req)?.activeTenantId;
+  };
+
+  router.get('/api/backups', (req, res) => {
+    const tenantScope = resolveBackupTenantScope(req);
     res.json({
       success: true,
       schedule: deps.backupScheduler.getConfig(),
-      snapshots: deps.backupScheduler.listSnapshots(),
+      snapshots: deps.backupScheduler.listSnapshots(tenantScope),
     });
   });
 
@@ -329,7 +340,11 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
 
   router.post('/api/backups/run', rbacStore.requirePermission('backups:restore'), (req, res) => {
     const label = String(req.body?.label || 'Manual Snapshot').trim().slice(0, 80);
-    const snapshot = deps.backupScheduler.createSnapshot(label, 'manual');
+    const tenantId =
+      (typeof req.body?.tenantId === 'string' && req.body.tenantId.trim() && req.body.tenantId.trim() !== 'all'
+        ? req.body.tenantId.trim()
+        : rbacStore.getSessionFromRequest(req)?.activeTenantId) || 'default';
+    const snapshot = deps.backupScheduler.createSnapshot(label, 'manual', tenantId);
     auditStore.append({
       action: 'backup.create',
       category: 'system',
@@ -337,8 +352,8 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
       outcome: 'success',
       status: 201,
       requestId: getRequestId(req),
-      tenantId: rbacStore.getSessionFromRequest(req)?.activeTenantId || 'default',
-      summary: `Created verified backup snapshot "${snapshot.label}" (${snapshot.sizeBytes} bytes)`,
+      tenantId,
+      summary: `Created verified backup snapshot "${snapshot.label}" for workspace ${tenantId} (${snapshot.sizeBytes} bytes)`,
     });
     res.status(201).json({
       success: true,
@@ -348,13 +363,14 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   });
 
   router.post('/api/backups/:id/verify', (req, res) => {
-    const result = deps.backupScheduler.verifySnapshot(req.params.id);
+    const result = deps.backupScheduler.verifySnapshot(req.params.id, resolveBackupTenantScope(req));
     if (!result.ok) return res.status(404).json({ success: false, error: result.error });
     res.json({ success: true, ...result });
   });
 
   router.post('/api/backups/:id/restore', rbacStore.requirePermission('backups:restore'), (req, res) => {
-    const result = deps.backupScheduler.restoreSnapshot(req.params.id);
+    const tenantScope = resolveBackupTenantScope(req);
+    const result = deps.backupScheduler.restoreSnapshot(req.params.id, tenantScope);
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     auditStore.append({
       action: 'backup.restore',
@@ -363,14 +379,14 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
       outcome: 'success',
       status: 200,
       requestId: getRequestId(req),
-      tenantId: rbacStore.getSessionFromRequest(req)?.activeTenantId || 'default',
+      tenantId: result.tenantId || tenantScope || 'default',
       summary: `Restored backup snapshot "${result.label}" (${result.restoredSections.join(', ')})`,
     });
     res.json({ success: true, ...result });
   });
 
   router.get('/api/backups/:id/download', (req, res) => {
-    const found = deps.backupScheduler.readSnapshotRaw(req.params.id);
+    const found = deps.backupScheduler.readSnapshotRaw(req.params.id, resolveBackupTenantScope(req));
     if (!found) return res.status(404).json({ success: false, error: 'Snapshot not found.' });
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="${found.meta.fileName}"`);
@@ -378,7 +394,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   });
 
   router.delete('/api/backups/:id', rbacStore.requirePermission('backups:restore'), (req, res) => {
-    const deleted = deps.backupScheduler.deleteSnapshot(req.params.id);
+    const deleted = deps.backupScheduler.deleteSnapshot(req.params.id, resolveBackupTenantScope(req));
     if (!deleted) return res.status(404).json({ success: false, error: 'Snapshot not found.' });
     res.json({ success: true });
   });
@@ -391,7 +407,7 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     const fw = allowed.includes(String(fwRaw)) ? (String(fwRaw) as ComplianceFramework | 'ALL') : 'ALL';
     const tenantFilter = typeof tenantIdRaw === 'string' && tenantIdRaw.trim() ? tenantIdRaw.trim() : undefined;
     const counts = deps.getAgentCounts();
-    const backups = deps.backupScheduler.listSnapshots();
+    const backups = deps.backupScheduler.listSnapshots(tenantFilter);
     const bkpCfg = deps.backupScheduler.getConfig();
     const audit = auditStore.query({ limit: 200, tenantId: tenantFilter });
     return generateComplianceReport(

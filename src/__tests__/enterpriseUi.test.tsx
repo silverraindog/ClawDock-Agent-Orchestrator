@@ -360,9 +360,30 @@ describe('Selected Dashboard Card & Deep Telemetry Drawer', () => {
     expect(html).toContain('data-testid="drawer-mem-threshold-badge"');
     expect(html).toContain('CPU: Elevated');
     expect(html).toContain('MEM: Critical');
+    expect(html).toContain('data-testid="drawer-stream-status"');
     expect(html).toContain('SSE Live');
     expect(html).toContain('data-testid="drawer-live-log-tail"');
     expect(html).toContain('High memory watermark reached');
+  });
+
+  it('uses SSE EventSource streams instead of 3s or 5s setInterval HTTP polling in telemetry drawer and DockerTab chart', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const drawerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/dashboard/SelectedContainerMetricsDrawer.tsx'),
+      'utf8'
+    );
+    const dockerTabSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/DockerTab.tsx'),
+      'utf8'
+    );
+
+    expect(drawerSrc).toContain('/metrics/stream');
+    expect(drawerSrc).toContain('/logs/stream');
+    expect(drawerSrc).not.toMatch(/setInterval\([^)]*fetchMetrics/);
+    expect(drawerSrc).not.toMatch(/setInterval\([^)]*fetchLogTail/);
+    expect(dockerTabSrc).toContain('/metrics/stream');
+    expect(dockerTabSrc).not.toMatch(/setInterval\([^)]*fetchMetrics/);
   });
 
   it('renders .dashboard-card.selected and expandable telemetry hint on selected container card in DockerTab', () => {

@@ -32,9 +32,10 @@ type OpsSubTab = 'anomalies' | 'playbooks' | 'federation' | 'webhooks' | 'metric
 interface OperationsTabProps {
   activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  isReadOnly?: boolean;
 }
 
-export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, onAddToast }) => {
+export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, onAddToast, isReadOnly = false }) => {
   const [subTab, setSubTab] = useState<OpsSubTab>('anomalies');
   const [loading, setLoading] = useState(false);
   const [showAllTenants, setShowAllTenants] = useState(false);
@@ -193,6 +194,11 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {isReadOnly && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[11px] font-mono font-semibold">
+              Read-Only Viewer
+            </span>
+          )}
           {activeTenantId && (
             <button
               type="button"
@@ -266,12 +272,13 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
               </div>
               <button
                 type="button"
+                disabled={isReadOnly}
                 onClick={async () => {
                   const res = await opsApi.evaluatePlaybooks();
                   onAddToast?.('info', 'Playbooks Evaluated', `Triggered ${res.triggeredCount || 0} remediation playbook(s).`);
                   await loadAll();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
               >
                 Run Check
               </button>
@@ -344,13 +351,14 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
             </div>
             <button
               type="button"
+              disabled={isReadOnly}
               onClick={async () => {
                 const next = !scheduler.autoEvaluateEnabled;
                 const res = await opsApi.setPlaybookScheduler(next);
                 if (res.scheduler) setScheduler(res.scheduler);
                 onAddToast?.('info', 'Auto-Remediation Updated', next ? 'Background 30s evaluator active.' : 'Background evaluator paused.');
               }}
-              className={`px-3 py-1.5 rounded-lg font-semibold border ${
+              className={`px-3 py-1.5 rounded-lg font-semibold border disabled:opacity-45 disabled:cursor-not-allowed ${
                 scheduler.autoEvaluateEnabled
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
@@ -364,18 +372,20 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
               <label className="block text-[11px] text-slate-500 mb-1">Playbook Name</label>
               <input
                 type="text"
+                disabled={isReadOnly}
                 value={newPbName}
                 onChange={(e) => setNewPbName(e.target.value)}
                 placeholder="e.g. Auto-snapshot on error burst"
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
               />
             </div>
             <div>
               <label className="block text-[11px] text-slate-500 mb-1">Trigger</label>
               <select
                 value={newPbTrigger}
+                disabled={isReadOnly}
                 onChange={(e) => setNewPbTrigger(e.target.value)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
               >
                 <option value="agent_down">Agent Down / Warning</option>
                 <option value="error_spike">Log Error Spike</option>
@@ -388,16 +398,17 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
               <label className="block text-[11px] text-slate-500 mb-1">Threshold</label>
               <input
                 type="number"
+                disabled={isReadOnly}
                 value={newPbThreshold}
                 onChange={(e) => setNewPbThreshold(Number(e.target.value))}
-                className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
               />
             </div>
             <label className="inline-flex items-center gap-1.5 pb-1.5 cursor-pointer">
-              <input type="checkbox" checked={newPbDryRun} onChange={(e) => setNewPbDryRun(e.target.checked)} />
+              <input type="checkbox" disabled={isReadOnly} checked={newPbDryRun} onChange={(e) => setNewPbDryRun(e.target.checked)} />
               <span>Dry-Run Safe</span>
             </label>
-            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+            <button type="submit" disabled={isReadOnly} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold">
               <Plus className="w-3.5 h-3.5" />
               Add Playbook
             </button>
@@ -412,21 +423,23 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           await opsApi.updatePlaybook(pb.id, { dryRun: !pb.dryRun });
                           await loadAll();
                         }}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${pb.dryRun ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30'}`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border disabled:opacity-45 ${pb.dryRun ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30'}`}
                       >
                         {pb.dryRun ? 'DRY-RUN' : 'LIVE'}
                       </button>
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           await opsApi.updatePlaybook(pb.id, { enabled: !pb.enabled });
                           await loadAll();
                         }}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${pb.enabled ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30' : 'bg-slate-200 dark:bg-slate-800 text-slate-500 border-slate-700'}`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border disabled:opacity-45 ${pb.enabled ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30' : 'bg-slate-200 dark:bg-slate-800 text-slate-500 border-slate-700'}`}
                       >
                         {pb.enabled ? 'ENABLED' : 'PAUSED'}
                       </button>
@@ -440,23 +453,25 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           const res = await opsApi.runPlaybook(pb.id);
                           onAddToast?.('success', 'Playbook Executed', `Status: ${res.execution.status}`);
                           await loadAll();
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
                       >
                         <Play className="w-3 h-3" />
                         Run
                       </button>
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           await opsApi.deletePlaybook(pb.id);
                           await loadAll();
                         }}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -547,7 +562,12 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 className="w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
-            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+            <button
+              type="submit"
+              disabled={isReadOnly}
+              title={isReadOnly ? 'Read-only viewer role cannot register nodes' : 'Register node'}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               <Plus className="w-3.5 h-3.5" />
               Register Node
             </button>
@@ -581,33 +601,39 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={isReadOnly}
+                    title={isReadOnly ? 'Read-only viewer role cannot probe federation nodes' : 'Probe node'}
                     onClick={async () => {
                       const res = await opsApi.probeNode(node.id);
                       onAddToast?.('info', `Probed ${node.name}`, res.detail);
                       await loadAll();
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Probe
                   </button>
                   <button
                     type="button"
+                    disabled={isReadOnly}
+                    title={isReadOnly ? 'Read-only viewer role cannot cordon federation nodes' : 'Toggle cordon'}
                     onClick={async () => {
                       await opsApi.updateNode(node.id, { cordoned: !node.cordoned });
                       await loadAll();
                     }}
-                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {node.cordoned ? 'Uncordon' : 'Cordon'}
                   </button>
                   {node.kind !== 'local-docker' && (
                     <button
                       type="button"
+                      disabled={isReadOnly}
+                      title={isReadOnly ? 'Read-only viewer role cannot delete federation nodes' : 'Delete node'}
                       onClick={async () => {
                         await opsApi.deleteNode(node.id);
                         await loadAll();
                       }}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 ml-auto"
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 ml-auto disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -678,7 +704,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 className="w-36 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
-            <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+            <button type="submit" disabled={isReadOnly} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold">
               <Plus className="w-3.5 h-3.5" />
               Add Webhook
             </button>
@@ -706,22 +732,24 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           const res = await opsApi.testWebhook(wh.id);
                           onAddToast?.(res.delivery?.status === 'delivered' ? 'success' : 'info', 'Webhook Test', res.delivery?.message);
                           await loadAll();
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
                       >
                         Send Test
                       </button>
                       <button
                         type="button"
+                        disabled={isReadOnly}
                         onClick={async () => {
                           await opsApi.deleteWebhook(wh.id);
                           await loadAll();
                         }}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 ml-auto"
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed ml-auto"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

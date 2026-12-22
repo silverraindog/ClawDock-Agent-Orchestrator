@@ -974,7 +974,9 @@ router.get(
       (res as any).flushHeaders();
     }
 
+    let closed = false;
     const writeEvent = (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
       try {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       } catch {
@@ -982,18 +984,33 @@ router.get(
       }
     };
 
+    try {
+      res.write('retry: 2500\n\n');
+    } catch {}
+
     writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
 
     const interval = setInterval(() => {
       writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
     }, 2500);
 
+    const keepalive = setInterval(() => {
+      if (closed || res.writableEnded) return;
+      try {
+        res.write(': keepalive\n\n');
+      } catch {}
+    }, 15000);
+
     const cleanup = () => {
+      if (closed) return;
+      closed = true;
       clearInterval(interval);
+      clearInterval(keepalive);
     };
 
     req.on('close', cleanup);
     req.on('end', cleanup);
+    res.on('close', cleanup);
   }
 );
 

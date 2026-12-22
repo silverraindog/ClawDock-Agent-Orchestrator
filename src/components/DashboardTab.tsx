@@ -79,6 +79,8 @@ interface DashboardTabProps {
   onAddLog?: (log: string) => void;
   versionErrors?: Record<string, boolean>;
   onResyncVersion?: (agentId?: string) => void;
+  activeTenantId?: string;
+  isReadOnly?: boolean;
 }
 
 
@@ -100,7 +102,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onAddToast,
   onAddLog,
   versionErrors,
-  onResyncVersion
+  onResyncVersion,
+  activeTenantId,
+  isReadOnly = false,
 }) => {
   const runningAgents = React.useMemo(
     () => allAgents.filter(a => a.status === 'running'),
@@ -315,7 +319,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <button
                 id="install-agent-docker-btn"
                 onClick={onInstallAgent}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-colors shadow-lg shadow-indigo-500/20"
+                disabled={isReadOnly}
+                title={isReadOnly ? 'Read-only viewer role cannot deploy containers' : 'Deploy agent in Docker'}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm transition-colors shadow-lg shadow-indigo-500/20"
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>Deploy in Docker</span>
@@ -442,14 +448,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Agent Swarm Orchestration Control Hub (All agent cards with Quick Restart action) */}
       <AgentControlHub 
         agents={allAgents} 
-        onRestartAgent={onRestartAgent}
+        onRestartAgent={isReadOnly ? undefined : onRestartAgent}
         selectedAgentId={agent.id}
         onSelectAgent={onSelectAgent}
         presets={presets}
-        onApplyPresetToAgent={onApplyPresetToAgent}
+        onApplyPresetToAgent={isReadOnly ? undefined : onApplyPresetToAgent}
         onAddToast={onAddToast}
         versionErrors={versionErrors}
         onResyncVersion={onResyncVersion}
+        activeTenantId={activeTenantId}
+        isReadOnly={isReadOnly}
       />
 
       {/* Real-time Uptime History & Latency Trend Recharts Visualization */}
@@ -568,7 +576,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Agent Health Monitor Widget */}
       <AgentHealthWidget 
         runningAgents={runningAgents} 
-        onRestartAgent={onRestartAgent}
+        onRestartAgent={isReadOnly ? undefined : onRestartAgent}
       />
       
       {/* Agent Resource Monitor Widget */}

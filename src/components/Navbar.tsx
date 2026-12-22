@@ -17,8 +17,14 @@ import {
   Command,
   UserCircle2,
   ChevronDown,
+  Eye,
 } from 'lucide-react';
-import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
+import {
+  hasOperatorPermission,
+  isReadOnlyViewerSession,
+  type OperatorSessionInfo,
+  type TenantWorkspace,
+} from '../hooks/useOperatorSession';
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
 import { ApiHealthIndicator } from './ApiHealthIndicator';
 import { ContainerHealthBadge, ContainerHealthDot } from './ContainerHealthDot';
@@ -135,6 +141,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isRestarting = currentAgent?.status === 'restarting';
   const pendingUpdatesCount = updates.filter(u => u.status === 'update_available').length;
   const hasVersionError = Boolean(versionErrors[selectedAgentId]);
+  const canExecContainers = hasOperatorPermission(operatorSession, 'containers:exec');
+  const isViewer = isReadOnlyViewerSession(operatorSession);
 
   const [isStatusTransitioning, setIsStatusTransitioning] = useState(false);
   const [agentTransitionMap, setAgentTransitionMap] = useState<Record<string, boolean>>({});
@@ -306,12 +314,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={onToggleContainer}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+          disabled={!canExecContainers}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             isRunning
               ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30 hover:bg-rose-500/20'
               : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
           }`}
-          title={isRunning ? 'Stop Container' : 'Start Container'}
+          title={!canExecContainers ? 'Read-only viewer role cannot start or stop containers' : (isRunning ? 'Stop Container' : 'Start Container')}
         >
           {isRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
           <span className="hidden sm:inline">{isRunning ? 'Stop' : 'Start'}</span>
@@ -321,8 +330,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         <button
           type="button"
           onClick={onRestartContainer}
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
-          title="Restart Agent Container"
+          disabled={!canExecContainers}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          title={!canExecContainers ? 'Read-only viewer role cannot restart containers' : 'Restart Agent Container'}
         >
           <RotateCw className={`w-3.5 h-3.5 ${isRestarting ? 'animate-spin text-amber-600 dark:text-amber-400' : ''}`} />
         </button>
@@ -427,8 +437,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="font-medium text-slate-800 dark:text-slate-200 max-w-[110px] truncate">
                 {operatorSession.displayName || operatorSession.email}
               </span>
-              <span className="px-1 py-0.2 rounded text-[9px] font-mono uppercase bg-indigo-600 text-white">
-                {operatorSession.role}
+              <span className={`px-1 py-0.2 rounded text-[9px] font-mono uppercase ${isViewer ? 'bg-amber-600 text-white inline-flex items-center gap-0.5' : 'bg-indigo-600 text-white'}`}>
+                {isViewer && <Eye className="w-2.5 h-2.5" />}
+                {isViewer ? 'viewer · read-only' : operatorSession.role}
               </span>
             </button>
             {onLogout && (

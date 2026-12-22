@@ -30,6 +30,7 @@ interface GatewayTabProps {
   onSaveConfig: () => Promise<void>;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, message: string) => void;
   isSettingUp?: boolean;
+  isReadOnly?: boolean;
 }
 
 export const GatewayTab: React.FC<GatewayTabProps> = ({
@@ -42,7 +43,8 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
   onUpdateConfig,
   onSaveConfig,
   onAddToast,
-  isSettingUp = false
+  isSettingUp = false,
+  isReadOnly = false
 }) => {
   const effectiveSource = openclawConfig?.gateway || config?.gateway;
 
@@ -351,8 +353,9 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           <button
             type="button"
             onClick={handleAutoOnboard}
-            disabled={isBusy}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-500/25 transition-all cursor-pointer disabled:opacity-50"
+            disabled={isReadOnly || isBusy}
+            title={isReadOnly ? 'Read-only viewer role cannot modify gateway settings' : 'Setup Gateway (mode=local)'}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-500/25 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ShieldCheck className={`w-4 h-4 ${isBusy ? 'animate-spin' : ''}`} />
             <span>Setup Gateway (mode=local)</span>
@@ -513,8 +516,9 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           <button
             type="button"
             onClick={handleSaveGateway}
-            disabled={isBusy}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition-all cursor-pointer disabled:opacity-50"
+            disabled={isReadOnly || isBusy}
+            title={isReadOnly ? 'Read-only viewer role cannot save gateway settings' : 'Save & Persist Gateway Settings'}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isBusy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             <span>Save &amp; Persist Gateway Settings</span>

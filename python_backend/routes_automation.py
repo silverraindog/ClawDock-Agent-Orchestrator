@@ -554,3 +554,67 @@ def put_dashboard_preferences(payload: Dict[str, Any] = Body(default={})):
         raw.update(cur)
     _write_json(path, raw)
     return {"success": True, "tenantId": tid, "layout": cur, "builtinPresets": []}
+
+
+# ==========================
+# Telemetry Alert Threshold Preferences
+# ==========================
+def _sanitize_telemetry_thresholds(payload: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
+    def _clamp(val: Any, fallback: int, lo: int, hi: int) -> int:
+        try:
+            n = int(round(float(val)))
+        except Exception:
+            return fallback
+        return max(lo, min(hi, n))
+
+    cpu_warn = _clamp(payload.get("cpuWarn"), int(base.get("cpuWarn", 65)), 10, 95)
+    cpu_crit = _clamp(payload.get("cpuCrit"), int(base.get("cpuCrit", 85)), cpu_warn + 1, 100)
+    mem_warn = _clamp(payload.get("memWarn"), int(base.get("memWarn", 65)), 10, 95)
+    mem_crit = _clamp(payload.get("memCrit"), int(base.get("memCrit", 85)), mem_warn + 1, 100)
+    return {
+        "cpuWarn": cpu_warn,
+        "cpuCrit": cpu_crit,
+        "memWarn": mem_warn,
+        "memCrit": mem_crit,
+        "updatedAt": _now_iso(),
+    }
+
+
+def _scope_key(tenant_id: Optional[str], agent_id: Optional[str]) -> str:
+    tid = re.sub(r"[^a-z0-9_-]", "", (tenant_id or "default").strip().lower()) or "default"
+    aid = re.sub(r"[^a-z0-9_-]", "", (agent_id or "global").strip().lower()) or "global"
+    return f"{tid}:{aid}"
+
+
+@router.get("/api/preferences/telemetry")
+def get_telemetry_preferences(tenantId: Optional[str] = None, agentId: Optional[str] = None):
+    raw = _read_json(_safe_child("telemetry-thresholds.json"), {"schemaVersion": 1, "byScope": {}})
+    by_scope = raw.get("byScope") if isinstance(raw.get("byScope"), dict) else {}
+    defaults = {"cpuWarn": 65, "cpuCrit": 85, "memWarn": 65, "memCrit": 85}
+    found = by_scope.get(_scope_key(tenantId, agentId)) or by_scope.get(_scope_key(tenantId, "global")) or defaults
+    return {
+        "success": True,
+        "tenantId": (tenantId or "default").strip().lower() or "default",
+        "agentId": (agentId or "global").strip().lower() or "global",
+        "thresholds": _sanitize_telemetry_thresholds(found, defaults),
+    }
+
+
+@router.put("/api/preferences/telemetry")
+def put_telemetry_preferences(request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    path = _safe_child("telemetry-thresholds.json")
+    raw = _read_json(path, {"schemaVersion": 1, "byScope": {}})
+    by_scope = dict(raw.get("byScope") if isinstance(raw.get("byScope"), dict) else {})
+    tenant_id = str(payload.get("tenantId") or "default").strip().lower() or "default"
+    agent_id = str(payload.get("agentId") or "global").strip().lower() or "global"
+    defaults = {"cpuWarn": 65, "cpuCrit": 85, "memWarn": 65, "memCrit": 85}
+    key = _scope_key(tenant_id, agent_id)
+    base = by_scope.get(key) or defaults
+    next_thresholds = _sanitize_telemetry_thresholds(payload, base)
+    by_scope[key] = next_thresholds
+    _write_json(path, {"schemaVersion": 1, "byScope": by_scope})
+    return {"success": True, "tenantId": tenant_id, "agentId": agent_id, "thresholds": next_thresholds}
+

@@ -61,9 +61,10 @@ const NODE_H = 66;
 interface PipelineBuilderTabProps {
   activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  isReadOnly?: boolean;
 }
 
-export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTenantId, onAddToast }) => {
+export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTenantId, onAddToast, isReadOnly = false }) => {
   const [pipelines, setPipelines] = useState<PipelineRecord[]>([]);
   const [activeId, setActiveId] = useState<string>('');
   const [name, setName] = useState('');
@@ -251,6 +252,11 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {isReadOnly && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[11px] font-mono font-semibold">
+              Read-Only Viewer
+            </span>
+          )}
           {activeTenantId && (
             <button
               type="button"
@@ -277,6 +283,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           </select>
           <button
             type="button"
+            disabled={isReadOnly}
             onClick={() => {
               setActiveId('');
               setName('New Agent Pipeline');
@@ -284,7 +291,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
               setNodes([{ id: 'n_start', label: 'Trigger', kind: 'trigger', x: 80, y: 140, config: {} }]);
               setEdges([]);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             New
@@ -300,8 +307,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           <button
             type="button"
             onClick={handleDryRun}
-            disabled={!activeId}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+            disabled={!activeId || isReadOnly}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-45 disabled:cursor-not-allowed text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
           >
             <Play className="w-3.5 h-3.5" />
             Dry-Run
@@ -309,8 +316,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           <button
             type="button"
             onClick={handleRunLive}
-            disabled={!activeId || runningLive}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+            disabled={!activeId || runningLive || isReadOnly}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
           >
             <Zap className="w-3.5 h-3.5" />
             {runningLive ? 'Running...' : 'Run Live'}
@@ -318,8 +325,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold"
+            disabled={saving || isReadOnly}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
           >
             <Save className="w-3.5 h-3.5" />
             Save

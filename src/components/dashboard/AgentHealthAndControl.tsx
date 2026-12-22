@@ -220,7 +220,9 @@ export const AgentControlHub: React.FC<{
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
   versionErrors?: Record<string, boolean>;
   onResyncVersion?: (agentId?: string) => void;
-}> = ({ agents, onRestartAgent, selectedAgentId, onSelectAgent, presets, onApplyPresetToAgent, onAddToast }) => {
+  activeTenantId?: string;
+  isReadOnly?: boolean;
+}> = ({ agents, onRestartAgent, selectedAgentId, onSelectAgent, presets, onApplyPresetToAgent, onAddToast, activeTenantId, isReadOnly = false }) => {
   const sparklineDataByAgent = React.useMemo(() => {
     const map: Record<string, { val: number; i: number }[]> = {};
     agents.forEach(ag => {
@@ -485,7 +487,8 @@ export const AgentControlHub: React.FC<{
           agent={selectedAgent}
           isOpen={isDrawerOpen}
           onClose={() => setIsDrawerOpen(false)}
-          onRestartAgent={onRestartAgent}
+          onRestartAgent={isReadOnly ? undefined : onRestartAgent}
+          activeTenantId={activeTenantId}
         />
       )}
     </div>

@@ -91,13 +91,18 @@ export const rbacApi = {
 };
 
 export const backupsApi = {
-  list: () => apiJson('/api/backups'),
+  list: (tenantId?: string) =>
+    apiJson(`/api/backups${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
   updateSchedule: (patch: Record<string, any>) =>
     apiJson('/api/backups/schedule', { method: 'PUT', body: JSON.stringify(patch) }),
-  runNow: (label: string) => apiJson('/api/backups/run', { method: 'POST', body: JSON.stringify({ label }) }),
-  verify: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}/verify`, { method: 'POST' }),
-  restore: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
-  remove: (id: string) => apiJson(`/api/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runNow: (label: string, tenantId?: string) =>
+    apiJson('/api/backups/run', { method: 'POST', body: JSON.stringify({ label, tenantId }) }),
+  verify: (id: string, tenantId?: string) =>
+    apiJson(`/api/backups/${encodeURIComponent(id)}/verify${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`, { method: 'POST' }),
+  restore: (id: string, tenantId?: string) =>
+    apiJson(`/api/backups/${encodeURIComponent(id)}/restore${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`, { method: 'POST' }),
+  remove: (id: string, tenantId?: string) =>
+    apiJson(`/api/backups/${encodeURIComponent(id)}${tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`, { method: 'DELETE' }),
 };
 
 export const complianceApi = {
@@ -155,5 +160,19 @@ export const opsApi = {
     apiJson('/api/preferences/dashboard', {
       method: 'PUT',
       body: JSON.stringify(tenantId ? { ...payload, tenantId } : payload),
+    }),
+  getTelemetryThresholds: (tenantId?: string, agentId?: string) => {
+    const qs = new URLSearchParams();
+    if (tenantId && tenantId !== 'all') qs.set('tenantId', tenantId);
+    if (agentId) qs.set('agentId', agentId);
+    const q = qs.toString();
+    return apiJson(`/api/preferences/telemetry${q ? `?${q}` : ''}`);
+  },
+  saveTelemetryThresholds: (
+    payload: { cpuWarn?: number; cpuCrit?: number; memWarn?: number; memCrit?: number; tenantId?: string; agentId?: string }
+  ) =>
+    apiJson('/api/preferences/telemetry', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
 };

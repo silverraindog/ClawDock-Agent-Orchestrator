@@ -14,6 +14,10 @@ import type { createMetricsStore, MetricsRange } from './metricsStore';
 import type { createPipelinesStore, PipelineLiveExecutors } from './pipelinesStore';
 import type { createDashboardLayoutStore } from './dashboardPresetsStore';
 import { createRbacStore, defaultRbacStore } from './rbacStore';
+import {
+  createTelemetryThresholdsStore,
+  defaultTelemetryThresholdsStore,
+} from './telemetryThresholdsStore';
 
 export interface AutomationRouterDeps {
   playbooksStore: ReturnType<typeof createPlaybooksStore>;
@@ -29,12 +33,14 @@ export interface AutomationRouterDeps {
   pipelineExecutors?: PipelineLiveExecutors;
   rbacStore?: ReturnType<typeof createRbacStore>;
   auditStore?: ReturnType<typeof createAuditStore>;
+  telemetryThresholdsStore?: ReturnType<typeof createTelemetryThresholdsStore>;
 }
 
 export function createAutomationRouter(deps: AutomationRouterDeps) {
   const router = express.Router();
   const rbacStore = deps.rbacStore ?? defaultRbacStore;
   const auditStore = deps.auditStore ?? defaultAuditStore;
+  const telemetryThresholdsStore = deps.telemetryThresholdsStore ?? defaultTelemetryThresholdsStore;
 
   // ==========================
   // Statistical Anomaly Detection
@@ -259,6 +265,38 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
         : rbacStore.getSessionFromRequest(req)?.activeTenantId;
     const saved = deps.dashboardLayoutStore.save(req.body || {}, tenantId);
     res.json({ success: true, ...saved });
+  });
+
+  // ==========================
+  // Telemetry Alert Threshold Preferences
+  // ==========================
+  router.get('/api/preferences/telemetry', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    const agentId = typeof req.query.agentId === 'string' ? req.query.agentId : undefined;
+    res.json({
+      success: true,
+      tenantId: tenantId || 'default',
+      agentId: agentId || 'global',
+      thresholds: telemetryThresholdsStore.get(tenantId, agentId),
+    });
+  });
+
+  router.put('/api/preferences/telemetry', rbacStore.requirePermission('config:write'), (req, res) => {
+    const tenantId = typeof req.body?.tenantId === 'string'
+      ? req.body.tenantId
+      : typeof req.query.tenantId === 'string'
+        ? req.query.tenantId
+        : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    const agentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
+    const thresholds = telemetryThresholdsStore.save(req.body || {}, tenantId, agentId);
+    res.json({
+      success: true,
+      tenantId: tenantId || 'default',
+      agentId: agentId || 'global',
+      thresholds,
+    });
   });
 
   return router;
