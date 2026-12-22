@@ -439,19 +439,29 @@ def check_updates(payload: Optional[Dict[str, Any]] = Body(default=None)):
 def apply_update(payload: Dict[str, Any] = Body(...)):
     m = _m()
     update_id = payload.get("id")
-    valid_ids = {
-        "update-agent-hermes": update_hermes,
-        "update-agent-zeroclaw": update_zeroclaw,
-        "update-agent-openclaw": update_openclaw,
-        "update-agent-picoclaw": update_picoclaw,
+    name_map = {
+        "update-agent-hermes": "update_hermes",
+        "update-agent-zeroclaw": "update_zeroclaw",
+        "update-agent-openclaw": "update_openclaw",
+        "update-agent-picoclaw": "update_picoclaw",
     }
-    if update_id not in valid_ids or payload.get("targetVersion", "latest") != "latest":
+    if update_id not in name_map or payload.get("targetVersion", "latest") != "latest":
         raise HTTPException(status_code=400, detail="Only configured AI agent latest images can be updated.")
+    fn_name = name_map[update_id]
+    fallback_map = {
+        "update_hermes": update_hermes,
+        "update_zeroclaw": update_zeroclaw,
+        "update_openclaw": update_openclaw,
+        "update_picoclaw": update_picoclaw,
+    }
     try:
-        operation = valid_ids[update_id]
-        return m.openclaw_doctor.run_without_pending_review(lambda: operation(m.docker_mgr.client))
+        def _execute():
+            op = getattr(m, fn_name, fallback_map[fn_name])
+            return op(m.docker_mgr.client)
+        return m.openclaw_doctor.run_without_pending_review(_execute)
     except UpdateError as exc:
         m.logger.warning("Agent update failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except m.openclaw_doctor.PendingDoctorReviewError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
