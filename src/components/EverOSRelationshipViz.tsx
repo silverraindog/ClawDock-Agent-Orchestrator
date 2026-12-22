@@ -50,6 +50,13 @@ interface EverOSRelationshipVizProps {
 }
 
 import type { VizMode, D3GraphNode, D3GraphLink } from './everos/relationshipVizTypes';
+import {
+  getAgentColor,
+  getLinkEndpointId,
+  getMemoryTypeColor,
+  isMemoryNodeData,
+} from './everos/relationshipVizUtils';
+import { EverOSNodeDetailsDrawer } from './everos/EverOSNodeDetailsDrawer';
 
 export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   memories = INITIAL_EVEROS_MEMORIES,
@@ -84,28 +91,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   const treemapContainerRef = useRef<HTMLDivElement | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
 
-  // Color mapping helper
-  const getTypeColor = (type: string) => {
-    switch (type) {
-      case 'fact': return '#3b82f6'; // Blue
-      case 'preference': return '#a855f7'; // Purple
-      case 'case': return '#f59e0b'; // Amber
-      case 'skill': return '#10b981'; // Emerald
-      case 'code_snippet': return '#06b6d4'; // Cyan
-      default: return '#6366f1'; // Indigo
-    }
-  };
-
-  const getAgentColor = (agentId?: string) => {
-    switch (agentId) {
-      case 'hermes-agent': return '#818cf8'; // Indigo
-      case 'zeroclaw': return '#fbbf24'; // Amber
-      case 'openclaw': return '#34d399'; // Emerald
-      case 'picoclaw': return '#22d3ee'; // Cyan
-      case 'everos-daemon': return '#c084fc'; // Purple
-      default: return '#94a3b8'; // Slate
-    }
-  };
+  const getTypeColor = getMemoryTypeColor;
 
   // Sync state if props change
   useEffect(() => {
@@ -174,7 +160,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       title: m.title,
       subtitle: `By ${m.sourceBot} • ${m.type}`,
       categoryOrType: m.type,
-      agentId: m.sourceBot as any,
+      agentId: m.sourceBot as D3GraphNode['agentId'],
       weight: m.relevanceScore || 0.9,
       data: m,
       color: getTypeColor(m.type),
@@ -402,8 +388,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       connectedNodeIds.add(d.id);
 
       link.each(function(l) {
-        const sourceId = typeof l.source === 'object' ? (l.source as any).id : l.source;
-        const targetId = typeof l.target === 'object' ? (l.target as any).id : l.target;
+        const sourceId = getLinkEndpointId(l.source);
+        const targetId = getLinkEndpointId(l.target);
         if (sourceId === d.id || targetId === d.id) {
           connectedNodeIds.add(sourceId);
           connectedNodeIds.add(targetId);
@@ -501,8 +487,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       const agentMap = new Map<string, HierarchyDatum>();
 
       filteredData.links.forEach(link => {
-        const mem = filteredData.mems.find(m => m.id === (typeof link.source === 'string' ? link.source : (link.source as any).id));
-        const task = filteredData.tsks.find(t => t.id === (typeof link.target === 'string' ? link.target : (link.target as any).id));
+        const mem = filteredData.mems.find(m => m.id === getLinkEndpointId(link.source));
+        const task = filteredData.tsks.find(t => t.id === getLinkEndpointId(link.target));
         if (!mem || !task) return;
 
         const agentKey = task.agentId || 'global';
@@ -545,8 +531,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       const typeMap = new Map<string, HierarchyDatum>();
 
       filteredData.links.forEach(link => {
-        const mem = filteredData.mems.find(m => m.id === (typeof link.source === 'string' ? link.source : (link.source as any).id));
-        const task = filteredData.tsks.find(t => t.id === (typeof link.target === 'string' ? link.target : (link.target as any).id));
+        const mem = filteredData.mems.find(m => m.id === getLinkEndpointId(link.source));
+        const task = filteredData.tsks.find(t => t.id === getLinkEndpointId(link.target));
         if (!mem || !task) return;
 
         const typeKey = mem.type;
@@ -589,8 +575,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       const taskMap = new Map<string, HierarchyDatum>();
 
       filteredData.links.forEach(link => {
-        const mem = filteredData.mems.find(m => m.id === (typeof link.source === 'string' ? link.source : (link.source as any).id));
-        const task = filteredData.tsks.find(t => t.id === (typeof link.target === 'string' ? link.target : (link.target as any).id));
+        const mem = filteredData.mems.find(m => m.id === getLinkEndpointId(link.source));
+        const task = filteredData.tsks.find(t => t.id === getLinkEndpointId(link.target));
         if (!mem || !task) return;
 
         const taskKey = task.id;
@@ -985,7 +971,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             {vizMode === 'treemap' ? (
               <select
                 value={treemapGroupBy}
-                onChange={(e) => setTreemapGroupBy(e.target.value as any)}
+                onChange={(e) => setTreemapGroupBy(e.target.value as 'agent' | 'type' | 'task')}
                 className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-xs focus:outline-none font-mono"
               >
                 <option value="agent">Group by Agent</option>
@@ -1080,15 +1066,15 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                   <div className="font-bold text-slate-900 dark:text-white text-xs">{hoveredNode.title}</div>
                   <div className="text-[11px] text-slate-700 dark:text-slate-300">{hoveredNode.subtitle}</div>
                   
-                  {hoveredNode.type === 'memory' && (
+                  {hoveredNode.type === 'memory' && isMemoryNodeData(hoveredNode.data) && (
                     <div className="pt-2 border-t border-slate-300/50 dark:border-slate-700/50 mt-2">
                       <div className="text-[10px] text-slate-600 dark:text-slate-400 mb-1 font-bold">EPISODIC SNIPPET:</div>
                       <div className="text-[11px] text-slate-700 dark:text-slate-300 line-clamp-3 italic mb-2 break-words">
-                        {(hoveredNode.data as any).content?.substring(0, 120)}...
+                        {hoveredNode.data.content.substring(0, 120)}...
                       </div>
                       <div className="text-[10px] text-slate-600 dark:text-slate-400 mb-1 font-bold">RELATED SKILLS:</div>
                       <div className="flex flex-wrap gap-1">
-                        {((hoveredNode.data as any).tags || []).slice(0, 3).map((tag: string, i: number) => (
+                        {(hoveredNode.data.tags || []).slice(0, 3).map((tag: string, i: number) => (
                            <span key={i} className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 rounded text-[9px] border border-emerald-700/30">
                              {tag}
                            </span>
@@ -1152,8 +1138,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
                     {filteredData.links.map((link) => {
-                      const mem = filteredData.mems.find(m => m.id === (typeof link.source === 'string' ? link.source : (link.source as any).id));
-                      const task = filteredData.tsks.find(t => t.id === (typeof link.target === 'string' ? link.target : (link.target as any).id));
+                      const mem = filteredData.mems.find(m => m.id === getLinkEndpointId(link.source));
+                      const task = filteredData.tsks.find(t => t.id === getLinkEndpointId(link.target));
                       if (!mem || !task) return null;
 
                       const weightPct = Math.round(link.weight * 100);
@@ -1216,107 +1202,13 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
         {/* 3. SIDE NODE INSPECTOR DRAWER                                        */}
         {/* ==================================================================== */}
         {selectedNode && (
-          <div className="lg:col-span-4 p-5 rounded-2xl border border-indigo-500/40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl space-y-4 animate-fadeIn">
-            <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="space-y-1">
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold tracking-wider bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 inline-block">
-                  {selectedNode.type === 'memory' ? `Memory Chunk (${selectedNode.categoryOrType})` : `Autonomous Agent Task`}
-                </span>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white">{selectedNode.title}</h4>
-                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                  {selectedNode.subtitle}
-                </div>
-              </div>
-
-              <button
-                onClick={() => setSelectedNode(null)}
-                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* If Memory node selected */}
-            {selectedNode.type === 'memory' && (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs space-y-2">
-                  <div className="text-slate-600 dark:text-slate-400 text-[11px]">Storage File:</div>
-                  <div className="text-indigo-700 dark:text-indigo-300 text-[11px] break-all">
-                    {(selectedNode.data as EverOSMemoryItem).filePath}
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-[160px] overflow-y-auto">
-                  {(selectedNode.data as EverOSMemoryItem).content}
-                </div>
-
-                {/* Connected active tasks */}
-                <div className="space-y-2">
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300 font-mono flex items-center justify-between">
-                    <span>Connected Agent Tasks:</span>
-                    <span className="text-indigo-600 dark:text-indigo-400 text-[11px]">Relationship Weight</span>
-                  </div>
-
-                  {activeRelationships
-                    .filter(r => r.memoryId === selectedNode.id)
-                    .map(rel => {
-                      const t = activeTasks.find(task => task.id === rel.taskId);
-                      if (!t) return null;
-                      return (
-                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-slate-900 dark:text-white text-[11px]">{t.title}</span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
-                          </div>
-                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-tight">{rel.reason}</p>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-
-            {/* If Task node selected */}
-            {selectedNode.type === 'task' && (
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs space-y-2">
-                  <div className="text-slate-600 dark:text-slate-400 text-[11px]">Task Description:</div>
-                  <p className="text-slate-800 dark:text-slate-200 leading-relaxed text-xs">
-                    {(selectedNode.data as AgentTaskItem).description}
-                  </p>
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80 text-[10px] text-slate-600 dark:text-slate-400">
-                    <span>Status: <strong className="text-emerald-600 dark:text-emerald-400">{(selectedNode.data as AgentTaskItem).status}</strong></span>
-                    <span>&bull;</span>
-                    <span>Started: {(selectedNode.data as AgentTaskItem).startedAt}</span>
-                  </div>
-                </div>
-
-                {/* Connected memory chunks */}
-                <div className="space-y-2">
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300 font-mono flex items-center justify-between">
-                    <span>Associated Memory Chunks:</span>
-                    <span className="text-indigo-600 dark:text-indigo-400 text-[11px]">Affinity</span>
-                  </div>
-
-                  {activeRelationships
-                    .filter(r => r.taskId === selectedNode.id)
-                    .map(rel => {
-                      const m = activeMemories.find(mem => mem.id === rel.memoryId);
-                      if (!m) return null;
-                      return (
-                        <div key={rel.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-slate-900 dark:text-white text-[11px] line-clamp-1">{m.title}</span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">{Math.round(rel.weight * 100)}%</span>
-                          </div>
-                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-tight">{rel.reason}</p>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-          </div>
+          <EverOSNodeDetailsDrawer
+            selectedNode={selectedNode}
+            activeRelationships={activeRelationships}
+            activeTasks={activeTasks}
+            activeMemories={activeMemories}
+            onClose={() => setSelectedNode(null)}
+          />
         )}
       </div>
     </div>

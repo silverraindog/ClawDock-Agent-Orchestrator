@@ -12,9 +12,30 @@ export interface StreamedRequestLog {
   status: number;
   durationMs: number;
   clientIp?: string;
-  payload?: any;
+  payload?: unknown;
   requestHeaders?: Record<string, string>;
   stackTrace?: string;
+}
+
+export interface StreamedApiHealth {
+  status: 'ok' | 'unhealthy' | string;
+  uptime?: number;
+  timestamp?: string;
+}
+
+export interface StreamedFleetPayload {
+  agentStates?: Record<string, Record<string, unknown>>;
+  timestamp?: string;
+}
+
+interface DiagnosticsWindow extends Window {
+  serverRequestLogs?: StreamedRequestLog[];
+  __SERVER_REQUEST_LOGS__?: StreamedRequestLog[];
+  __SERVER_REQUEST_LOGS_STORE__?: {
+    getLogs: () => StreamedRequestLog[];
+    refresh: () => Promise<void>;
+    clear: () => Promise<void>;
+  };
 }
 
 export interface StreamedDockerSocketLog {
@@ -133,10 +154,21 @@ const llmHealthChannel = createSharedSseChannel<LLMHealthReport>(
   'llm-health'
 );
 
+const apiHealthChannel = createSharedSseChannel<StreamedApiHealth>(
+  '/api/health/stream',
+  'api-health'
+);
+
+const fleetStatusChannel = createSharedSseChannel<StreamedFleetPayload>(
+  '/api/agents/fleet/stream',
+  'fleet'
+);
+
 function syncWindowRequestLogs(logs: StreamedRequestLog[]) {
   if (typeof window !== 'undefined') {
-    (window as any).serverRequestLogs = logs;
-    (window as any).__SERVER_REQUEST_LOGS__ = logs;
+    const w = window as DiagnosticsWindow;
+    w.serverRequestLogs = logs;
+    w.__SERVER_REQUEST_LOGS__ = logs;
     window.dispatchEvent(new CustomEvent('serverRequestLogsUpdated', { detail: logs }));
   }
 }
@@ -145,8 +177,9 @@ export function useServerRequestLogsStream() {
   const [logs, setLogs] = useState<StreamedRequestLog[]>(() => {
     const cached = requestLogsChannel.getLastData()?.logs;
     if (Array.isArray(cached) && cached.length > 0) return cached;
-    if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
-      return (window as any).serverRequestLogs;
+    if (typeof window !== 'undefined') {
+      const w = window as DiagnosticsWindow;
+      if (Array.isArray(w.serverRequestLogs)) return w.serverRequestLogs;
     }
     return [];
   });
@@ -164,8 +197,8 @@ export function useServerRequestLogsStream() {
       setLogs(nextLogs);
       requestLogsChannel.publish({ logs: nextLogs });
       syncWindowRequestLogs(nextLogs);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to fetch server request logs');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch server request logs');
     } finally {
       setLoading(false);
     }
@@ -181,8 +214,8 @@ export function useServerRequestLogsStream() {
       setLogs([]);
       requestLogsChannel.publish({ logs: [] });
       syncWindowRequestLogs([]);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to clear logs');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to clear logs');
     }
   }, []);
 
@@ -208,8 +241,9 @@ export function useServerRequestLogsStream() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      (window as any).serverRequestLogs = logs;
-      (window as any).__SERVER_REQUEST_LOGS_STORE__ = {
+      const w = window as DiagnosticsWindow;
+      w.serverRequestLogs = logs;
+      w.__SERVER_REQUEST_LOGS_STORE__ = {
         getLogs: () => logs,
         refresh,
         clear: clearLogs,
@@ -303,7 +337,7 @@ export function useLLMHealthStream() {
         setError(streamErr);
         return;
       }
-      if (payload && typeof payload === 'object' && Array.isArray((payload as any).providers)) {
+      if (payload && typeof payload === 'object' && Array.isArray(payload.providers)) {
         setHealthReport(payload);
         setError(null);
         setLoading(false);
@@ -313,6 +347,34 @@ export function useLLMHealthStream() {
   }, [refresh]);
 
   return { healthReport, loading, refreshing, error, refresh };
+}
+
+export function useApiHealthStream(onUpdate: (data: StreamedApiHealth) => void) {
+  useEffect(() => {
+    const unsub = apiHealthChannel.subscribe((payload, streamErr) => {
+      if (streamErr || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+      if (typeof payload.status === 'string') {
+        onUpdate(payload);
+      }
+    });
+    return unsub;
+  }, [onUpdate]);
+}
+
+export function useFleetStatusStream(
+  onUpdate: (payload: StreamedFleetPayload) => void,
+  enabled = true
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    const unsub = fleetStatusChannel.subscribe((payload, streamErr) => {
+      if (streamErr || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+      if (payload.agentStates && typeof payload.agentStates === 'object') {
+        onUpdate(payload);
+      }
+    });
+    return unsub;
+  }, [enabled, onUpdate]);
 }
 
 export function useAgentLogStream(agentId: string | undefined, enabled: boolean, tail = 150) {

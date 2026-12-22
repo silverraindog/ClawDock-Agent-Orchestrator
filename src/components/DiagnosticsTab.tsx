@@ -16,6 +16,7 @@ import { initGlobalRequestInterceptor } from '../utils/requestInterceptorStore';
 import { APIRequestInterceptor, type ServerRequestLog, useServerRequestLogs } from './diagnostics/APIRequestInterceptor';
 import { AuditTrailPanel } from './diagnostics/AuditTrailPanel';
 import { OpenClawDoctorDrawer } from './diagnostics/OpenClawDoctorDrawer';
+import { AgentRepairDrawer } from './diagnostics/AgentRepairDrawer';
 import { RequestLogsTable } from './RequestLogsTable';
 import { useServerRequestLogsStream } from '../hooks/useDiagnosticsStreams';
 import { getApiAuthHeaders } from '../utils/api/core';
@@ -75,6 +76,7 @@ export const DiagnosticsTab = ({
   const [activityViewMode, setActivityViewMode] = useState<'table' | 'feed'>('table');
   const [isDoctorOpen, setIsDoctorOpen] = useState(Boolean(autoOpenDoctor));
   const [doctorAutoPreview, setDoctorAutoPreview] = useState(Boolean(autoOpenDoctor));
+  const [isRepairDrawerOpen, setIsRepairDrawerOpen] = useState(false);
 
   useEffect(() => {
     if (autoOpenDoctor) {
@@ -578,6 +580,16 @@ export const DiagnosticsTab = ({
             <Play className="w-3.5 h-3.5" />
             <span>Open OpenClaw doctor</span>
           </button>
+          <button
+            type="button"
+            data-testid="diagnostics-agent-repair-btn"
+            onClick={() => setIsRepairDrawerOpen((prev) => !prev)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 transition-colors cursor-pointer"
+            title="Open multi-agent guided repair studio"
+          >
+            <Code className="w-3.5 h-3.5" />
+            <span>Repair Studio</span>
+          </button>
         </div>
       </div>
 
@@ -591,6 +603,20 @@ export const DiagnosticsTab = ({
         autoStartPreview={doctorAutoPreview}
         isReadOnly={isReadOnly}
         variant="inline"
+        onAddToast={onAddToast}
+      />
+
+      <AgentRepairDrawer
+        isOpen={isRepairDrawerOpen}
+        onClose={() => setIsRepairDrawerOpen(false)}
+        initialAgentId={(currentAgentId as AgentId) || 'zeroclaw'}
+        isReadOnly={isReadOnly}
+        variant="inline"
+        onOpenOpenClawDoctor={() => {
+          setIsRepairDrawerOpen(false);
+          setIsDoctorOpen(true);
+          setDoctorAutoPreview(true);
+        }}
         onAddToast={onAddToast}
       />
 

@@ -459,6 +459,66 @@ async def stream_llm_health_alias(request: Request) -> StreamingResponse:
     )
 
 
+@router.get("/api/health/stream")
+async def stream_api_health(request: Request) -> StreamingResponse:
+    import asyncio
+    import time
+
+    started_at = getattr(request.app.state, "started_at", None) or time.time()
+
+    async def event_gen():
+        while True:
+            if await request.is_disconnected():
+                break
+            payload = json.dumps({
+                "status": "ok",
+                "uptime": round(max(0.0, time.time() - started_at), 2),
+                "timestamp": _utc_now_iso(),
+            })
+            yield f"event: api-health\ndata: {payload}\n\n"
+            await asyncio.sleep(10)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/api/agents/fleet/stream")
+async def stream_agent_fleet(request: Request) -> StreamingResponse:
+    import asyncio
+
+    async def event_gen():
+        last_sig = ""
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                import main as _main
+
+                states = _main.docker_mgr.get_all_agent_statuses()
+                sig = json.dumps(states, sort_keys=True, default=str)
+                if sig != last_sig:
+                    last_sig = sig
+                    payload = json.dumps({
+                        "agentStates": states,
+                        "timestamp": _utc_now_iso(),
+                    }, default=str)
+                    yield f"event: fleet\ndata: {payload}\n\n"
+                else:
+                    yield f": heartbeat\n\n"
+            except Exception:
+                yield f": heartbeat\n\n"
+            await asyncio.sleep(4)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.api_route("/api/agents/openclaw/skills-sync", methods=["GET", "POST"])
 @router.api_route("/api/openclaw/sync", methods=["GET", "POST"])
 def openclaw_skills_sync_alias() -> Dict[str, Any]:

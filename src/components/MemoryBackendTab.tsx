@@ -187,13 +187,9 @@ export const MemoryBackendTab: React.FC<MemoryBackendTabProps> = ({
     const initialTimer = window.setTimeout(() => {
       void pingIfMounted();
     }, 150);
-    const interval = window.setInterval(() => {
-      void pingIfMounted();
-    }, 10000);
     return () => {
       active = false;
       window.clearTimeout(initialTimer);
-      window.clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAgentId, rawStorage.memoryBackend, rawStorage.vectorDbUrl, rawStorage.dbPath]);

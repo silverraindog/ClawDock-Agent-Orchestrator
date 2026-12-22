@@ -19,9 +19,13 @@ export interface ServerRequestLog {
   status: number;
   durationMs: number;
   clientIp?: string;
-  payload?: any;
+  payload?: unknown;
   requestHeaders?: Record<string, string>;
   stackTrace?: string;
+}
+
+interface InterceptorWindow extends Window {
+  serverRequestLogs?: ServerRequestLog[];
 }
 
 /**
@@ -39,8 +43,9 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   useModalEscape(Boolean(inspectModalLog), closeInspectModal);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [windowLogs, setWindowLogs] = useState<ServerRequestLog[]>(() => {
-    if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
-      return (window as any).serverRequestLogs;
+    if (typeof window !== 'undefined') {
+      const w = window as InterceptorWindow;
+      if (Array.isArray(w.serverRequestLogs)) return w.serverRequestLogs;
     }
     return [];
   });
@@ -48,9 +53,11 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   // Keep windowLogs in sync with window.serverRequestLogs via custom events (no polling interval)
   useEffect(() => {
     const handleSync = () => {
-      if (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs)) {
-        const next: ServerRequestLog[] = (window as any).serverRequestLogs;
-        setWindowLogs(prev => {
+      if (typeof window !== 'undefined') {
+        const w = window as InterceptorWindow;
+        if (!Array.isArray(w.serverRequestLogs)) return;
+        const next: ServerRequestLog[] = w.serverRequestLogs;
+        setWindowLogs((prev) => {
           if (
             prev.length === next.length &&
             prev[0]?.id === next[0]?.id &&
@@ -70,9 +77,13 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   }, []);
 
   // Directly read global serverRequestLogs from window object as specified
-  const logsFromWindow: ServerRequestLog[] = (typeof window !== 'undefined' && Array.isArray((window as any).serverRequestLogs) && (window as any).serverRequestLogs.length > 0)
-    ? (window as any).serverRequestLogs
-    : (windowLogs.length > 0 ? windowLogs : serverRequestLogs);
+  const globalLogs = typeof window !== 'undefined' ? (window as InterceptorWindow).serverRequestLogs : undefined;
+  const logsFromWindow: ServerRequestLog[] =
+    Array.isArray(globalLogs) && globalLogs.length > 0
+      ? globalLogs
+      : windowLogs.length > 0
+        ? windowLogs
+        : serverRequestLogs;
 
   const [activeFilter, setActiveFilter] = useState<'405-only' | 'all'>('405-only');
   const errors405 = logsFromWindow.filter((log) => log.status === 405);

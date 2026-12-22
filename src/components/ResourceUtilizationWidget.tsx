@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   AreaChart,
   Area,
@@ -14,30 +14,22 @@ import { AgentInfo } from '../types';
 
 export const ResourceUtilizationWidget: React.FC<{ runningAgents: AgentInfo[] }> = ({ runningAgents }) => {
   const [data, setData] = useState<{ time: string; cpu: number; mem: number; name: string }[]>([]);
-  const runningAgentsRef = useRef(runningAgents);
-  runningAgentsRef.current = runningAgents;
-
-  const runningKey = runningAgents.map(a => a.id).join(',');
+  const telemetrySig = runningAgents
+    .map((a) => `${a.id}:${Math.round(a.cpuUsagePct || 0)}:${Math.round(a.memoryUsageMb || 0)}`)
+    .join('|');
 
   useEffect(() => {
-    if (!runningKey) return;
-    const updateData = () => {
-      const current = runningAgentsRef.current;
-      if (current.length === 0) return;
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const newData = current.map(agent => ({
-        time: now,
-        cpu: agent.cpuUsagePct,
-        mem: agent.memoryUsageMb,
-        name: agent.name
-      }));
-      setData(prev => [...prev, ...newData].slice(-20));
-    };
-
-    updateData();
-    const interval = setInterval(updateData, 10000);
-    return () => clearInterval(interval);
-  }, [runningKey]);
+    if (runningAgents.length === 0) return;
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const newData = runningAgents.map((agent) => ({
+      time: now,
+      cpu: agent.cpuUsagePct,
+      mem: agent.memoryUsageMb,
+      name: agent.name,
+    }));
+    setData((prev) => [...prev, ...newData].slice(-20));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [telemetrySig]);
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 space-y-4">

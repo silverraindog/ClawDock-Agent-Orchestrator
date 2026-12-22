@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Activity, RefreshCw, CheckCircle2, AlertCircle, Clock, Server, ArrowRight } from 'lucide-react';
 import { probeApiHealth, getLastKnownApiHealth, ApiHealthStatus } from '../utils/apiBridge';
+import { useApiHealthStream, type StreamedApiHealth } from '../hooks/useDiagnosticsStreams';
 
 export const ApiHealthIndicator: React.FC = () => {
   const [health, setHealth] = useState<ApiHealthStatus>(getLastKnownApiHealth());
@@ -55,26 +56,32 @@ export const ApiHealthIndicator: React.FC = () => {
   const healthTimestampRef = useRef<string | undefined>(health.timestamp);
   healthTimestampRef.current = health.timestamp;
 
-  // Initial ping and setup background periodic check (every 30s)
+  const handleStreamedHealth = useCallback((payload: StreamedApiHealth) => {
+    if (!mountedRef.current) return;
+    setHealth((prev) => ({
+      ...prev,
+      status: payload.status === 'ok' ? 'healthy' : 'unhealthy',
+      uptime: typeof payload.uptime === 'number' ? payload.uptime : prev.uptime,
+      timestamp: payload.timestamp || new Date().toISOString(),
+      statusCode: payload.status === 'ok' ? 200 : prev.statusCode,
+      errorMessage: payload.status === 'ok' ? null : prev.errorMessage,
+    }));
+    setRelativeTime('Just now');
+  }, []);
+
+  useApiHealthStream(handleStreamedHealth);
+
+  // Initial ping and event listeners
   useEffect(() => {
     mountedRef.current = true;
     void handlePing(undefined, false);
 
-    const intervalId = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      probeApiHealth({ manual: false }).then((res) => {
-        if (mountedRef.current) {
-          setHealth(res);
-        }
-      });
-    }, 30000); // 30s background polling interval
-
     const timerId = setInterval(() => {
       if (healthTimestampRef.current) {
         const nextText = formatRelativeTime(healthTimestampRef.current);
-        setRelativeTime(prev => (prev === nextText ? prev : nextText));
+        setRelativeTime((prev) => (prev === nextText ? prev : nextText));
       }
-    }, 2000);
+    }, 5000);
 
     // Synchronize with any global health events dispatched across the app
     const handleGlobalHealthEvent = (event: Event) => {
@@ -89,11 +96,11 @@ export const ApiHealthIndicator: React.FC = () => {
       void handlePing();
     };
     const handleOffline = () => {
-      setHealth(prev => ({
+      setHealth((prev) => ({
         ...prev,
         status: 'unhealthy',
         statusCode: 0,
-        errorMessage: 'Browser offline'
+        errorMessage: 'Browser offline',
       }));
     };
 
@@ -103,7 +110,6 @@ export const ApiHealthIndicator: React.FC = () => {
 
     return () => {
       mountedRef.current = false;
-      clearInterval(intervalId);
       clearInterval(timerId);
       window.removeEventListener('clawdock:api-health', handleGlobalHealthEvent);
       window.removeEventListener('online', handleOnline);

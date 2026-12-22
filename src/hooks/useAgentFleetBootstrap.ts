@@ -19,6 +19,7 @@ import {
   saveLocalPersistence,
   saveLocalUpdates,
 } from '../utils/apiBridge';
+import { useFleetStatusStream, type StreamedFleetPayload } from './useDiagnosticsStreams';
 
 export interface UseAgentFleetBootstrapDeps {
   agents: AgentInfo[];
@@ -31,7 +32,7 @@ export interface UseAgentFleetBootstrapDeps {
   setUpdates: React.Dispatch<React.SetStateAction<SystemUpdateItem[]>>;
   setCheckpointHistoryMap: React.Dispatch<React.SetStateAction<Record<AgentId, LastKnownGoodConfigSnapshot[]>>>;
   setLastKnownGoodConfigs: React.Dispatch<React.SetStateAction<Record<AgentId, LastKnownGoodConfigSnapshot>>>;
-  refreshDockerStatus: () => Promise<any>;
+  refreshDockerStatus: () => Promise<unknown>;
 }
 
 export function useAgentFleetBootstrap({
@@ -378,23 +379,7 @@ export function useAgentFleetBootstrap({
       })
       .catch(() => {});
 
-    let pollInFlight = false;
-    const pollInterval = setInterval(() => {
-      if (pollInFlight) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      pollInFlight = true;
-      Promise.allSettled([loadAgentStates(), refreshDockerStatus()]).finally(() => {
-        pollInFlight = false;
-      });
-    }, 5000);
-
     refreshAgentVersions();
-    const versionInterval = setInterval(() => refreshAgentVersions(), 30000);
-
-    return () => {
-      clearInterval(pollInterval);
-      clearInterval(versionInterval);
-    };
   }, [
     refreshAgentVersions,
     refreshDockerStatus,
@@ -493,16 +478,65 @@ export function useAgentFleetBootstrap({
       }
     };
 
-    const pingInterval = setInterval(() => {
-      void pingAgentContainers();
-    }, 20000);
+    void pingAgentContainers();
     return () => {
       disposed = true;
-      clearInterval(pingInterval);
       activeControllers.forEach((c) => c.abort());
       activeControllers.clear();
     };
   }, [agentsRef, setAgents]);
+
+  const handleFleetStream = useCallback(
+    (payload: StreamedFleetPayload) => {
+      const states = payload.agentStates;
+      if (!states || typeof states !== 'object') return;
+      setAgents((prev) => {
+        let changed = false;
+        const next = prev.map((agent) => {
+          const incoming = states[agent.id];
+          if (!incoming || typeof incoming !== 'object') return agent;
+          const nextStatus =
+            typeof incoming.status === 'string'
+              ? (incoming.status as AgentInfo['status'])
+              : agent.status;
+          const nextCid =
+            typeof incoming.containerId === 'string' && incoming.containerId.trim()
+              ? incoming.containerId
+              : agent.containerId;
+          const nextVer =
+            typeof incoming.version === 'string' && incoming.version.trim()
+              ? incoming.version
+              : agent.version;
+          const nextCpu =
+            typeof incoming.cpuUsagePct === 'number' ? incoming.cpuUsagePct : agent.cpuUsagePct;
+          const nextMem =
+            typeof incoming.memoryUsageMb === 'number' ? incoming.memoryUsageMb : agent.memoryUsageMb;
+          if (
+            nextStatus === agent.status &&
+            nextCid === agent.containerId &&
+            nextVer === agent.version &&
+            nextCpu === agent.cpuUsagePct &&
+            nextMem === agent.memoryUsageMb
+          ) {
+            return agent;
+          }
+          changed = true;
+          return {
+            ...agent,
+            status: nextStatus,
+            containerId: nextCid,
+            version: nextVer,
+            cpuUsagePct: nextCpu,
+            memoryUsageMb: nextMem,
+          };
+        });
+        return changed ? next : prev;
+      });
+    },
+    [setAgents]
+  );
+
+  useFleetStatusStream(handleFleetStream);
 
   useEffect(() => {
     const localMap: Record<string, any> = {};

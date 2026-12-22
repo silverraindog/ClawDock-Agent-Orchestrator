@@ -203,12 +203,8 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   };
 
   useEffect(() => {
-    // Periodic background scan every 12 seconds
-    const interval = setInterval(() => {
-      runDiscoveryScan();
-    }, 12000);
-    return () => clearInterval(interval);
-  }, []);
+    setDiscoveredContainersCount(agents.filter((a) => a.status === 'running').length);
+  }, [agents]);
 
   const currentAgent = agents?.find(a => a.id === selectedAgentId) || agents?.[0] || {
     id: selectedAgentId || 'zeroclaw',

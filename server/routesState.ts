@@ -329,6 +329,86 @@ router.get(['/api/health/llm/stream', '/api/llm/health/stream'], (req, res) => {
   });
 });
 
+router.get('/api/health/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof (res as express.Response & { flushHeaders?: () => void }).flushHeaders === 'function') {
+    (res as express.Response & { flushHeaders: () => void }).flushHeaders();
+  }
+
+  let closed = false;
+  const push = () => {
+    if (closed || res.writableEnded) return;
+    res.write(
+      `event: api-health\ndata: ${JSON.stringify({
+        status: 'ok',
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString(),
+      })}\n\n`
+    );
+  };
+
+  push();
+  const timer = setInterval(push, 10000);
+  const heartbeat = setInterval(() => {
+    if (!closed && !res.writableEnded) {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    closed = true;
+    clearInterval(timer);
+    clearInterval(heartbeat);
+  });
+});
+
+router.get('/api/agents/fleet/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof (res as express.Response & { flushHeaders?: () => void }).flushHeaders === 'function') {
+    (res as express.Response & { flushHeaders: () => void }).flushHeaders();
+  }
+
+  let closed = false;
+  let lastSig = '';
+  const push = () => {
+    if (closed || res.writableEnded) return;
+    try {
+      const states = getSerializedAgentStates();
+      const sig = JSON.stringify(states);
+      if (sig === lastSig) return;
+      lastSig = sig;
+      res.write(
+        `event: fleet\ndata: ${JSON.stringify({
+          agentStates: states,
+          timestamp: new Date().toISOString(),
+        })}\n\n`
+      );
+    } catch {
+      // Keep stream alive across transient read errors
+    }
+  };
+
+  push();
+  const timer = setInterval(push, 4000);
+  const heartbeat = setInterval(() => {
+    if (!closed && !res.writableEnded) {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    closed = true;
+    clearInterval(timer);
+    clearInterval(heartbeat);
+  });
+});
+
 router.get('/api/gateway/status', (_req, res) => {
   const persist = loadClawdockPersistence();
   const topGateway = persist?.gateway;

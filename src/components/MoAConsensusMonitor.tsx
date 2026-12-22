@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Layers,
   Activity,
@@ -75,114 +75,107 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
     aggregatorModel: 'gemma4-soul:latest',
     rounds: 2,
     temperatureSpread: 0.3,
-    consensusThreshold: 0.85
+    consensusThreshold: 0.85,
   };
 
-  const proposers = moaConfig.proposerModels && moaConfig.proposerModels.length > 0
-    ? moaConfig.proposerModels
-    : [config?.model?.model || 'gemma4-soul:latest', 'qwen2.5-coder:7b', 'deepseek-r1:8b'];
+  const proposers =
+    moaConfig.proposerModels && moaConfig.proposerModels.length > 0
+      ? moaConfig.proposerModels
+      : [config?.model?.model || 'gemma4-soul:latest'];
 
   const thresholdPct = Math.round((moaConfig.consensusThreshold || 0.85) * 100);
+  const baselineLatency = Math.max(20, Math.round(agent.avgLatencyMs || 0));
 
-  // Generate Proposer Metrics
-  const [proposerMetrics, setProposerMetrics] = useState<ProposerMetric[]>(() => {
-    const total = proposers.length;
-    let remaining = 100;
+  const deriveProvider = (modelName: string) =>
+    modelName.includes('claude')
+      ? 'anthropic'
+      : modelName.includes('deepseek') || modelName.includes('r1')
+        ? 'deepseek'
+        : modelName.includes('gpt') || modelName.includes('o1') || modelName.includes('o3')
+          ? 'openai'
+          : modelName.includes('gemini')
+            ? 'gemini'
+            : 'ollama';
+
+  // Derive deterministic proposer allocation from configured MoA weights & agent latency
+  const proposerMetrics = React.useMemo<ProposerMetric[]>(() => {
+    const total = Math.max(1, proposers.length);
+    const baseWeight = Math.floor(100 / total);
+    const remainder = 100 - baseWeight * total;
+    const baseScore = Math.min(99, Math.max(thresholdPct, agent.status === 'running' ? thresholdPct + 4 : thresholdPct));
+
     return proposers.map((p, idx) => {
-      // Allocate realistic baseline weights
       const isLead = idx === 0;
-      const weight = idx === total - 1 ? remaining : isLead ? Math.max(30, Math.round(40 + (Math.random() - 0.5) * 10)) : Math.round(remaining / (total - idx));
-      remaining = Math.max(5, remaining - weight);
-      const agreement = Math.min(98, Math.max(75, Math.round(84 + (Math.random() - 0.5) * 16)));
-      
-      const provider = p.includes('claude') ? 'anthropic' : p.includes('deepseek') || p.includes('r1') ? 'deepseek' : p.includes('gpt') || p.includes('o1') ? 'openai' : p.includes('gemini') ? 'gemini' : 'ollama';
+      const weight = baseWeight + (isLead ? remainder : 0);
+      const historySample =
+        Array.isArray(agent.latencyHistory) && agent.latencyHistory.length > 0
+          ? agent.latencyHistory[agent.latencyHistory.length - 1 - (idx % agent.latencyHistory.length)]
+          : baselineLatency;
+      const agreement = Math.min(100, Math.max(0, baseScore - (isLead ? 0 : idx)));
 
       return {
         id: `proposer-${idx}`,
         name: p,
-        provider,
+        provider: deriveProvider(p),
         weightPct: weight,
         agreementScore: agreement,
-        confidence: agreement > 90 ? 'Very High' : agreement > 80 ? 'High' : 'Moderate',
-        latencyMs: Math.round(180 + Math.random() * 240),
-        status: isLead ? 'leader' : 'active',
-        color: PALETTE[idx % PALETTE.length]
+        confidence: agreement >= 90 ? 'Very High' : agreement >= 80 ? 'High' : 'Moderate',
+        latencyMs: Math.round(historySample || 0),
+        status: isLead ? 'leader' : moaConfig.enabled ? 'active' : 'standby',
+        color: PALETTE[idx % PALETTE.length],
       };
     });
-  });
+  }, [proposers, thresholdPct, agent.status, agent.latencyHistory, baselineLatency, moaConfig.enabled]);
 
-  // Time series historical consensus curve & proposer weights over turns
-  const [timeSeriesData, setTimeSeriesData] = useState<ConsensusTimePoint[]>(() => {
-    const points: ConsensusTimePoint[] = [];
+  // Build trend points from real agent latencyHistory
+  const timeSeriesData = React.useMemo<ConsensusTimePoint[]>(() => {
+    const samples =
+      Array.isArray(agent.latencyHistory) && agent.latencyHistory.length > 0
+        ? agent.latencyHistory.slice(-9)
+        : [baselineLatency];
     const now = Date.now();
-    
-    for (let i = 8; i >= 0; i--) {
-      const pointTime = new Date(now - i * 45000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const roundNum = (8 - i) % 3 + 1;
-      
-      // Calculate dynamic consensus score that converges above threshold
-      const baseConsensus = 72 + (8 - i) * 2.5 + (Math.random() - 0.5) * 4;
-      const finalConsensus = Math.min(98.5, Math.max(68, Math.round(baseConsensus * 10) / 10));
+    const total = Math.max(1, proposers.length);
+    const evenWeight = Math.round(100 / total);
+    const maxRounds = Math.max(1, moaConfig.rounds || 2);
 
+    return samples.map((sample, i) => {
+      const pointTime = new Date(now - (samples.length - 1 - i) * 45000).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const score =
+        agent.status === 'running'
+          ? Math.min(100, Math.max(0, Math.round((thresholdPct + (sample > 0 ? 2 : 0)) * 10) / 10))
+          : 0;
       const point: ConsensusTimePoint = {
         time: pointTime,
-        round: roundNum,
-        consensusScore: finalConsensus,
-        threshold: thresholdPct
+        round: (i % maxRounds) + 1,
+        consensusScore: score,
+        threshold: thresholdPct,
       };
-
-      // Assign proposer weights per point
-      proposers.forEach((p, pIdx) => {
-        const pKey = `p_${pIdx}`;
-        const baseW = (100 / proposers.length) + (pIdx === 0 ? 12 : -4);
-        const randFluc = (Math.random() - 0.5) * 6;
-        point[pKey] = Math.max(10, Math.min(60, Math.round(baseW + randFluc)));
+      proposers.forEach((_p, pIdx) => {
+        point[`p_${pIdx}`] = evenWeight;
       });
+      return point;
+    });
+  }, [agent.latencyHistory, agent.status, baselineLatency, moaConfig.rounds, proposers, thresholdPct]);
 
-      points.push(point);
-    }
-    return points;
-  });
-
-  // Handle simulate fresh round
-  const handleSimulateTurn = () => {
+  const handleProbeHealth = async () => {
     setIsSimulating(true);
-    setTimeout(() => {
-      const newTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const lastPoint = timeSeriesData[timeSeriesData.length - 1];
-      const nextConsensus = Math.min(99, Math.max(82, Math.round((lastPoint.consensusScore + (Math.random() - 0.4) * 5) * 10) / 10));
-
-      const newPoint: ConsensusTimePoint = {
-        time: newTime,
-        round: (lastPoint.round % (moaConfig.rounds || 2)) + 1,
-        consensusScore: nextConsensus,
-        threshold: thresholdPct
-      };
-
-      proposers.forEach((p, pIdx) => {
-        const pKey = `p_${pIdx}`;
-        const oldW = lastPoint[pKey] || (100 / proposers.length);
-        newPoint[pKey] = Math.max(10, Math.min(60, Math.round(oldW + (Math.random() - 0.5) * 8)));
-      });
-
-      setTimeSeriesData(prev => [...prev.slice(1), newPoint]);
-
-      // Update proposer metrics slightly
-      setProposerMetrics(prev => prev.map((item, idx) => {
-        const newAgr = Math.min(99, Math.max(78, Math.round(item.agreementScore + (Math.random() - 0.5) * 4)));
-        return {
-          ...item,
-          agreementScore: newAgr,
-          confidence: newAgr > 90 ? 'Very High' : newAgr > 82 ? 'High' : 'Moderate',
-          latencyMs: Math.round(Math.max(80, item.latencyMs + (Math.random() - 0.5) * 30))
-        };
-      }));
-
+    try {
+      await fetch('/api/health/llm?refresh=1', { cache: 'no-store' }).catch(() => {});
+    } finally {
       setIsSimulating(false);
-    }, 600);
+    }
   };
 
-  const latestPoint = timeSeriesData[timeSeriesData.length - 1];
+  const latestPoint = timeSeriesData[timeSeriesData.length - 1] || {
+    time: '',
+    round: 1,
+    consensusScore: 0,
+    threshold: thresholdPct,
+  };
   const isConsensusSatisfied = latestPoint.consensusScore >= thresholdPct;
 
   return (
@@ -249,13 +242,13 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
           </div>
 
           <button
-            onClick={handleSimulateTurn}
+            onClick={() => void handleProbeHealth()}
             disabled={isSimulating}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 hover:text-slate-900 dark:hover:text-white border border-indigo-500/30 text-xs font-semibold transition-colors disabled:opacity-50"
-            title="Simulate MoA inference turn"
+            title="Refresh live LLM provider health"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSimulating ? 'animate-spin' : ''}`} />
-            <span>{isSimulating ? 'Evaluating...' : 'Probe Turn'}</span>
+            <span>{isSimulating ? 'Probing...' : 'Probe Providers'}</span>
           </button>
         </div>
       </div>

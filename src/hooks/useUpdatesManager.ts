@@ -89,6 +89,38 @@ export function useUpdatesManager({
       const versionToApply = targetVersion || item.latestVersion;
 
       try {
+        const res = await fetch('/api/updates/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, targetVersion: versionToApply }),
+        });
+
+        let payload: { success?: boolean; containerId?: string; error?: string; detail?: string; message?: string } | null = null;
+        try {
+          payload = await res.json();
+        } catch {
+          payload = null;
+        }
+
+        if (!res.ok || payload?.success === false) {
+          const errMsg =
+            payload?.detail ||
+            payload?.error ||
+            payload?.message ||
+            `Backend rejected update (HTTP ${res.status} ${res.statusText}).`;
+          setContainerLogs((prev) => [
+            ...prev,
+            `[${new Date().toLocaleTimeString()}] [Update Engine] ERROR updating ${item.name}: ${errMsg}`,
+          ]);
+          addToast('error', 'Update Failed', errMsg);
+          return;
+        }
+
+        const returnedContainerId =
+          typeof payload?.containerId === 'string' && payload.containerId.trim()
+            ? payload.containerId.trim()
+            : undefined;
+
         const updatedList = updates.map((u) =>
           u.id === id
             ? {
@@ -103,7 +135,9 @@ export function useUpdatesManager({
         saveLocalUpdates(updatedList);
 
         if (item.category === 'agent') {
-          const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
+          const existingAgent = agents.find((a) => a.id === item.targetId);
+          const resolvedContainerId = returnedContainerId ?? existingAgent?.containerId;
+
           const updatedAgents = agents.map((a) => {
             if (a.id === item.targetId) {
               const updatedImage = a.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`);
@@ -111,7 +145,7 @@ export function useUpdatesManager({
                 ...a,
                 version: versionToApply,
                 dockerImage: updatedImage,
-                containerId: newContainerId,
+                containerId: resolvedContainerId,
                 status: 'restarting' as const,
                 uptimeSeconds: 0,
               };
@@ -126,11 +160,17 @@ export function useUpdatesManager({
             );
           }, 700);
 
-          const localMap: Record<string, any> = {};
+          const localMap: Record<string, {
+            status: string;
+            containerId?: string;
+            containerName?: string;
+            version?: string;
+            dockerImage?: string;
+          }> = {};
           updatedAgents.forEach((a) => {
             localMap[a.id] = {
-              status: 'running',
-              containerId: a.id === item.targetId ? newContainerId : a.containerId,
+              status: a.id === item.targetId ? 'running' : a.status,
+              containerId: a.id === item.targetId ? resolvedContainerId : a.containerId,
               containerName: a.containerName,
               version: a.id === item.targetId ? versionToApply : a.version,
               dockerImage:
@@ -141,17 +181,26 @@ export function useUpdatesManager({
           });
           saveLocalAgentStates(localMap);
 
-          const targetAgent = agents.find((a) => a.id === item.targetId);
-          const imgDisplay = targetAgent
-            ? targetAgent.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`)
+          const imgDisplay = existingAgent
+            ? existingAgent.dockerImage.replace(/:[^:]+$/, `:${versionToApply}`)
             : `${item.packageOrImage}:${versionToApply}`;
 
           setContainerLogs((prev) => [
             ...prev,
             `[${new Date().toLocaleTimeString()}] [Update Engine] Pulling image ${imgDisplay}...`,
-            `[${new Date().toLocaleTimeString()}] [Docker Engine] Recreated container ${newContainerId} with updated image tag ${versionToApply}`,
-            `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${item.name} (${versionToApply}) runtime operational and healthy.`,
+            returnedContainerId
+              ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Recreated container ${returnedContainerId} with image tag ${versionToApply}`
+              : `[${new Date().toLocaleTimeString()}] [Docker Engine] Update applied for ${item.name} (${versionToApply}); backend did not return a new container ID.`,
           ]);
+
+          if (!returnedContainerId) {
+            addToast(
+              'info',
+              'Update Applied (No Container ID)',
+              `${item.name} updated to ${versionToApply}, but the backend did not return a recreated container ID. Refresh Docker status to verify.`
+            );
+            return;
+          }
         }
 
         if (item.category === 'skill') {
@@ -161,17 +210,14 @@ export function useUpdatesManager({
           );
         }
 
-        await fetch('/api/updates/apply', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, targetVersion: versionToApply }),
-        }).catch((err) => {
-          console.warn('[Clawdock Updates] Server apply update warning:', err);
-        });
-
         addToast('success', 'Update Applied', `Successfully updated ${item.name} to ${versionToApply}.`);
-      } catch {
-        addToast('error', 'Update Failed', `Could not update ${item.name}.`);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : `Could not update ${item.name}.`;
+        setContainerLogs((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] [Update Engine] ERROR updating ${item.name}: ${msg}`,
+        ]);
+        addToast('error', 'Update Failed', msg);
       }
     },
     [updates, agents, setAgents, setSkills, setContainerLogs, addToast]
@@ -182,6 +228,48 @@ export function useUpdatesManager({
     if (pending.length === 0) return;
 
     try {
+      const containerIdByTarget: Record<string, string> = {};
+      let missingIds = 0;
+
+      const res = await fetch('/api/updates/apply-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: pending.map((p) => p.id) }),
+      });
+
+      let bulkPayload: {
+        success?: boolean;
+        results?: Array<{ id?: string; targetId?: string; containerId?: string; success?: boolean; error?: string }>;
+        error?: string;
+        detail?: string;
+      } | null = null;
+      try {
+        bulkPayload = await res.json();
+      } catch {
+        bulkPayload = null;
+      }
+
+      if (!res.ok || bulkPayload?.success === false) {
+        const errMsg =
+          bulkPayload?.detail ||
+          bulkPayload?.error ||
+          `Bulk update failed (HTTP ${res.status} ${res.statusText}).`;
+        setContainerLogs((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] [Update Engine] ERROR during bulk update: ${errMsg}`,
+        ]);
+        addToast('error', 'Bulk Update Failed', errMsg);
+        return;
+      }
+
+      if (Array.isArray(bulkPayload?.results)) {
+        for (const r of bulkPayload.results) {
+          if (r?.targetId && typeof r.containerId === 'string' && r.containerId.trim()) {
+            containerIdByTarget[r.targetId] = r.containerId.trim();
+          }
+        }
+      }
+
       const updatedList = updates.map((u) =>
         u.status === 'update_available'
           ? {
@@ -200,13 +288,14 @@ export function useUpdatesManager({
       const updatedAgents = agents.map((a) => {
         const matching = pending.find((p) => p.targetId === a.id);
         if (matching) {
-          const newContainerId = 'dck_' + Math.random().toString(36).substring(2, 10);
+          const nextCid = containerIdByTarget[a.id];
+          if (!nextCid) missingIds += 1;
           const updatedImage = a.dockerImage.replace(/:[^:]+$/, `:${matching.latestVersion}`);
           return {
             ...a,
             version: matching.latestVersion,
             dockerImage: updatedImage,
-            containerId: newContainerId,
+            containerId: nextCid ?? a.containerId,
             status: 'restarting' as const,
             uptimeSeconds: 0,
           };
@@ -224,10 +313,16 @@ export function useUpdatesManager({
         );
       }, 700);
 
-      const localMap: Record<string, any> = {};
+      const localMap: Record<string, {
+        status: string;
+        containerId?: string;
+        containerName?: string;
+        version?: string;
+        dockerImage?: string;
+      }> = {};
       updatedAgents.forEach((a) => {
         localMap[a.id] = {
-          status: 'running',
+          status: a.status,
           containerId: a.containerId,
           containerName: a.containerName,
           version: a.version,
@@ -239,25 +334,13 @@ export function useUpdatesManager({
       setContainerLogs((prev) => [
         ...prev,
         `[${new Date().toLocaleTimeString()}] [Update Engine] Bulk update deployed across ${pending.length} components.`,
-        `[${new Date().toLocaleTimeString()}] [Docker Engine] Agent containers recreated with latest images and active.`,
+        missingIds > 0
+          ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Warning: ${missingIds} agent update(s) did not return a new container ID from the backend.`
+          : `[${new Date().toLocaleTimeString()}] [Docker Engine] Agent containers updated with verified backend container IDs.`,
       ]);
 
-      await fetch('/api/updates/apply-all', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: pending.map((p) => p.id) }),
-      }).catch(async () => {
-        for (const item of pending) {
-          await fetch('/api/updates/apply', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: item.id, targetVersion: item.latestVersion }),
-          }).catch(() => {});
-        }
-      });
-
       addToast(
-        'success',
+        missingIds > 0 ? 'info' : 'success',
         'All Updates Applied',
         `Successfully updated ${pending.length} items to their latest versions.`
       );
