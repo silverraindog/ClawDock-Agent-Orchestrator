@@ -33,6 +33,7 @@ export interface FederatedNode {
   version: string;
   lastCheckedAt: string | null;
   createdAt: string;
+  tenantId?: string;
 }
 
 const FILE_NAME = 'federation.json';
@@ -55,6 +56,7 @@ function defaultNodes(): FederatedNode[] {
       version: 'Docker Engine',
       lastCheckedAt: now,
       createdAt: now,
+      tenantId: 'default',
     },
     {
       id: 'node_k8s_prod_eu',
@@ -73,6 +75,7 @@ function defaultNodes(): FederatedNode[] {
       version: 'v1.31.2',
       lastCheckedAt: null,
       createdAt: now,
+      tenantId: 'production',
     },
     {
       id: 'node_ssh_edge_01',
@@ -91,6 +94,7 @@ function defaultNodes(): FederatedNode[] {
       version: 'Ubuntu 24.04',
       lastCheckedAt: null,
       createdAt: now,
+      tenantId: 'staging',
     },
   ];
 }
@@ -119,7 +123,12 @@ export function createFederationStore(customDir?: string) {
     fs.renameSync(tmp, filePath);
   };
 
-  const list = () => readAll();
+  const list = (tenantId?: string) => {
+    const all = readAll();
+    const cleanTenant = typeof tenantId === 'string' ? tenantId.trim().toLowerCase() : '';
+    if (!cleanTenant || cleanTenant === 'all') return all;
+    return all.filter((n) => (n.tenantId || 'default').toLowerCase() === cleanTenant || n.kind === 'local-docker');
+  };
 
   const create = (input: Partial<FederatedNode>) => {
     const name = String(input.name || '').trim().slice(0, 64);
@@ -162,6 +171,7 @@ export function createFederationStore(customDir?: string) {
       version: String(input.version || (kind === 'kubernetes' ? 'v1.31' : 'Linux')).slice(0, 40),
       lastCheckedAt: null,
       createdAt: new Date().toISOString(),
+      tenantId: String(input.tenantId || 'default').trim().toLowerCase() || 'default',
     };
     const all = readAll();
     all.push(node);

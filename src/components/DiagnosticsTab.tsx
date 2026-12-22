@@ -823,7 +823,7 @@ export const DiagnosticsTab = ({
                             {is405 ? (
                               <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[11px]">
                                 CORS Preflight or HTTP Method Mismatch. The route exists but rejects <code className="text-amber-600 dark:text-amber-400 bg-slate-50 dark:bg-slate-950 px-1 py-0.5 rounded font-mono">{log.method}</code> requests. 
-                                Verify that both <strong className="text-emerald-600 dark:text-emerald-400">POST</strong> and <strong className="text-amber-600 dark:text-amber-400">PUT</strong> are registered in <code className="text-indigo-700 dark:text-indigo-300 font-mono">vite.config.ts</code>.
+                                Verify that both <strong className="text-emerald-600 dark:text-emerald-400">POST</strong> and <strong className="text-amber-600 dark:text-amber-400">PUT</strong> are registered in <code className="text-indigo-700 dark:text-indigo-300 font-mono">server.ts</code>.
                               </p>
                             ) : is500 ? (
                               <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[11px]">

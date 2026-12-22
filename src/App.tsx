@@ -168,6 +168,7 @@ import { useUpdatesManager } from './hooks/useUpdatesManager';
 import { useOperatorSession } from './hooks/useOperatorSession';
 import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
 import { OperatorProfileModal } from './components/auth/OperatorProfileModal';
+import { buildCommandPaletteExtraActions } from './utils/commandPaletteActions';
 import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
 import { deriveFleetHealthAlerts } from './utils/healthAlerts';
 import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
@@ -2741,6 +2742,27 @@ export default function App() {
   const handleAddContainerLog = useCallback((log: string) => setContainerLogs(prev => [...prev.slice(-199), log]), []);
   const handleInstallSelectedAgent = useCallback(() => handleInstallAgent(selectedAgentIdRef.current), []);
 
+  const activeTenantObj = tenants.find(
+    (t) => t.id === operatorSession?.activeTenantId || t.slug === operatorSession?.activeTenantId
+  );
+  const tenantAllowedAgentIds = Array.isArray(activeTenantObj?.allowedAgents) && activeTenantObj.allowedAgents.length > 0
+    ? new Set(activeTenantObj.allowedAgents)
+    : null;
+  const tenantVisibleAgents = tenantAllowedAgentIds
+    ? agents.filter((a) => tenantAllowedAgentIds.has(a.id))
+    : agents;
+  const tenantFallbackAgents = tenantAllowedAgentIds
+    ? INITIAL_AGENTS.filter((a) => tenantAllowedAgentIds.has(a.id))
+    : INITIAL_AGENTS;
+
+  useEffect(() => {
+    if (!tenantAllowedAgentIds) return;
+    if (!tenantAllowedAgentIds.has(selectedAgentId)) {
+      const next = (tenantVisibleAgents[0] || tenantFallbackAgents[0])?.id;
+      if (next) setSelectedAgentId(next as AgentId);
+    }
+  }, [operatorSession?.activeTenantId, activeTenantObj?.allowedAgents, selectedAgentId]);
+
   const currentAgentInstalledSkills = agentSkillsMap[selectedAgentId] || [];
   const currentHistoryInfo = getConfigHistoryInfo(selectedAgentId);
 
@@ -2800,8 +2822,8 @@ export default function App() {
         onSelectTab={(tab) => setCurrentTab(tab)}
         topNavItems={topNavItems}
         bottomNavItems={bottomNavItems}
-        agents={agents}
-        fallbackAgents={INITIAL_AGENTS}
+        agents={tenantVisibleAgents}
+        fallbackAgents={tenantFallbackAgents}
         selectedAgentId={selectedAgentId}
         currentAgent={currentAgent}
         onSelectAgent={(id) => handleRequestAgentSwitch(id)}
@@ -2822,7 +2844,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
         {/* Header matching Sleek Interface specification */}
         <Navbar
-          agents={agents}
+          agents={tenantVisibleAgents}
           selectedAgentId={selectedAgentId}
           onSelectAgent={(id) => handleRequestAgentSwitch(id)}
           dockerInfo={dockerInfo}
@@ -3121,7 +3143,7 @@ export default function App() {
               onInstallAgent={handleInstallSelectedAgent}
               onDetectAgent={handleDetectAgents}
               onOpenDiscovery={handleOpenDiscoveryModal}
-              allAgents={agents}
+              allAgents={tenantVisibleAgents}
               onRestartAgent={handleRestartAgent}
               onSelectAgent={(id) => handleRequestAgentSwitch(id)}
               presets={presets}
@@ -3136,6 +3158,7 @@ export default function App() {
           {currentTab === 'dashboard' && (
             <div className="mt-6 space-y-6">
               <CustomDashboardBuilder
+                activeTenantId={operatorSession?.activeTenantId}
                 runningAgents={agents.filter((a) => a.status === 'running').length}
                 totalAgents={agents.length > 0 ? agents.length : INITIAL_AGENTS.length}
                 onNavigateTab={handleNavigateTab}
@@ -3396,11 +3419,15 @@ export default function App() {
           )}
 
           {currentTab === 'pipelines' && (
-            <PipelineBuilderTab onAddToast={addToast} />
+            <PipelineBuilderTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
           )}
 
           {currentTab === 'security' && (
-            <SecurityVaultTab activeTenantId={operatorSession?.activeTenantId} onAddToast={addToast} />
+            <SecurityVaultTab
+              activeTenantId={operatorSession?.activeTenantId}
+              onAddToast={addToast}
+              onTenantsUpdated={() => void refreshSession()}
+            />
           )}
           </Suspense>
           </TabErrorBoundary>
@@ -3607,130 +3634,27 @@ export default function App() {
         selectedAgentId={selectedAgentId}
         onSelectAgent={(id) => handleRequestAgentSwitch(id)}
         onNavigateTab={(tab) => setCurrentTab(tab)}
-        extraActions={[
-          {
-            id: 'action-save-active-config',
-            label: `Save ${currentAgent?.name || 'Agent'} Configuration`,
-            subtitle: 'Run pre-flight checks and review diff (Ctrl/Cmd+S)',
-            group: 'Actions',
-            keywords: 'save apply commit shortcut diff',
-            onSelect: () => void handleSaveConfig(true),
-          },
-          {
-            id: 'action-snapshot-history',
-            label: 'Open Snapshot History',
-            subtitle: `Browse & diff saved snapshots for ${currentAgent?.name || selectedAgentId}`,
-            group: 'Actions',
-            keywords: 'history rollback snapshot restore diff',
-            onSelect: () => setIsSnapshotHistoryOpen(true),
-          },
-          {
-            id: 'action-config-backup',
-            label: 'Export / Import Config Backup',
-            subtitle: 'Secret-redacted JSON bundle for all agents (Ctrl/Cmd+Shift+B)',
-            group: 'Actions',
-            keywords: 'backup export import json bundle redact',
-            onSelect: () => setIsConfigBundleOpen(true),
-          },
-          {
-            id: 'action-keyboard-shortcuts',
-            label: 'Keyboard Shortcuts',
-            subtitle: 'View quick agent switching and editing shortcuts (?)',
-            group: 'Actions',
-            keywords: 'shortcuts keyboard hotkeys help',
-            onSelect: () => setIsShortcutsOpen(true),
-          },
-          {
-            id: 'action-open-fleet-matrix',
-            label: 'Open Fleet Matrix',
-            subtitle: 'Compare health, pre-flight status, and unsaved drift across all agents',
-            group: 'Actions',
-            keywords: 'fleet matrix health drift bulk overview',
-            onSelect: () => setCurrentTab('fleet'),
-          },
-          {
-            id: 'action-download-support-bundle',
-            label: 'Download Support Bundle',
-            subtitle: 'Redacted diagnostic JSON bundle with configs, drift, and logs',
-            group: 'Actions',
-            keywords: 'diagnostic support bundle export logs redact',
-            onSelect: () => void handleDownloadSupportBundle(),
-          },
-          {
-            id: 'action-refresh-fleet',
-            label: 'Refresh Agent Detection',
-            subtitle: 'Re-probe all four containers',
-            group: 'Actions',
-            keywords: 'detect status docker fleet',
-            onSelect: () => void handleDetectAllAgents(),
-          },
-          {
-            id: 'action-toggle-theme',
-            label: 'Toggle Theme',
-            subtitle: isDark ? 'Switch to light theme' : 'Switch to dark theme',
-            group: 'Actions',
-            keywords: 'theme dark light appearance color mode',
-            onSelect: toggleTheme,
-          },
-          {
-            id: 'action-toggle-compact-mode',
-            label: 'Toggle Compact Mode',
-            subtitle: isCompact ? 'Switch to comfortable density' : 'Switch to compact spacing',
-            group: 'Actions',
-            keywords: 'compact density spacing mode layout',
-            onSelect: toggleDensity,
-          },
-          {
-            id: 'action-toggle-menu-layout',
-            label: 'Toggle Menu Layout',
-            subtitle: menuLayout === 'stacked' ? 'Dock bottom menu' : 'Stack menus at top',
-            group: 'Actions',
-            keywords: 'dock stack layout menu',
-            onSelect: handleToggleMenuLayout,
-          },
-          {
-            id: 'action-operator-profile',
-            label: 'Operator Profile & Active Sessions',
-            subtitle: 'Rotate password, inspect sessions, and switch workspace',
-            group: 'Actions',
-            keywords: 'profile account password session security logout',
-            onSelect: () => setIsProfileOpen(true),
-          },
-          {
-            id: 'action-open-operations',
-            label: 'Open Operations & Playbooks',
-            subtitle: 'Anomaly detection, auto-remediation playbooks, webhooks, metrics',
-            group: 'Navigation',
-            keywords: 'operations anomalies playbooks webhooks federation metrics',
-            onSelect: () => setCurrentTab('operations'),
-          },
-          {
-            id: 'action-open-security-vault',
-            label: 'Open Security Vault & Compliance',
-            subtitle: 'Encrypted secrets, RBAC accounts, backups, compliance reports',
-            group: 'Navigation',
-            keywords: 'security vault secrets rbac backups compliance audit',
-            onSelect: () => setCurrentTab('security'),
-          },
-          {
-            id: 'action-open-pipelines',
-            label: 'Open MCP Agent Pipelines',
-            subtitle: 'Build and execute multi-step agent pipelines',
-            group: 'Navigation',
-            keywords: 'pipelines mcp automation workflow builder',
-            onSelect: () => setCurrentTab('pipelines'),
-          },
-          ...(operatorSession
-            ? (operatorSession.tenantIds.length > 0 ? operatorSession.tenantIds : ['default']).map((tid) => ({
-                id: `action-switch-tenant-${tid}`,
-                label: `Switch Workspace: ${tenants.find((t) => t.id === tid)?.name || tid}`,
-                subtitle: tid === operatorSession.activeTenantId ? 'Currently active workspace' : `Switch active tenant to ${tid}`,
-                group: 'Actions' as const,
-                keywords: `workspace tenant switch ${tid}`,
-                onSelect: () => void switchTenant(tid),
-              }))
-            : []),
-        ]}
+        extraActions={buildCommandPaletteExtraActions({
+          currentAgent,
+          selectedAgentId,
+          isDark,
+          isCompact,
+          menuLayout,
+          operatorSession,
+          tenants,
+          onSaveConfig: () => void handleSaveConfig(true),
+          onOpenSnapshotHistory: () => setIsSnapshotHistoryOpen(true),
+          onOpenConfigBundle: () => setIsConfigBundleOpen(true),
+          onOpenShortcuts: () => setIsShortcutsOpen(true),
+          onNavigateTab: (tab) => setCurrentTab(tab),
+          onDownloadSupportBundle: () => void handleDownloadSupportBundle(),
+          onDetectAllAgents: () => void handleDetectAllAgents(),
+          onToggleTheme: toggleTheme,
+          onToggleCompactMode: toggleDensity,
+          onToggleMenuLayout: handleToggleMenuLayout,
+          onOpenProfile: () => setIsProfileOpen(true),
+          onSwitchTenant: (tid) => void switchTenant(tid),
+        })}
       />
 
       {isBulkUpdateSummaryOpen && <BulkUpdateSummaryModal isOpen={isBulkUpdateSummaryOpen} onClose={() => setIsBulkUpdateSummaryOpen(false)} updates={lastBulkUpdate} />}

@@ -29,11 +29,14 @@ import {
   RefreshCw,
   AlertTriangle,
   Trash2,
-  X
+  X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
 import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
+import { SelectedContainerMetricsDrawer } from './dashboard/SelectedContainerMetricsDrawer';
 
 interface ContainerStatsChartProps {
   agent: AgentInfo;
@@ -169,6 +172,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const [lastDiscoveryScan, setLastDiscoveryScan] = useState<string>(new Date().toLocaleTimeString());
   const [discoveredContainersCount, setDiscoveredContainersCount] = useState<number>(agents.length);
   const [statusTransitionMap, setStatusTransitionMap] = useState<Record<string, boolean>>({});
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const prevStatusMapRef = React.useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -598,10 +602,25 @@ volumes:
             return (
               <div
                 key={agent.id}
+                role={isCurrent ? 'button' : undefined}
+                tabIndex={isCurrent ? 0 : undefined}
+                aria-expanded={isCurrent ? isDrawerOpen : undefined}
+                data-testid={isCurrent ? 'docker-selected-container-card' : undefined}
+                onClick={isCurrent ? () => setIsDrawerOpen((prev) => !prev) : undefined}
+                onKeyDown={
+                  isCurrent
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setIsDrawerOpen((prev) => !prev);
+                        }
+                      }
+                    : undefined
+                }
                 className={`p-5 rounded-2xl border flex flex-col justify-between ${
                   isCurrent
-                    ? 'bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-700 border-l-2 border-l-indigo-500 shadow-md shadow-indigo-500/5 hover:border-indigo-400/60 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100'
-                    : 'bg-white/80 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700 transition-all'
+                    ? 'dashboard-card selected cursor-pointer bg-white/90 dark:bg-slate-900/90 border-slate-200 dark:border-slate-700 border-l-2 border-l-indigo-500 shadow-md shadow-indigo-500/5 hover:border-indigo-400/60 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100'
+                    : 'dashboard-card bg-white/80 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300 dark:hover:border-slate-700 transition-all'
                 }`}
               >
                 <div className="space-y-3">
@@ -660,7 +679,7 @@ volumes:
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                     {/* Primary Start / Stop toggle */}
                     {agent.status === 'running' ? (
                       <button
@@ -716,10 +735,25 @@ volumes:
                     )}
                   </div>
                 </div>
+                {isCurrent && (
+                  <div className="mt-2.5 pt-2 border-t border-indigo-500/15 flex items-center justify-between text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                    <span>{isDrawerOpen ? 'Hide live metrics, alerts & log tail' : 'Click for live SSE metrics & memory drawer'}</span>
+                    {isDrawerOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
+
+        {currentAgent && (
+          <SelectedContainerMetricsDrawer
+            agent={currentAgent}
+            isOpen={isDrawerOpen}
+            onClose={() => setIsDrawerOpen(false)}
+            onRestartAgent={onRestartAgent}
+          />
+        )}
       </div>
 
       {/* Live Container Logs Inspector with Real-Time Polling & Troubleshooting */}

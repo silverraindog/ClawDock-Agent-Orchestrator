@@ -26,6 +26,7 @@ export interface TenantWorkspace {
   id: string;
   name: string;
   slug?: string;
+  allowedAgents?: string[];
 }
 
 export function useOperatorSession() {

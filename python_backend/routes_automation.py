@@ -202,8 +202,11 @@ def post_playbooks_evaluate(request: Request):
 # Federation
 # ==========================
 @router.get("/api/federation/nodes")
-def get_federation_nodes():
+def get_federation_nodes(tenantId: Optional[str] = None):
     nodes = _read_json(_safe_child("federation.json"), [])
+    ten = (tenantId or "").strip().lower()
+    if ten and ten != "all":
+        nodes = [n for n in nodes if str(n.get("tenantId") or "default").lower() == ten or n.get("kind") == "local-docker"]
     return {"success": True, "nodes": nodes}
 
 
@@ -238,6 +241,7 @@ def post_federation_node(request: Request, payload: Dict[str, Any] = Body(defaul
         "version": "v1.31.0" if kind == "kubernetes" else "OpenSSH",
         "lastCheckedAt": None,
         "createdAt": _now_iso(),
+        "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
     }
     nodes.append(node)
     _write_json(path, nodes)
@@ -421,8 +425,12 @@ def _kahn_order(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]]) -> Dic
 
 
 @router.get("/api/pipelines")
-def get_pipelines():
-    return {"success": True, "pipelines": _read_json(_safe_child("pipelines.json"), [])}
+def get_pipelines(tenantId: Optional[str] = None):
+    pipes = _read_json(_safe_child("pipelines.json"), [])
+    ten = (tenantId or "").strip().lower()
+    if ten and ten != "all":
+        pipes = [p for p in pipes if str(p.get("tenantId") or "default").lower() == ten]
+    return {"success": True, "pipelines": pipes}
 
 
 @router.post("/api/pipelines")
@@ -437,7 +445,16 @@ def post_pipeline(request: Request, payload: Dict[str, Any] = Body(default={})):
         return JSONResponse(status_code=400, content={"success": False, "error": "Pipeline contains a cycle."})
     path = _safe_child("pipelines.json")
     pipes = _read_json(path, [])
-    pipe = {"id": payload.get("id") or f"pipe_{secrets.token_hex(5)}", "name": str(payload.get("name") or "Pipeline"), "description": str(payload.get("description") or ""), "nodes": nodes, "edges": edges, "updatedAt": _now_iso(), "lastRunAt": None}
+    pipe = {
+        "id": payload.get("id") or f"pipe_{secrets.token_hex(5)}",
+        "name": str(payload.get("name") or "Pipeline"),
+        "description": str(payload.get("description") or ""),
+        "nodes": nodes,
+        "edges": edges,
+        "updatedAt": _now_iso(),
+        "lastRunAt": None,
+        "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
+    }
     pipes = [p for p in pipes if p.get("id") != pipe["id"]]
     pipes.insert(0, pipe)
     _write_json(path, pipes)
@@ -508,18 +525,32 @@ def post_pipeline_run(pipeline_id: str, request: Request, payload: Dict[str, Any
 # Dashboard Layout Presets
 # ==========================
 @router.get("/api/preferences/dashboard")
-def get_dashboard_preferences():
-    layout = _read_json(_safe_child("dashboard-layout.json"), {"activePresetId": "executive", "widgets": [], "customPresets": [], "updatedAt": _now_iso()})
-    return {"success": True, "layout": layout, "builtinPresets": []}
+def get_dashboard_preferences(tenantId: Optional[str] = None):
+    raw = _read_json(_safe_child("dashboard-layout.json"), {"activePresetId": "executive", "widgets": [], "customPresets": [], "updatedAt": _now_iso(), "layoutsByTenant": {}})
+    tid = (tenantId or "default").strip().lower()
+    if not tid or tid == "all":
+        tid = "default"
+    by_ten = raw.get("layoutsByTenant") if isinstance(raw.get("layoutsByTenant"), dict) else {}
+    layout = by_ten.get(tid) if tid != "default" and tid in by_ten else {k: raw.get(k) for k in ("activePresetId", "widgets", "customPresets", "updatedAt")}
+    return {"success": True, "tenantId": tid, "layout": layout, "builtinPresets": []}
 
 
 @router.put("/api/preferences/dashboard")
 def put_dashboard_preferences(payload: Dict[str, Any] = Body(default={})):
     path = _safe_child("dashboard-layout.json")
-    cur = _read_json(path, {"activePresetId": "executive", "widgets": [], "customPresets": []})
+    raw = _read_json(path, {"activePresetId": "executive", "widgets": [], "customPresets": [], "layoutsByTenant": {}})
+    tid = (str(payload.get("tenantId") or "default").strip().lower()) or "default"
+    if tid == "all":
+        tid = "default"
+    by_ten = raw.get("layoutsByTenant") if isinstance(raw.get("layoutsByTenant"), dict) else {}
+    cur = dict(by_ten.get(tid) or {k: raw.get(k) for k in ("activePresetId", "widgets", "customPresets")})
     for k in ("activePresetId", "widgets", "customPresets"):
         if k in payload:
             cur[k] = payload[k]
     cur["updatedAt"] = _now_iso()
-    _write_json(path, cur)
-    return {"success": True, "layout": cur, "builtinPresets": []}
+    by_ten[tid] = cur
+    raw["layoutsByTenant"] = by_ten
+    if tid == "default":
+        raw.update(cur)
+    _write_json(path, raw)
+    return {"success": True, "tenantId": tid, "layout": cur, "builtinPresets": []}

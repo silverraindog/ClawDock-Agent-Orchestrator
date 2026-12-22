@@ -122,12 +122,17 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   // Multi-Cluster Federation (K8s & SSH)
   // ==========================
-  router.get('/api/federation/nodes', (_req, res) => {
-    res.json({ success: true, nodes: deps.federationStore.list() });
+  router.get('/api/federation/nodes', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    res.json({ success: true, nodes: deps.federationStore.list(tenantId) });
   });
 
   router.post('/api/federation/nodes', rbacStore.requirePermission('config:write'), (req, res) => {
-    const result = deps.federationStore.create(req.body || {});
+    const sess = rbacStore.getSessionFromRequest(req);
+    const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : (sess?.activeTenantId || 'default');
+    const result = deps.federationStore.create({ ...(req.body || {}), tenantId });
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.status(201).json({ success: true, node: result.node });
   });
@@ -202,12 +207,17 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   // MCP Agent Pipelines
   // ==========================
-  router.get('/api/pipelines', (_req, res) => {
-    res.json({ success: true, pipelines: deps.pipelinesStore.list() });
+  router.get('/api/pipelines', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    res.json({ success: true, pipelines: deps.pipelinesStore.list(tenantId) });
   });
 
   router.post('/api/pipelines', rbacStore.requirePermission('config:write'), (req, res) => {
-    const result = deps.pipelinesStore.save(req.body || {});
+    const sess = rbacStore.getSessionFromRequest(req);
+    const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : (sess?.activeTenantId || 'default');
+    const result = deps.pipelinesStore.save({ ...(req.body || {}), tenantId });
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.json({ success: true, pipeline: result.pipeline, executionOrder: result.executionOrder });
   });
@@ -234,12 +244,20 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   // ==========================
   // Custom Dashboard Layout Presets
   // ==========================
-  router.get('/api/preferences/dashboard', (_req, res) => {
-    res.json({ success: true, ...deps.dashboardLayoutStore.get() });
+  router.get('/api/preferences/dashboard', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    res.json({ success: true, ...deps.dashboardLayoutStore.get(tenantId) });
   });
 
   router.put('/api/preferences/dashboard', (req, res) => {
-    const saved = deps.dashboardLayoutStore.save(req.body || {});
+    const tenantId = typeof req.body?.tenantId === 'string'
+      ? req.body.tenantId
+      : typeof req.query.tenantId === 'string'
+        ? req.query.tenantId
+        : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    const saved = deps.dashboardLayoutStore.save(req.body || {}, tenantId);
     res.json({ success: true, ...saved });
   });
 

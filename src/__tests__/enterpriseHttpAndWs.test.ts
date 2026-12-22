@@ -19,6 +19,7 @@ import {
 import { createPipelinesStore } from '../../server/pipelinesStore';
 import { createPlaybooksStore } from '../../server/playbooksStore';
 import { createRbacStore } from '../../server/rbacStore';
+import { createAgentsRouter } from '../../server/routesAgents';
 import { createAutomationRouter } from '../../server/routesAutomation';
 import { createSecurityOpsRouter } from '../../server/routesSecurityOps';
 import { createVaultStore } from '../../server/vaultStore';
@@ -139,6 +140,41 @@ async function startIsolatedServer(rateMax = 50) {
       rbacStore,
       vaultStore,
       auditStore,
+    })
+  );
+
+  const agentStatsHistory: Record<string, any> = {};
+  app.use(
+    createAgentsRouter({
+      AGENT_CONTAINER_MAPPING: { 'hermes-agent': ['hermes-agent'] },
+      ALLOWED_LOG_AGENT_IDS: new Set(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']),
+      SAFE_CONTAINER_REF_RE: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/,
+      getAgentStates: () => agentStates,
+      agentStatsHistory,
+      cachedContainerTargets: new Map(),
+      clampLogTail: (v: any, def = 100) => Number(v) || def,
+      clearedLogAgents: new Set(),
+      computeAgentUptimeSeconds: () => 120,
+      execDockerLogsAsync: async () => '',
+      generateAgentPoint: (_id: string, status: string, t?: string) => ({
+        time: t || '12:00:00',
+        cpu: status === 'running' ? 18.4 : 0,
+        memoryMb: status === 'running' ? 420 : 0,
+        memoryPct: status === 'running' ? 20.5 : 0,
+      }),
+      getAgentConfigData: () => ({}),
+      getAgentImageForVersion: () => 'hermes:latest',
+      getDockerExecEnv: () => ({}),
+      handleSaveAgentConfig: (_req, res) => res.json({ success: true }),
+      hasDockerControlChannel: () => false,
+      loadClawdockPersistence: () => ({}),
+      mergeDockerLogStreams: () => [],
+      resolveAgentContainerTarget: (id: string) => ({ containerId: id, containerName: id, isRealDocker: false }),
+      resolveDockerSocketPath: () => '/var/run/docker.sock',
+      sanitizePicoClawRuntimeFilesBeforeStartServer: () => {},
+      savePersistentState: () => {},
+      syncOpenClawGatewayConfig: () => {},
+      getSystemUpdatesStore: () => [],
     })
   );
 
@@ -607,4 +643,102 @@ describe('Live Express HTTP + RBAC + Pipeline + Rate Limit Integration', () => {
     expect(revokeRes.status).toBe(200);
     expect((await revokeRes.json()).revokedSelf).toBe(true);
   });
+
+  it('streams real-time container SSE telemetry and isolates pipelines, federation, dashboard layouts, compliance, and agent visibility by tenant', async () => {
+    const { baseUrl } = await startIsolatedServer(100);
+
+    const boot = await fetch(`${baseUrl}/api/rbac/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'tenant-lead@clawdock.local',
+        displayName: 'Tenant Lead',
+        password: 'TenantPassword!2026',
+      }),
+    });
+    expect(boot.status).toBe(200);
+    const { token: ownerToken } = await boot.json();
+
+    // 1. SSE metrics stream emits immediate event: metrics frame with history
+    const sseController = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/agents/hermes-agent/metrics/stream`, {
+      signal: sseController.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream');
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const sseText = new TextDecoder().decode(firstChunk.value);
+    sseController.abort();
+    expect(sseText).toContain('event: metrics');
+    expect(sseText).toContain('"agentId":"hermes-agent"');
+    expect(sseText).toContain('"cpuUsagePct":18.4');
+
+    // 2. Tenant-scoped pipelines
+    const pipeRes = await fetch(`${baseUrl}/api/pipelines`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({
+        name: 'Staging Triage',
+        tenantId: 'staging',
+        nodes: [{ id: 'n1', label: 'Hermes', kind: 'agent', refId: 'hermes-agent', x: 40, y: 40 }],
+        edges: [],
+      }),
+    });
+    expect(pipeRes.status).toBe(200);
+    const pipesStaging = await (await fetch(`${baseUrl}/api/pipelines?tenantId=staging`)).json();
+    const pipesProd = await (await fetch(`${baseUrl}/api/pipelines?tenantId=production`)).json();
+    expect(pipesStaging.pipelines.some((p: any) => p.name === 'Staging Triage')).toBe(true);
+    expect(pipesProd.pipelines.some((p: any) => p.name === 'Staging Triage')).toBe(false);
+
+    // 3. Tenant-scoped federation nodes
+    const fedRes = await fetch(`${baseUrl}/api/federation/nodes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({
+        name: 'Staging West Node',
+        kind: 'ssh',
+        region: 'us-west-2',
+        endpoint: 'staging-west.internal',
+        tenantId: 'staging',
+      }),
+    });
+    expect(fedRes.status).toBe(201);
+    const fedStaging = await (await fetch(`${baseUrl}/api/federation/nodes?tenantId=staging`)).json();
+    const fedProd = await (await fetch(`${baseUrl}/api/federation/nodes?tenantId=production`)).json();
+    expect(fedStaging.nodes.some((n: any) => n.name === 'Staging West Node')).toBe(true);
+    expect(fedProd.nodes.some((n: any) => n.name === 'Staging West Node')).toBe(false);
+
+    // 4. Tenant-scoped custom dashboard layout presets
+    const saveLayout = await fetch(`${baseUrl}/api/preferences/dashboard`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({
+        tenantId: 'staging',
+        activePresetId: 'sre',
+        widgets: [{ id: 'w1', type: 'fleet-kpi', title: 'Staging Health', span: 'full', visible: true }],
+      }),
+    });
+    expect(saveLayout.status).toBe(200);
+    const layoutStaging = await (await fetch(`${baseUrl}/api/preferences/dashboard?tenantId=staging`)).json();
+    const layoutDefault = await (await fetch(`${baseUrl}/api/preferences/dashboard?tenantId=default`)).json();
+    expect(layoutStaging.activePresetId).toBe('sre');
+    expect(layoutDefault.activePresetId).toBe('executive');
+
+    // 5. Per-tenant agent allowlist update + resolution + compliance report scoping
+    const patchTenant = await fetch(`${baseUrl}/api/rbac/tenants/staging`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+      body: JSON.stringify({ allowedAgents: ['hermes-agent', 'openclaw'] }),
+    });
+    expect(patchTenant.status).toBe(200);
+    const patchTenantJson = await patchTenant.json();
+    expect(patchTenantJson.tenant.allowedAgents).toEqual(['hermes-agent', 'openclaw']);
+    const tenantAgents = await (await fetch(`${baseUrl}/api/rbac/tenants/staging/agents`)).json();
+    expect(tenantAgents.visibleAgents).toEqual(['hermes-agent', 'openclaw']);
+
+    const compliance = await (await fetch(`${baseUrl}/api/compliance/report?framework=SOC2&tenantId=staging`)).json();
+    expect(compliance.report.tenantId).toBe('staging');
+  });
 });
+

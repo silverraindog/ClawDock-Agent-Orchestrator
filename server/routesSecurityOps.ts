@@ -242,11 +242,30 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
       name: req.body?.name,
       slug: req.body?.slug,
       description: req.body?.description,
+      allowedAgents: req.body?.allowedAgents,
     });
     if (!result.ok) {
       return res.status(result.status).json({ success: false, error: result.error });
     }
     res.status(201).json({ success: true, tenant: result.tenant });
+  });
+
+  router.patch('/api/rbac/tenants/:id', rbacStore.requirePermission('rbac:manage'), (req, res) => {
+    const result = rbacStore.updateTenant(req.params.id, {
+      name: req.body?.name,
+      description: req.body?.description,
+      allowedAgents: req.body?.allowedAgents,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, tenant: result.tenant });
+  });
+
+  router.get('/api/rbac/tenants/:id/agents', (req, res) => {
+    const allAgents = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+    const visibleAgents = rbacStore.getVisibleAgentsForTenant(req.params.id, allAgents);
+    res.json({ success: true, tenantId: req.params.id, visibleAgents });
   });
 
   router.post('/api/rbac/tenant', (req, res) => {
@@ -367,13 +386,14 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
   // ==========================
   // Compliance & Audit Reports
   // ==========================
-  const buildCompliance = (fwRaw?: string) => {
+  const buildCompliance = (fwRaw?: string, tenantIdRaw?: string) => {
     const allowed = ['ALL', 'SOC2', 'ISO27001', 'CIS-Docker', 'OpsReadiness'];
     const fw = allowed.includes(String(fwRaw)) ? (String(fwRaw) as ComplianceFramework | 'ALL') : 'ALL';
+    const tenantFilter = typeof tenantIdRaw === 'string' && tenantIdRaw.trim() ? tenantIdRaw.trim() : undefined;
     const counts = deps.getAgentCounts();
     const backups = deps.backupScheduler.listSnapshots();
     const bkpCfg = deps.backupScheduler.getConfig();
-    const audit = auditStore.query({ limit: 200 });
+    const audit = auditStore.query({ limit: 200, tenantId: tenantFilter });
     return generateComplianceReport(
       {
         vaultStatus: vaultStore.getStatus(),
@@ -389,19 +409,26 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
         runningAgents: counts.running,
         totalAgents: counts.total,
         dockerAvailable: deps.hasDockerControlChannel(),
+        tenantId: tenantFilter,
       },
       fw
     );
   };
 
   router.get('/api/compliance/report', (req, res) => {
-    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL');
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL', tenantId);
     res.json({ success: true, report });
   });
 
   router.get('/api/compliance/export', rbacStore.requirePermission('compliance:export'), (req, res) => {
     const format = String(req.query.format || 'json').toLowerCase();
-    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL');
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    const report = buildCompliance(typeof req.query.framework === 'string' ? req.query.framework : 'ALL', tenantId);
     if (format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="clawdock-compliance-${report.reportId}.csv"`);

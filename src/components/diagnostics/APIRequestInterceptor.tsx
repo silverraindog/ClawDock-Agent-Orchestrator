@@ -569,7 +569,7 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
                   {inspectModalLog.status === 405 ? (
                     <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[11px]">
                       HTTP 405 Method Not Allowed error. The endpoint <code className="text-amber-600 dark:text-amber-400 font-mono">{inspectModalLog.pathname}</code> does not allow <code className="text-red-600 dark:text-red-400 font-mono">{inspectModalLog.method}</code>. 
-                      For <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/persistence/commit</code>, verify that both <strong className="text-emerald-600 dark:text-emerald-400">POST</strong> and <strong className="text-amber-600 dark:text-amber-400">PUT</strong> are explicitly registered in the Router methodMap in <code className="text-indigo-700 dark:text-indigo-300 font-mono">vite.config.ts</code>.
+                      For <code className="text-indigo-700 dark:text-indigo-300 font-mono">/api/persistence/commit</code>, verify that both <strong className="text-emerald-600 dark:text-emerald-400">POST</strong> and <strong className="text-amber-600 dark:text-amber-400">PUT</strong> are explicitly registered in <code className="text-indigo-700 dark:text-indigo-300 font-mono">server.ts</code>.
                     </p>
                   ) : (
                     <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-[11px]">

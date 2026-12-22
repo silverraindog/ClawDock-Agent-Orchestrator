@@ -922,42 +922,84 @@ router.delete(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/log
   res.json({ success: true, message: `Logs cleared for agent ${agentId}`, logs: [] });
 });
 
-router.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/resources', '/api/agents/:id/resources/', '/api/agents/:id/metrics', '/api/agents/:id/metrics/'], (req, res) => {
-  try {
-    const agentId = req.params.id;
-    const current = deps.getAgentStates()[agentId] || { status: 'stopped', containerId: '' };
-    const status = current.status || 'stopped';
+const buildAgentMetricsSnapshot = (agentId: string) => {
+  const current = deps.getAgentStates()[agentId] || { status: 'stopped', containerId: '' };
+  const status = current.status || 'stopped';
 
-    if (!agentStatsHistory[agentId] || agentStatsHistory[agentId].length === 0) {
-      const points: { time: string; cpu: number; memoryMb: number; memoryPct: number }[] = [];
-      const now = Date.now();
-      for (let i = 11; i >= 0; i--) {
-        const t = new Date(now - i * 5000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        points.push(generateAgentPoint(agentId, status, t));
-      }
-      agentStatsHistory[agentId] = points;
-    } else {
-      const newPoint = generateAgentPoint(agentId, status);
-      agentStatsHistory[agentId].push(newPoint);
-      if (agentStatsHistory[agentId].length > 20) {
-        agentStatsHistory[agentId].shift();
-      }
+  if (!agentStatsHistory[agentId] || agentStatsHistory[agentId].length === 0) {
+    const points: { time: string; cpu: number; memoryMb: number; memoryPct: number }[] = [];
+    const now = Date.now();
+    for (let i = 11; i >= 0; i--) {
+      const t = new Date(now - i * 5000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      points.push(generateAgentPoint(agentId, status, t));
+    }
+    agentStatsHistory[agentId] = points;
+  } else {
+    const newPoint = generateAgentPoint(agentId, status);
+    agentStatsHistory[agentId].push(newPoint);
+    if (agentStatsHistory[agentId].length > 24) {
+      agentStatsHistory[agentId].shift();
+    }
+  }
+
+  const history = agentStatsHistory[agentId];
+  const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
+
+  return {
+    success: true,
+    agentId,
+    status,
+    containerId: current.containerId || '',
+    cpuUsagePct: latest?.cpu ?? 0,
+    memoryUsageMb: latest?.memoryMb ?? 0,
+    memoryUsagePct: latest?.memoryPct ?? 0,
+    timestamp: latest?.time ?? new Date().toLocaleTimeString(),
+    history: history || [],
+  };
+};
+
+router.get(
+  ['/api/agents/:id/metrics/stream', '/api/agents/:id/stats/stream', '/api/agents/:id/resources/stream'],
+  (req, res) => {
+    const agentId = req.params.id;
+    if (!agentId || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(agentId)) {
+      return res.status(400).json({ success: false, error: 'Invalid agentId' });
     }
 
-    const history = agentStatsHistory[agentId];
-    const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
 
-    res.json({
-      success: true,
-      agentId,
-      status,
-      containerId: current.containerId || '',
-      cpuUsagePct: latest?.cpu ?? 0,
-      memoryUsageMb: latest?.memoryMb ?? 0,
-      memoryUsagePct: latest?.memoryPct ?? 0,
-      timestamp: latest?.time ?? new Date().toLocaleTimeString(),
-      history: history || []
-    });
+    const writeEvent = (event: string, data: unknown) => {
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        // Socket may already be closed
+      }
+    };
+
+    writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
+
+    const interval = setInterval(() => {
+      writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
+    }, 2500);
+
+    const cleanup = () => {
+      clearInterval(interval);
+    };
+
+    req.on('close', cleanup);
+    req.on('end', cleanup);
+  }
+);
+
+router.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/resources', '/api/agents/:id/resources/', '/api/agents/:id/metrics', '/api/agents/:id/metrics/'], (req, res) => {
+  try {
+    res.json(buildAgentMetricsSnapshot(req.params.id));
   } catch (err: any) {
     console.error(`[Server Error] Exception in GET /api/agents/:id/stats:`, err);
     res.status(500).json({ success: false, error: err.message || 'Internal Server Error' });

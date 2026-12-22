@@ -925,3 +925,59 @@ def stream_agent_logs(agent_id: str, request: Request, tail: int = 100):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/api/agents/{agent_id}/metrics/stream")
+@router.get("/api/agents/{agent_id}/stats/stream")
+@router.get("/api/agents/{agent_id}/resources/stream")
+def stream_agent_metrics(agent_id: str):
+    m = _m()
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
+
+    def snapshot() -> Dict[str, Any]:
+        state = m.AGENT_STATES.get(agent_id, {}) or {}
+        status = state.get("status", "stopped")
+        cpu = float(state.get("cpuUsagePct", 0.0) or 0.0)
+        mem_mb = float(state.get("memoryUsageMb", 0.0) or 0.0)
+        mem_pct = min(100.0, round((mem_mb / 2048.0) * 100.0, 1)) if mem_mb > 0 else 0.0
+        now_label = time.strftime("%H:%M:%S")
+        point = {"time": now_label, "cpu": round(cpu, 2), "memoryMb": round(mem_mb, 1), "memoryPct": mem_pct}
+        hist = getattr(m, "AGENT_STATS_HISTORY", None)
+        if isinstance(hist, dict):
+            series = hist.setdefault(agent_id, [])
+            series.append(point)
+            if len(series) > 24:
+                del series[:-24]
+            history_copy = list(series)
+        else:
+            history_copy = [point]
+        return {
+            "success": True,
+            "agentId": agent_id,
+            "status": status,
+            "containerId": state.get("containerId", ""),
+            "cpuUsagePct": point["cpu"],
+            "memoryUsageMb": point["memoryMb"],
+            "memoryUsagePct": point["memoryPct"],
+            "timestamp": now_label,
+            "history": history_copy,
+        }
+
+    def event_generator():
+        ticks = 0
+        while ticks < 120:
+            yield f"event: metrics\ndata: {json.dumps(snapshot())}\n\n"
+            ticks += 1
+            time.sleep(2.5)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+

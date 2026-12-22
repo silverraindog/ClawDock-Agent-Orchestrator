@@ -33,6 +33,7 @@ export interface McpPipeline {
   edges: PipelineEdge[];
   updatedAt: string;
   lastRunAt: string | null;
+  tenantId?: string;
 }
 
 const FILE_NAME = 'pipelines.json';
@@ -62,6 +63,7 @@ function defaultPipelines(): McpPipeline[] {
       ],
       updatedAt: now,
       lastRunAt: null,
+      tenantId: 'default',
     },
   ];
 }
@@ -127,7 +129,12 @@ export function createPipelinesStore(customDir?: string) {
     fs.renameSync(tmp, filePath);
   };
 
-  const list = () => readAll();
+  const list = (tenantId?: string) => {
+    const all = readAll();
+    const cleanTenant = typeof tenantId === 'string' ? tenantId.trim().toLowerCase() : '';
+    if (!cleanTenant || cleanTenant === 'all') return all;
+    return all.filter((p) => (p.tenantId || 'default').toLowerCase() === cleanTenant);
+  };
 
   const save = (input: Partial<McpPipeline> & { id?: string }) => {
     const name = String(input.name || '').trim().slice(0, 80);
@@ -140,6 +147,7 @@ export function createPipelinesStore(customDir?: string) {
     }
     const all = readAll();
     const now = new Date().toISOString();
+    const tenantId = String(input.tenantId || 'default').trim().toLowerCase() || 'default';
     const existing = input.id ? all.find((p) => p.id === input.id) : undefined;
     if (existing) {
       existing.name = name;
@@ -147,6 +155,7 @@ export function createPipelinesStore(customDir?: string) {
       existing.nodes = nodes;
       existing.edges = edges;
       existing.updatedAt = now;
+      if (input.tenantId) existing.tenantId = tenantId;
       writeAll(all);
       return { ok: true as const, pipeline: existing, executionOrder: dag.order };
     }
@@ -158,6 +167,7 @@ export function createPipelinesStore(customDir?: string) {
       edges,
       updatedAt: now,
       lastRunAt: null,
+      tenantId,
     };
     all.unshift(created);
     writeAll(all);

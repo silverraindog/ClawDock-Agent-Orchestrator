@@ -84,7 +84,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
       const [anom, pb, fed, wh, ts] = await Promise.all([
         opsApi.anomalies(),
         opsApi.playbooks(tenantScope),
-        opsApi.federationNodes(),
+        opsApi.federationNodes(tenantScope),
         opsApi.webhooks(tenantScope),
         opsApi.timeseries(range),
       ]);
@@ -136,6 +136,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
         endpoint: newNodeEndpoint.trim(),
         region: newNodeRegion.trim() || 'custom',
         vaultSecretRef: newNodeSecretRef.trim() || undefined,
+        tenantId: activeTenantId || 'default',
       });
       setNewNodeName('');
       setNewNodeEndpoint('');

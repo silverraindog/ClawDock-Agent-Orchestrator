@@ -22,6 +22,8 @@ import {
   Layers,
   TrendingUp,
   TrendingDown,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   LineChart,
@@ -32,6 +34,7 @@ import {
 } from 'recharts';
 import { AgentInfo, ModelPresetSnapshot } from '../../types';
 import { ContainerHealthBadge, formatContainerUptime } from '../ContainerHealthDot';
+import { SelectedContainerMetricsDrawer } from './SelectedContainerMetricsDrawer';
 
 // Sub-component for Agent Health real-time latency ping chart
 export const AgentHealthWidget: React.FC<{ 
@@ -229,7 +232,12 @@ export const AgentControlHub: React.FC<{
     return map;
   }, [agents]);
   const [transitionMap, setTransitionMap] = React.useState<Record<string, boolean>>({});
+  const [isDrawerOpen, setIsDrawerOpen] = React.useState(false);
   const prevStatusMapRef = React.useRef<Record<string, string>>({});
+  const selectedAgent = React.useMemo(
+    () => agents.find((a) => a.id === selectedAgentId),
+    [agents, selectedAgentId]
+  );
 
   React.useEffect(() => {
     const changedIds: string[] = [];
@@ -278,12 +286,27 @@ export const AgentControlHub: React.FC<{
           
           return (
             <div 
-              key={ag.id} 
-              className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
+              key={ag.id}
+              data-testid={isSelected ? 'selected-dashboard-card' : `dashboard-card-${ag.id}`}
+              role={isSelected ? 'button' : undefined}
+              tabIndex={isSelected ? 0 : undefined}
+              aria-expanded={isSelected ? isDrawerOpen : undefined}
+              onClick={() => {
+                if (isSelected) {
+                  setIsDrawerOpen((open) => !open);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (isSelected && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  setIsDrawerOpen((open) => !open);
+                }
+              }}
+              className={`dashboard-card p-4 rounded-xl border flex flex-col justify-between gap-3 ${
                 ag.status === 'warning'
-                  ? 'bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10 ring-1 ring-amber-500/30 transition-all'
+                  ? `${isSelected ? 'selected cursor-pointer ' : ''}bg-amber-500/10 border-amber-500/50 shadow-md shadow-amber-500/10 ring-1 ring-amber-500/30 transition-all`
                   : isSelected 
-                    ? 'bg-indigo-500/5 border-indigo-500/40 shadow-md shadow-indigo-500/5 hover:border-indigo-400/70 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100' 
+                    ? 'selected cursor-pointer bg-indigo-500/5 border-indigo-500/40 shadow-md shadow-indigo-500/5 hover:border-indigo-400/70 hover:scale-[1.01] hover:shadow-xl hover:shadow-indigo-500/15 dark:hover:shadow-indigo-500/20 transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70' 
                     : 'bg-slate-50 dark:bg-slate-950 border-slate-200/80 dark:border-slate-800/80 hover:border-slate-300/85 dark:hover:border-slate-700/85 transition-all'
               }`}
             >
@@ -293,7 +316,7 @@ export const AgentControlHub: React.FC<{
                     <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5" title={ag.name}>
                       {ag.name}
                       {isSelected && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0 animate-pulse" title="Active Focus Agent" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0 animate-pulse" title="Active Focus Agent — click card for live metrics" />
                       )}
                     </h4>
                     <p className="text-[9px] font-mono text-slate-500 truncate uppercase mt-0.5">
@@ -387,6 +410,7 @@ export const AgentControlHub: React.FC<{
                     </span>
                   </div>
                   <select
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
                       const val = e.target.value;
                       if (val) {
@@ -417,7 +441,10 @@ export const AgentControlHub: React.FC<{
               <div className="flex gap-2 pt-1">
                 {onSelectAgent && (
                   <button
-                    onClick={() => onSelectAgent(ag.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectAgent(ag.id);
+                    }}
                     className={`flex-1 py-1 px-2 rounded text-[10px] font-semibold text-center transition-all cursor-pointer ${
                       isSelected 
                         ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20'
@@ -429,7 +456,10 @@ export const AgentControlHub: React.FC<{
                 )}
                 
                 <button
-                  onClick={() => onRestartAgent?.(ag.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRestartAgent?.(ag.id);
+                  }}
                   disabled={isRestarting}
                   className="flex-1 py-1 px-2 rounded text-[10px] font-bold text-center bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 transition-all flex items-center justify-center gap-1 cursor-pointer"
                   title="Quick restart docker container instance without leaving the dashboard"
@@ -438,10 +468,26 @@ export const AgentControlHub: React.FC<{
                   <span>Restart</span>
                 </button>
               </div>
+
+              {isSelected && (
+                <div className="pt-1.5 border-t border-indigo-500/15 flex items-center justify-between text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                  <span>{isDrawerOpen ? 'Hide live metrics & memory' : 'Click for live metrics & memory'}</span>
+                  {isDrawerOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      {selectedAgent && (
+        <SelectedContainerMetricsDrawer
+          agent={selectedAgent}
+          isOpen={isDrawerOpen}
+          onClose={() => setIsDrawerOpen(false)}
+          onRestartAgent={onRestartAgent}
+        />
+      )}
     </div>
   );
 };

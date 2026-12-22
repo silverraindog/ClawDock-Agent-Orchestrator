@@ -513,10 +513,59 @@ def post_rbac_tenant(request: Request, payload: Dict[str, Any] = Body(default={}
     name = str(payload.get("name") or "").strip()[:60]
     if not name:
         return JSONResponse(status_code=400, content={"success": False, "error": "Tenant name is required."})
-    tenant = {"id": f"ten_{secrets.token_hex(4)}", "name": name, "slug": re.sub(r"[^a-z0-9-]+", "-", name.lower()), "description": str(payload.get("description") or "")[:160], "createdAt": _now_iso()}
+    tenant = {
+        "id": f"ten_{secrets.token_hex(4)}",
+        "name": name,
+        "slug": re.sub(r"[^a-z0-9-]+", "-", name.lower()),
+        "description": str(payload.get("description") or "")[:160],
+        "createdAt": _now_iso(),
+    }
+    if isinstance(payload.get("allowedAgents"), list):
+        cleaned = [str(a).strip() for a in payload["allowedAgents"] if str(a).strip()][:20]
+        if cleaned:
+            tenant["allowedAgents"] = cleaned
     disk.setdefault("tenants", []).append(tenant)
     _write_json(path, disk)
     return JSONResponse(status_code=201, content={"success": True, "tenant": tenant})
+
+
+@router.patch("/api/rbac/tenants/{tenant_id}")
+def patch_rbac_tenant(tenant_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "rbac:manage")
+    if denied:
+        return denied
+    path = _safe_child("rbac.json")
+    disk = _read_json(path, {"tenants": [], "operators": []})
+    tid = tenant_id.strip().lower()
+    target = next((t for t in disk.get("tenants", []) if str(t.get("id")).lower() == tid or str(t.get("slug")).lower() == tid), None)
+    if not target:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Workspace not found."})
+    if isinstance(payload.get("name"), str) and payload["name"].strip():
+        target["name"] = payload["name"].strip()[:64]
+    if isinstance(payload.get("description"), str):
+        target["description"] = payload["description"].strip()[:200]
+    if isinstance(payload.get("allowedAgents"), list):
+        cleaned = [str(a).strip() for a in payload["allowedAgents"] if str(a).strip()][:20]
+        if cleaned:
+            target["allowedAgents"] = cleaned
+        else:
+            target.pop("allowedAgents", None)
+    _write_json(path, disk)
+    return {"success": True, "tenant": target}
+
+
+@router.get("/api/rbac/tenants/{tenant_id}/agents")
+def get_tenant_visible_agents(tenant_id: str):
+    all_agents = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
+    tid = tenant_id.strip().lower()
+    if not tid or tid in ("all", "default"):
+        return {"success": True, "tenantId": tenant_id, "visibleAgents": all_agents}
+    disk = _read_json(_safe_child("rbac.json"), {"tenants": []})
+    target = next((t for t in disk.get("tenants", []) if str(t.get("id")).lower() == tid or str(t.get("slug")).lower() == tid), None)
+    if not target or not isinstance(target.get("allowedAgents"), list) or not target["allowedAgents"]:
+        return {"success": True, "tenantId": tenant_id, "visibleAgents": all_agents}
+    allowed = {str(a).lower() for a in target["allowedAgents"]}
+    return {"success": True, "tenantId": tenant_id, "visibleAgents": [a for a in all_agents if a.lower() in allowed]}
 
 
 @router.post("/api/rbac/tenant")
@@ -717,11 +766,11 @@ def delete_backup(backup_id: str, request: Request):
 # ==========================
 # Compliance & Audit Reports
 # ==========================
-def _build_compliance(framework: str = "ALL") -> Dict[str, Any]:
+def _build_compliance(framework: str = "ALL", tenant_id: Optional[str] = None) -> Dict[str, Any]:
     vault = _vault_status_payload()
     rbac = _read_json(_safe_child("rbac.json"), {"operators": []})
     backups = _read_json(_safe_child("backups/index.json"), [])
-    audit = query_audit_logs(limit=200)
+    audit = query_audit_logs(limit=200, tenant_id=tenant_id)
     controls = [
         {"id": "SOC2-CC6.1", "framework": "SOC2", "title": "Encrypted Secrets Storage (AES-256-GCM)", "status": "pass" if vault["initialized"] else "warn", "evidence": f"Vault secrets={vault['secretCount']}"},
         {"id": "SOC2-CC6.2", "framework": "SOC2", "title": "Operator Authentication & RBAC", "status": "pass" if len(rbac.get("operators", [])) > 0 else "warn", "evidence": f"Operators={len(rbac.get('operators', []))}"},
@@ -739,6 +788,7 @@ def _build_compliance(framework: str = "ALL") -> Dict[str, Any]:
         "reportId": f"cmp_{secrets.token_hex(4)}",
         "generatedAt": _now_iso(),
         "frameworkFilter": framework,
+        "tenantId": tenant_id or "all",
         "overallScore": score,
         "summary": {"passed": passed, "warn": warn, "failed": fail, "total": len(controls)},
         "controls": controls,
@@ -747,16 +797,16 @@ def _build_compliance(framework: str = "ALL") -> Dict[str, Any]:
 
 
 @router.get("/api/compliance/report")
-def get_compliance_report(framework: str = "ALL"):
-    return {"success": True, "report": _build_compliance(framework)}
+def get_compliance_report(framework: str = "ALL", tenantId: Optional[str] = None):
+    return {"success": True, "report": _build_compliance(framework, tenantId)}
 
 
 @router.get("/api/compliance/export")
-def get_compliance_export(request: Request, format: str = "json", framework: str = "ALL"):
+def get_compliance_export(request: Request, format: str = "json", framework: str = "ALL", tenantId: Optional[str] = None):
     denied = _require_rbac(request, "compliance:export")
     if denied:
         return denied
-    report = _build_compliance(framework)
+    report = _build_compliance(framework, tenantId)
     fmt = format.lower()
     if fmt == "csv":
         buf = io.StringIO()

@@ -43,6 +43,7 @@ interface PresetDef {
 }
 
 interface CustomDashboardBuilderProps {
+  activeTenantId?: string;
   runningAgents: number;
   totalAgents: number;
   onNavigateTab: (tab: string) => void;
@@ -50,6 +51,7 @@ interface CustomDashboardBuilderProps {
 }
 
 export const CustomDashboardBuilder: React.FC<CustomDashboardBuilderProps> = ({
+  activeTenantId,
   runningAgents,
   totalAgents,
   onNavigateTab,
@@ -79,13 +81,15 @@ export const CustomDashboardBuilder: React.FC<CustomDashboardBuilderProps> = ({
     backups: null,
   });
 
+  const effectiveTenantId = activeTenantId || 'default';
+
   useEffect(() => {
     Promise.allSettled([
-      opsApi.getDashboardLayout(),
+      opsApi.getDashboardLayout(effectiveTenantId),
       opsApi.anomalies(),
-      opsApi.playbooks(),
-      opsApi.federationNodes(),
-      opsApi.webhooks(),
+      opsApi.playbooks(effectiveTenantId),
+      opsApi.federationNodes(effectiveTenantId),
+      opsApi.webhooks(effectiveTenantId),
       opsApi.timeseries('6h'),
       vaultApi.status(),
       backupsApi.list(),
@@ -106,16 +110,19 @@ export const CustomDashboardBuilder: React.FC<CustomDashboardBuilderProps> = ({
         backups: bkpRes.status === 'fulfilled' ? bkpRes.value : null,
       });
     });
-  }, []);
+  }, [effectiveTenantId]);
 
   const persistLayout = async (nextPresetId: string, nextWidgets: WidgetItem[], nextCustom = customPresets) => {
     try {
-      await opsApi.saveDashboardLayout({
-        activePresetId: nextPresetId,
-        widgets: nextWidgets,
-        customPresets: nextCustom,
-      });
-      onAddToast?.('success', 'Dashboard Layout Saved', 'Widget arrangement and preset persisted.');
+      await opsApi.saveDashboardLayout(
+        {
+          activePresetId: nextPresetId,
+          widgets: nextWidgets,
+          customPresets: nextCustom,
+        },
+        effectiveTenantId
+      );
+      onAddToast?.('success', 'Dashboard Layout Saved', `Widget layout persisted for "${effectiveTenantId}".`);
     } catch (err: any) {
       onAddToast?.('error', 'Layout Save Failed', err?.message);
     }

@@ -59,10 +59,11 @@ const NODE_W = 164;
 const NODE_H = 66;
 
 interface PipelineBuilderTabProps {
+  activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
-export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToast }) => {
+export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTenantId, onAddToast }) => {
   const [pipelines, setPipelines] = useState<PipelineRecord[]>([]);
   const [activeId, setActiveId] = useState<string>('');
   const [name, setName] = useState('');
@@ -77,17 +78,26 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
   const [runningLive, setRunningLive] = useState(false);
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showAllTenants, setShowAllTenants] = useState(false);
 
   const dragRef = useRef<{ nodeId: string; offsetX: number; offsetY: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  const loadPipelines = async () => {
+  const effectiveTenantId = showAllTenants ? 'all' : (activeTenantId || 'default');
+
+  const loadPipelines = async (tenantScope = effectiveTenantId) => {
     try {
-      const data = await opsApi.pipelines();
+      const data = await opsApi.pipelines(tenantScope);
       const list: PipelineRecord[] = Array.isArray(data.pipelines) ? data.pipelines : [];
       setPipelines(list);
-      if (list.length > 0 && !activeId) {
+      if (list.length > 0 && (!activeId || !list.some((p) => p.id === activeId))) {
         selectPipeline(list[0]);
+      } else if (list.length === 0) {
+        setActiveId('');
+        setName('Workspace Pipeline');
+        setDescription('Scoped agent workflow');
+        setNodes([]);
+        setEdges([]);
       }
     } catch (err: any) {
       onAddToast?.('error', 'Pipeline Load Failed', err?.message);
@@ -107,8 +117,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
   };
 
   useEffect(() => {
-    void loadPipelines();
-  }, []);
+    void loadPipelines(effectiveTenantId);
+  }, [effectiveTenantId]);
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!dragRef.current || !canvasRef.current) return;
@@ -156,10 +166,17 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
   const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await opsApi.savePipeline({ id: activeId || undefined, name, description, nodes, edges });
+      const res = await opsApi.savePipeline({
+        id: activeId || undefined,
+        name,
+        description,
+        nodes,
+        edges,
+        tenantId: activeTenantId || 'default',
+      });
       onAddToast?.('success', 'Pipeline Saved', `Validated ${nodes.length} nodes and ${edges.length} links.`);
       setActiveId(res.pipeline.id);
-      await loadPipelines();
+      await loadPipelines(effectiveTenantId);
     } catch (err: any) {
       onAddToast?.('error', 'Save Blocked', err?.message);
     } finally {
@@ -170,7 +187,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
   const handleDryRun = async () => {
     if (!activeId) return;
     try {
-      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges });
+      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges, tenantId: activeTenantId || 'default' });
       const res = await opsApi.dryRunPipeline(activeId);
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('dry-run');
@@ -189,7 +206,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
     if (!activeId) return;
     setRunningLive(true);
     try {
-      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges });
+      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges, tenantId: activeTenantId || 'default' });
       const res = await opsApi.runPipeline(activeId, runInputText);
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('live');
@@ -234,6 +251,16 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ onAddToa
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {activeTenantId && (
+            <button
+              type="button"
+              onClick={() => setShowAllTenants((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 cursor-pointer"
+              title="Toggle workspace-scoped pipelines vs all workspaces"
+            >
+              Scope: {showAllTenants ? 'All Workspaces' : activeTenantId}
+            </button>
+          )}
           <select
             value={activeId}
             onChange={(e) => {

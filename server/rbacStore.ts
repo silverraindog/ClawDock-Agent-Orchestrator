@@ -68,6 +68,7 @@ export interface TenantWorkspace {
   name: string;
   slug: string;
   description: string;
+  allowedAgents?: string[];
   createdAt: string;
 }
 
@@ -429,7 +430,7 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     return { ok: true as const };
   };
 
-  const createTenant = (input: { name: string; slug: string; description?: string }) => {
+  const createTenant = (input: { name: string; slug: string; description?: string; allowedAgents?: string[] }) => {
     const slug = String(input.slug || '').trim().toLowerCase();
     if (!TENANT_SLUG_RE.test(slug)) {
       return { ok: false as const, status: 400, error: 'Tenant slug must be 2-40 lowercase letters, numbers, or hyphens.' };
@@ -440,16 +441,52 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     if (disk.tenants.some((t) => t.id === slug || t.slug === slug)) {
       return { ok: false as const, status: 409, error: 'Workspace slug already exists.' };
     }
+    const allowedAgents = Array.isArray(input.allowedAgents)
+      ? input.allowedAgents.map((a) => String(a || '').trim()).filter(Boolean).slice(0, 20)
+      : undefined;
     const tenant: TenantWorkspace = {
       id: slug,
       name,
       slug,
       description: String(input.description || '').trim().slice(0, 200),
+      ...(allowedAgents && allowedAgents.length > 0 ? { allowedAgents } : {}),
       createdAt: new Date().toISOString(),
     };
     disk.tenants.push(tenant);
     writeDisk(disk);
     return { ok: true as const, tenant };
+  };
+
+  const updateTenant = (id: string, patch: { name?: string; description?: string; allowedAgents?: string[] }) => {
+    const cleanId = String(id || '').trim().toLowerCase();
+    const disk = readDisk();
+    const target = disk.tenants.find((t) => t.id === cleanId || t.slug === cleanId);
+    if (!target) {
+      return { ok: false as const, status: 404, error: `Workspace "${cleanId}" not found.` };
+    }
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      target.name = patch.name.trim().slice(0, 64);
+    }
+    if (typeof patch.description === 'string') {
+      target.description = patch.description.trim().slice(0, 200);
+    }
+    if (Array.isArray(patch.allowedAgents)) {
+      const cleaned = patch.allowedAgents.map((a) => String(a || '').trim()).filter(Boolean).slice(0, 20);
+      target.allowedAgents = cleaned.length > 0 ? cleaned : undefined;
+    }
+    writeDisk(disk);
+    return { ok: true as const, tenant: target };
+  };
+
+  const getVisibleAgentsForTenant = (tenantId: string | undefined, allAgentIds: string[]): string[] => {
+    const cleanId = String(tenantId || 'default').trim().toLowerCase();
+    if (!cleanId || cleanId === 'all' || cleanId === 'default') return allAgentIds;
+    const tenant = readDisk().tenants.find((t) => t.id === cleanId || t.slug === cleanId);
+    if (!tenant || !Array.isArray(tenant.allowedAgents) || tenant.allowedAgents.length === 0) {
+      return allAgentIds;
+    }
+    const allowed = new Set(tenant.allowedAgents.map((a) => a.toLowerCase()));
+    return allAgentIds.filter((id) => allowed.has(id.toLowerCase()));
   };
 
   const hasPermission = (session: SessionRecord | null, permission: Permission): boolean => {
@@ -728,6 +765,8 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     updateOperator,
     deleteOperator,
     createTenant,
+    updateTenant,
+    getVisibleAgentsForTenant,
     hasPermission,
     requirePermission,
     enforceApiMutationRbac,

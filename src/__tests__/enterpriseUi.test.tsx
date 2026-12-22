@@ -282,3 +282,123 @@ describe('Operator Profile, Alerts Feed, and Compose Preview UI', () => {
     expect(html).toContain('docker inspect');
   });
 });
+
+import { AgentControlHub } from '../components/dashboard/AgentHealthAndControl';
+import { SelectedContainerMetricsDrawer } from '../components/dashboard/SelectedContainerMetricsDrawer';
+
+import { DockerTab } from '../components/DockerTab';
+
+describe('Selected Dashboard Card & Deep Telemetry Drawer', () => {
+  const sampleAgent = {
+    id: 'hermes-agent',
+    name: 'Hermes Agent',
+    status: 'running',
+    containerId: 'abc123def456',
+    defaultPort: 18790,
+    dockerImage: 'hermes:latest',
+    framework: 'Hermes',
+    language: 'Python',
+    version: '1.2.3',
+    cpuUsagePct: 12.4,
+    memoryUsageMb: 512,
+    avgLatencyMs: 84,
+    uptimeSeconds: 7200,
+    uptimePct: 99.9,
+  } as any;
+
+  it('marks the selected container card with .dashboard-card.selected and drawer toggle affordance', () => {
+    const html = renderToStaticMarkup(
+      <AgentControlHub
+        agents={[
+          sampleAgent,
+          { ...sampleAgent, id: 'zeroclaw', name: 'ZeroClaw', defaultPort: 18791 },
+        ]}
+        selectedAgentId="hermes-agent"
+        onSelectAgent={() => {}}
+        onRestartAgent={() => {}}
+        presets={[]}
+        selectedPresetId=""
+        onSelectPreset={() => {}}
+      />
+    );
+
+    expect(html).toContain('dashboard-card');
+    expect(html).toContain('selected');
+    expect(html).toContain('data-testid="selected-dashboard-card"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Click for live metrics &amp; memory');
+  });
+
+  it('renders SelectedContainerMetricsDrawer KPIs, threshold badges, SSE toggle, and live log tail when open', () => {
+    const html = renderToStaticMarkup(
+      <SelectedContainerMetricsDrawer
+        agent={sampleAgent}
+        isOpen={true}
+        onClose={() => {}}
+        onRestartAgent={() => {}}
+        thresholds={{ cpuWarn: 50, cpuCrit: 80, memWarn: 40, memCrit: 75 }}
+        initialHistory={[
+          { time: '10:00:00', cpu: 10.5, memoryMb: 480, memoryPct: 23.4 },
+          { time: '10:00:03', cpu: 64.2, memoryMb: 1640, memoryPct: 80.1 },
+        ]}
+        initialLogs={[
+          '2026-12-21T10:00:01Z INFO Gateway heartbeat OK',
+          '2026-12-21T10:00:02Z WARN High memory watermark reached',
+        ]}
+      />
+    );
+
+    expect(html).toContain('data-testid="selected-container-metrics-drawer"');
+    expect(html).toContain('Deep Telemetry Drawer');
+    expect(html).toContain('Memory Utilization (MB &amp; %)');
+    expect(html).toContain('CPU Utilization (%)');
+    expect(html).toContain('1640.0 MB');
+    expect(html).toContain('64.2%');
+    expect(html).toContain('2 samples');
+    expect(html).toContain('role="progressbar"');
+    expect(html).toContain('data-testid="drawer-cpu-threshold-badge"');
+    expect(html).toContain('data-testid="drawer-mem-threshold-badge"');
+    expect(html).toContain('CPU: Elevated');
+    expect(html).toContain('MEM: Critical');
+    expect(html).toContain('SSE Live');
+    expect(html).toContain('data-testid="drawer-live-log-tail"');
+    expect(html).toContain('High memory watermark reached');
+  });
+
+  it('renders .dashboard-card.selected and expandable telemetry hint on selected container card in DockerTab', () => {
+    const html = renderToStaticMarkup(
+      <DockerTab
+        agents={[
+          sampleAgent,
+          { ...sampleAgent, id: 'zeroclaw', name: 'ZeroClaw', defaultPort: 18791 },
+        ]}
+        selectedAgentId="hermes-agent"
+        dockerInfo={{
+          dockerAvailable: true,
+          dockerVersion: '27.1.0',
+          runningContainers: 2,
+          totalContainers: 4,
+          mode: 'docker',
+          socketPath: '/var/run/docker.sock',
+          socketWritable: true,
+        }}
+        containerLogs={['INFO boot ok']}
+        onStartAgent={() => {}}
+        onStopAgent={() => {}}
+        onRestartAgent={() => {}}
+        onInstallAgent={() => {}}
+        onRefreshDetect={() => {}}
+        onOpenDiscovery={() => {}}
+        onOpenOpenClawDoctor={() => {}}
+        onAddToast={() => {}}
+      />
+    );
+
+    expect(html).toContain('dashboard-card');
+    expect(html).toContain('data-testid="docker-selected-container-card"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Click for live SSE metrics &amp; memory drawer');
+  });
+});
+
+

@@ -49,31 +49,7 @@ interface EverOSRelationshipVizProps {
   onSelectTask?: (task: AgentTaskItem) => void;
 }
 
-type VizMode = 'graph' | 'treemap' | 'matrix';
-
-// D3 Node types for simulation
-interface D3GraphNode extends d3.SimulationNodeDatum {
-  id: string;
-  type: 'memory' | 'task';
-  title: string;
-  subtitle: string;
-  categoryOrType: string;
-  agentId?: AgentId | 'everos-daemon' | 'user' | 'system';
-  weight: number;
-  data: EverOSMemoryItem | AgentTaskItem;
-  color: string;
-  radius: number;
-  linkCount: number;
-}
-
-interface D3GraphLink extends d3.SimulationLinkDatum<D3GraphNode> {
-  id: string;
-  source: string | D3GraphNode;
-  target: string | D3GraphNode;
-  weight: number;
-  reason: string;
-  accessFrequency: number;
-}
+import type { VizMode, D3GraphNode, D3GraphLink } from './everos/relationshipVizTypes';
 
 export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   memories = INITIAL_EVEROS_MEMORIES,

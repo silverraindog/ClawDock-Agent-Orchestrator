@@ -21,9 +21,10 @@ type SecuritySubTab = 'vault' | 'rbac' | 'backups' | 'compliance';
 interface SecurityVaultTabProps {
   activeTenantId?: string;
   onAddToast?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  onTenantsUpdated?: () => void;
 }
 
-export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenantId, onAddToast }) => {
+export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenantId, onAddToast, onTenantsUpdated }) => {
   const [subTab, setSubTab] = useState<SecuritySubTab>('vault');
   const [showAllTenants, setShowAllTenants] = useState(false);
 
@@ -67,7 +68,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
         rbacApi.status(),
         rbacApi.operators(),
         backupsApi.list(),
-        complianceApi.report(fw),
+        complianceApi.report(fw, tenantScope),
       ]);
       setVaultStatus(vs.status || null);
       setSecrets(vs.secrets || []);
@@ -510,12 +511,61 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 </button>
               </form>
               <div className="space-y-2">
-                {tenants.map((t) => (
-                  <div key={t.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                    <div className="font-bold text-slate-900 dark:text-white">{t.name} <span className="font-mono text-[10px] text-indigo-500">({t.slug})</span></div>
-                    <div className="text-[11px] text-slate-500">{t.description || 'Isolated agent workspace'}</div>
-                  </div>
-                ))}
+                {tenants.map((t) => {
+                  const currentAllowed: string[] = Array.isArray(t.allowedAgents) ? t.allowedAgents : [];
+                  const toggleTenantAgent = async (agentId: string) => {
+                    const nextAllowed = currentAllowed.includes(agentId)
+                      ? currentAllowed.filter((id) => id !== agentId)
+                      : [...currentAllowed, agentId];
+                    try {
+                      await rbacApi.updateTenant(t.id, { allowedAgents: nextAllowed });
+                      await loadAll();
+                      onTenantsUpdated?.();
+                      onAddToast?.(
+                        'success',
+                        'Workspace Agent Scope Updated',
+                        nextAllowed.length === 0
+                          ? `${t.name} now allows all agents.`
+                          : `${t.name} scoped to ${nextAllowed.join(', ')}.`
+                      );
+                    } catch (err: any) {
+                      onAddToast?.('error', 'Tenant Update Failed', err?.message);
+                    }
+                  };
+
+                  return (
+                    <div key={t.id} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {t.name} <span className="font-mono text-[10px] text-indigo-500">({t.slug})</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          {currentAllowed.length === 0 ? 'All agents visible' : `${currentAllowed.length} allowed`}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">{t.description || 'Isolated agent workspace'}</div>
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const).map((aid) => {
+                          const selected = currentAllowed.includes(aid);
+                          return (
+                            <button
+                              key={aid}
+                              type="button"
+                              onClick={() => void toggleTenantAgent(aid)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors ${
+                                selected
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                              }`}
+                            >
+                              {aid}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -95,7 +95,7 @@ export function createDashboardLayoutStore(customDir?: string) {
     throw new Error('Dashboard layout path escaped target directory');
   }
 
-  const read = (): DashboardLayoutState => {
+  const readRaw = (): DashboardLayoutState & { layoutsByTenant?: Record<string, DashboardLayoutState> } => {
     try {
       if (fs.existsSync(filePath)) {
         const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -105,6 +105,7 @@ export function createDashboardLayoutStore(customDir?: string) {
             widgets: parsed.widgets,
             customPresets: Array.isArray(parsed.customPresets) ? parsed.customPresets : [],
             updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+            layoutsByTenant: parsed.layoutsByTenant && typeof parsed.layoutsByTenant === 'object' ? parsed.layoutsByTenant : {},
           };
         }
       }
@@ -114,26 +115,64 @@ export function createDashboardLayoutStore(customDir?: string) {
       widgets: BUILTIN_DASHBOARD_PRESETS[0].widgets,
       customPresets: [],
       updatedAt: new Date().toISOString(),
+      layoutsByTenant: {},
     };
   };
 
-  const save = (state: Partial<DashboardLayoutState>): DashboardLayoutState => {
-    const current = read();
+  const normalizeTenant = (tenantId?: string) => {
+    const clean = String(tenantId || 'default').trim().toLowerCase();
+    return clean && clean !== 'all' ? clean : 'default';
+  };
+
+  const read = (tenantId?: string): DashboardLayoutState => {
+    const raw = readRaw();
+    const tid = normalizeTenant(tenantId);
+    if (tid !== 'default' && raw.layoutsByTenant?.[tid]) {
+      return raw.layoutsByTenant[tid];
+    }
+    return {
+      activePresetId: raw.activePresetId,
+      widgets: raw.widgets,
+      customPresets: raw.customPresets,
+      updatedAt: raw.updatedAt,
+    };
+  };
+
+  const save = (state: Partial<DashboardLayoutState>, tenantId?: string): DashboardLayoutState => {
+    const raw = readRaw();
+    const tid = normalizeTenant(tenantId);
+    const current = read(tid);
     const next: DashboardLayoutState = {
       activePresetId: String(state.activePresetId || current.activePresetId),
       widgets: Array.isArray(state.widgets) ? state.widgets.slice(0, 20) : current.widgets,
       customPresets: Array.isArray(state.customPresets) ? state.customPresets.slice(0, 12) : current.customPresets,
       updatedAt: new Date().toISOString(),
     };
+    const layoutsByTenant: Record<string, DashboardLayoutState> = { ...(raw.layoutsByTenant || {}) };
+    layoutsByTenant[tid] = next;
+    const diskPayload =
+      tid === 'default'
+        ? { ...next, layoutsByTenant }
+        : {
+            activePresetId: raw.activePresetId,
+            widgets: raw.widgets,
+            customPresets: raw.customPresets,
+            updatedAt: raw.updatedAt,
+            layoutsByTenant,
+          };
     fs.mkdirSync(dataDir, { recursive: true });
     const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(diskPayload, null, 2), 'utf8');
     fs.renameSync(tmp, filePath);
     return next;
   };
 
   return {
-    get: () => ({ ...read(), builtinPresets: BUILTIN_DASHBOARD_PRESETS }),
+    get: (tenantId?: string) => ({
+      ...read(tenantId),
+      tenantId: normalizeTenant(tenantId),
+      builtinPresets: BUILTIN_DASHBOARD_PRESETS,
+    }),
     save,
   };
 }

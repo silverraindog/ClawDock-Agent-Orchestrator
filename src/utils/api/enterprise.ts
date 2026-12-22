@@ -75,8 +75,12 @@ export const rbacApi = {
   updateOperator: (id: string, patch: { role?: string; active?: boolean; tenantIds?: string[] }) =>
     apiJson(`/api/rbac/operators/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteOperator: (id: string) => apiJson(`/api/rbac/operators/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  createTenant: (payload: { name: string; slug: string; description?: string }) =>
+  createTenant: (payload: { name: string; slug: string; description?: string; allowedAgents?: string[] }) =>
     apiJson('/api/rbac/tenants', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTenant: (id: string, patch: { name?: string; description?: string; allowedAgents?: string[] }) =>
+    apiJson(`/api/rbac/tenants/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  tenantAgents: (id: string) =>
+    apiJson(`/api/rbac/tenants/${encodeURIComponent(id)}/agents`),
   switchTenant: (tenantId: string) =>
     apiJson('/api/rbac/tenant', { method: 'POST', body: JSON.stringify({ tenantId }) }),
   changePassword: (payload: { currentPassword: string; newPassword: string }) =>
@@ -97,7 +101,12 @@ export const backupsApi = {
 };
 
 export const complianceApi = {
-  report: (framework = 'ALL') => apiJson(`/api/compliance/report?framework=${encodeURIComponent(framework)}`),
+  report: (framework = 'ALL', tenantId?: string) =>
+    apiJson(
+      `/api/compliance/report?framework=${encodeURIComponent(framework)}${
+        tenantId && tenantId !== 'all' ? `&tenantId=${encodeURIComponent(tenantId)}` : ''
+      }`
+    ),
 };
 
 export const opsApi = {
@@ -115,7 +124,8 @@ export const opsApi = {
   getPlaybookScheduler: () => apiJson('/api/playbooks/scheduler'),
   setPlaybookScheduler: (autoEvaluateEnabled: boolean) =>
     apiJson('/api/playbooks/scheduler', { method: 'PUT', body: JSON.stringify({ autoEvaluateEnabled }) }),
-  federationNodes: () => apiJson('/api/federation/nodes'),
+  federationNodes: (tenantId?: string) =>
+    apiJson(`/api/federation/nodes${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
   createNode: (payload: Record<string, any>) =>
     apiJson('/api/federation/nodes', { method: 'POST', body: JSON.stringify(payload) }),
   updateNode: (id: string, patch: Record<string, any>) =>
@@ -131,14 +141,19 @@ export const opsApi = {
   deleteWebhook: (id: string) => apiJson(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   testWebhook: (id: string) => apiJson(`/api/webhooks/${encodeURIComponent(id)}/test`, { method: 'POST' }),
   timeseries: (range = '24h') => apiJson(`/api/metrics/timeseries?range=${encodeURIComponent(range)}`),
-  pipelines: () => apiJson('/api/pipelines'),
+  pipelines: (tenantId?: string) =>
+    apiJson(`/api/pipelines${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
   savePipeline: (payload: Record<string, any>) =>
     apiJson('/api/pipelines', { method: 'POST', body: JSON.stringify(payload) }),
   deletePipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   dryRunPipeline: (id: string) => apiJson(`/api/pipelines/${encodeURIComponent(id)}/dry-run`, { method: 'POST' }),
   runPipeline: (id: string, inputText = '') =>
     apiJson(`/api/pipelines/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify({ inputText }) }),
-  getDashboardLayout: () => apiJson('/api/preferences/dashboard'),
-  saveDashboardLayout: (payload: Record<string, any>) =>
-    apiJson('/api/preferences/dashboard', { method: 'PUT', body: JSON.stringify(payload) }),
+  getDashboardLayout: (tenantId?: string) =>
+    apiJson(`/api/preferences/dashboard${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`),
+  saveDashboardLayout: (payload: Record<string, any>, tenantId?: string) =>
+    apiJson('/api/preferences/dashboard', {
+      method: 'PUT',
+      body: JSON.stringify(tenantId ? { ...payload, tenantId } : payload),
+    }),
 };

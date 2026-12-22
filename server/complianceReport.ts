@@ -23,6 +23,7 @@ export interface ComplianceReport {
   reportId: string;
   generatedAt: string;
   framework: ComplianceFramework | 'ALL';
+  tenantId?: string;
   scorePct: number;
   passedCount: number;
   warnCount: number;
@@ -46,6 +47,7 @@ export interface ComplianceContextInput {
   runningAgents: number;
   totalAgents: number;
   dockerAvailable: boolean;
+  tenantId?: string;
 }
 
 function escapeHtml(raw: unknown): string {
@@ -186,6 +188,7 @@ export function generateComplianceReport(
     reportId: `cmp_${crypto.randomBytes(5).toString('hex')}`,
     generatedAt,
     framework,
+    tenantId: ctx.tenantId || 'all',
     scorePct,
     passedCount,
     warnCount,
@@ -254,7 +257,7 @@ export function complianceReportToHtml(report: ComplianceReport): string {
 </head>
 <body>
   <h1>ClawDock Compliance &amp; Audit Report</h1>
-  <div class="meta">Report ID: ${escapeHtml(report.reportId)} | Generated: ${escapeHtml(report.generatedAt)} | Scope: ${escapeHtml(report.framework)} | Digest: <code>${escapeHtml(report.auditIntegrityDigest)}</code></div>
+  <div class="meta">Report ID: ${escapeHtml(report.reportId)} | Tenant: ${escapeHtml(report.tenantId || 'all')} | Generated: ${escapeHtml(report.generatedAt)} | Scope: ${escapeHtml(report.framework)} | Digest: <code>${escapeHtml(report.auditIntegrityDigest)}</code></div>
   <div class="kpi">
     <div class="card"><span>Score</span><strong>${escapeHtml(report.scorePct)}%</strong></div>
     <div class="card"><span>Passed</span><strong>${escapeHtml(report.passedCount)}</strong></div>
