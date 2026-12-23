@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   Sliders,
@@ -45,41 +45,13 @@ import {
 } from './utils/apiBridge';
 
 import { Navbar } from './components/Navbar';
-import { DashboardTab } from './components/DashboardTab';
-import { TabLoadingFallback } from './components/TabLoadingFallback';
-import { TabErrorBoundary } from './components/TabErrorBoundary';
+import { AppTabContent } from './components/AppTabContent';
+import { AppModals } from './components/AppModals';
 import { MainTab, isNavItemActive } from './config/navigation';
 import { getLatestConfigSnapshot, unwrapConfigSnapshot } from './utils/configDiff';
-import { FleetPreflightMatrix } from './components/FleetPreflightMatrix';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
-import { UnsavedChangesModal } from './components/UnsavedChangesModal';
-import { ConfigSnapshotHistoryModal } from './components/ConfigSnapshotHistoryModal';
 import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from './utils/diagnosticBundle';
-
-const FleetOverviewTab = lazy(() => import('./components/FleetOverviewTab').then(m => ({ default: m.FleetOverviewTab })));
-const ConfigTab = lazy(() => import('./components/ConfigTab').then(m => ({ default: m.ConfigTab })));
-const PresetsTab = lazy(() => import('./components/PresetsTab').then(m => ({ default: m.PresetsTab })));
-const MemoryHubTab = lazy(() => import('./components/MemoryHubTab').then(m => ({ default: m.MemoryHubTab })));
-const SkillsHubTab = lazy(() => import('./components/SkillsHubTab').then(m => ({ default: m.SkillsHubTab })));
-const MCPTab = lazy(() => import('./components/MCPTab').then(m => ({ default: m.MCPTab })));
-const DockerHubTab = lazy(() => import('./components/DockerHubTab').then(m => ({ default: m.DockerHubTab })));
-const ConsoleAndLogsHubTab = lazy(() => import('./components/ConsoleAndLogsHubTab').then(m => ({ default: m.ConsoleAndLogsHubTab })));
-const ExportTab = lazy(() => import('./components/ExportTab').then(m => ({ default: m.ExportTab })));
-const VerifiedUpdatesTab = lazy(() => import('./components/VerifiedUpdatesTab').then(m => ({ default: m.VerifiedUpdatesTab })));
-const DiagnosticsTab = lazy(() => import('./components/DiagnosticsTab').then(m => ({ default: m.DiagnosticsTab })));
-const GatewayTab = lazy(() => import('./components/GatewayTab').then(m => ({ default: m.GatewayTab })));
-const OperationsTab = lazy(() => import('./components/OperationsTab').then(m => ({ default: m.OperationsTab })));
-const PipelineBuilderTab = lazy(() => import('./components/PipelineBuilderTab').then(m => ({ default: m.PipelineBuilderTab })));
-const SecurityVaultTab = lazy(() => import('./components/SecurityVaultTab').then(m => ({ default: m.SecurityVaultTab })));
-const CustomDashboardBuilder = lazy(() => import('./components/dashboard/CustomDashboardBuilder').then(m => ({ default: m.CustomDashboardBuilder })));
-
-import { BulkUpdateSummaryModal } from './components/BulkUpdateSummaryModal';
-import ToastContainer from './components/Toast';
 import { AppSidebar } from './components/AppSidebar';
 import { SimulationModeBanner } from './components/SimulationModeBanner';
-import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
-import { ConfigBundleModal } from './components/ConfigBundleModal';
-import { RestartConfirmModal } from './components/RestartConfirmModal';
 import { useToastQueue } from './hooks/useToastQueue';
 import { useDockerStatus } from './hooks/useDockerStatus';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -93,17 +65,13 @@ import { useUpdatesManager } from './hooks/useUpdatesManager';
 import { isReadOnlyViewerSession, useOperatorSession } from './hooks/useOperatorSession';
 import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
 import { useAgentFleetBootstrap } from './hooks/useAgentFleetBootstrap';
-import { useContainerLifecycle } from './hooks/useContainerLifecycle';
+import { useContainerLifecycle, type BulkOperationLog } from './hooks/useContainerLifecycle';
 import { useConfigPersistence } from './hooks/useConfigPersistence';
-import { OperatorProfileModal } from './components/auth/OperatorProfileModal';
 import { buildCommandPaletteExtraActions } from './utils/commandPaletteActions';
 import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
 import { deriveFleetHealthAlerts } from './utils/healthAlerts';
-import { ContainerDiscoveryModal } from './components/ContainerDiscoveryModal';
-import { AuthorizeContainerModal } from './components/AuthorizeContainerModal';
-import { PreSaveValidationModal } from './components/config/PreSaveValidationModal';
-import { ConfigInjectionAlert, InjectionStatusInfo } from './components/ConfigInjectionAlert';
-import { VerboseLogData } from './components/VerboseLogInspector';
+import type { InjectionStatusInfo } from './components/ConfigInjectionAlert';
+import type { VerboseLogData } from './components/VerboseLogInspector';
 
 export default function App() {
   const {
@@ -410,9 +378,9 @@ export default function App() {
   });
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [bulkOperationLogs, setBulkOperationLogs] = useState<any[]>([]);
+  const [bulkOperationLogs, setBulkOperationLogs] = useState<BulkOperationLog[]>([]);
 
-  const addBulkLog = useCallback((log: any) => setBulkOperationLogs((prev) => [log, ...prev]), []);
+  const addBulkLog = useCallback((log: BulkOperationLog) => setBulkOperationLogs((prev) => [log, ...prev]), []);
   const updateBulkLog = useCallback(
     (id: string, status: string) =>
       setBulkOperationLogs((prev) => prev.map((l) => (l.id === id ? { ...l, status } : l))),
@@ -544,8 +512,8 @@ export default function App() {
         'Support Bundle Downloaded',
         `Saved ${result.fileName} (${result.redactedConfigFields} secret field(s) redacted${result.serverIncluded ? ', includes server diagnostics' : ''}).`
       );
-    } catch (err: any) {
-      addToast('error', 'Support Bundle Failed', err?.message || 'Could not generate diagnostic support bundle.');
+    } catch (err) {
+      addToast('error', 'Support Bundle Failed', err instanceof Error ? err.message : 'Could not generate diagnostic support bundle.');
     }
   }, [dockerInfo, containerLogs, addToast]);
 
@@ -558,6 +526,19 @@ export default function App() {
     setCurrentTab('diagnostics');
     addToast('info', 'OpenClaw Doctor', 'Opening live doctor preview in Diagnostics.');
   }, [addToast]);
+
+  const handleDryRunActiveDiagnostic = useCallback(
+    (targetAgentId: AgentId) => {
+      const cmd = targetAgentId === 'openclaw' ? 'openclaw doctor --dry-run' : 'status --dry-run';
+      void handleExecuteAgentCommand(targetAgentId, cmd, { dryRun: true }).then((result) => {
+        setCurrentTab('console');
+        if (result.success) {
+          addToast('success', 'Dry-Run Complete', `Previewed "${cmd}" on ${targetAgentId}.`);
+        }
+      });
+    },
+    [addToast, handleExecuteAgentCommand]
+  );
 
   const hasOpenModal =
     isCommandPaletteOpen ||
@@ -966,342 +947,111 @@ export default function App() {
 
         {/* Viewport container */}
         <main className={`clawdock-main-viewport flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto ${menuLayout === 'docked_bottom' ? 'pb-24' : ''}`}>
-          {/* Show top alert banner if on non-config tab so error is always visible */}
-          {currentTab !== 'config' && (
-            <ConfigInjectionAlert
-              info={injectionAlertsMap[selectedAgentId] || null}
-              currentAgentId={selectedAgentId}
-              onDismiss={() => setInjectionAlert(selectedAgentId, null)}
-              onRetry={fetchAndInjectConfig}
-              onRestoreLastKnownGood={handleRestoreLastKnownGoodConfig}
-              hasLastKnownGood={Boolean(lastKnownGoodConfigs[selectedAgentId])}
-            />
-          )}
-
-          <TabErrorBoundary
-            resetKey={`${currentTab}:${selectedAgentId}`}
-            tabLabel={navItems.find((item) => isNavItemActive(currentTab, item.id))?.label || currentTab}
-            onGoHome={() => setCurrentTab('dashboard')}
-          >
-          <Suspense fallback={<TabLoadingFallback />}>
-          {currentTab === 'dashboard' && (
-            <DashboardTab
-              agent={currentAgent}
-              config={currentConfig}
-              dockerInfo={dockerInfo}
-              skills={skills}
-              mcpServers={mcpServers}
-              onNavigateTab={handleNavigateTab}
-              onInstallAgent={handleInstallSelectedAgent}
-              onDetectAgent={handleDetectAgents}
-              onOpenDiscovery={handleOpenDiscoveryModal}
-              allAgents={tenantVisibleAgents}
-              onRestartAgent={handleRestartAgent}
-              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-              presets={presets}
-              onApplyPresetToAgent={handleApplyPresetToAgent}
-              onAddToast={addToast}
-              onAddLog={handleAddContainerLog}
-              versionErrors={versionErrors}
-              onResyncVersion={refreshAgentVersions}
-              activeTenantId={activeTenantId}
-              isReadOnly={isViewerOperator}
-            />
-          )}
-
-          {currentTab === 'dashboard' && (
-            <div className="mt-6 space-y-6">
-              <CustomDashboardBuilder
-                activeTenantId={operatorSession?.activeTenantId}
-                runningAgents={agents.filter((a) => a.status === 'running').length}
-                totalAgents={agents.length > 0 ? agents.length : INITIAL_AGENTS.length}
-                onNavigateTab={handleNavigateTab}
-                onAddToast={addToast}
-              />
-              <FleetPreflightMatrix
-                agents={agents.length > 0 ? agents : INITIAL_AGENTS}
-                configs={configs}
-                onSelectAgentTab={(agentId, tab) => {
-                  handleRequestAgentSwitch(agentId, tab as MainTab);
-                }}
-                onRefresh={() => {
-                  void handleDetectAgents();
-                  addToast('info', 'Fleet Pre-flight Refreshed', 'Checked all four agent configurations.');
-                }}
-              />
-            </div>
-          )}
-
-          {currentTab === 'fleet' && (
-            <FleetOverviewTab
-              agents={agents}
-              fallbackAgents={INITIAL_AGENTS}
-              configs={configs}
-              savedConfigs={savedConfigs}
-              dirtyEntriesByAgent={dirtyEntriesByAgent}
-              dockerInfo={dockerInfo}
-              isSimulatedMode={isSimulatedMode}
-              isReadOnly={isViewerOperator}
-              onDetectAll={handleDetectAllAgents}
-              onStartAgent={handleStartAgent}
-              onStopAgent={handleStopAgent}
-              onRestartAgent={handleRestartAgent}
-              onRestartAllAgents={handleRestartAllAgents}
-              onOpenAgentTab={(agentId, tab) => handleRequestAgentSwitch(agentId, tab)}
-              onResetAgentToSaved={handleResetConfigToSaved}
-              onDiscardAllUnsaved={handleDiscardAllUnsaved}
-              onOpenConfigBackup={() => setIsConfigBundleOpen(true)}
-              onDownloadSupportBundle={handleDownloadSupportBundle}
-              onPreflightRefreshed={({ clean, warnings, blockers }) =>
-                addToast(
-                  blockers > 0 ? 'error' : warnings > 0 ? 'info' : 'success',
-                  'Fleet Pre-flight Refreshed',
-                  `${clean} clean, ${warnings} warning(s), ${blockers} blocker(s).`
-                )
-              }
-            />
-          )}
-
-          {currentTab === 'gateway' && (
-            <GatewayTab
-              selectedAgentId={selectedAgentId}
-              config={currentConfig}
-              openclawConfig={configs.openclaw}
-              gatewayStatus={gatewayStatus}
-              onSetupGateway={handleSetupGateway}
-              onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
-              isSettingUp={isSettingUpGateway}
-              isReadOnly={isViewerOperator}
-              onAddToast={addToast}
-              onUpdateConfig={(newCfg) => updateAgentConfigWithHistory(selectedAgentId, newCfg)}
-              onSaveConfig={() => handleSaveConfig(true)}
-            />
-          )}
-
-          {currentTab === 'config' && (
-            <ConfigTab
-              agentId={selectedAgentId}
-              initialNative={openDoctorInConfig}
-              config={currentConfig}
-              onChangeConfig={(newCfg) => updateAgentConfigWithHistory(selectedAgentId, newCfg)}
-              onSaveConfig={handleSaveConfig}
-              onResetDefaults={handleResetDefaults}
-              isSaving={isSavingConfig}
-              onInjectConfig={fetchAndInjectConfig}
-              injectionStatus={injectionAlertsMap[selectedAgentId] || null}
-              onDismissInjectionStatus={() => setInjectionAlert(selectedAgentId, null)}
-              externalVerboseLog={injectionVerboseLogsMap[selectedAgentId] || null}
-              onExecuteCommand={handleExecuteAgentCommand}
-              allConfigs={configs}
-              allAgents={agents}
-              onUpdateAgentConfig={(id, newCfg) => updateAgentConfigWithHistory(id, newCfg)}
-              lastKnownGoodSnapshot={lastKnownGoodConfigs[selectedAgentId] || null}
-              onRestoreLastKnownGood={handleRestoreLastKnownGoodConfig}
-              onSaveLastKnownGoodCheckpoint={handleSaveLastKnownGoodCheckpoint}
-              checkpointHistory={checkpointHistoryMap[selectedAgentId] || []}
-              onRestoreSpecificCheckpoint={handleRestoreSpecificCheckpoint}
-              onDeleteCheckpoint={(checkpointId) => handleDeleteCheckpoint(selectedAgentId, checkpointId)}
-              onTestConnection={handleTestConnection}
-              handleTestConnection={handleTestConnection}
-              connectionStatus={connectionStatus}
-              canUndo={currentHistoryInfo.canUndo}
-              canRedo={currentHistoryInfo.canRedo}
-              undoCount={currentHistoryInfo.undoCount}
-              redoCount={currentHistoryInfo.redoCount}
-              isDirty={isCurrentAgentDirty}
-              dirtyCount={currentDirtyEntries.length}
-              onUndo={() => handleUndoConfig(selectedAgentId)}
-              onRedo={() => handleRedoConfig(selectedAgentId)}
-              onResetToSaved={() => handleResetConfigToSaved(selectedAgentId)}
-              isReadOnly={isViewerOperator}
-            />
-          )}
-
-          {currentTab === 'presets' && (
-            <PresetsTab
-              currentAgent={currentAgent}
-              currentConfig={currentConfig}
-              allAgents={agents}
-              allConfigs={configs}
-              presets={presets}
-              onSavePresets={handleSavePresets}
-              onApplyPresetToAgent={handleApplyPresetToAgent}
-              onApplyPresetToAllAgents={handleApplyPresetToAllAgents}
-              onAddToast={addToast}
-              onNavigateTab={(tab) => setCurrentTab(tab as MainTab)}
-            />
-          )}
-
-          {(currentTab === 'everos' || currentTab === 'memory-backend') && (
-            <MemoryHubTab
-              activeSection={currentTab === 'everos' ? 'everos' : 'memory-backend'}
-              onChangeSection={(section) => setCurrentTab(section)}
-              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
-              selectedAgentId={selectedAgentId}
-              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-              configs={configs}
-              onUpdateAgentStorage={(targetId, storage) => {
-                const base = configsRef.current[targetId] || DEFAULT_CONFIGS[targetId];
-                updateAgentConfigWithHistory(targetId, { ...base, storage });
-              }}
-              onUpdateFleetStorage={(updatedMap) => {
-                (Object.keys(updatedMap) as AgentId[]).forEach((id) => {
-                  const base = configsRef.current[id] || DEFAULT_CONFIGS[id];
-                  if (base) {
-                    updateAgentConfigWithHistory(id, { ...base, storage: updatedMap[id] });
-                  }
-                });
-              }}
-              onSaveAgentConfig={(restart) => handleSaveConfig(restart)}
-              onAddToast={addToast}
-              onOpenAgentConfig={(agentId) => {
-                handleRequestAgentSwitch(agentId, 'config');
-              }}
-            />
-          )}
-
-          {(currentTab === 'agent-skills' || currentTab === 'skills') && (
-            <SkillsHubTab
-              activeSection={currentTab === 'agent-skills' ? 'agent-skills' : 'skills'}
-              onChangeSection={(section) => setCurrentTab(section)}
-              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
-              selectedAgentId={selectedAgentId}
-              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-              installedSkills={currentAgentInstalledSkills}
-              allAgentSkillsMap={agentSkillsMap}
-              isLoadingInstalled={loadingAgentSkills}
-              busyAction={busySkillAction}
-              operationLogs={skillOperationLogs[selectedAgentId] || []}
-              onRefreshSkills={(agentId) => loadAgentInstalledSkills(agentId, true)}
-              onUpgradeSkill={handleUpgradeAgentSkill}
-              onUpgradeAllSkills={handleUpgradeAllAgentSkills}
-              onReinstallSkill={handleReinstallAgentSkill}
-              onRemoveSkill={handleRemoveAgentSkill}
-              catalogSkills={skills}
-              onToggleSkill={handleToggleSkill}
-              onBatchToggleSkills={handleBatchToggleSkills}
-              onAddCustomSkill={handleAddCustomSkill}
-              onSyncOpenClawRemote={handleSyncOpenClawRemote}
-              isSyncingRemote={isSyncingRemote}
-              selectedAgentName={currentAgent?.name || selectedAgentId}
-            />
-          )}
-
-          {currentTab === 'mcp' && (
-            <MCPTab
-              mcpServers={mcpServers}
-              onToggleServer={handleToggleMCPServer}
-              onTestServer={handleTestMCPServer}
-              onAddCustomServer={handleAddCustomMCPServer}
-              onDeleteServer={handleDeleteMCPServer}
-              onBatchAddServers={handleBatchAddMCPServers}
-              onSyncOpenClawRemote={handleSyncOpenClawRemote}
-              isSyncingRemote={isSyncingRemote}
-              selectedAgentId={selectedAgentId}
-            />
-          )}
-
-          {(currentTab === 'docker' || currentTab === 'docker-paths') && (
-            <DockerHubTab
-              activeSection={currentTab === 'docker-paths' ? 'docker-paths' : 'docker'}
-              onChangeSection={(section) => setCurrentTab(section)}
-              agents={agents}
-              selectedAgentId={selectedAgentId}
-              dockerInfo={dockerInfo}
-              containerLogs={containerLogs}
-              onStartAgent={handleStartAgent}
-              onStopAgent={handleStopAgent}
-              onRestartAgent={handleRestartAgent}
-              onRestartAllContainers={handleRestartAllAgents}
-              onInstallAgent={handleInstallAgent}
-              onRefreshDetect={handleDetectAgents}
-              onOpenDiscovery={() => setIsDiscoveryOpen(true)}
-              onOpenOpenClawDoctor={handleFixOpenClaw}
-              onAddToast={addToast}
-              activeTenantId={activeTenantId}
-              isReadOnly={isViewerOperator}
-            />
-          )}
-
-          {currentTab === 'diagnostics' && (
-            <DiagnosticsTab
-              currentAgentId={selectedAgentId}
-              agent={currentAgent}
-              config={currentConfig}
-              agents={agents.length > 0 ? agents : INITIAL_AGENTS}
-              configs={configs}
-              savedConfigs={savedConfigs}
-              dockerInfo={dockerInfo}
-              containerLogs={containerLogs}
-              activeTenantId={operatorSession?.activeTenantId}
-              onAddToast={addToast}
-              onFixOpenClaw={handleFixOpenClaw}
-              isReadOnly={isViewerOperator}
-              autoOpenDoctor={openDoctorOnDiagnostics}
-              onDoctorDrawerClosed={() => setOpenDoctorOnDiagnostics(false)}
-              gatewayStatus={gatewayStatus}
-              onSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
-              handleSetupGateway={() => handleSetupGateway({ mode: 'local', port: 8082, bind: 'lan', auto: false })}
-              isSettingUpGateway={isSettingUpGateway}
-              onOpenGatewayTab={() => setCurrentTab('gateway')}
-              onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
-            />
-          )}
-
-          {(currentTab === 'console' || currentTab === 'agent-logs') && (
-            <ConsoleAndLogsHubTab
-              activeSection={currentTab === 'agent-logs' ? 'agent-logs' : 'console'}
-              onChangeSection={(section) => setCurrentTab(section)}
-              agent={currentAgent}
-              agents={agents}
-              selectedAgentId={selectedAgentId}
-              onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-              messages={messages}
-              execHistory={execHistory}
-              bulkOperationLogs={bulkOperationLogs}
-              onSendMessage={handleSendMessage}
-              onClearHistory={() => {
-                setMessages([]);
-                setExecHistory([]);
-              }}
-              isThinking={isThinking}
-            />
-          )}
-
-          {currentTab === 'export' && (
-            <ExportTab onOpenConfigBackup={() => setIsConfigBundleOpen(true)} />
-          )}
-
-          {currentTab === 'updates' && (
-            <VerifiedUpdatesTab selectedAgentId={selectedAgentId} />
-          )}
-
-          {currentTab === 'operations' && (
-            <OperationsTab
-              activeTenantId={activeTenantId}
-              isReadOnly={isViewerOperator}
-              onAddToast={addToast}
-            />
-          )}
-
-          {currentTab === 'pipelines' && (
-            <PipelineBuilderTab
-              activeTenantId={activeTenantId}
-              isReadOnly={isViewerOperator}
-              onAddToast={addToast}
-            />
-          )}
-
-          {currentTab === 'security' && (
-            <SecurityVaultTab
-              activeTenantId={activeTenantId}
-              isReadOnly={isViewerOperator}
-              onAddToast={addToast}
-              onTenantsUpdated={() => void refreshSession()}
-            />
-          )}
-          </Suspense>
-          </TabErrorBoundary>
+          <AppTabContent
+            currentTab={currentTab}
+            currentTabLabel={navItems.find((item) => isNavItemActive(currentTab, item.id))?.label || currentTab}
+            selectedAgentId={selectedAgentId}
+            currentAgent={currentAgent}
+            currentConfig={currentConfig}
+            agents={agents}
+            tenantVisibleAgents={tenantVisibleAgents}
+            configs={configs}
+            savedConfigs={savedConfigs}
+            configsRef={configsRef}
+            dockerInfo={dockerInfo}
+            isSimulatedMode={isSimulatedMode}
+            skills={skills}
+            mcpServers={mcpServers}
+            presets={presets}
+            containerLogs={containerLogs}
+            versionErrors={versionErrors}
+            dirtyEntriesByAgent={dirtyEntriesByAgent}
+            isCurrentAgentDirty={isCurrentAgentDirty}
+            currentDirtyEntries={currentDirtyEntries}
+            currentHistoryInfo={currentHistoryInfo}
+            isSavingConfig={isSavingConfig}
+            connectionStatus={connectionStatus}
+            injectionAlertsMap={injectionAlertsMap}
+            injectionVerboseLogsMap={injectionVerboseLogsMap}
+            lastKnownGoodConfigs={lastKnownGoodConfigs}
+            checkpointHistoryMap={checkpointHistoryMap}
+            gatewayStatus={gatewayStatus}
+            isSettingUpGateway={isSettingUpGateway}
+            openDoctorInConfig={openDoctorInConfig}
+            openDoctorOnDiagnostics={openDoctorOnDiagnostics}
+            agentSkillsMap={agentSkillsMap}
+            currentAgentInstalledSkills={currentAgentInstalledSkills}
+            loadingAgentSkills={loadingAgentSkills}
+            busySkillAction={busySkillAction}
+            skillOperationLogs={skillOperationLogs}
+            isSyncingRemote={isSyncingRemote}
+            messages={messages}
+            execHistory={execHistory}
+            bulkOperationLogs={bulkOperationLogs}
+            isThinking={isThinking}
+            activeTenantId={activeTenantId}
+            operatorTenantId={operatorSession?.activeTenantId}
+            isViewerOperator={isViewerOperator}
+            onSetCurrentTab={setCurrentTab}
+            onNavigateTab={handleNavigateTab}
+            onRequestAgentSwitch={handleRequestAgentSwitch}
+            onSetInjectionAlert={setInjectionAlert}
+            onFetchAndInjectConfig={fetchAndInjectConfig}
+            onRestoreLastKnownGoodConfig={handleRestoreLastKnownGoodConfig}
+            onInstallSelectedAgent={handleInstallSelectedAgent}
+            onInstallAgent={handleInstallAgent}
+            onDetectAgents={handleDetectAgents}
+            onDetectAllAgents={handleDetectAllAgents}
+            onOpenDiscoveryModal={handleOpenDiscoveryModal}
+            onStartAgent={handleStartAgent}
+            onStopAgent={handleStopAgent}
+            onRestartAgent={handleRestartAgent}
+            onRestartAllAgents={handleRestartAllAgents}
+            onApplyPresetToAgent={handleApplyPresetToAgent}
+            onApplyPresetToAllAgents={handleApplyPresetToAllAgents}
+            onSavePresets={handleSavePresets}
+            onAddToast={addToast}
+            onAddContainerLog={handleAddContainerLog}
+            onResyncVersion={refreshAgentVersions}
+            onResetConfigToSaved={handleResetConfigToSaved}
+            onDiscardAllUnsaved={handleDiscardAllUnsaved}
+            onOpenConfigBundle={() => setIsConfigBundleOpen(true)}
+            onDownloadSupportBundle={handleDownloadSupportBundle}
+            onSetupGateway={handleSetupGateway}
+            onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
+            onUpdateAgentConfigWithHistory={updateAgentConfigWithHistory}
+            onSaveConfig={handleSaveConfig}
+            onResetDefaults={handleResetDefaults}
+            onExecuteAgentCommand={handleExecuteAgentCommand}
+            onSaveLastKnownGoodCheckpoint={handleSaveLastKnownGoodCheckpoint}
+            onRestoreSpecificCheckpoint={handleRestoreSpecificCheckpoint}
+            onDeleteCheckpoint={handleDeleteCheckpoint}
+            onTestConnection={handleTestConnection}
+            onUndoConfig={handleUndoConfig}
+            onRedoConfig={handleRedoConfig}
+            onRefreshSkills={(agentId) => loadAgentInstalledSkills(agentId, true)}
+            onUpgradeSkill={handleUpgradeAgentSkill}
+            onUpgradeAllSkills={handleUpgradeAllAgentSkills}
+            onReinstallSkill={handleReinstallAgentSkill}
+            onRemoveSkill={handleRemoveAgentSkill}
+            onToggleSkill={handleToggleSkill}
+            onBatchToggleSkills={handleBatchToggleSkills}
+            onAddCustomSkill={handleAddCustomSkill}
+            onSyncOpenClawRemote={handleSyncOpenClawRemote}
+            onToggleMCPServer={handleToggleMCPServer}
+            onTestMCPServer={handleTestMCPServer}
+            onAddCustomMCPServer={handleAddCustomMCPServer}
+            onDeleteMCPServer={handleDeleteMCPServer}
+            onBatchAddMCPServers={handleBatchAddMCPServers}
+            onOpenOpenClawDoctor={handleFixOpenClaw}
+            onCloseDoctorInDiagnostics={() => setOpenDoctorOnDiagnostics(false)}
+            onSendMessage={handleSendMessage}
+            onClearHistory={() => {
+              setMessages([]);
+              setExecHistory([]);
+            }}
+            onRefreshSession={refreshSession}
+          />
         </main>
 
         {/* Docked Bottom Menu (When docked to screen bottom) */}
@@ -1351,126 +1101,85 @@ export default function App() {
         )}
       </div>
 
-      {/* Container Discovery & Wildcard Search Modal */}
-      <ContainerDiscoveryModal
-        isOpen={isDiscoveryOpen}
-        onClose={() => setIsDiscoveryOpen(false)}
-        agents={agents}
-        onBindContainer={handleBindContainer}
-        onUnbindContainer={handleUnbindContainer}
-        onStartAgent={handleStartAgent}
-      />
-
-      {/* Running Container Execution Authorization Confirmation Modal */}
-      {saveConfirmationState?.isOpen && (
-        <AuthorizeContainerModal
-          state={saveConfirmationState}
-          onClose={() => {
-            switchAfterSaveRef.current = null;
-            setSaveConfirmationState(null);
-          }}
-          onToggleWebhookNotifications={(enabled) =>
-            setSaveConfirmationState((prev) =>
-              prev ? { ...prev, webhookNotificationsEnabled: enabled } : prev
-            )
-          }
-          onSaveFileOnly={() => {
-            const state = saveConfirmationState;
-            setSaveConfirmationState(null);
-            if (state) {
-              handleSaveConfig(false, state.manualNativeContent, true, state.webhookNotificationsEnabled);
-            }
-          }}
-          onAuthorizeAndExecute={() => {
-            const state = saveConfirmationState;
-            setSaveConfirmationState(null);
-            if (state) {
-              const shouldRestart = Boolean(state.restartContainer && (state.isContainerRunning ?? true));
-              if (shouldRestart) {
-                setAgents((prev) =>
-                  prev.map((ag) =>
-                    ag.id === state.agentId
-                      ? { ...ag, status: 'restarting', uptimeSeconds: 0 }
-                      : ag
-                  )
-                );
-              }
-              handleSaveConfig(shouldRestart, state.manualNativeContent, true, state.webhookNotificationsEnabled);
-            }
-          }}
-          onRollbackConfig={
-            unwrapConfigSnapshot(lastKnownGoodConfigs[saveConfirmationState.agentId]) ||
-            getLatestConfigSnapshot(saveConfirmationState.agentId)?.config
-              ? () => {
-                  const state = saveConfirmationState;
-                  if (!state) return;
-                  const snapshot =
-                    unwrapConfigSnapshot(lastKnownGoodConfigs[state.agentId]) ||
-                    getLatestConfigSnapshot(state.agentId)?.config;
-                  if (snapshot) {
-                    const cloned = JSON.parse(JSON.stringify(snapshot));
-                    setConfigs((prev) => {
-                      const next = { ...prev, [state.agentId]: cloned };
-                      saveLocalPersistence('configs', next);
-                      return next;
-                    });
-                    setSaveConfirmationState(null);
-                    addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
-                  }
-                }
-              : undefined
-          }
-          onOpenHistory={() => {
-            setSaveConfirmationState(null);
-            setIsSnapshotHistoryOpen(true);
-          }}
-        />
-      )}
-
-      <ConfigSnapshotHistoryModal
-        isOpen={isSnapshotHistoryOpen}
-        agentId={selectedAgentId}
-        agentName={currentAgent?.name || selectedAgentId}
-        currentConfig={currentConfig}
-        lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
-        onClose={() => setIsSnapshotHistoryOpen(false)}
-        onRestoreSnapshot={(restoredConfig, label) => {
-          updateAgentConfigWithHistory(selectedAgentId, restoredConfig);
-          addToast(
-            'info',
-            'Snapshot Loaded into Editor',
-            `Loaded "${label}" for ${currentAgent?.name || selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
-          );
+      <AppModals
+        isCommandPaletteOpen={isCommandPaletteOpen}
+        onCloseCommandPalette={() => setIsCommandPaletteOpen(false)}
+        isSnapshotHistoryOpen={isSnapshotHistoryOpen}
+        onOpenSnapshotHistory={() => setIsSnapshotHistoryOpen(true)}
+        onCloseSnapshotHistory={() => setIsSnapshotHistoryOpen(false)}
+        isPreSaveModalOpen={isPreSaveModalOpen}
+        onClosePreSaveModal={() => setIsPreSaveModalOpen(false)}
+        isConfigBundleOpen={isConfigBundleOpen}
+        onCloseConfigBundle={() => setIsConfigBundleOpen(false)}
+        isShortcutsOpen={isShortcutsOpen}
+        onCloseShortcuts={() => setIsShortcutsOpen(false)}
+        isDiscoveryOpen={isDiscoveryOpen}
+        onCloseDiscovery={() => setIsDiscoveryOpen(false)}
+        isBulkUpdateSummaryOpen={isBulkUpdateSummaryOpen}
+        onCloseBulkUpdateSummary={() => setIsBulkUpdateSummaryOpen(false)}
+        isProfileOpen={isProfileOpen}
+        onCloseProfile={() => setIsProfileOpen(false)}
+        saveConfirmationState={saveConfirmationState}
+        onCloseSaveConfirmation={() => {
+          switchAfterSaveRef.current = null;
+          setSaveConfirmationState(null);
         }}
-      />
-
-      <PreSaveValidationModal
-        isOpen={isPreSaveModalOpen}
-        agentId={selectedAgentId}
-        agentName={currentAgent?.name || selectedAgentId}
-        nextConfig={currentConfig}
-        baselineConfig={lastKnownGoodConfigs[selectedAgentId]}
-        isContainerRunning={currentAgent.status === 'running'}
-        restartContainer={true}
-        onClose={() => setIsPreSaveModalOpen(false)}
-        onSave={({ restartContainer, checkpointLabel }) => {
-          if (checkpointLabel) {
-            handleSaveLastKnownGoodCheckpoint(selectedAgentId, checkpointLabel);
-          }
-          void handleSaveConfig(restartContainer);
-        }}
-      />
-
-      <UnsavedChangesModal
-        isOpen={Boolean(pendingAgentSwitch)}
-        currentAgentName={currentAgent?.name || selectedAgentId}
-        targetAgentName={
-          (agents.length > 0 ? agents : INITIAL_AGENTS).find(
-            (ag) => ag.id === pendingAgentSwitch?.targetAgentId
-          )?.name || pendingAgentSwitch?.targetAgentId || ''
+        onToggleWebhookNotifications={(enabled) =>
+          setSaveConfirmationState((prev) =>
+            prev ? { ...prev, webhookNotificationsEnabled: enabled } : prev
+          )
         }
+        onSaveFileOnly={() => {
+          const state = saveConfirmationState;
+          setSaveConfirmationState(null);
+          if (state) {
+            handleSaveConfig(false, state.manualNativeContent, true, state.webhookNotificationsEnabled);
+          }
+        }}
+        onAuthorizeAndExecute={() => {
+          const state = saveConfirmationState;
+          setSaveConfirmationState(null);
+          if (state) {
+            const shouldRestart = Boolean(state.restartContainer && (state.isContainerRunning ?? true));
+            if (shouldRestart) {
+              setAgents((prev) =>
+                prev.map((ag) =>
+                  ag.id === state.agentId ? { ...ag, status: 'restarting', uptimeSeconds: 0 } : ag
+                )
+              );
+            }
+            handleSaveConfig(shouldRestart, state.manualNativeContent, true, state.webhookNotificationsEnabled);
+          }
+        }}
+        onRollbackSaveConfig={
+          saveConfirmationState &&
+          (unwrapConfigSnapshot(lastKnownGoodConfigs[saveConfirmationState.agentId]) ||
+            getLatestConfigSnapshot(saveConfirmationState.agentId)?.config)
+            ? () => {
+                const state = saveConfirmationState;
+                if (!state) return;
+                const snapshot =
+                  unwrapConfigSnapshot(lastKnownGoodConfigs[state.agentId]) ||
+                  getLatestConfigSnapshot(state.agentId)?.config;
+                if (snapshot) {
+                  const cloned = JSON.parse(JSON.stringify(snapshot));
+                  setConfigs((prev) => {
+                    const next = { ...prev, [state.agentId]: cloned };
+                    saveLocalPersistence('configs', next);
+                    return next;
+                  });
+                  setSaveConfirmationState(null);
+                  addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
+                }
+              }
+            : undefined
+        }
+        restartConfirmationState={restartConfirmationState}
+        onCancelRestart={closeRestartConfirmation}
+        onConfirmRestart={executeConfirmedRestart}
+        pendingAgentSwitch={pendingAgentSwitch}
         changedEntries={currentDirtyEntries}
-        onCancel={() => setPendingAgentSwitch(null)}
+        onCancelAgentSwitch={() => setPendingAgentSwitch(null)}
         onKeepDraftAndSwitch={() => {
           if (!pendingAgentSwitch) return;
           const { targetAgentId, targetTab } = pendingAgentSwitch;
@@ -1496,16 +1205,16 @@ export default function App() {
           setPendingAgentSwitch(null);
           void handleSaveConfig(true);
         }}
-      />
-
-      <CommandPaletteModal
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+        agents={agents}
+        commandPaletteAgents={agents.length > 0 ? agents : INITIAL_AGENTS}
         selectedAgentId={selectedAgentId}
-        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-        onNavigateTab={(tab) => setCurrentTab(tab)}
-        extraActions={buildCommandPaletteExtraActions({
+        currentAgent={currentAgent}
+        currentConfig={currentConfig}
+        lastKnownGoodConfigs={lastKnownGoodConfigs}
+        configs={configs}
+        presets={presets}
+        lastBulkUpdate={lastBulkUpdate}
+        commandPaletteExtraActions={buildCommandPaletteExtraActions({
           currentAgent,
           selectedAgentId,
           isDark,
@@ -1520,27 +1229,29 @@ export default function App() {
           onNavigateTab: (tab) => setCurrentTab(tab),
           onDownloadSupportBundle: () => void handleDownloadSupportBundle(),
           onDetectAllAgents: () => void handleDetectAllAgents(),
+          onStartAgent: (id) => void handleStartAgent(id),
+          onStopAgent: (id) => void handleStopAgent(id),
+          onRestartAgent: (id) => handleRestartAgent(id),
+          onDryRunDiagnostic: handleDryRunActiveDiagnostic,
+          onOpenDoctor: handleFixOpenClaw,
           onToggleTheme: toggleTheme,
           onToggleCompactMode: toggleDensity,
           onToggleMenuLayout: handleToggleMenuLayout,
           onOpenProfile: () => setIsProfileOpen(true),
           onSwitchTenant: (tid) => void switchTenant(tid),
         })}
-      />
-
-      {isBulkUpdateSummaryOpen && <BulkUpdateSummaryModal isOpen={isBulkUpdateSummaryOpen} onClose={() => setIsBulkUpdateSummaryOpen(false)} updates={lastBulkUpdate} />}
-
-      <RestartConfirmModal
-        state={restartConfirmationState}
-        onCancel={closeRestartConfirmation}
-        onConfirm={executeConfirmedRestart}
-      />
-
-      <ConfigBundleModal
-        isOpen={isConfigBundleOpen}
-        onClose={() => setIsConfigBundleOpen(false)}
-        configs={configs}
-        presets={presets}
+        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
+        onNavigateTab={(tab) => setCurrentTab(tab)}
+        onSaveConfig={(restart) => void handleSaveConfig(restart)}
+        onSaveCheckpoint={handleSaveLastKnownGoodCheckpoint}
+        onRestoreSnapshot={(restoredConfig, label) => {
+          updateAgentConfigWithHistory(selectedAgentId, restoredConfig);
+          addToast(
+            'info',
+            'Snapshot Loaded into Editor',
+            `Loaded "${label}" for ${currentAgent?.name || selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
+          );
+        }}
         onImportConfigs={(mergedAgents, bundle) => {
           const importedIds = Object.keys(mergedAgents) as AgentId[];
           if (importedIds.length === 0) return;
@@ -1554,25 +1265,17 @@ export default function App() {
             `Loaded ${importedIds.length} agent config(s) from ${new Date(bundle.exportedAt).toLocaleDateString()}. Existing secrets were preserved; review and save to apply.`
           );
         }}
-      />
-
-      <KeyboardShortcutsModal
-        isOpen={isShortcutsOpen}
-        onClose={() => setIsShortcutsOpen(false)}
-      />
-
-      <OperatorProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        session={operatorSession}
+        onBindContainer={handleBindContainer}
+        onUnbindContainer={handleUnbindContainer}
+        onStartAgent={handleStartAgent}
+        operatorSession={operatorSession}
         tenants={tenants}
         onSwitchTenant={(tid) => void switchTenant(tid)}
         onLogout={() => void logoutOperator()}
         onAddToast={addToast}
+        toasts={toasts}
+        onDismissToast={removeToast}
       />
-
-      {/* Toast Notification Container */}
-      <ToastContainer toasts={toasts} onDismiss={removeToast} />
     </div>
   );
 }

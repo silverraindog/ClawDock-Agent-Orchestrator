@@ -6,6 +6,13 @@ export interface AgentHistoryStack {
   future: AgentFullConfig[];
 }
 
+export interface ConfigHistoryStackInfo {
+  canUndo: boolean;
+  canRedo: boolean;
+  undoCount: number;
+  redoCount: number;
+}
+
 export type ConfigHistoryMap = Partial<Record<AgentId, AgentHistoryStack>>;
 
 const MAX_HISTORY_ENTRIES = 40;

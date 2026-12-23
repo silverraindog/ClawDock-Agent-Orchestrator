@@ -68,11 +68,11 @@ export async function testDiscordBotToken(
       message: data?.message,
       error: data?.error || data?.detail || (!res.ok ? `Bot verification failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Failed to verify Discord Bot Token.',
+      error: err instanceof Error ? err.message : 'Failed to verify Discord Bot Token.',
     };
   }
 }
@@ -170,8 +170,8 @@ export async function checkDiscordWebhookHandshake(
           ? `Webhook handshake failed (HTTP ${res.status}).`
           : undefined,
     };
-  } catch (err: any) {
-    if (err?.name === 'AbortError') {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
       throw err;
     }
     return {
@@ -229,13 +229,13 @@ export async function syncAgentDiscordEnvVars(
       envFiles: Array.isArray(data?.envFiles) ? data.envFiles : [],
       error: data?.error || data?.detail || (!res.ok ? `Sync failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
       syncedKeys: [],
       envFiles: [],
-      error: err?.message || 'Failed to sync Discord environment variables.',
+      error: err instanceof Error ? err.message : 'Failed to sync Discord environment variables.',
     };
   }
 }

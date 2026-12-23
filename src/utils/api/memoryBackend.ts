@@ -1,4 +1,4 @@
-import type { AgentId } from '../../types';
+import type { AgentId, StorageConfig } from '../../types';
 import { getApiAuthHeaders } from './core';
 
 export interface MemoryBackendDefinition {
@@ -6,6 +6,14 @@ export interface MemoryBackendDefinition {
   defaultUrl: string;
   defaultPathPrefix: string;
   requiresUrl: boolean;
+}
+
+export interface MemoryBackendAgentState {
+  storage?: Partial<StorageConfig>;
+  memoryBackend?: string;
+  vectorDbUrl?: string;
+  dbPath?: string;
+  [key: string]: unknown;
 }
 
 export interface MemoryBackendEverosInfo {
@@ -17,7 +25,7 @@ export interface MemoryBackendEverosInfo {
 
 export interface MemoryBackendOverviewResponse {
   success: boolean;
-  agents: Record<string, any>;
+  agents: Record<string, MemoryBackendAgentState>;
   backends?: Record<string, MemoryBackendDefinition>;
   everos?: MemoryBackendEverosInfo;
   error?: string;
@@ -28,8 +36,8 @@ export interface MemoryBackendSaveResponse {
   agentId: string;
   applyToAll?: boolean;
   envSynced?: boolean;
-  storage?: any;
-  agents?: Record<string, any>;
+  storage?: Partial<StorageConfig>;
+  agents?: Record<string, MemoryBackendAgentState>;
   message?: string;
   error?: string;
 }
@@ -55,7 +63,7 @@ export interface AutoConfigureEverosResponse {
   success: boolean;
   serverUrl?: string;
   envSynced?: boolean;
-  agents?: Record<string, any>;
+  agents?: Record<string, MemoryBackendAgentState>;
   everos?: MemoryBackendEverosInfo;
   probe?: {
     reachable: boolean;
@@ -100,17 +108,17 @@ export async function autoConfigureEverosMemory(
       message: data?.message,
       error: data?.error || data?.detail || (!res.ok ? `Auto-configure failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      error: err?.message || 'Failed to auto-configure bundled EverOS.',
+      error: err instanceof Error ? err.message : 'Failed to auto-configure bundled EverOS.',
     };
   }
 }
 
 export async function saveMemoryBackendConfig(
   agentId: AgentId,
-  storage: any,
+  storage: Partial<StorageConfig>,
   applyToAll: boolean = false
 ): Promise<MemoryBackendSaveResponse> {
   try {
@@ -130,18 +138,18 @@ export async function saveMemoryBackendConfig(
       message: data?.message,
       error: data?.error || data?.detail || (!res.ok ? `Save failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Failed to save memory backend configuration.',
+      error: err instanceof Error ? err.message : 'Failed to save memory backend configuration.',
     };
   }
 }
 
 export async function testMemoryBackendConnection(
   agentId: AgentId,
-  storage: any
+  storage: Partial<StorageConfig>
 ): Promise<MemoryBackendTestResponse> {
   try {
     const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}/test`, {
@@ -166,12 +174,12 @@ export async function testMemoryBackendConnection(
       message: data?.message,
       error: data?.error || data?.detail || (!res.ok ? `Connection test failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       reachable: false,
       pathWritable: false,
-      error: err?.message || 'Failed to test memory backend.',
+      error: err instanceof Error ? err.message : 'Failed to test memory backend.',
     };
   }
 }

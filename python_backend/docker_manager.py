@@ -501,17 +501,26 @@ class DockerManager:
             "message": f"Unbound container from {agent_id}."
         }
 
-    def install_or_pull(self, agent_id: str) -> Dict[str, Any]:
+    def install_or_pull(self, agent_id: str, dry_run: bool = False) -> Dict[str, Any]:
         """Pull image or install agent container."""
         agent_def = AGENT_DOCKER_IMAGES.get(agent_id, {})
         img = agent_def.get("image", f"ghcr.io/nousresearch/{agent_id}:latest")
         if self._validate_docker_client() and self.client:
             try:
                 self.client.images.pull(img)
-                return {"success": True, "message": f"Successfully pulled image {img}"}
+                return {"success": True, "simulated": False, "dryRun": False, "message": f"Successfully pulled image {img}"}
             except Exception as e:
                 logger.error(f"Failed to pull image {img}: {e}")
-        return {"success": True, "message": f"Image {img} ready (emulated pull)."}
+        if dry_run:
+            return {"success": True, "simulated": True, "dryRun": True, "message": f"Image {img} ready (dry-run preview)."}
+        return {
+            "success": False,
+            "statusCode": 503,
+            "simulated": False,
+            "dryRun": False,
+            "error": f"Docker daemon unavailable; cannot pull or install {img}.",
+            "remediation": self._docker_remediation_steps(),
+        }
 
     def _find_sdk_container(self, agent_id_or_name: str):
         """Find matching Docker SDK container object from candidates or all containers."""
@@ -536,9 +545,27 @@ class DockerManager:
             pass
         return None
 
-    def start_container(self, agent_id_or_name: str) -> Dict[str, Any]:
-        """Start a container (resolving candidate/bound names)."""
+    def _docker_remediation_steps(self) -> List[str]:
+        return [
+            "Ensure Docker Desktop or the dockerd daemon is running on the host.",
+            f"Mount the Docker socket ({self.socket_path}) or configure DOCKER_HOST=tcp://...",
+            'Pass {"dryRun": true} to run a dry-run preview without a live Docker daemon.',
+        ]
+
+    def start_container(self, agent_id_or_name: str, dry_run: bool = False) -> Dict[str, Any]:
+        """Start an existing stopped container via Docker SDK/CLI, or preview with dry_run=True."""
         candidates = self._resolve_container_candidates(agent_id_or_name)
+        if not self._has_control_channel() and not dry_run:
+            return {
+                "success": False,
+                "statusCode": 503,
+                "status": "stopped",
+                "simulated": False,
+                "dryRun": False,
+                "error": f"Docker control channel unavailable at {self.socket_path}; cannot start '{agent_id_or_name}'.",
+                "remediation": self._docker_remediation_steps(),
+            }
+
         if self._validate_docker_client() and self.client:
             c = self._find_sdk_container(agent_id_or_name)
             if c is not None:
@@ -549,6 +576,8 @@ class DockerManager:
                         "success": True,
                         "status": "running",
                         "action": "started",
+                        "simulated": False,
+                        "dryRun": False,
                         "containerId": c.id[:12],
                         "containerName": c.name.strip('/'),
                     }
@@ -570,28 +599,61 @@ class DockerManager:
                             "success": True,
                             "status": "running",
                             "action": "started",
+                            "simulated": False,
+                            "dryRun": False,
                             "containerId": cand,
                             "containerName": cand,
                         }
                 except Exception:
                     pass
+            if not dry_run:
+                return {
+                    "success": False,
+                    "statusCode": 503,
+                    "status": "stopped",
+                    "simulated": False,
+                    "dryRun": False,
+                    "error": f"Could not find or start container for '{agent_id_or_name}' (tried {candidates}).",
+                    "remediation": self._docker_remediation_steps(),
+                }
+
+        return {
+            "success": True,
+            "status": "running",
+            "action": "started",
+            "emulated": True,
+            "simulated": True,
+            "dryRun": True,
+            "containerId": f"emul_{agent_id_or_name[:6]}",
+        }
+
+    def stop_agent(self, agent_id_or_name: str, dry_run: bool = False) -> Dict[str, Any]:
+        """Stop a container (resolving candidate/bound names), or preview with dry_run=True."""
+        candidates = self._resolve_container_candidates(agent_id_or_name)
+        if not self._has_control_channel() and not dry_run:
             return {
                 "success": False,
-                "status": "stopped",
-                "error": f"Could not find or start container for '{agent_id_or_name}' (tried {candidates})"
+                "statusCode": 503,
+                "status": "unknown",
+                "simulated": False,
+                "dryRun": False,
+                "error": f"Docker control channel unavailable at {self.socket_path}; cannot stop '{agent_id_or_name}'.",
+                "remediation": self._docker_remediation_steps(),
             }
 
-        return {"success": True, "status": "running", "emulated": True, "containerId": f"emul_{agent_id_or_name[:6]}"}
-
-    def stop_agent(self, agent_id_or_name: str) -> Dict[str, Any]:
-        """Stop a container (resolving candidate/bound names)."""
-        candidates = self._resolve_container_candidates(agent_id_or_name)
         if self._validate_docker_client() and self.client:
             c = self._find_sdk_container(agent_id_or_name)
             if c is not None:
                 try:
                     c.stop(timeout=5)
-                    return {"success": True, "status": "stopped", "containerId": c.id[:12], "containerName": c.name.strip('/')}
+                    return {
+                        "success": True,
+                        "status": "stopped",
+                        "simulated": False,
+                        "dryRun": False,
+                        "containerId": c.id[:12],
+                        "containerName": c.name.strip('/'),
+                    }
                 except Exception as e:
                     logger.error(f"Failed to stop container {c.name}: {e}")
 
@@ -606,14 +668,24 @@ class DockerManager:
                         env=get_docker_env()
                     )
                     if res.returncode == 0:
-                        return {"success": True, "status": "stopped", "containerName": cand}
+                        return {"success": True, "status": "stopped", "simulated": False, "dryRun": False, "containerName": cand}
                 except Exception:
                     pass
-        return {"success": True, "status": "stopped"}
+            if not dry_run:
+                return {
+                    "success": False,
+                    "statusCode": 503,
+                    "status": "unknown",
+                    "simulated": False,
+                    "dryRun": False,
+                    "error": f"Could not find or stop container for '{agent_id_or_name}'.",
+                    "remediation": self._docker_remediation_steps(),
+                }
+        return {"success": True, "status": "stopped", "simulated": True, "dryRun": True}
 
-    def stop_container(self, agent_id_or_name: str) -> Dict[str, Any]:
+    def stop_container(self, agent_id_or_name: str, dry_run: bool = False) -> Dict[str, Any]:
         """Alias for stop_agent."""
-        return self.stop_agent(agent_id_or_name)
+        return self.stop_agent(agent_id_or_name, dry_run=dry_run)
 
     def doctor_fix(self, agent_id: str) -> Dict[str, Any]:
         """Run OpenClaw's doctor in its running container and restart it."""
@@ -644,13 +716,27 @@ class DockerManager:
             "message": "OpenClaw doctor completed and the container was restarted.",
         }
 
-    def restart_container(self, agent_id_or_name: str) -> Dict[str, Any]:
+    def restart_container(self, agent_id_or_name: str, dry_run: bool = False) -> Dict[str, Any]:
         """
         Restart a Docker container by agent ID, bound container, or candidate container name.
         Uses Docker SDK first, then falls back to `docker restart` CLI if needed.
         """
         candidates = self._resolve_container_candidates(agent_id_or_name)
         exec_logs: List[str] = []
+
+        if not self._has_control_channel() and not dry_run:
+            return {
+                "success": False,
+                "statusCode": 503,
+                "restarted": False,
+                "containerRestarted": False,
+                "simulated": False,
+                "dryRun": False,
+                "status": "stopped",
+                "error": f"Docker socket unavailable ({self.socket_path}); cannot restart '{agent_id_or_name}'.",
+                "remediation": self._docker_remediation_steps(),
+                "execLogs": [f"Docker unavailable ({self.socket_path}); skipped restart."],
+            }
 
         if self._validate_docker_client() and self.client:
             c = self._find_sdk_container(agent_id_or_name)
@@ -667,6 +753,8 @@ class DockerManager:
                         "success": True,
                         "restarted": True,
                         "containerRestarted": True,
+                        "simulated": False,
+                        "dryRun": False,
                         "status": final_status,
                         "action": "restarted",
                         "containerId": cid,
@@ -678,7 +766,6 @@ class DockerManager:
                     exec_logs.append(f"SDK restart warning for {c_name}: {e}")
 
         if self._has_control_channel():
-            # Discover real container list via CLI as fallback
             cli_containers = self._list_containers_via_cli()
             cli_targets: List[str] = list(candidates)
             for item in cli_containers:
@@ -703,6 +790,8 @@ class DockerManager:
                             "success": True,
                             "restarted": True,
                             "containerRestarted": True,
+                            "simulated": False,
+                            "dryRun": False,
                             "status": "running",
                             "action": "restarted",
                             "containerId": target,
@@ -713,34 +802,65 @@ class DockerManager:
                 except Exception as e:
                     last_err = str(e)
 
-            logger.error(f"Failed to restart container for '{agent_id_or_name}' (candidates={cli_targets}): {last_err}")
-            return {
-                "success": False,
-                "restarted": False,
-                "containerRestarted": False,
-                "status": "error",
-                "error": f"Could not restart container for '{agent_id_or_name}': {last_err or 'container not found'}",
-                "execLogs": exec_logs,
-            }
+            if not dry_run:
+                logger.error(f"Failed to restart container for '{agent_id_or_name}' (candidates={cli_targets}): {last_err}")
+                return {
+                    "success": False,
+                    "statusCode": 503,
+                    "restarted": False,
+                    "containerRestarted": False,
+                    "simulated": False,
+                    "dryRun": False,
+                    "status": "error",
+                    "error": f"Could not restart container for '{agent_id_or_name}': {last_err or 'container not found'}",
+                    "remediation": self._docker_remediation_steps(),
+                    "execLogs": exec_logs,
+                }
 
-        logger.warning(f"Docker socket not available ({self.socket_path}); running restart in emulation mode for '{agent_id_or_name}'")
+        logger.warning(f"Docker socket not available ({self.socket_path}); running dry-run restart for '{agent_id_or_name}'")
         return {
             "success": True,
             "restarted": True,
             "containerRestarted": False,
             "emulated": True,
+            "simulated": True,
+            "dryRun": True,
             "status": "running",
             "action": "restarted",
             "containerId": f"emulated-{agent_id_or_name[:12]}",
             "containerName": candidates[0],
-            "execLogs": [f"Emulated restart for {agent_id_or_name} (Docker socket unavailable in sandbox)."]
+            "execLogs": [f"Dry-run restart preview for {agent_id_or_name} (Docker socket unavailable)."]
         }
 
-    def prune_system(self) -> Dict[str, Any]:
+    def prune_system(self, dry_run: bool = False) -> Dict[str, Any]:
         """Run docker system prune -f to reclaim space from unused containers, networks, and dangling images."""
         command = "docker system prune -f"
         socket_path = resolve_docker_socket_path()
         has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+
+        if not has_socket:
+            if dry_run:
+                return {
+                    "success": True,
+                    "command": command,
+                    "reclaimedSpace": "0B",
+                    "output": f"Docker socket ({socket_path}) not mounted. [dry-run] Simulated {command}.",
+                    "emulated": True,
+                    "simulated": True,
+                    "dryRun": True,
+                    "message": "Cleanup previewed in dry-run mode (no host Docker socket mounted).",
+                }
+            return {
+                "success": False,
+                "statusCode": 503,
+                "command": command,
+                "emulated": False,
+                "simulated": False,
+                "dryRun": False,
+                "error": f"Docker control channel unavailable at {socket_path}; cannot run '{command}'.",
+                "remediation": self._docker_remediation_steps(),
+                "output": "",
+            }
 
         try:
             res = subprocess.run(
@@ -764,40 +884,26 @@ class DockerManager:
                     "reclaimedSpace": reclaimed,
                     "output": out_text or "Total reclaimed space: 0B",
                     "emulated": False,
+                    "simulated": False,
+                    "dryRun": False,
                     "message": f"Docker system cleanup complete. Reclaimed {reclaimed}."
                 }
             combined_err = err_text or f"Exit code {res.returncode}"
-            if not has_socket:
-                return {
-                    "success": True,
-                    "command": command,
-                    "reclaimedSpace": "0B",
-                    "output": f"Docker socket ({socket_path}) not mounted. Simulated {command}.",
-                    "emulated": True,
-                    "message": "Cleanup simulated (no host Docker socket mounted in sandbox)."
-                }
             return {
                 "success": False,
                 "command": command,
                 "error": combined_err,
+                "remediation": self._docker_remediation_steps(),
                 "output": out_text or combined_err,
                 "message": f"Docker cleanup failed: {combined_err}"
             }
         except Exception as e:
-            if not has_socket:
-                return {
-                    "success": True,
-                    "command": command,
-                    "reclaimedSpace": "0B",
-                    "output": f"Docker CLI/socket unavailable in sandbox ({e}).",
-                    "emulated": True,
-                    "message": "Cleanup simulated (no host Docker socket mounted in sandbox)."
-                }
             logger.error(f"Failed to execute docker system prune -f: {e}")
             return {
                 "success": False,
                 "command": command,
                 "error": str(e),
+                "remediation": self._docker_remediation_steps(),
                 "output": str(e),
                 "message": f"Docker cleanup failed: {e}"
             }

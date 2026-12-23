@@ -13,11 +13,11 @@ export interface InterceptedRequestLog {
   pathname: string;
   method: string;
   headers: Record<string, string>;
-  payload: any;
+  payload: unknown;
   status?: number;
   statusText?: string;
   responseHeaders?: Record<string, string>;
-  responseBody?: any;
+  responseBody?: unknown;
   stackTrace?: string;
   error?: string;
   durationMs: number;
@@ -29,7 +29,7 @@ export type BeforeRequestHook = (context: {
   pathname: string;
   method: string;
   headers: Record<string, string>;
-  payload: any;
+  payload: unknown;
   timestamp: string;
 }) => void | Promise<void>;
 
@@ -170,7 +170,7 @@ export function initGlobalRequestInterceptor(): void {
       input.headers.forEach((val, key) => { headers[key] = val; });
     }
 
-    let parsedPayload: any = null;
+    let parsedPayload: unknown = null;
     if (init?.body) {
       try {
         if (typeof init.body === 'string') {
@@ -216,7 +216,7 @@ export function initGlobalRequestInterceptor(): void {
       // Intercept failed requests (specifically 405 Method Not Allowed or 500 Server Errors, or failures on PUT /api/persistence/commit)
       if (!response.ok && (isPersistenceCommit || isPersistenceRoute || response.status === 405 || response.status >= 500)) {
         const cloned = response.clone();
-        let responseBody: any = null;
+        let responseBody: unknown = null;
         let stackTrace: string | undefined = undefined;
 
         try {
@@ -260,9 +260,11 @@ export function initGlobalRequestInterceptor(): void {
       }
 
       return response;
-    } catch (fetchErr: any) {
+    } catch (fetchErr: unknown) {
       const durationMs = Math.round(performance.now() - startTime);
       if (isPersistenceCommit || isPersistenceRoute || method === 'PUT') {
+        const message = fetchErr instanceof Error ? fetchErr.message : 'Failed to fetch';
+        const stack = fetchErr instanceof Error ? fetchErr.stack : undefined;
         const logItem: InterceptedRequestLog = {
           id,
           timestamp,
@@ -273,8 +275,8 @@ export function initGlobalRequestInterceptor(): void {
           payload: parsedPayload,
           status: 0,
           statusText: 'Network Error',
-          error: fetchErr?.message || 'Failed to fetch',
-          stackTrace: fetchErr?.stack || String(fetchErr),
+          error: message,
+          stackTrace: stack || String(fetchErr),
           durationMs
         };
         addInterceptedLog(logItem);

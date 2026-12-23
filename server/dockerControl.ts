@@ -490,3 +490,12 @@ export function resolveAgentContainerTargetForState(
     isRealDocker: false,
   };
 }
+
+export function buildDockerUnavailableRemediation(socketPath = resolveDockerSocketPath()): string[] {
+  return [
+    'Verify Docker Desktop or the dockerd service is running on the host.',
+    `Mount the Docker socket into the ClawDock container (-v /var/run/docker.sock:${socketPath}) or set DOCKER_HOST=tcp://...`,
+    'Pass { "dryRun": true } to preview simulated CLI output or lifecycle transitions without a live Docker daemon.',
+  ];
+}
+

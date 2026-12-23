@@ -266,7 +266,12 @@ router.all(['/api/agents/:id/version', '/api/agents/:id/version/'], (req, res) =
 // Execute CLI command inside agent Docker container
 router.all('/api/agents/:id/exec', (req, res) => {
   const agentId = req.params.id;
-  const { command } = req.body || {};
+  const { command, dryRun } = req.body || {};
+  const isDryRun =
+    dryRun === true ||
+    dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
 
   if (!command || typeof command !== 'string' || !command.trim()) {
     return res.status(400).json({
@@ -277,12 +282,19 @@ router.all('/api/agents/:id/exec', (req, res) => {
   }
 
   const trimmedCmd = command.trim();
+  const socketPath = resolveDockerSocketPath();
   const hasDockerSocket = hasDockerControlChannel();
   let candidateContainers = [agentId];
-  if (agentId === 'openclaw') candidateContainers = ['openclaw-hub', 'openclaw'];
+  if (agentId === 'openclaw') candidateContainers = ['openclaw-hub', 'openclaw-gateway', 'openclaw'];
   else if (agentId === 'zeroclaw') candidateContainers = ['zeroclaw-daemon', 'zeroclaw'];
-  else if (agentId === 'picoclaw') candidateContainers = ['picoclaw-edge', 'picoclaw'];
+  else if (agentId === 'picoclaw') candidateContainers = ['picoclaw-launcher', 'picoclaw-edge', 'picoclaw'];
   else candidateContainers = ['hermes-agent-core', 'hermes-agent', agentId];
+
+  const remediation = [
+    'Verify Docker Desktop or the dockerd daemon is running on the host.',
+    `Mount the Docker socket (-v /var/run/docker.sock:${socketPath}) or set DOCKER_HOST.`,
+    'Send { "dryRun": true } in the request body if you want a simulated dry-run CLI preview.',
+  ];
 
   let targetContainer = '';
   let containerRunning = false;
@@ -308,27 +320,6 @@ router.all('/api/agents/:id/exec', (req, res) => {
     }
   }
 
-  // Fallback to in-memory state tracking
-  if (!targetContainer && deps.getAgentStates()[agentId]) {
-    targetContainer = deps.getAgentStates()[agentId].containerId || agentId;
-    containerRunning = deps.getAgentStates()[agentId].status === 'running';
-  }
-
-  // If container is not running, reject with helpful warning
-  if (!containerRunning) {
-    const errorMsg = `Container for agent '${agentId}' is currently stopped. Please start the container before executing CLI commands.`;
-    return res.status(409).json({
-      success: false,
-      agentId,
-      command: trimmedCmd,
-      container: targetContainer || agentId,
-      error: errorMsg,
-      output: `[Docker Engine Error] Container ${agentId} is stopped. Cannot execute: ${trimmedCmd}`,
-      exitCode: 1,
-      timestamp: new Date().toISOString()
-    });
-  }
-
   // Execute in real Docker container if socket is available and container is running
   if (hasDockerSocket && targetContainer && containerRunning && SAFE_CONTAINER_REF_RE.test(targetContainer)) {
     try {
@@ -352,10 +343,13 @@ router.all('/api/agents/:id/exec', (req, res) => {
         container: targetContainer,
         output: cleanOutput,
         exitCode: 0,
+        simulated: false,
+        dryRun: false,
         timestamp: new Date().toISOString()
       });
-    } catch (e: any) {
-      const errorOutput = (e.stdout || e.stderr || e.message || '').toString().trim();
+    } catch (e: unknown) {
+      const errObj = e as { stdout?: string; stderr?: string; message?: string; status?: number };
+      const errorOutput = (errObj.stdout || errObj.stderr || errObj.message || '').toString().trim();
       if (deps.getAgentStates()[agentId]) {
         deps.getAgentStates()[agentId].logs.push(`[docker exec ${targetContainer}] $ ${trimmedCmd} [FAILED]\n${errorOutput}`);
         savePersistentState();
@@ -366,48 +360,90 @@ router.all('/api/agents/:id/exec', (req, res) => {
         agentId,
         command: trimmedCmd,
         container: targetContainer,
-        output: errorOutput || e.message,
-        error: e.message,
-        exitCode: e.status || 1,
+        output: errorOutput || errObj.message || 'Docker exec failed.',
+        error: errObj.message || 'Docker exec failed.',
+        exitCode: errObj.status || 1,
+        simulated: false,
+        dryRun: false,
         timestamp: new Date().toISOString()
       });
     }
   }
 
-  // Simulated fallback execution when container is marked running in sandbox mode
-  let simulatedOutput = '';
-  if (trimmedCmd === 'hermes setup' || trimmedCmd.startsWith('hermes setup')) {
-    simulatedOutput = `[hermes CLI] Initializing Hermes Agent setup wizard...\n[hermes CLI] Verifying LLM provider configurations and MoA aggregator...\n[hermes CLI] Provider 'openrouter' credentials synchronized to /root/.hermes/config.yaml.\n[hermes CLI] Setup completed successfully. Ready for inference.`;
-  } else if (trimmedCmd.startsWith('hermes config set model')) {
-    const parts = trimmedCmd.split(' ');
-    const model = parts[parts.length - 1].replace(/['"]/g, '');
-    simulatedOutput = `[hermes CLI] Model configured: ${model}\n[hermes CLI] Configuration written to /root/.hermes/config.yaml`;
-  } else if (trimmedCmd.startsWith('hermes config set provider')) {
-    const parts = trimmedCmd.split(' ');
-    const provider = parts[parts.length - 1].replace(/['"]/g, '');
-    simulatedOutput = `[hermes CLI] Provider configured: ${provider}\n[hermes CLI] Configuration written to /root/.hermes/config.yaml`;
-  } else if (trimmedCmd.startsWith('hermes config set')) {
-    simulatedOutput = `[hermes CLI] Configuration key updated: ${trimmedCmd}\n[hermes CLI] Successfully written to agent config.`;
-  } else if (trimmedCmd.startsWith('hermes config')) {
-    simulatedOutput = `[hermes CLI] active model: claude-3-7-sonnet\n[hermes CLI] active provider: anthropic`;
-  } else {
-    simulatedOutput = `[${agentId} container] $ ${trimmedCmd}\nExecution completed with exit code 0.`;
+  // Explicit dry-run simulation opt-in
+  if (isDryRun) {
+    let simulatedOutput = '';
+    if (trimmedCmd === 'hermes setup' || trimmedCmd.startsWith('hermes setup')) {
+      simulatedOutput = `[hermes CLI dry-run] Initializing Hermes Agent setup wizard...\n[hermes CLI dry-run] Verifying LLM provider configurations and MoA aggregator...\n[hermes CLI dry-run] Setup preview completed.`;
+    } else if (trimmedCmd.startsWith('hermes config set model')) {
+      const parts = trimmedCmd.split(' ');
+      const model = parts[parts.length - 1].replace(/['"]/g, '');
+      simulatedOutput = `[hermes CLI dry-run] Would configure model: ${model}`;
+    } else if (trimmedCmd.startsWith('hermes config set provider')) {
+      const parts = trimmedCmd.split(' ');
+      const provider = parts[parts.length - 1].replace(/['"]/g, '');
+      simulatedOutput = `[hermes CLI dry-run] Would configure provider: ${provider}`;
+    } else if (trimmedCmd.startsWith('hermes config set')) {
+      simulatedOutput = `[hermes CLI dry-run] Would update configuration key: ${trimmedCmd}`;
+    } else if (trimmedCmd.startsWith('hermes config')) {
+      simulatedOutput = `[hermes CLI dry-run] Preview: active model: claude-3-7-sonnet | active provider: anthropic`;
+    } else {
+      simulatedOutput = `[${agentId} dry-run] $ ${trimmedCmd}\nDry-run simulation completed (no container command executed).`;
+    }
+
+    if (deps.getAgentStates()[agentId]) {
+      deps.getAgentStates()[agentId].logs.push(`[dry-run exec ${agentId}] $ ${trimmedCmd}\n${simulatedOutput}`);
+      savePersistentState();
+    }
+
+    return res.json({
+      success: true,
+      agentId,
+      command: trimmedCmd,
+      container: targetContainer || agentId,
+      output: simulatedOutput,
+      exitCode: 0,
+      timestamp: new Date().toISOString(),
+      isSimulated: true,
+      simulated: true,
+      dryRun: true
+    });
   }
 
-  if (deps.getAgentStates()[agentId]) {
-    deps.getAgentStates()[agentId].logs.push(`[docker exec ${agentId}] $ ${trimmedCmd}\n${simulatedOutput}`);
-    savePersistentState();
+  // Docker daemon unreachable: fail loudly with 503 + remediation
+  if (!hasDockerSocket) {
+    const errorMsg = `Docker control channel unavailable at ${socketPath}; cannot execute '${trimmedCmd}' inside '${agentId}' without a live container or dryRun=true.`;
+    return res.status(503).json({
+      success: false,
+      agentId,
+      command: trimmedCmd,
+      container: targetContainer || agentId,
+      error: errorMsg,
+      remediation,
+      output: '',
+      exitCode: 1,
+      simulated: false,
+      isSimulated: false,
+      dryRun: false,
+      timestamp: new Date().toISOString()
+    });
   }
 
-  return res.json({
-    success: true,
+  // Docker is connected, but the container itself is not running
+  const stoppedMsg = `Container for agent '${agentId}' is not running. Start the container before executing CLI commands, or pass dryRun=true.`;
+  return res.status(409).json({
+    success: false,
     agentId,
     command: trimmedCmd,
     container: targetContainer || agentId,
-    output: simulatedOutput,
-    exitCode: 0,
-    timestamp: new Date().toISOString(),
-    isSimulated: true
+    error: stoppedMsg,
+    remediation,
+    output: `[Docker Engine Error] Container ${agentId} is stopped. Cannot execute: ${trimmedCmd}`,
+    exitCode: 1,
+    simulated: false,
+    isSimulated: false,
+    dryRun: false,
+    timestamp: new Date().toISOString()
   });
 });
 
@@ -463,9 +499,35 @@ router.post('/api/agents/:id/install', (req, res) => {
 
 router.post('/api/agents/:id/start', (req, res) => {
   const agentId = req.params.id;
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
+  const socketPath = resolveDockerSocketPath();
+  const hasControl = hasDockerControlChannel();
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    `Ensure the Docker socket (${socketPath}) is mounted or DOCKER_HOST is configured.`,
+    'Send { "dryRun": true } if you want to preview the start lifecycle in dry-run mode.',
+  ];
+
   if (!deps.getAgentStates()[agentId]) {
     deps.getAgentStates()[agentId] = { status: 'stopped', containerId: '', logs: [] };
   }
+
+  if (!hasControl && !isDryRun) {
+    return res.status(503).json({
+      success: false,
+      agentId,
+      status: deps.getAgentStates()[agentId].status || 'stopped',
+      simulated: false,
+      dryRun: false,
+      error: `Docker control channel unavailable at ${socketPath}; cannot start container for '${agentId}'.`,
+      remediation,
+    });
+  }
+
   if (agentId === 'openclaw') {
     const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
     syncOpenClawGatewayConfig({
@@ -478,29 +540,56 @@ router.post('/api/agents/:id/start', (req, res) => {
   } else if (agentId === 'picoclaw') {
     sanitizePicoClawRuntimeFilesBeforeStartServer();
   }
-  if (hasDockerControlChannel()) {
-    const candidates = [deps.getAgentStates()[agentId].containerName, deps.getAgentStates()[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
+
+  let startedTarget = '';
+  if (hasControl) {
+    const candidates = [
+      deps.getAgentStates()[agentId].containerName,
+      deps.getAgentStates()[agentId].containerId,
+      ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId]),
+    ].filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
     for (const target of candidates) {
       if (!isSafeContainerRef(target)) continue;
       try {
         runDockerFileSync(['start', target], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
         deps.getAgentStates()[agentId].containerId = target;
+        startedTarget = target;
         break;
       } catch {}
     }
+
+    if (!startedTarget && !isDryRun) {
+      return res.status(503).json({
+        success: false,
+        agentId,
+        status: deps.getAgentStates()[agentId].status || 'stopped',
+        simulated: false,
+        dryRun: false,
+        error: `No matching Docker container could be started for '${agentId}'.`,
+        remediation,
+      });
+    }
   }
+
   const wasRunning = deps.getAgentStates()[agentId].status === 'running';
   if (!wasRunning || !deps.getAgentStates()[agentId].startedAt) {
     deps.getAgentStates()[agentId].startedAt = new Date().toISOString();
   }
   deps.getAgentStates()[agentId].status = 'running';
   deps.getAgentStates()[agentId].uptimeSeconds = computeAgentUptimeSeconds(deps.getAgentStates()[agentId]);
-  deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Docker container started successfully via ${resolveDockerSocketPath()}.`);
+  deps.getAgentStates()[agentId].logs.push(
+    startedTarget
+      ? `[${new Date().toLocaleTimeString()}] Docker container ${startedTarget} started via ${socketPath}.`
+      : `[${new Date().toLocaleTimeString()}] [dry-run] Simulated container start for ${agentId}.`
+  );
   savePersistentState();
-  res.json({
+  return res.json({
     success: true,
     status: 'running',
     action: 'started',
+    containerId: startedTarget || deps.getAgentStates()[agentId].containerId,
+    simulated: !startedTarget && isDryRun,
+    dryRun: !startedTarget && isDryRun,
     startedAt: deps.getAgentStates()[agentId].startedAt,
     uptimeSeconds: deps.getAgentStates()[agentId].uptimeSeconds
   });
@@ -509,9 +598,37 @@ router.post('/api/agents/:id/start', (req, res) => {
 // Restart agent container (or start if stopped)
 router.post('/api/agents/:id/restart', (req, res) => {
   const agentId = req.params.id;
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
+  const socketPath = resolveDockerSocketPath();
+  const hasControl = hasDockerControlChannel();
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    `Ensure the Docker socket (${socketPath}) is mounted or DOCKER_HOST is configured.`,
+    'Send { "dryRun": true } to preview the restart flow without a live Docker daemon.',
+  ];
+
   if (!deps.getAgentStates()[agentId]) {
     deps.getAgentStates()[agentId] = { status: 'stopped', containerId: '', logs: [] };
   }
+
+  if (!hasControl && !isDryRun) {
+    return res.status(503).json({
+      success: false,
+      agentId,
+      status: deps.getAgentStates()[agentId].status || 'stopped',
+      containerRestarted: false,
+      simulated: false,
+      dryRun: false,
+      error: `Docker control channel unavailable at ${socketPath}; cannot restart container for '${agentId}'.`,
+      remediation,
+      containerId: deps.getAgentStates()[agentId].containerId,
+    });
+  }
+
   if (agentId === 'openclaw') {
     const persistGw = loadClawdockPersistence()?.gateway || loadClawdockPersistence()?.configs?.openclaw?.gateway;
     syncOpenClawGatewayConfig({
@@ -524,19 +641,11 @@ router.post('/api/agents/:id/restart', (req, res) => {
   } else if (agentId === 'picoclaw') {
     sanitizePicoClawRuntimeFilesBeforeStartServer();
   }
-  let wasStopped = deps.getAgentStates()[agentId].status === 'stopped';
-  deps.getAgentStates()[agentId].status = 'restarting';
-  deps.getAgentStates()[agentId].startedAt = undefined;
-  deps.getAgentStates()[agentId].uptimeSeconds = 0;
-  deps.getAgentStates()[agentId].logs.push(
-    wasStopped
-      ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container was stopped. Starting container ${deps.getAgentStates()[agentId].containerName || deps.getAgentStates()[agentId].containerId || agentId}...`
-      : `[${new Date().toLocaleTimeString()}] [Docker Engine] Received restart command. Executing docker restart on container ${deps.getAgentStates()[agentId].containerName || deps.getAgentStates()[agentId].containerId || agentId}...`
-  );
 
+  const prevStatus = deps.getAgentStates()[agentId].status || 'stopped';
+  let wasStopped = prevStatus === 'stopped';
   let containerRestarted = false;
   let restartedContainerName = '';
-  const hasControl = hasDockerControlChannel();
 
   if (hasControl) {
     const rawId = deps.getAgentStates()[agentId].containerId;
@@ -586,35 +695,66 @@ router.post('/api/agents/:id/restart', (req, res) => {
         runDockerFileSync(args, { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: getDockerExecEnv() });
         deps.getAgentStates()[agentId].containerId = (fullId || target).slice(0, 12);
         deps.getAgentStates()[agentId].containerName = resolvedName;
-        deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${args.join(' ')} via ${resolveDockerSocketPath()}.`);
+        deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Executed docker ${args.join(' ')} via ${socketPath}.`);
         containerRestarted = true;
         restartedContainerName = resolvedName;
         break;
       } catch {}
     }
+
+    if (!containerRestarted && !isDryRun) {
+      deps.getAgentStates()[agentId].status = prevStatus;
+      savePersistentState();
+      return res.status(503).json({
+        success: false,
+        agentId,
+        status: prevStatus,
+        containerRestarted: false,
+        simulated: false,
+        dryRun: false,
+        containerName: deps.getAgentStates()[agentId].containerName,
+        containerId: deps.getAgentStates()[agentId].containerId,
+        error: `No matching Docker container could be restarted for '${agentId}'.`,
+        remediation,
+      });
+    }
   }
+
+  deps.getAgentStates()[agentId].status = 'restarting';
+  deps.getAgentStates()[agentId].startedAt = undefined;
+  deps.getAgentStates()[agentId].uptimeSeconds = 0;
+  deps.getAgentStates()[agentId].logs.push(
+    wasStopped
+      ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Starting container ${restartedContainerName || agentId}...`
+      : `[${new Date().toLocaleTimeString()}] [Docker Engine] Restarting container ${restartedContainerName || agentId}...`
+  );
 
   setTimeout(() => {
     if (deps.getAgentStates()[agentId]) {
       deps.getAgentStates()[agentId].status = 'running';
       deps.getAgentStates()[agentId].startedAt = new Date().toISOString();
       deps.getAgentStates()[agentId].uptimeSeconds = 0;
-      deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${restartedContainerName || agentId} restarted successfully and listening for requests.`);
+      deps.getAgentStates()[agentId].logs.push(
+        containerRestarted
+          ? `[${new Date().toLocaleTimeString()}] [Docker Engine] Container ${restartedContainerName || agentId} restarted successfully.`
+          : `[${new Date().toLocaleTimeString()}] [dry-run] Simulated restart completed for ${agentId}.`
+      );
       savePersistentState();
     }
   }, 700);
 
   savePersistentState();
-  res.json({
+  return res.json({
     success: true,
     status: 'running',
     action: wasStopped ? 'started' : 'restarted',
     containerRestarted,
-    simulated: !hasControl,
+    simulated: !containerRestarted && isDryRun,
+    dryRun: !containerRestarted && isDryRun,
     containerName: restartedContainerName || deps.getAgentStates()[agentId].containerName,
     message: containerRestarted
       ? (wasStopped ? `Started container ${restartedContainerName}` : `Restarted container ${restartedContainerName}`)
-      : (hasControl ? `No matching container restarted for ${agentId}` : (wasStopped ? `Started container for ${agentId} (simulated)` : `Restarted container for ${agentId} (simulated)`)),
+      : (wasStopped ? `Started container for ${agentId} (dry-run)` : `Restarted container for ${agentId} (dry-run)`),
     containerId: deps.getAgentStates()[agentId].containerId
   });
 });
@@ -663,24 +803,76 @@ router.post('/api/containers/restart-all', (req, res) => {
 // Stop agent
 router.post('/api/agents/:id/stop', (req, res) => {
   const agentId = req.params.id;
-  if (deps.getAgentStates()[agentId]) {
-    if (hasDockerControlChannel()) {
-      const candidates = [deps.getAgentStates()[agentId].containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])].filter(Boolean);
-      for (const target of candidates) {
-        if (!isSafeContainerRef(target)) continue;
-        try {
-          runDockerFileSync(['stop', target], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
-          break;
-        } catch {}
-      }
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
+  const socketPath = resolveDockerSocketPath();
+  const hasControl = hasDockerControlChannel();
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    `Ensure the Docker socket (${socketPath}) is mounted or DOCKER_HOST is configured.`,
+    'Send { "dryRun": true } to preview stopping the container without a live Docker daemon.',
+  ];
+
+  if (!hasControl && !isDryRun) {
+    return res.status(503).json({
+      success: false,
+      agentId,
+      status: deps.getAgentStates()[agentId]?.status || 'stopped',
+      simulated: false,
+      dryRun: false,
+      error: `Docker control channel unavailable at ${socketPath}; cannot stop container for '${agentId}'.`,
+      remediation,
+    });
+  }
+
+  let stoppedTarget = '';
+  if (hasControl) {
+    const state = deps.getAgentStates()[agentId];
+    const candidates = [state?.containerName, state?.containerId, ...(AGENT_CONTAINER_MAPPING[agentId] || [agentId])]
+      .filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
+    for (const target of candidates) {
+      if (!isSafeContainerRef(target)) continue;
+      try {
+        runDockerFileSync(['stop', target], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() });
+        stoppedTarget = target;
+        break;
+      } catch {}
     }
+
+    if (!stoppedTarget && !isDryRun) {
+      return res.status(503).json({
+        success: false,
+        agentId,
+        status: deps.getAgentStates()[agentId]?.status || 'stopped',
+        simulated: false,
+        dryRun: false,
+        error: `No matching Docker container could be stopped for '${agentId}'.`,
+        remediation,
+      });
+    }
+  }
+
+  if (deps.getAgentStates()[agentId]) {
     deps.getAgentStates()[agentId].status = 'stopped';
     deps.getAgentStates()[agentId].startedAt = undefined;
     deps.getAgentStates()[agentId].uptimeSeconds = 0;
-    deps.getAgentStates()[agentId].logs.push(`[${new Date().toLocaleTimeString()}] Received SIGTERM. Container stopped gracefully.`);
+    deps.getAgentStates()[agentId].logs.push(
+      stoppedTarget
+        ? `[${new Date().toLocaleTimeString()}] Received SIGTERM. Container ${stoppedTarget} stopped gracefully.`
+        : `[${new Date().toLocaleTimeString()}] [dry-run] Simulated SIGTERM stop for ${agentId}.`
+    );
     savePersistentState();
   }
-  res.json({ success: true, status: 'stopped', uptimeSeconds: 0 });
+  return res.json({
+    success: true,
+    status: 'stopped',
+    uptimeSeconds: 0,
+    simulated: !stoppedTarget && isDryRun,
+    dryRun: !stoppedTarget && isDryRun,
+  });
 });
 
 router.get(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/logs', '/api/logs'], async (req, res) => {

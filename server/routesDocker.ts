@@ -687,9 +687,50 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       return res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
     }
 
+    const isDryRun =
+      req.body?.dryRun === true ||
+      req.body?.dryRun === 'true' ||
+      req.query.dryRun === 'true' ||
+      req.query.dryRun === '1';
     const command = 'docker system prune -f';
     const socketPath = resolveDockerSocketPath();
     const hasSocketOrHost = hasDockerControlChannel();
+    const remediation = [
+      'Ensure Docker Desktop or dockerd is running on the host.',
+      `Mount the Docker socket (-v /var/run/docker.sock:${socketPath}) or set DOCKER_HOST.`,
+      'Send { "dryRun": true } to preview the cleanup command without modifying Docker resources.',
+    ];
+
+    if (!hasSocketOrHost && isDryRun) {
+      return res.json({
+        success: true,
+        command,
+        reclaimedSpace: '0B',
+        output: `Control socket (${socketPath}) is not mounted.\n[dry-run] Simulated output for: ${command}\nTotal reclaimed space: 0B`,
+        emulated: true,
+        simulated: true,
+        dryRun: true,
+        message: 'Cleanup previewed in dry-run mode (Docker socket unavailable).',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (!hasSocketOrHost) {
+      const errorMsg = `Docker control channel unavailable at ${socketPath}; cannot run '${command}'.`;
+      recordDockerConnectionAttempt(false, errorMsg, `Rejected '${command}' (socket unavailable at ${socketPath}).`);
+      return res.status(503).json({
+        success: false,
+        command,
+        emulated: false,
+        simulated: false,
+        dryRun: false,
+        error: errorMsg,
+        remediation,
+        output: '',
+        message: errorMsg,
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     const { stdout, stderr, error } = await runDockerFileAsync(['system', 'prune', '-f'], {
       timeout: 30000,
@@ -712,6 +753,8 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
         reclaimedSpace,
         output: outText || 'Total reclaimed space: 0B',
         emulated: false,
+        simulated: false,
+        dryRun: false,
         message: `Docker system cleanup complete. Reclaimed ${reclaimedSpace}.`,
         timestamp: new Date().toISOString(),
       });
@@ -720,27 +763,14 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
     const combinedErr = errText || error.message || 'Failed to execute docker system prune -f';
     recordDockerConnectionAttempt(false, combinedErr, `Failed executing '${command}' via ${socketPath}.`);
 
-    if (
-      !hasSocketOrHost &&
-      (combinedErr.includes('ENOENT') ||
-        combinedErr.includes('not found') ||
-        combinedErr.includes('Cannot connect to the Docker daemon'))
-    ) {
-      return res.json({
-        success: true,
-        command,
-        reclaimedSpace: '0B',
-        output: `Control socket (${socketPath}) is not mounted in this sandbox.\nSimulated output for: ${command}\nTotal reclaimed space: 0B`,
-        emulated: true,
-        message: 'Cleanup simulated (no control socket mounted in sandbox).',
-        timestamp: new Date().toISOString(),
-      });
-    }
-
     return res.status(500).json({
       success: false,
       command,
+      emulated: false,
+      simulated: false,
+      dryRun: false,
       error: combinedErr,
+      remediation,
       output: outText || errText || combinedErr,
       message: `Docker cleanup failed: ${combinedErr}`,
       timestamp: new Date().toISOString(),

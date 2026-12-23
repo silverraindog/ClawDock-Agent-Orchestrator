@@ -68,8 +68,10 @@ export function useOperatorSession() {
         }
       }
       setAuthError(null);
-    } catch (err: any) {
-      setAuthError(err?.message || 'Unable to verify operator authentication status.');
+    } catch (err: unknown) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to verify operator authentication status.'
+      );
     } finally {
       setLoading(false);
     }
@@ -90,8 +92,10 @@ export function useOperatorSession() {
         }
         await refreshSession();
         return true;
-      } catch (err: any) {
-        setAuthError(err?.message || 'Failed to claim initial owner account.');
+      } catch (err: unknown) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Failed to claim initial owner account.'
+        );
         return false;
       } finally {
         setAuthBusy(false);
@@ -111,8 +115,8 @@ export function useOperatorSession() {
         }
         await refreshSession();
         return true;
-      } catch (err: any) {
-        setAuthError(err?.message || 'Invalid operator credentials.');
+      } catch (err: unknown) {
+        setAuthError(err instanceof Error ? err.message : 'Invalid operator credentials.');
         return false;
       } finally {
         setAuthBusy(false);

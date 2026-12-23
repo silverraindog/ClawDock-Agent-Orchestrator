@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, HTTPException, Response
+from fastapi import APIRouter, Body, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
 import semver_utils
 from docker_manager import resolve_docker_socket_path
@@ -158,10 +159,17 @@ def ping_container(payload: Dict[str, Any] = Body(...)):
 
 @router.post("/api/docker/cleanup")
 @router.post("/api/docker/prune")
-def cleanup_docker_system():
-    result = _m().docker_mgr.prune_system()
+async def cleanup_docker_system(request: Request):
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
+    result = _m().docker_mgr.prune_system(dry_run=dry_run)
     if not result.get("success", False):
-        raise HTTPException(status_code=500, detail=result.get("error", "Docker cleanup failed"))
+        return JSONResponse(status_code=result.get("statusCode", 500), content=result)
     return result
 
 

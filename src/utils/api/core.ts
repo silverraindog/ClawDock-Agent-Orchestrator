@@ -88,6 +88,9 @@ export interface AgentExecResult {
   exitCode?: number;
   timestamp: string;
   isSimulated?: boolean;
+  simulated?: boolean;
+  dryRun?: boolean;
+  remediation?: string[];
 }
 
 export interface ApiHealthStatus {
@@ -114,12 +117,26 @@ export function getLastKnownApiHealth(): ApiHealthStatus {
 let inFlightHealthProbe: Promise<ApiHealthStatus> | null = null;
 let consecutiveHealthFailures = 0;
 
-function formatHealthProbeError(err: any, timedOut: boolean, timeoutMs: number): string {
-  if (timedOut || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+export function getErrorMessage(err: unknown, fallback = 'Unknown error'): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  }
+  return fallback;
+}
+
+function formatHealthProbeError(err: unknown, timedOut: boolean, timeoutMs: number): string {
+  const errName =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name || '')
+      : '';
+  if (timedOut || errName === 'AbortError' || errName === 'TimeoutError') {
     const secs = Math.max(1, Math.round(timeoutMs / 1000));
     return `Health check timed out (${secs}s)`;
   }
-  const msg = typeof err?.message === 'string' ? err.message.trim() : '';
+  const msg = getErrorMessage(err, '');
   if (!msg || /aborted without reason/i.test(msg)) {
     return 'Health check timed out';
   }
@@ -181,7 +198,7 @@ export async function probeApiHealth(options?: {
           timestamp: data?.timestamp || new Date().toISOString()
         };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       consecutiveHealthFailures += 1;
       if (manual || lastKnownHealth.status !== 'healthy' || consecutiveHealthFailures >= 2) {
         lastKnownHealth = {
@@ -218,17 +235,38 @@ export function logApiFailure(details: {
   status?: number;
   context?: string;
   fallbackAction?: string;
-  error?: any;
+  error?: unknown;
 }): void {
+  const errSummary =
+    details.error instanceof Error
+      ? details.error.message
+      : details.error !== undefined
+        ? String(details.error)
+        : '';
   console.warn(
     `[ClawDock API] ${details.endpoint} (${details.status || 'network'}) in ${details.context || 'unknown'}: ${details.fallbackAction || ''}`,
-    details.error?.message || details.error || ''
+    errSummary
   );
 }
 
 // ==========================================
 // Local Storage Persistence Helpers
 // ==========================================
+
+export interface LocalPersistenceStore {
+  presets?: ModelPresetSnapshot[];
+  lastKnownGoodConfigs?: Partial<Record<AgentId, LastKnownGoodConfigSnapshot>>;
+  checkpointHistory?: Record<string, LastKnownGoodConfigSnapshot[]>;
+  nativeFiles?: Record<string, string>;
+  gateway?: {
+    mode?: string;
+    port?: number;
+    bind?: string;
+    auth?: { mode?: string; token?: string };
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
 
 function safeStorageGet<T>(key: string, fallback: T): T {
   try {
@@ -241,18 +279,18 @@ function safeStorageGet<T>(key: string, fallback: T): T {
   }
 }
 
-function safeStorageSet(key: string, value: any): void {
+function safeStorageSet(key: string, value: unknown): void {
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(key, JSON.stringify(value));
   } catch {}
 }
 
-export function getLocalPersistence(): Record<string, any> {
-  return safeStorageGet<Record<string, any>>(PERSISTENCE_KEY, {});
+export function getLocalPersistence(): LocalPersistenceStore {
+  return safeStorageGet<LocalPersistenceStore>(PERSISTENCE_KEY, {});
 }
 
-export function saveLocalPersistence(key: string, value: any): void {
+export function saveLocalPersistence(key: string, value: unknown): void {
   const current = getLocalPersistence();
   current[key] = value;
   safeStorageSet(PERSISTENCE_KEY, current);

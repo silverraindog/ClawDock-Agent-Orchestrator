@@ -148,17 +148,14 @@ export function useConfigPersistence({
         addToast('error', 'Connection Test Failed', data.error || 'Could not connect to model endpoint');
         return { success: false, error: data.error || 'Connection failed' };
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Network error during connection test';
       setConnectionStatus({
         status: 'error',
-        message: err.message || 'Network error during connection test',
+        message: msg,
       });
-      addToast(
-        'error',
-        'Connection Test Error',
-        err.message || 'Network error during connection test'
-      );
-      return { success: false, error: err.message };
+      addToast('error', 'Connection Test Error', msg);
+      return { success: false, error: msg };
     }
   };
 
@@ -289,16 +286,21 @@ export function useConfigPersistence({
         console.warn('[handleSaveConfig] Model catalog validation advisory warning:', valErr);
       }
 
+      interface DetectContainerPayload {
+        status?: string;
+        containerId?: string;
+        containerName?: string;
+      }
       let containerIsRunning = true;
-      let detectData: any = null;
+      let detectData: DetectContainerPayload | null = null;
       if (restartContainer) {
         try {
           const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
           if (detectRes.ok) {
-            detectData = await detectRes.json();
+            detectData = (await detectRes.json()) as DetectContainerPayload;
             containerIsRunning = detectData.status === 'running';
           }
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.warn('[handleSaveConfig] Container pre-save detect check warning:', err);
         }
 
@@ -550,12 +552,18 @@ export function useConfigPersistence({
 
       nativeContent = sanitizeJsonEndpoints(nativeContent);
 
-      const preservedOpenClawGateway =
+      const rawGateway =
         (selectedAgentId === 'openclaw' ? normalizedConfig.gateway : null) ||
         (configs.openclaw as AgentFullConfig)?.gateway ||
         getLocalPersistence()?.gateway ||
         DEFAULT_CONFIGS.openclaw.gateway;
-      const updatedConfigs = {
+      const preservedOpenClawGateway: import('../types').GatewayConfig = {
+        mode: String(rawGateway?.mode || 'local').trim() || 'local',
+        port: typeof rawGateway?.port === 'number' ? rawGateway.port : 8082,
+        bind: typeof rawGateway?.bind === 'string' ? rawGateway.bind : 'lan',
+        ...(rawGateway?.auth ? { auth: rawGateway.auth } : {}),
+      };
+      const updatedConfigs: Record<AgentId, AgentFullConfig> = {
         ...configs,
         [selectedAgentId]: normalizedConfig,
         ...(configs.openclaw || preservedOpenClawGateway
@@ -563,7 +571,7 @@ export function useConfigPersistence({
               openclaw: {
                 ...(configs.openclaw || DEFAULT_CONFIGS.openclaw),
                 ...(selectedAgentId === 'openclaw' ? normalizedConfig : {}),
-                ...(preservedOpenClawGateway ? { gateway: preservedOpenClawGateway } : {}),
+                gateway: preservedOpenClawGateway,
               },
             }
           : {}),
@@ -647,9 +655,20 @@ export function useConfigPersistence({
         clearTimeout(saveTimeout);
       }
 
-      let data: any = {};
+      interface SaveAgentConfigResponse {
+        success?: boolean;
+        error?: string;
+        message?: string;
+        containerRestarted?: boolean;
+        restarted?: boolean;
+        simulated?: boolean;
+        containerName?: string;
+        containerId?: string;
+        execLogs?: string[];
+      }
+      let data: SaveAgentConfigResponse = {};
       try {
-        data = await res.json();
+        data = (await res.json()) as SaveAgentConfigResponse;
       } catch {
         if (!res.ok) {
           throw new Error(`Server returned HTTP ${res.status} ${res.statusText}`);
@@ -713,8 +732,10 @@ export function useConfigPersistence({
           } else if (fallbackRestart?.message) {
             execLogs.push(`[Fallback Restart] ${fallbackRestart.message}`);
           }
-        } catch (restartErr: any) {
-          execLogs.push(`[Fallback Restart] Failed: ${restartErr?.message || 'unknown error'}`);
+        } catch (restartErr: unknown) {
+          execLogs.push(
+            `[Fallback Restart] Failed: ${restartErr instanceof Error ? restartErr.message : 'unknown error'}`
+          );
         }
       }
 
@@ -878,21 +899,23 @@ export function useConfigPersistence({
         } catch {}
         return nextMap;
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('[handleSaveConfig] Save operation error:', err);
-      addToast(
-        'error',
-        'Save Failed',
-        err?.message ||
-          `Failed to save configuration for ${currentAgent.name}. Please check Docker container connectivity and try again.`
-      );
+      const errMessage =
+        err instanceof Error
+          ? err.message
+          : `Failed to save configuration for ${currentAgent.name}. Please check Docker container connectivity and try again.`;
+      addToast('error', 'Save Failed', errMessage);
       setInjectionAlertsMap((prev) => ({
         ...prev,
         [selectedAgentId]: {
           status: 'error',
           agentId: selectedAgentId,
           title: 'Configuration Save Failed',
-          message: err?.message || 'Could not commit configuration to persistent storage or container environment.',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Could not commit configuration to persistent storage or container environment.',
           timestamp: new Date().toLocaleTimeString(),
         },
       }));

@@ -13,6 +13,8 @@ import {
   getApiAuthHeaders,
   restartAgentContainer,
   restartAllAgentContainers,
+  startAgentContainer,
+  stopAgentContainer,
 } from '../utils/apiBridge';
 
 export interface RestartConfirmationState {
@@ -23,6 +25,13 @@ export interface RestartConfirmationState {
   command: string;
 }
 
+export interface BulkOperationLog {
+  id: string;
+  action: string;
+  timestamp: string;
+  status: string;
+}
+
 export interface UseContainerLifecycleDeps {
   agents: AgentInfo[];
   agentsRef: React.MutableRefObject<AgentInfo[]>;
@@ -31,7 +40,7 @@ export interface UseContainerLifecycleDeps {
   setAgents: React.Dispatch<React.SetStateAction<AgentInfo[]>>;
   setContainerLogs: React.Dispatch<React.SetStateAction<string[]>>;
   addToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
-  addBulkLog: (log: any) => void;
+  addBulkLog: (log: BulkOperationLog) => void;
   updateBulkLog: (id: string, status: string) => void;
 }
 
@@ -165,30 +174,41 @@ export function useContainerLifecycle({
   const handleStartAgent = useCallback(
     async (agentId: AgentId) => {
       try {
-        const res = await fetch(`/api/agents/${agentId}/start`, { method: 'POST' });
-        await res.json();
+        const result = await startAgentContainer(agentId);
+        if (!result.success) {
+          const hint = result.remediation?.[0] ? ` ${result.remediation[0]}` : '';
+          setContainerLogs((prev) => [
+            ...prev.slice(-199),
+            `[${new Date().toLocaleTimeString()}] [Docker Error] Failed to start ${agentId}: ${result.error || 'Docker unavailable'}.${hint}`,
+          ]);
+          addToast('error', `Could Not Start ${agentId}`, `${result.error || 'Docker daemon unreachable.'}${hint}`);
+          return;
+        }
 
         setAgents((prev) =>
           prev.map((a) =>
             a.id === agentId
-              ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 }
+              ? {
+                  ...a,
+                  status: 'running',
+                  uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0,
+                  containerId: result.containerId || a.containerId,
+                }
               : a
           )
         );
         setContainerLogs((prev) => [
           ...prev.slice(-199),
-          `[${new Date().toLocaleTimeString()}] Docker container ${agentId} started successfully.`,
+          `[${new Date().toLocaleTimeString()}] Docker container ${agentId} started${result.dryRun ? ' (dry-run)' : ''}.`,
         ]);
-        addToast('success', 'Container Started', `Started Docker container for ${agentId}`);
-      } catch {
-        setAgents((prev) =>
-          prev.map((a) =>
-            a.id === agentId
-              ? { ...a, status: 'running', uptimeSeconds: a.status === 'running' ? a.uptimeSeconds : 0 }
-              : a
-          )
-        );
-        addToast('success', 'Container Started', `Started ${agentId} container`);
+        addToast('success', result.dryRun ? 'Dry-Run Start Complete' : 'Container Started', `Started container for ${agentId}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to reach container control API.';
+        setContainerLogs((prev) => [
+          ...prev.slice(-199),
+          `[${new Date().toLocaleTimeString()}] [Docker Error] Start failed for ${agentId}: ${message}`,
+        ]);
+        addToast('error', `Could Not Start ${agentId}`, message);
       }
     },
     [addToast, setAgents, setContainerLogs]
@@ -197,22 +217,32 @@ export function useContainerLifecycle({
   const handleStopAgent = useCallback(
     async (agentId: AgentId) => {
       try {
-        const res = await fetch(`/api/agents/${agentId}/stop`, { method: 'POST' });
-        await res.json();
+        const result = await stopAgentContainer(agentId);
+        if (!result.success) {
+          const hint = result.remediation?.[0] ? ` ${result.remediation[0]}` : '';
+          setContainerLogs((prev) => [
+            ...prev.slice(-199),
+            `[${new Date().toLocaleTimeString()}] [Docker Error] Failed to stop ${agentId}: ${result.error || 'Docker unavailable'}.${hint}`,
+          ]);
+          addToast('error', `Could Not Stop ${agentId}`, `${result.error || 'Docker daemon unreachable.'}${hint}`);
+          return;
+        }
 
         setAgents((prev) =>
           prev.map((a) => (a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a))
         );
         setContainerLogs((prev) => [
           ...prev.slice(-199),
-          `[${new Date().toLocaleTimeString()}] Docker container ${agentId} received stop signal.`,
+          `[${new Date().toLocaleTimeString()}] Docker container ${agentId} stopped${result.dryRun ? ' (dry-run)' : ''}.`,
         ]);
         addToast('info', 'Container Stopped', `Stopped Docker container for ${agentId}`);
-      } catch {
-        setAgents((prev) =>
-          prev.map((a) => (a.id === agentId ? { ...a, status: 'stopped', uptimeSeconds: 0 } : a))
-        );
-        addToast('info', 'Container Stopped', `Stopped ${agentId}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to reach container control API.';
+        setContainerLogs((prev) => [
+          ...prev.slice(-199),
+          `[${new Date().toLocaleTimeString()}] [Docker Error] Stop failed for ${agentId}: ${message}`,
+        ]);
+        addToast('error', `Could Not Stop ${agentId}`, message);
       }
     },
     [addToast, setAgents, setContainerLogs]
@@ -247,7 +277,8 @@ export function useContainerLifecycle({
     setRestartConfirmationState(null);
 
     const targetAgent = agents.find((a) => a.id === agentId);
-    const wasStopped = targetAgent?.status === 'stopped' || targetAgent?.status === 'not_installed';
+    const previousStatus: AgentStatus = targetAgent?.status || 'stopped';
+    const wasStopped = previousStatus === 'stopped' || previousStatus === 'not_installed';
 
     setAgents((prev) =>
       prev.map((a) => (a.id === agentId ? { ...a, status: 'restarting', uptimeSeconds: 0 } : a))
@@ -264,6 +295,25 @@ export function useContainerLifecycle({
 
     try {
       const result = await restartAgentContainer(agentId);
+      if (!result.success) {
+        const hint = result.remediation?.[0] ? ` ${result.remediation[0]}` : '';
+        setAgents((prev) =>
+          prev.map((a) =>
+            a.id === agentId ? { ...a, status: result.status || previousStatus, uptimeSeconds: 0 } : a
+          )
+        );
+        setContainerLogs((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] [Docker Error] Restart failed for ${containerName}: ${result.error || 'Docker daemon unreachable'}.${hint}`,
+        ]);
+        addToast(
+          'error',
+          `Restart Failed (${agentName})`,
+          `${result.error || 'Docker daemon is unreachable.'}${hint}`
+        );
+        return;
+      }
+
       setTimeout(() => {
         setAgents((prev) =>
           prev.map((a) =>
@@ -272,7 +322,7 @@ export function useContainerLifecycle({
                   ...a,
                   status: 'running',
                   uptimeSeconds: 0,
-                  containerId: result.containerId || a.containerId || 'c_active',
+                  containerId: result.containerId || a.containerId,
                 }
               : a
           )
@@ -287,13 +337,16 @@ export function useContainerLifecycle({
           `${agentName} (${containerName}) runtime active.`
         );
       }, 600);
-    } catch {
-      setTimeout(() => {
-        setAgents((prev) =>
-          prev.map((a) => (a.id === agentId ? { ...a, status: 'running', uptimeSeconds: 0 } : a))
-        );
-        addToast('success', 'Container Active', `Docker container ${containerName} is running.`);
-      }, 600);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to reach container control API.';
+      setAgents((prev) =>
+        prev.map((a) => (a.id === agentId ? { ...a, status: previousStatus, uptimeSeconds: 0 } : a))
+      );
+      setContainerLogs((prev) => [
+        ...prev,
+        `[${new Date().toLocaleTimeString()}] [Docker Error] Restart error for ${containerName}: ${message}`,
+      ]);
+      addToast('error', `Restart Failed (${agentName})`, message);
     }
   }, [agents, addToast, restartConfirmationState, setAgents, setContainerLogs]);
 

@@ -91,11 +91,11 @@ export function useAgentConsoleAndActions({
           'Restored Last Known Good Config',
           `Reverted ${currentAgent.name} to configuration checkpoint from ${snapshot.displayTime} (${snapshot.model}). Click 'Save' to apply to container if desired.`
         );
-      } catch (err: any) {
+      } catch (err: unknown) {
         addToast(
           'error',
           'Restore Failed',
-          err?.message || 'Failed to restore configuration from snapshot.'
+          err instanceof Error ? err.message : 'Failed to restore configuration from snapshot.'
         );
       }
     },
@@ -134,11 +134,11 @@ export function useAgentConsoleAndActions({
           'Checkpoint Restored',
           `Restored ${targetAgent.name} configuration to checkpoint from ${snapshot.displayTime} (${snapshot.model}). Click 'Save' to apply to container if desired.`
         );
-      } catch (err: any) {
+      } catch (err: unknown) {
         addToast(
           'error',
           'Restore Failed',
-          err?.message || 'Failed to restore configuration from checkpoint.'
+          err instanceof Error ? err.message : 'Failed to restore configuration from checkpoint.'
         );
       }
     },
@@ -275,8 +275,8 @@ export function useAgentConsoleAndActions({
             },
           }));
         }
-      } catch (e: any) {
-        addToast('error', 'Execution Error', e.message);
+      } catch (err: unknown) {
+        addToast('error', 'Execution Error', err instanceof Error ? err.message : 'Unable to execute command.');
       }
     },
     [selectedAgentId, currentAgent.name, setInjectionAlertsMap, setExecHistory, addToast]

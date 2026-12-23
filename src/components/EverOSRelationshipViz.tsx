@@ -1,44 +1,19 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as d3 from 'd3';
-import { 
-  Network, 
-  LayoutGrid, 
-  Layers, 
-  Search, 
-  Sliders, 
-  Plus, 
-  Maximize2, 
-  RotateCcw, 
-  ZoomIn, 
-  ZoomOut, 
-  Sparkles, 
-  Bot, 
-  Brain, 
-  FileText, 
-  CheckCircle2, 
-  Activity, 
-  Zap, 
-  Cpu, 
-  HardDrive, 
-  ArrowRight, 
-  X, 
-  Info, 
-  Tag, 
-  ExternalLink,
-  Table,
-  Filter
+import {
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { 
-  AgentId, 
-  EverOSMemoryItem, 
-  EverOSMemoryType, 
-  AgentTaskItem, 
-  MemoryTaskRelationship 
+import {
+  EverOSMemoryItem,
+  AgentTaskItem,
+  MemoryTaskRelationship,
 } from '../types';
-import { 
-  INITIAL_EVEROS_MEMORIES, 
-  INITIAL_AGENT_TASKS, 
-  INITIAL_MEMORY_TASK_RELATIONSHIPS 
+import {
+  INITIAL_EVEROS_MEMORIES,
+  INITIAL_AGENT_TASKS,
+  INITIAL_MEMORY_TASK_RELATIONSHIPS,
 } from '../data/everosData';
 
 interface EverOSRelationshipVizProps {
@@ -49,7 +24,14 @@ interface EverOSRelationshipVizProps {
   onSelectTask?: (task: AgentTaskItem) => void;
 }
 
-import type { VizMode, D3GraphNode, D3GraphLink } from './everos/relationshipVizTypes';
+import {
+  isTreemapLeafContext,
+  type D3GraphLink,
+  type D3GraphNode,
+  type HierarchyDatum,
+  type TreemapGroupBy,
+  type VizMode,
+} from './everos/relationshipVizTypes';
 import {
   getAgentColor,
   getLinkEndpointId,
@@ -57,6 +39,8 @@ import {
   isMemoryNodeData,
 } from './everos/relationshipVizUtils';
 import { EverOSNodeDetailsDrawer } from './everos/EverOSNodeDetailsDrawer';
+import { EverOSVizControlsBar } from './everos/EverOSVizControlsBar';
+import { EverOSAffinityMatrixTable } from './everos/EverOSAffinityMatrixTable';
 
 export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   memories = INITIAL_EVEROS_MEMORIES,
@@ -75,7 +59,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>('all');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [treemapGroupBy, setTreemapGroupBy] = useState<'agent' | 'type' | 'task'>('agent');
+  const [treemapGroupBy, setTreemapGroupBy] = useState<TreemapGroupBy>('agent');
   
   // Selection drawer
   const [selectedNode, setSelectedNode] = useState<D3GraphNode | null>(null);
@@ -463,19 +447,6 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
     const width = container.clientWidth || 800;
     const height = 550;
 
-    // Build hierarchical tree structure
-    interface HierarchyDatum {
-      name: string;
-      id?: string;
-      type?: 'root' | 'group' | 'memory' | 'task_leaf';
-      weight?: number;
-      reason?: string;
-      agentId?: string;
-      category?: string;
-      children?: HierarchyDatum[];
-      data?: any;
-    }
-
     const rootData: HierarchyDatum = {
       name: 'EverOS Memory & Task Hierarchy',
       type: 'root',
@@ -701,8 +672,8 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
           .attr('stroke-width', 1)
           .attr('stroke', w >= 0.90 ? '#10b981' : w >= 0.80 ? '#818cf8' : '#475569');
       })
-      .on('click', (event, d) => {
-        if (d.data.data) {
+      .on('click', (_event, d) => {
+        if (isTreemapLeafContext(d.data.data)) {
           const { mem, task, link } = d.data.data;
           setSelectedNode({
             id: mem.id,
@@ -715,7 +686,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             data: mem,
             color: getTypeColor(mem.type),
             radius: 20,
-            linkCount: 1
+            linkCount: 1,
           });
         }
       });
@@ -799,206 +770,26 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
 
   return (
     <div className="space-y-5 animate-fadeIn">
-      {/* ==================================================================== */}
-      {/* 1. VISUALIZATION HEADER & CONTROL BAR                                */}
-      {/* ==================================================================== */}
-      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">
-                <Network className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                EverOS Memory &amp; Task Relationship Topology
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                  D3.js Live Physics
-                </span>
-              </h3>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
-              Interactive force-directed graph and hierarchical treemap visualizing real-time contextual affinity weights connecting stored EverOS Markdown memory chunks to active autonomous agent tasks.
-            </p>
-          </div>
+      <EverOSVizControlsBar
+        vizMode={vizMode}
+        onChangeVizMode={setVizMode}
+        isSimulating={isSimulating}
+        onSimulateReinforcement={handleSimulateReinforcement}
+        metrics={metrics}
+        simulationToast={simulationToast}
+        searchQuery={searchQuery}
+        onChangeSearchQuery={setSearchQuery}
+        minWeight={minWeight}
+        onChangeMinWeight={setMinWeight}
+        selectedAgentFilter={selectedAgentFilter}
+        onChangeSelectedAgentFilter={setSelectedAgentFilter}
+        selectedTypeFilter={selectedTypeFilter}
+        onChangeSelectedTypeFilter={setSelectedTypeFilter}
+        treemapGroupBy={treemapGroupBy}
+        onChangeTreemapGroupBy={setTreemapGroupBy}
+      />
 
-          {/* Mode Switcher & Simulation Button */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex p-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <button
-                id="viz-mode-graph"
-                onClick={() => setVizMode('graph')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                  vizMode === 'graph'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <Network className="w-3.5 h-3.5" />
-                Force Graph
-              </button>
-
-              <button
-                id="viz-mode-treemap"
-                onClick={() => setVizMode('treemap')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                  vizMode === 'treemap'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                Treemap Hierarchy
-              </button>
-
-              <button
-                id="viz-mode-matrix"
-                onClick={() => setVizMode('matrix')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                  vizMode === 'matrix'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <Table className="w-3.5 h-3.5" />
-                Affinity Matrix
-              </button>
-            </div>
-
-            <button
-              id="simulate-reinforcement-btn"
-              onClick={handleSimulateReinforcement}
-              disabled={isSimulating}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50"
-            >
-              <Zap className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${isSimulating ? 'animate-spin' : ''}`} />
-              {isSimulating ? 'Reinforcing...' : 'Simulate Memory Pulse'}
-            </button>
-          </div>
-        </div>
-
-        {/* Real-time Ticker Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 text-xs">
-          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Network className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              Active Linkages:
-            </span>
-            <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">{metrics.totalLinks}</span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              Mean Weight Affinity:
-            </span>
-            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs">{metrics.avgWeight}%</span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Brain className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-              Memory Chunks:
-            </span>
-            <span className="font-mono font-bold text-purple-700 dark:text-purple-300 text-xs">{metrics.totalMemories}</span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-slate-600 dark:text-slate-400 text-[11px] flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-              Active Tasks:
-            </span>
-            <span className="font-mono font-bold text-cyan-700 dark:text-cyan-300 text-xs">{metrics.totalTasks}</span>
-          </div>
-        </div>
-
-        {/* Simulation Notification */}
-        {simulationToast && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2 animate-fadeIn">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>{simulationToast}</span>
-          </div>
-        )}
-
-        {/* Controls, Sliders & Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2">
-          {/* Search bar */}
-          <div className="md:col-span-4 relative">
-            <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Search memories or tasks..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-indigo-500 font-mono"
-            />
-          </div>
-
-          {/* Weight Threshold Slider */}
-          <div className="md:col-span-4 p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-3">
-            <span className="text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap flex items-center gap-1">
-              <Sliders className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-              Min Weight: <strong className="text-indigo-700 dark:text-indigo-300 font-mono">{Math.round(minWeight * 100)}%</strong>
-            </span>
-            <input
-              type="range"
-              min="0.0"
-              max="0.95"
-              step="0.05"
-              value={minWeight}
-              onChange={(e) => setMinWeight(parseFloat(e.target.value))}
-              className="w-full accent-indigo-500 cursor-pointer h-1.5"
-            />
-          </div>
-
-          {/* Agent Filter Select */}
-          <div className="md:col-span-2">
-            <select
-              value={selectedAgentFilter}
-              onChange={(e) => setSelectedAgentFilter(e.target.value)}
-              className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
-            >
-              <option value="all">All Agents</option>
-              <option value="hermes-agent">Hermes Agent</option>
-              <option value="zeroclaw">ZeroClaw</option>
-              <option value="openclaw">OpenClaw</option>
-              <option value="picoclaw">PicoClaw</option>
-              <option value="everos-daemon">EverOS Daemon</option>
-            </select>
-          </div>
-
-          {/* Type Filter Select */}
-          <div className="md:col-span-2">
-            {vizMode === 'treemap' ? (
-              <select
-                value={treemapGroupBy}
-                onChange={(e) => setTreemapGroupBy(e.target.value as 'agent' | 'type' | 'task')}
-                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 text-xs focus:outline-none font-mono"
-              >
-                <option value="agent">Group by Agent</option>
-                <option value="type">Group by Type</option>
-                <option value="task">Group by Task</option>
-              </select>
-            ) : (
-              <select
-                value={selectedTypeFilter}
-                onChange={(e) => setSelectedTypeFilter(e.target.value)}
-                className="w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs focus:outline-none focus:border-indigo-500 font-mono"
-              >
-                <option value="all">All Memory Types</option>
-                <option value="fact">Facts</option>
-                <option value="preference">Preferences</option>
-                <option value="case">Cases</option>
-                <option value="skill">Skills</option>
-                <option value="code_snippet">Code Snippets</option>
-              </select>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* ==================================================================== */}
-      {/* 2. MAIN VISUALIZATION CANVAS & SIDE INSPECTOR                         */}
-      {/* ==================================================================== */}
+      {/* MAIN VISUALIZATION CANVAS & SIDE INSPECTOR */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Canvas / Chart Area */}
         <div className={`space-y-3 ${selectedNode ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
@@ -1113,88 +904,12 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
           )}
 
           {vizMode === 'matrix' && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden shadow-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white font-mono flex items-center gap-2">
-                  <Table className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  Memory &harr; Task Relationship Affinity Matrix ({filteredData.links.length} Active Linkages)
-                </h4>
-                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                  Sorted by weight coefficient
-                </span>
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800/80">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 text-[11px]">
-                      <th className="py-2.5 px-3">Memory Chunk</th>
-                      <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Target Agent Task</th>
-                      <th className="py-2.5 px-3">Agent</th>
-                      <th className="py-2.5 px-3">Relationship Weight</th>
-                      <th className="py-2.5 px-3">Reason / Context</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
-                    {filteredData.links.map((link) => {
-                      const mem = filteredData.mems.find(m => m.id === getLinkEndpointId(link.source));
-                      const task = filteredData.tsks.find(t => t.id === getLinkEndpointId(link.target));
-                      if (!mem || !task) return null;
-
-                      const weightPct = Math.round(link.weight * 100);
-
-                      return (
-                        <tr 
-                          key={link.id}
-                          onClick={() => {
-                            setSelectedNode({
-                              id: mem.id,
-                              type: 'memory',
-                              title: mem.title,
-                              subtitle: `Connected to task: ${task.title}`,
-                              categoryOrType: mem.type,
-                              agentId: task.agentId,
-                              weight: link.weight,
-                              data: mem,
-                              color: getTypeColor(mem.type),
-                              radius: 20,
-                              linkCount: 1
-                            });
-                          }}
-                          className="hover:bg-slate-100/50 dark:hover:bg-slate-900/50 cursor-pointer transition-colors"
-                        >
-                          <td className="py-2.5 px-3 text-slate-900 dark:text-white font-semibold line-clamp-1 max-w-[200px]">{mem.title}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-slate-100 dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-300 dark:border-slate-700">
-                              {mem.type}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 line-clamp-1 max-w-[220px]">{task.title}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
-                              {task.agentId}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center gap-2">
-                              <div className="w-16 bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                <div 
-                                  className="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full"
-                                  style={{ width: `${weightPct}%` }}
-                                />
-                              </div>
-                              <span className="font-bold text-emerald-600 dark:text-emerald-400 text-[11px]">{weightPct}%</span>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 text-[11px] max-w-[260px] truncate">{link.reason}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <EverOSAffinityMatrixTable
+              links={filteredData.links}
+              memories={filteredData.mems}
+              tasks={filteredData.tsks}
+              onSelectMemoryNode={setSelectedNode}
+            />
           )}
         </div>
 

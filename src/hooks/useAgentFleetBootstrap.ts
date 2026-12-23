@@ -15,6 +15,7 @@ import {
   fetchLastKnownGoodConfigs,
   fetchRuntimeAgentStates,
   fetchSystemUpdates,
+  type LocalAgentStateSnapshot,
   saveLocalAgentStates,
   saveLocalPersistence,
   saveLocalUpdates,
@@ -140,10 +141,10 @@ export function useAgentFleetBootstrap({
             );
             setVersionErrors((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
           }
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.warn(
             `[App Version Poll] Network or polling issue for agent "${id}":`,
-            err?.message || err
+            err instanceof Error ? err.message : err
           );
           setVersionErrors((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
         }
@@ -244,7 +245,7 @@ export function useAgentFleetBootstrap({
             if (!hasChanges) {
               return prev;
             }
-            const localMap: Record<string, any> = {};
+            const localMap: Record<string, LocalAgentStateSnapshot> = {};
             updated.forEach((a) => {
               localMap[a.id] = {
                 status: a.status,
@@ -258,8 +259,11 @@ export function useAgentFleetBootstrap({
             return updated;
           });
         }
-      } catch (err: any) {
-        console.warn('[Clawdock Telemetry] /api/state sync check warning:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn(
+          '[Clawdock Telemetry] /api/state sync check warning:',
+          err instanceof Error ? err.message : err
+        );
       }
     };
 
@@ -344,7 +348,7 @@ export function useAgentFleetBootstrap({
               }
               return a;
             });
-            const localMap: Record<string, any> = {};
+            const localMap: Record<string, LocalAgentStateSnapshot> = {};
             updated.forEach((a) => {
               localMap[a.id] = {
                 status: a.status,
@@ -539,7 +543,7 @@ export function useAgentFleetBootstrap({
   useFleetStatusStream(handleFleetStream);
 
   useEffect(() => {
-    const localMap: Record<string, any> = {};
+    const localMap: Record<string, LocalAgentStateSnapshot> = {};
     agents.forEach((a) => {
       localMap[a.id] = {
         status: a.status,

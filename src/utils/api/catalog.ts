@@ -1,5 +1,12 @@
-import type { ModelPresetSnapshot, SkillItem } from '../../types';
+import type { MCPServerConfig, ModelPresetSnapshot, SkillItem } from '../../types';
 import { getApiAuthHeaders, getLocalPresets, logApiFailure, saveLocalPresets } from './core';
+
+export interface OfficialCatalogModelRef {
+  id?: string;
+  value?: string;
+  name?: string;
+  label?: string;
+}
 
 export async function fetchPresets(): Promise<ModelPresetSnapshot[]> {
   try {
@@ -33,8 +40,8 @@ export async function persistPresetsToBackend(presets: ModelPresetSnapshot[]): P
 
 export async function fetchOpenClawSkillsSync(): Promise<{
   success: boolean;
-  skills: any[];
-  mcpServers: any[];
+  skills: SkillItem[];
+  mcpServers: MCPServerConfig[];
   isFallback: boolean;
   statusMessage: string;
 }> {
@@ -82,9 +89,9 @@ export async function fetchOpenClawSkillsSync(): Promise<{
  */
 export async function fetchOfficialMcpCatalog(): Promise<{
   success: boolean;
-  models: any[];
-  servers: any[];
-  mcpServers: any[];
+  models: OfficialCatalogModelRef[];
+  servers: MCPServerConfig[];
+  mcpServers: MCPServerConfig[];
   isFallback: boolean;
   statusMessage: string;
 }> {

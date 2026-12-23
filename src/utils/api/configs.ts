@@ -6,11 +6,14 @@ export async function fetchAllAgentConfigs(): Promise<Record<string, AgentFullCo
     const res = await fetch('/api/agents/all/configs', { headers: { Accept: 'application/json' } });
     if (!res.ok) return {};
     const data = await res.json();
-    const rawConfigs = data?.configs || {};
+    const rawConfigs = (data?.configs || {}) as Record<
+      string,
+      { configSchema?: AgentFullConfig; model?: unknown } & Partial<AgentFullConfig>
+    >;
     const result: Record<string, AgentFullConfig> = {};
-    for (const [id, entry] of Object.entries<any>(rawConfigs)) {
+    for (const [id, entry] of Object.entries(rawConfigs)) {
       if (entry?.configSchema) {
-        result[id] = entry.configSchema as AgentFullConfig;
+        result[id] = entry.configSchema;
       } else if (entry?.model) {
         result[id] = entry as AgentFullConfig;
       }
@@ -40,8 +43,11 @@ export async function fetchAgentLiveConfig(
     });
     const data = await res.json();
     return data;
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to fetch live agent config' };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to fetch live agent config',
+    };
   }
 }
 
@@ -59,17 +65,20 @@ export async function saveAgentConfigToBackend(
     });
     const data = await res.json();
     return data;
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to save configuration' };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to save configuration',
+    };
   }
 }
 
 export async function commitState(
   agentId: AgentId,
   config: AgentFullConfig,
-  meta: Record<string, any> = {},
+  meta: Record<string, unknown> = {},
   options?: { method?: 'POST' | 'PUT' }
-): Promise<{ success: boolean; error?: string; data?: any }> {
+): Promise<{ success: boolean; error?: string; data?: unknown }> {
   const httpMethod = options?.method || 'POST';
 
   try {
@@ -85,9 +94,12 @@ export async function commitState(
     });
     const data = await res.json();
     return { success: Boolean(res.ok && data?.success !== false), data, error: data?.error };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error(`[Persistence Commit] Failed HTTP ${httpMethod} request:`, err);
-    return { success: false, error: err?.message || 'Commit state network failure' };
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Commit state network failure',
+    };
   }
 }
 

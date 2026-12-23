@@ -18,6 +18,11 @@ export interface CommandPaletteExtraActionsParams {
   onNavigateTab: (tab: MainTab) => void;
   onDownloadSupportBundle: () => void;
   onDetectAllAgents: () => void;
+  onStartAgent?: (agentId: AgentId) => void;
+  onStopAgent?: (agentId: AgentId) => void;
+  onRestartAgent?: (agentId: AgentId) => void;
+  onDryRunDiagnostic?: (agentId: AgentId) => void;
+  onOpenDoctor?: () => void;
   onToggleTheme: () => void;
   onToggleCompactMode: () => void;
   onToggleMenuLayout: () => void;
@@ -43,6 +48,11 @@ export function buildCommandPaletteExtraActions(
     onNavigateTab,
     onDownloadSupportBundle,
     onDetectAllAgents,
+    onStartAgent,
+    onStopAgent,
+    onRestartAgent,
+    onDryRunDiagnostic,
+    onOpenDoctor,
     onToggleTheme,
     onToggleCompactMode,
     onToggleMenuLayout,
@@ -50,19 +60,86 @@ export function buildCommandPaletteExtraActions(
     onSwitchTenant,
   } = params;
 
+  const activeName = currentAgent?.name || selectedAgentId;
+  const isRunning = currentAgent?.status === 'running';
+
+  const lifecycleActions: CommandPaletteAction[] = [
+    ...(isRunning && onStopAgent
+      ? [
+          {
+            id: 'action-stop-active-agent',
+            label: `Stop ${activeName} Container`,
+            subtitle: 'Gracefully stop the active agent container',
+            group: 'Actions' as const,
+            keywords: `stop container docker lifecycle ${selectedAgentId}`,
+            onSelect: () => onStopAgent(selectedAgentId),
+          },
+        ]
+      : !isRunning && onStartAgent
+        ? [
+            {
+              id: 'action-start-active-agent',
+              label: `Start ${activeName} Container`,
+              subtitle: 'Boot container or show Docker remediation guidance',
+              group: 'Actions' as const,
+              keywords: `start boot container docker lifecycle ${selectedAgentId}`,
+              onSelect: () => onStartAgent(selectedAgentId),
+            },
+          ]
+        : []),
+    ...(onRestartAgent
+      ? [
+          {
+            id: 'action-restart-active-agent',
+            label: `Restart ${activeName} Container`,
+            subtitle: 'Trigger confirmation & container restart',
+            group: 'Actions' as const,
+            keywords: `restart reboot docker container ${selectedAgentId}`,
+            onSelect: () => onRestartAgent(selectedAgentId),
+          },
+        ]
+      : []),
+    ...(onDryRunDiagnostic
+      ? [
+          {
+            id: 'action-dry-run-diagnostic',
+            label: `Dry-Run ${activeName} CLI Diagnostic`,
+            subtitle: 'Preview safe command execution without mutating host state',
+            group: 'Actions' as const,
+            keywords: `dry-run dryrun exec cli diagnostic preview ${selectedAgentId}`,
+            onSelect: () => onDryRunDiagnostic(selectedAgentId),
+          },
+        ]
+      : []),
+    ...(onOpenDoctor
+      ? [
+          {
+            id: 'action-open-guided-repair',
+            label: 'Open Guided Repair Studio',
+            subtitle: 'Inspect OpenClaw, ZeroClaw, Hermes, or PicoClaw repair steps',
+            group: 'Actions' as const,
+            keywords: 'doctor repair guided diagnostics openclaw fix',
+            onSelect: onOpenDoctor,
+          },
+        ]
+      : []),
+  ];
+
   return [
     {
       id: 'action-save-active-config',
-      label: `Save ${currentAgent?.name || 'Agent'} Configuration`,
+      label: `Save ${activeName} Configuration`,
       subtitle: 'Run pre-flight checks and review diff (Ctrl/Cmd+S)',
       group: 'Actions',
       keywords: 'save apply commit shortcut diff',
+      shortcut: '⌘S',
       onSelect: onSaveConfig,
     },
+    ...lifecycleActions,
     {
       id: 'action-snapshot-history',
       label: 'Open Snapshot History',
-      subtitle: `Browse & diff saved snapshots for ${currentAgent?.name || selectedAgentId}`,
+      subtitle: `Browse & diff saved snapshots for ${activeName}`,
       group: 'Actions',
       keywords: 'history rollback snapshot restore diff',
       onSelect: onOpenSnapshotHistory,
@@ -73,6 +150,7 @@ export function buildCommandPaletteExtraActions(
       subtitle: 'Secret-redacted JSON bundle for all agents (Ctrl/Cmd+Shift+B)',
       group: 'Actions',
       keywords: 'backup export import json bundle redact',
+      shortcut: '⌘⇧B',
       onSelect: onOpenConfigBundle,
     },
     {
@@ -81,6 +159,7 @@ export function buildCommandPaletteExtraActions(
       subtitle: 'View quick agent switching and editing shortcuts (?)',
       group: 'Actions',
       keywords: 'shortcuts keyboard hotkeys help',
+      shortcut: '?',
       onSelect: onOpenShortcuts,
     },
     {

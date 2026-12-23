@@ -2,6 +2,7 @@ import React from 'react';
 import { Terminal, Layers } from 'lucide-react';
 import type { AgentId, AgentInfo, ChatMessage } from '../types';
 import type { AgentExecResult } from '../utils/apiBridge';
+import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
 import { ConsoleTab } from './ConsoleTab';
 import { AgentLogsTab } from './AgentLogsTab';
 
@@ -14,7 +15,7 @@ export interface ConsoleAndLogsHubTabProps {
   onSelectAgent: (id: AgentId) => void;
   messages: ChatMessage[];
   execHistory: AgentExecResult[];
-  bulkOperationLogs: any[];
+  bulkOperationLogs: BulkOperationLog[];
   onSendMessage: (text: string) => void;
   onClearHistory: () => void;
   isThinking: boolean;

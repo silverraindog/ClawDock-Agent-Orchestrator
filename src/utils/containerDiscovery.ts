@@ -34,21 +34,45 @@ function normalizeStatus(rawStatus: unknown, rawState: unknown): DiscoveredConta
  * ensuring every container has a distinct, non-empty `id` and `name` so per-row UI state
  * (like the "Link to:" agent selector) never collides under an `undefined` key.
  */
+interface RawContainerRecord {
+  Names?: unknown;
+  id?: unknown;
+  containerId?: unknown;
+  Id?: unknown;
+  name?: unknown;
+  containerName?: unknown;
+  image?: unknown;
+  Image?: unknown;
+  state?: unknown;
+  State?: unknown;
+  status?: unknown;
+  created?: unknown;
+  Created?: unknown;
+  ports?: unknown;
+  Ports?: unknown;
+  suggestedAgentId?: AgentId;
+  confidence?: string;
+  matchReason?: unknown;
+  isBoundTo?: AgentId;
+}
+
 export function normalizeDiscoveredContainers(rawContainers: unknown): DiscoveredContainer[] {
   if (!Array.isArray(rawContainers)) return [];
 
   const seenIds = new Set<string>();
 
-  return rawContainers.map((raw: any, index: number) => {
-    const rawNamesEntry = Array.isArray(raw?.Names) ? String(raw.Names[0] || '') : '';
+  return rawContainers.map((item, index: number) => {
+    const raw: RawContainerRecord =
+      item && typeof item === 'object' ? (item as RawContainerRecord) : {};
+    const rawNamesEntry = Array.isArray(raw.Names) ? String(raw.Names[0] || '') : '';
     const cleanedNamesEntry = rawNamesEntry.replace(/^\//, '');
 
     const rawIdCandidate = String(
-      raw?.id ?? raw?.containerId ?? raw?.Id ?? ''
+      raw.id ?? raw.containerId ?? raw.Id ?? ''
     ).trim();
 
     const rawNameCandidate = String(
-      raw?.name ?? raw?.containerName ?? cleanedNamesEntry ?? rawIdCandidate ?? ''
+      raw.name ?? raw.containerName ?? cleanedNamesEntry ?? rawIdCandidate ?? ''
     )
       .replace(/^\//, '')
       .trim();
@@ -61,17 +85,17 @@ export function normalizeDiscoveredContainers(rawContainers: unknown): Discovere
     seenIds.add(uniqueId);
 
     const name = rawNameCandidate || uniqueId;
-    const image = String(raw?.image ?? raw?.Image ?? 'unknown').trim() || 'unknown';
-    const state = String(raw?.state ?? raw?.State ?? raw?.status ?? 'Unknown').trim() || 'Unknown';
-    const status = normalizeStatus(raw?.status, state);
-    const created = String(raw?.created ?? raw?.Created ?? 'Unknown').trim() || 'Unknown';
-    const ports = String(raw?.ports ?? raw?.Ports ?? 'None mapped').trim() || 'None mapped';
+    const image = String(raw.image ?? raw.Image ?? 'unknown').trim() || 'unknown';
+    const state = String(raw.state ?? raw.State ?? raw.status ?? 'Unknown').trim() || 'Unknown';
+    const status = normalizeStatus(raw.status, state);
+    const created = String(raw.created ?? raw.Created ?? 'Unknown').trim() || 'Unknown';
+    const ports = String(raw.ports ?? raw.Ports ?? 'None mapped').trim() || 'None mapped';
 
     const suggestedAgentId: AgentId | undefined =
-      raw?.suggestedAgentId || inferSuggestedAgentId(name, image);
+      raw.suggestedAgentId || inferSuggestedAgentId(name, image);
 
     const confidence: DiscoveredContainer['confidence'] =
-      raw?.confidence === 'high' || raw?.confidence === 'medium' || raw?.confidence === 'low'
+      raw.confidence === 'high' || raw.confidence === 'medium' || raw.confidence === 'low'
         ? raw.confidence
         : suggestedAgentId
           ? 'high'
@@ -87,8 +111,8 @@ export function normalizeDiscoveredContainers(rawContainers: unknown): Discovere
       ports,
       confidence,
       ...(suggestedAgentId ? { suggestedAgentId } : {}),
-      ...(raw?.matchReason ? { matchReason: String(raw.matchReason) } : {}),
-      ...(raw?.isBoundTo ? { isBoundTo: raw.isBoundTo as AgentId } : {}),
+      ...(raw.matchReason ? { matchReason: String(raw.matchReason) } : {}),
+      ...(raw.isBoundTo ? { isBoundTo: raw.isBoundTo } : {}),
     };
 
     return normalized;

@@ -250,7 +250,7 @@ export function usePresetsAndCatalog({
             const existingIds = new Set(prev.map((m) => m.id));
             const newMcp = syncResult.mcpServers
               .filter((m: MCPServerConfig) => !existingIds.has(m.id))
-              .map((m: any) => ({
+              .map((m: MCPServerConfig) => ({
                 ...m,
                 args: Array.isArray(m.args) ? m.args : [],
                 toolsProvided: Array.isArray(m.toolsProvided) ? m.toolsProvided : [],
@@ -282,7 +282,7 @@ export function usePresetsAndCatalog({
           'Loaded OpenClaw VPS registry catalog (resilient fallback cache).'
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       logApiFailure({
         endpoint: '/api/openclaw/skills-sync',
         status: 404,

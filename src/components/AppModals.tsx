@@ -1,23 +1,66 @@
 import React, { Suspense, lazy } from 'react';
-import type { AgentId, AgentInfo, LastKnownGoodConfigSnapshot } from '../types';
-import { SaveConfirmationState } from './AuthorizeContainerModal';
+import type {
+  AgentFullConfig,
+  AgentId,
+  AgentInfo,
+  DiscoveredContainer,
+  LastKnownGoodConfigSnapshot,
+  ModelPresetSnapshot,
+  SystemUpdateItem,
+} from '../types';
+import type { MainTab } from '../config/navigation';
+import type { ConfigDiffEntry } from '../utils/configDiff';
+import type { ClawDockConfigBundle } from '../utils/configBundle';
+import type { RestartConfirmationState } from '../hooks/useContainerLifecycle';
+import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
+import type { ToastKind } from '../hooks/useToastQueue';
+import type { SaveConfirmationState } from './AuthorizeContainerModal';
+import type { CommandPaletteAction } from './CommandPaletteModal';
+import type { ToastMessage } from './Toast';
+import ToastContainer from './Toast';
 
-const ConfigBundleModal = lazy(() => import('./ConfigBundleModal').then(m => ({ default: m.ConfigBundleModal })));
-const KeyboardShortcutsModal = lazy(() => import('./KeyboardShortcutsModal').then(m => ({ default: m.KeyboardShortcutsModal })));
-const RestartConfirmModal = lazy(() => import('./RestartConfirmModal').then(m => ({ default: m.RestartConfirmModal })));
-const ConfigSnapshotHistoryModal = lazy(() => import('./ConfigSnapshotHistoryModal').then(m => ({ default: m.ConfigSnapshotHistoryModal })));
-const AuthorizeContainerModal = lazy(() => import('./AuthorizeContainerModal').then(m => ({ default: m.AuthorizeContainerModal })));
-const PreSaveValidationModal = lazy(() => import('./config/PreSaveValidationModal').then(m => ({ default: m.PreSaveValidationModal })));
-const ContainerDiscoveryModal = lazy(() => import('./ContainerDiscoveryModal').then(m => ({ default: m.ContainerDiscoveryModal })));
-const UnsavedChangesModal = lazy(() => import('./UnsavedChangesModal').then(m => ({ default: m.UnsavedChangesModal })));
-const CommandPaletteModal = lazy(() => import('./CommandPaletteModal').then(m => ({ default: m.CommandPaletteModal })));
-const BulkUpdateSummaryModal = lazy(() => import('./BulkUpdateSummaryModal').then(m => ({ default: m.BulkUpdateSummaryModal })));
+const ConfigBundleModal = lazy(() =>
+  import('./ConfigBundleModal').then((m) => ({ default: m.ConfigBundleModal }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import('./KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
+);
+const RestartConfirmModal = lazy(() =>
+  import('./RestartConfirmModal').then((m) => ({ default: m.RestartConfirmModal }))
+);
+const ConfigSnapshotHistoryModal = lazy(() =>
+  import('./ConfigSnapshotHistoryModal').then((m) => ({ default: m.ConfigSnapshotHistoryModal }))
+);
+const AuthorizeContainerModal = lazy(() =>
+  import('./AuthorizeContainerModal').then((m) => ({ default: m.AuthorizeContainerModal }))
+);
+const PreSaveValidationModal = lazy(() =>
+  import('./config/PreSaveValidationModal').then((m) => ({ default: m.PreSaveValidationModal }))
+);
+const ContainerDiscoveryModal = lazy(() =>
+  import('./ContainerDiscoveryModal').then((m) => ({ default: m.ContainerDiscoveryModal }))
+);
+const UnsavedChangesModal = lazy(() =>
+  import('./UnsavedChangesModal').then((m) => ({ default: m.UnsavedChangesModal }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const BulkUpdateSummaryModal = lazy(() =>
+  import('./BulkUpdateSummaryModal').then((m) => ({ default: m.BulkUpdateSummaryModal }))
+);
+const OperatorProfileModal = lazy(() =>
+  import('./auth/OperatorProfileModal').then((m) => ({ default: m.OperatorProfileModal }))
+);
 
 export interface AppModalsProps {
   isCommandPaletteOpen: boolean;
   onCloseCommandPalette: () => void;
   isSnapshotHistoryOpen: boolean;
+  onOpenSnapshotHistory: () => void;
   onCloseSnapshotHistory: () => void;
+  isPreSaveModalOpen: boolean;
+  onClosePreSaveModal: () => void;
   isConfigBundleOpen: boolean;
   onCloseConfigBundle: () => void;
   isShortcutsOpen: boolean;
@@ -26,56 +69,62 @@ export interface AppModalsProps {
   onCloseDiscovery: () => void;
   isBulkUpdateSummaryOpen: boolean;
   onCloseBulkUpdateSummary: () => void;
+  isProfileOpen: boolean;
+  onCloseProfile: () => void;
   saveConfirmationState: SaveConfirmationState | null;
   onCloseSaveConfirmation: () => void;
   onToggleWebhookNotifications: (enabled: boolean) => void;
   onSaveFileOnly: () => void;
   onAuthorizeAndExecute: () => void;
-  restartConfirmationState: {
-    isOpen: boolean;
-    agentId: AgentId;
-    agentName: string;
-    containerName: string;
-    command: string;
-  } | null;
+  onRollbackSaveConfig?: () => void;
+  restartConfirmationState: RestartConfirmationState | null;
   onCancelRestart: () => void;
   onConfirmRestart: () => void;
-  pendingAgentSwitch: { targetAgentId: AgentId; targetTab?: any } | null;
+  pendingAgentSwitch: { targetAgentId: AgentId; targetTab?: MainTab } | null;
+  changedEntries: ConfigDiffEntry[];
   onCancelAgentSwitch: () => void;
   onKeepDraftAndSwitch: () => void;
   onDiscardAndSwitch: () => void;
   onSaveAndSwitch: () => void;
   agents: AgentInfo[];
+  commandPaletteAgents: AgentInfo[];
   selectedAgentId: AgentId;
   currentAgent: AgentInfo;
-  currentConfig: any;
+  currentConfig: AgentFullConfig;
   lastKnownGoodConfigs: Record<AgentId, LastKnownGoodConfigSnapshot>;
-  configs: any;
-  presets: any[];
-  lastBulkUpdate: any;
+  configs: Record<AgentId, AgentFullConfig>;
+  presets: ModelPresetSnapshot[];
+  lastBulkUpdate: SystemUpdateItem[];
+  commandPaletteExtraActions: CommandPaletteAction[];
   onSelectAgent: (id: AgentId) => void;
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: MainTab) => void;
   onSaveConfig: (restart: boolean) => void;
-  onDownloadSupportBundle: () => Promise<void>;
-  onDetectAll: () => Promise<void>;
-  onToggleTheme: () => void;
-  onToggleDensity: () => void;
-  onToggleMenuLayout: () => void;
-  isDark: boolean;
-  isCompact: boolean;
-  menuLayout: string;
-  onRestoreSnapshot: (cfg: any, label: string) => void;
-  onImportConfigs: (merged: any, bundle: any) => void;
-  onBindContainer: (agentId: AgentId, container: any) => Promise<void>;
+  onSaveCheckpoint?: (agentId: AgentId, label: string) => void;
+  onRestoreSnapshot: (cfg: AgentFullConfig, label: string) => void;
+  onImportConfigs: (
+    mergedAgents: Partial<Record<AgentId, AgentFullConfig>>,
+    bundle: ClawDockConfigBundle
+  ) => void;
+  onBindContainer: (agentId: AgentId, container: DiscoveredContainer) => Promise<void>;
   onUnbindContainer: (agentId: AgentId) => Promise<void>;
   onStartAgent: (agentId: AgentId) => Promise<void>;
+  operatorSession: OperatorSessionInfo | null;
+  tenants: TenantWorkspace[];
+  onSwitchTenant: (tenantId: string) => void;
+  onLogout: () => void;
+  onAddToast: (type: ToastKind, title: string, description?: string) => void;
+  toasts: ToastMessage[];
+  onDismissToast: (id: string) => void;
 }
 
 export const AppModals: React.FC<AppModalsProps> = ({
   isCommandPaletteOpen,
   onCloseCommandPalette,
   isSnapshotHistoryOpen,
+  onOpenSnapshotHistory,
   onCloseSnapshotHistory,
+  isPreSaveModalOpen,
+  onClosePreSaveModal,
   isConfigBundleOpen,
   onCloseConfigBundle,
   isShortcutsOpen,
@@ -84,20 +133,25 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onCloseDiscovery,
   isBulkUpdateSummaryOpen,
   onCloseBulkUpdateSummary,
+  isProfileOpen,
+  onCloseProfile,
   saveConfirmationState,
   onCloseSaveConfirmation,
   onToggleWebhookNotifications,
   onSaveFileOnly,
   onAuthorizeAndExecute,
+  onRollbackSaveConfig,
   restartConfirmationState,
   onCancelRestart,
   onConfirmRestart,
   pendingAgentSwitch,
+  changedEntries,
   onCancelAgentSwitch,
   onKeepDraftAndSwitch,
   onDiscardAndSwitch,
   onSaveAndSwitch,
   agents,
+  commandPaletteAgents,
   selectedAgentId,
   currentAgent,
   currentConfig,
@@ -105,185 +159,140 @@ export const AppModals: React.FC<AppModalsProps> = ({
   configs,
   presets,
   lastBulkUpdate,
+  commandPaletteExtraActions,
   onSelectAgent,
   onNavigateTab,
   onSaveConfig,
-  onDownloadSupportBundle,
-  onDetectAll,
-  onToggleTheme,
-  onToggleDensity,
-  onToggleMenuLayout,
-  isDark,
-  isCompact,
-  menuLayout,
+  onSaveCheckpoint,
   onRestoreSnapshot,
   onImportConfigs,
   onBindContainer,
   onUnbindContainer,
   onStartAgent,
+  operatorSession,
+  tenants,
+  onSwitchTenant,
+  onLogout,
+  onAddToast,
+  toasts,
+  onDismissToast,
 }) => {
   return (
-    <Suspense fallback={null}>
-      <ContainerDiscoveryModal
-        isOpen={isDiscoveryOpen}
-        onClose={onCloseDiscovery}
-        agents={agents}
-        onBindContainer={onBindContainer}
-        onUnbindContainer={onUnbindContainer}
-        onStartAgent={onStartAgent}
-      />
-
-      {saveConfirmationState?.isOpen && (
-        <AuthorizeContainerModal
-          state={saveConfirmationState}
-          onClose={onCloseSaveConfirmation}
-          onToggleWebhookNotifications={onToggleWebhookNotifications}
-          onSaveFileOnly={onSaveFileOnly}
-          onAuthorizeAndExecute={onAuthorizeAndExecute}
-          onOpenHistory={onCloseSnapshotHistory}
+    <>
+      <Suspense fallback={null}>
+        <ContainerDiscoveryModal
+          isOpen={isDiscoveryOpen}
+          onClose={onCloseDiscovery}
+          agents={agents}
+          onBindContainer={onBindContainer}
+          onUnbindContainer={onUnbindContainer}
+          onStartAgent={onStartAgent}
         />
-      )}
 
-      <ConfigSnapshotHistoryModal
-        isOpen={isSnapshotHistoryOpen}
-        agentId={selectedAgentId}
-        agentName={currentAgent?.name || selectedAgentId}
-        currentConfig={currentConfig}
-        lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
-        onClose={onCloseSnapshotHistory}
-        onRestoreSnapshot={onRestoreSnapshot}
-      />
+        {saveConfirmationState?.isOpen && (
+          <AuthorizeContainerModal
+            state={saveConfirmationState}
+            onClose={onCloseSaveConfirmation}
+            onToggleWebhookNotifications={onToggleWebhookNotifications}
+            onSaveFileOnly={onSaveFileOnly}
+            onAuthorizeAndExecute={onAuthorizeAndExecute}
+            onRollbackConfig={onRollbackSaveConfig}
+            onOpenHistory={() => {
+              onCloseSaveConfirmation();
+              onOpenSnapshotHistory();
+            }}
+          />
+        )}
 
-      <UnsavedChangesModal
-        isOpen={Boolean(pendingAgentSwitch)}
-        currentAgentName={currentAgent?.name || selectedAgentId}
-        targetAgentName={
-          agents.find((ag) => ag.id === pendingAgentSwitch?.targetAgentId)?.name ||
-          pendingAgentSwitch?.targetAgentId ||
-          ''
-        }
-        changedEntries={[]}
-        onCancel={onCancelAgentSwitch}
-        onKeepDraftAndSwitch={onKeepDraftAndSwitch}
-        onDiscardAndSwitch={onDiscardAndSwitch}
-        onSaveAndSwitch={onSaveAndSwitch}
-      />
-
-      <CommandPaletteModal
-        isOpen={isCommandPaletteOpen}
-        onClose={onCloseCommandPalette}
-        agents={agents}
-        selectedAgentId={selectedAgentId}
-        onSelectAgent={onSelectAgent}
-        onNavigateTab={onNavigateTab}
-        extraActions={[
-          {
-            id: 'action-save-active-config',
-            label: `Save ${currentAgent?.name || 'Agent'} Configuration`,
-            subtitle: 'Run pre-flight checks and review diff (Ctrl/Cmd+S)',
-            group: 'Actions',
-            keywords: 'save apply commit shortcut diff',
-            onSelect: () => onSaveConfig(true),
-          },
-          {
-            id: 'action-snapshot-history',
-            label: 'Open Snapshot History',
-            subtitle: `Browse & diff saved snapshots for ${currentAgent?.name || selectedAgentId}`,
-            group: 'Actions',
-            keywords: 'history rollback snapshot restore diff',
-            onSelect: onCloseSnapshotHistory,
-          },
-          {
-            id: 'action-config-backup',
-            label: 'Export / Import Config Backup',
-            subtitle: 'Secret-redacted JSON bundle for all agents (Ctrl/Cmd+Shift+B)',
-            group: 'Actions',
-            keywords: 'backup export import json bundle redact',
-            onSelect: onCloseConfigBundle,
-          },
-          {
-            id: 'action-keyboard-shortcuts',
-            label: 'Keyboard Shortcuts',
-            subtitle: 'View quick agent switching and editing shortcuts (?)',
-            group: 'Actions',
-            keywords: 'shortcuts keyboard hotkeys help',
-            onSelect: onCloseShortcuts,
-          },
-          {
-            id: 'action-open-fleet-matrix',
-            label: 'Open Fleet Matrix',
-            subtitle: 'Compare health, pre-flight status, and unsaved drift across all agents',
-            group: 'Actions',
-            keywords: 'fleet matrix health drift bulk overview',
-            onSelect: () => onNavigateTab('fleet'),
-          },
-          {
-            id: 'action-download-support-bundle',
-            label: 'Download Support Bundle',
-            subtitle: 'Redacted diagnostic JSON bundle with configs, drift, and logs',
-            group: 'Actions',
-            keywords: 'diagnostic support bundle export logs redact',
-            onSelect: () => void onDownloadSupportBundle(),
-          },
-          {
-            id: 'action-refresh-fleet',
-            label: 'Refresh Agent Detection',
-            subtitle: 'Re-probe all four containers',
-            group: 'Actions',
-            keywords: 'detect status docker fleet',
-            onSelect: () => void onDetectAll(),
-          },
-          {
-            id: 'action-toggle-theme',
-            label: 'Toggle Theme',
-            subtitle: isDark ? 'Switch to light theme' : 'Switch to dark theme',
-            group: 'Actions',
-            keywords: 'theme dark light appearance color mode',
-            onSelect: onToggleTheme,
-          },
-          {
-            id: 'action-toggle-compact-mode',
-            label: 'Toggle Compact Mode',
-            subtitle: isCompact ? 'Switch to comfortable density' : 'Switch to compact spacing',
-            group: 'Actions',
-            keywords: 'compact density spacing mode layout',
-            onSelect: onToggleDensity,
-          },
-          {
-            id: 'action-toggle-menu-layout',
-            label: 'Toggle Menu Layout',
-            subtitle: menuLayout === 'stacked' ? 'Dock bottom menu' : 'Stack menus at top',
-            group: 'Actions',
-            keywords: 'dock stack layout menu',
-            onSelect: onToggleMenuLayout,
-          },
-        ]}
-      />
-
-      {isBulkUpdateSummaryOpen && (
-        <BulkUpdateSummaryModal
-          isOpen={isBulkUpdateSummaryOpen}
-          onClose={onCloseBulkUpdateSummary}
-          updates={lastBulkUpdate}
+        <ConfigSnapshotHistoryModal
+          isOpen={isSnapshotHistoryOpen}
+          agentId={selectedAgentId}
+          agentName={currentAgent?.name || selectedAgentId}
+          currentConfig={currentConfig}
+          lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
+          onClose={onCloseSnapshotHistory}
+          onRestoreSnapshot={onRestoreSnapshot}
         />
-      )}
 
-      <RestartConfirmModal
-        state={restartConfirmationState}
-        onCancel={onCancelRestart}
-        onConfirm={onConfirmRestart}
-      />
+        <PreSaveValidationModal
+          isOpen={isPreSaveModalOpen}
+          agentId={selectedAgentId}
+          agentName={currentAgent?.name || selectedAgentId}
+          nextConfig={currentConfig}
+          baselineConfig={lastKnownGoodConfigs[selectedAgentId]}
+          isContainerRunning={currentAgent.status === 'running'}
+          restartContainer={true}
+          onClose={onClosePreSaveModal}
+          onSave={({ restartContainer, checkpointLabel }) => {
+            if (checkpointLabel && onSaveCheckpoint) {
+              onSaveCheckpoint(selectedAgentId, checkpointLabel);
+            }
+            onSaveConfig(restartContainer);
+          }}
+        />
 
-      <ConfigBundleModal
-        isOpen={isConfigBundleOpen}
-        onClose={onCloseConfigBundle}
-        configs={configs}
-        presets={presets}
-        onImportConfigs={onImportConfigs}
-      />
+        <UnsavedChangesModal
+          isOpen={Boolean(pendingAgentSwitch)}
+          currentAgentName={currentAgent?.name || selectedAgentId}
+          targetAgentName={
+            commandPaletteAgents.find((ag) => ag.id === pendingAgentSwitch?.targetAgentId)?.name ||
+            pendingAgentSwitch?.targetAgentId ||
+            ''
+          }
+          changedEntries={changedEntries}
+          onCancel={onCancelAgentSwitch}
+          onKeepDraftAndSwitch={onKeepDraftAndSwitch}
+          onDiscardAndSwitch={onDiscardAndSwitch}
+          onSaveAndSwitch={onSaveAndSwitch}
+        />
 
-      <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={onCloseShortcuts} />
-    </Suspense>
+        <CommandPaletteModal
+          isOpen={isCommandPaletteOpen}
+          onClose={onCloseCommandPalette}
+          agents={commandPaletteAgents}
+          selectedAgentId={selectedAgentId}
+          onSelectAgent={onSelectAgent}
+          onNavigateTab={onNavigateTab}
+          extraActions={commandPaletteExtraActions}
+        />
+
+        {isBulkUpdateSummaryOpen && (
+          <BulkUpdateSummaryModal
+            isOpen={isBulkUpdateSummaryOpen}
+            onClose={onCloseBulkUpdateSummary}
+            updates={lastBulkUpdate}
+          />
+        )}
+
+        <RestartConfirmModal
+          state={restartConfirmationState}
+          onCancel={onCancelRestart}
+          onConfirm={onConfirmRestart}
+        />
+
+        <ConfigBundleModal
+          isOpen={isConfigBundleOpen}
+          onClose={onCloseConfigBundle}
+          configs={configs}
+          presets={presets}
+          onImportConfigs={onImportConfigs}
+        />
+
+        <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={onCloseShortcuts} />
+
+        <OperatorProfileModal
+          isOpen={isProfileOpen}
+          onClose={onCloseProfile}
+          session={operatorSession}
+          tenants={tenants}
+          onSwitchTenant={onSwitchTenant}
+          onLogout={onLogout}
+          onAddToast={onAddToast}
+        />
+      </Suspense>
+
+      <ToastContainer toasts={toasts} onDismiss={onDismissToast} />
+    </>
   );
 };
 

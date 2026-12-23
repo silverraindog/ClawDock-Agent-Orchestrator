@@ -25,12 +25,26 @@ import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
 import { WebSocketShellConsole } from './terminal/WebSocketShellConsole';
 import { useAgentLogStream } from '../hooks/useDiagnosticsStreams';
+import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
+
+interface CiStatusPayload {
+  success?: boolean;
+  lastRunNumber?: number;
+  workflowName?: string;
+  commitMessage?: string;
+  latestRunPermalink?: string;
+  ghcrImageTag?: string;
+  dockerSize?: string;
+  ghcrPackageUrl?: string;
+  branch?: string;
+  commitSha?: string;
+}
 
 interface ConsoleTabProps {
   agent: AgentInfo;
   messages: ChatMessage[];
   execHistory: AgentExecResult[];
-  bulkOperationLogs: any[];
+  bulkOperationLogs: BulkOperationLog[];
   onSendMessage: (text: string) => void;
   onClearHistory: () => void;
   isThinking: boolean;
@@ -53,7 +67,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
   const [isBulkExpanded, setIsBulkExpanded] = useState(false);
   const [isCiExpanded, setIsCiExpanded] = useState(true);
-  const [ciStatus, setCiStatus] = useState<any>(null);
+  const [ciStatus, setCiStatus] = useState<CiStatusPayload | null>(null);
   const [consoleMode, setConsoleMode] = useState<'sandbox' | 'ws-shell'>('sandbox');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);

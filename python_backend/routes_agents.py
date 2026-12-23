@@ -94,13 +94,30 @@ def detect_agent(agent_id: str):
 
 
 @router.post("/api/agents/{agent_id}/install")
-def install_agent(agent_id: str):
-    return _m().docker_mgr.install_or_pull(agent_id)
+async def install_agent(agent_id: str, request: Request):
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
+    result = _m().docker_mgr.install_or_pull(agent_id, dry_run=dry_run)
+    if not result.get("success"):
+        return JSONResponse(status_code=result.get("statusCode", 503), content=result)
+    return result
 
 
 @router.post("/api/agents/{agent_id}/start")
-def start_agent(agent_id: str):
+async def start_agent(agent_id: str, request: Request):
     m = _m()
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
     if agent_id == "openclaw":
         gw = m._get_persisted_gateway_settings()
         m.sync_openclaw_gateway_config(
@@ -108,12 +125,22 @@ def start_agent(agent_id: str):
         )
     elif agent_id == "picoclaw":
         m._sanitize_picoclaw_runtime_configs_before_start()
-    return m.docker_mgr.start_container(agent_id)
+    result = m.docker_mgr.start_container(agent_id, dry_run=dry_run)
+    if not result.get("success"):
+        return JSONResponse(status_code=result.get("statusCode", 503), content=result)
+    return result
 
 
 @router.post("/api/agents/{agent_id}/restart")
-def restart_agent(agent_id: str):
+async def restart_agent(agent_id: str, request: Request):
     m = _m()
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
     if agent_id == "openclaw":
         gw = m._get_persisted_gateway_settings()
         m.sync_openclaw_gateway_config(
@@ -121,7 +148,10 @@ def restart_agent(agent_id: str):
         )
     elif agent_id == "picoclaw":
         m._sanitize_picoclaw_runtime_configs_before_start()
-    return m.docker_mgr.restart_container(agent_id)
+    result = m.docker_mgr.restart_container(agent_id, dry_run=dry_run)
+    if not result.get("success"):
+        return JSONResponse(status_code=result.get("statusCode", 503), content=result)
+    return result
 
 
 @router.api_route("/api/agents/{agent_id}/doctor-fix", methods=["GET", "POST", "PUT", "OPTIONS"])
@@ -159,8 +189,18 @@ def restart_all_containers():
 
 
 @router.post("/api/agents/{agent_id}/stop")
-def stop_agent(agent_id: str):
-    return _m().docker_mgr.stop_container(agent_id)
+async def stop_agent(agent_id: str, request: Request):
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
+    result = _m().docker_mgr.stop_container(agent_id, dry_run=dry_run)
+    if not result.get("success"):
+        return JSONResponse(status_code=result.get("statusCode", 503), content=result)
+    return result
 
 
 @router.get("/api/agents/all/configs")
@@ -748,6 +788,10 @@ async def execute_agent_command(agent_id: str, request: Request):
             body = {}
 
     command = body.get("command") or request.query_params.get("command")
+    dry_run = (
+        (isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1))
+        or request.query_params.get("dryRun") in ("true", "1")
+    )
     if not command:
         raise HTTPException(status_code=400, detail="A 'command' is required in the request body or query parameters.")
 
@@ -758,13 +802,15 @@ async def execute_agent_command(agent_id: str, request: Request):
         "hermes-agent": ["hermes-agent-core", "hermes-agent"],
         "zeroclaw": ["zeroclaw-daemon", "zeroclaw"],
         "openclaw": ["openclaw-gateway", "openclaw-hub", "openclaw"],
-        "picoclaw": ["picoclaw-edge", "picoclaw"],
+        "picoclaw": ["picoclaw-launcher", "picoclaw-edge", "picoclaw"],
     }.get(agent_id, [agent_id])
 
     target_container = ""
     container_running = False
+    socket_path = resolve_docker_socket_path()
+    has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
 
-    if os.path.exists(resolve_docker_socket_path()) or os.environ.get("DOCKER_HOST", "").startswith("tcp://"):
+    if has_socket:
         for c_name in container_candidates:
             try:
                 res = subprocess.run(
@@ -782,21 +828,57 @@ async def execute_agent_command(agent_id: str, request: Request):
                 pass
 
     if not container_running:
-        if "migrate" in trimmed_cmd:
-            simulated_output = f"[Simulated] Executing migration for {agent_id}...\n[Simulated] Database schema up to date."
-        elif "status" in trimmed_cmd:
-            simulated_output = f"[Simulated] {agent_id} status: active"
-        else:
-            simulated_output = f"[Simulated] Executed: {trimmed_cmd}"
+        if dry_run:
+            if "migrate" in trimmed_cmd:
+                simulated_output = f"[dry-run] Would execute migration for {agent_id}...\n[dry-run] Schema preview complete."
+            elif "status" in trimmed_cmd:
+                simulated_output = f"[dry-run] {agent_id} preview status: active"
+            else:
+                simulated_output = f"[dry-run] Simulated: {trimmed_cmd}"
 
-        return {
-            "success": True,
-            "agentId": agent_id,
-            "command": trimmed_cmd,
-            "output": simulated_output,
-            "isSimulated": True,
-            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        }
+            return {
+                "success": True,
+                "agentId": agent_id,
+                "command": trimmed_cmd,
+                "output": simulated_output,
+                "isSimulated": True,
+                "simulated": True,
+                "dryRun": True,
+                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            }
+
+        remediation = m.docker_mgr._docker_remediation_steps()
+        if not has_socket:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "agentId": agent_id,
+                    "command": trimmed_cmd,
+                    "output": "",
+                    "error": f"Docker control channel unavailable at {socket_path}; cannot execute '{trimmed_cmd}' without a live container or dryRun=true.",
+                    "remediation": remediation,
+                    "simulated": False,
+                    "isSimulated": False,
+                    "dryRun": False,
+                    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                },
+            )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "success": False,
+                "agentId": agent_id,
+                "command": trimmed_cmd,
+                "output": f"[Docker Engine Error] Container {agent_id} is stopped. Cannot execute: {trimmed_cmd}",
+                "error": f"Container for agent '{agent_id}' is not running. Start the container or pass dryRun=true.",
+                "remediation": remediation,
+                "simulated": False,
+                "isSimulated": False,
+                "dryRun": False,
+                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            },
+        )
 
     try:
         sanitized = trimmed_cmd.replace('"', '\\"')

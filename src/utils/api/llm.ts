@@ -32,12 +32,31 @@ export async function fetchProxyModels(
       };
     }
     const data = await res.json();
-    const modelsList: ModelOptionItem[] = Array.isArray(data?.models) && data.models.length > 0
-      ? data.models.map((m: any) =>
-          typeof m === 'string'
-            ? { value: m, label: m }
-            : { value: m.value || m.id || '', label: m.label || m.name || m.value || '', tag: m.tag, memoryUsage: m.memoryUsage, contextWindow: m.contextWindow }
-        )
+    interface RawProxyModelItem {
+      value?: string;
+      id?: string;
+      label?: string;
+      name?: string;
+      tag?: string;
+      memoryUsage?: string;
+      contextWindow?: number;
+    }
+    const rawModels: unknown[] = Array.isArray(data?.models) ? data.models : [];
+    const modelsList: ModelOptionItem[] = rawModels.length > 0
+      ? rawModels.map((item) => {
+          if (typeof item === 'string') {
+            return { value: item, label: item };
+          }
+          const m = (item && typeof item === 'object' ? item : {}) as RawProxyModelItem;
+          const val = m.value || m.id || '';
+          return {
+            value: val,
+            label: m.label || m.name || val,
+            tag: m.tag,
+            memoryUsage: m.memoryUsage,
+            contextWindow: m.contextWindow,
+          };
+        })
       : fallback;
     return {
       success: Boolean(data?.success ?? true),
@@ -45,13 +64,13 @@ export async function fetchProxyModels(
       rawModelNames: modelsList.map(m => m.value).filter(Boolean),
       isLiveProbed: Boolean(data?.isLiveProbed)
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       models: fallback,
       rawModelNames: fallback.map(m => m.value),
       isLiveProbed: false,
-      error: err?.message
+      error: err instanceof Error ? err.message : 'Unable to fetch proxy models'
     };
   }
 }
@@ -74,8 +93,11 @@ export async function testLLMConnection(
       error: data?.error || (data?.success ? undefined : data?.message),
       errorType: data?.errorType
     };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Connection test failed' };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Connection test failed',
+    };
   }
 }
 
@@ -101,8 +123,14 @@ export async function fetchLLMHealth(forceRefresh: boolean = false): Promise<LLM
 /**
  * Validate a model against the official catalog asynchronously.
  */
+export interface CatalogModelRef {
+  id?: string;
+  value?: string;
+  model?: string;
+}
+
 export async function validateModelAgainstCatalog(
-  model: any
+  model: CatalogModelRef | string | null | undefined
 ): Promise<{ valid: boolean; message?: string }> {
   if (!model || typeof model !== 'object') {
     return { valid: false, message: 'Invalid model object' };
@@ -114,8 +142,8 @@ export async function validateModelAgainstCatalog(
     if (catalog.length === 0) {
       return { valid: true, message: 'Catalog unavailable; skipped validation.' };
     }
-    const modelId = (model.id || model.value || model.model) as string;
-    const isValid = catalog.some((cat: any) => (cat.id || cat.value) === modelId);
+    const modelId = model.id || model.value || model.model || '';
+    const isValid = catalog.some((cat) => (cat.id || cat.value) === modelId);
     return {
       valid: isValid,
       message: isValid ? 'Model is in the official catalog' : 'Model not found in catalog'

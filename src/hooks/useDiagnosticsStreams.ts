@@ -112,8 +112,9 @@ function createSharedSseChannel<T>(url: string, eventName: string) {
               notify();
             }
           };
-        } catch (err: any) {
-          channel.lastError = err?.message || `Unable to open SSE stream ${url}`;
+        } catch (err: unknown) {
+          channel.lastError =
+            err instanceof Error ? err.message : `Unable to open SSE stream ${url}`;
           onUnavailable?.();
         }
       } else {
@@ -277,8 +278,10 @@ export function useDockerSocketLogsStream(limit = 50) {
         const nextLogs: StreamedDockerSocketLog[] = Array.isArray(data?.logs) ? data.logs : [];
         setLogs(nextLogs.slice(0, limit));
         dockerSocketLogsChannel.publish({ logs: nextLogs });
-      } catch (err: any) {
-        setError(err?.message || 'Failed to fetch Docker socket connection logs');
+      } catch (err: unknown) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to fetch Docker socket connection logs'
+        );
       } finally {
         setLoading(false);
         setProbing(false);
@@ -321,9 +324,9 @@ export function useLLMHealthStream() {
       } else {
         setError('Unable to fetch live LLM provider health status from /api/health.');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setHealthReport(null);
-      setError(err?.message || 'LLM health monitor failed to connect.');
+      setError(err instanceof Error ? err.message : 'LLM health monitor failed to connect.');
     } finally {
       setLoading(false);
       setRefreshing(false);

@@ -161,9 +161,10 @@ function subscribeSharedAgentSse(
           }
           notifyEntry(cur);
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         entry.status = 'unavailable';
-        entry.lastError = err?.message || 'Unable to connect SSE telemetry stream';
+        entry.lastError =
+          err instanceof Error ? err.message : 'Unable to connect SSE telemetry stream';
         notifyEntry(entry);
       }
     } else {
@@ -228,8 +229,8 @@ export function useAgentTelemetryStream(
         }
         setError(null);
       }
-    } catch (err: any) {
-      setError(err?.message || 'Unable to fetch container metrics');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch container metrics');
     } finally {
       setRefreshing(false);
     }

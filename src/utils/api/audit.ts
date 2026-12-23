@@ -82,7 +82,7 @@ export async function clearAuditLogs(): Promise<{ success: boolean; error?: stri
       return { success: false, error: data?.error || `HTTP ${res.status}` };
     }
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Network error' };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }

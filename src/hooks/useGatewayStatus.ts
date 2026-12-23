@@ -39,23 +39,48 @@ export function useGatewayStatus({
   });
   const [isSettingUpGateway, setIsSettingUpGateway] = useState(false);
 
+  interface GatewayCandidate {
+    mode?: string;
+    port?: number;
+    bind?: string;
+    auth?: { mode?: string; token?: string };
+    onboardedAt?: string;
+    [key: string]: unknown;
+  }
+
+  interface PersistenceGatewayEnvelope {
+    gateway?: GatewayCandidate;
+    configs?: {
+      openclaw?: {
+        gateway?: GatewayCandidate;
+      };
+    };
+    [key: string]: unknown;
+  }
+
   const logPersistenceStateForGatewayWrite = useCallback(
     async (
       contextLabel: string,
-      _attemptedPayload?: any
-    ): Promise<Record<string, any> | null> => {
-      let backendPersistence: Record<string, any> | null = null;
+      _attemptedPayload?: unknown
+    ): Promise<PersistenceGatewayEnvelope | null> => {
+      let backendPersistence: PersistenceGatewayEnvelope | null = null;
       try {
         const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
         if (res.ok) {
-          const json = await res.json().catch(() => null);
-          backendPersistence = json?.data ?? json ?? {};
+          const json = (await res.json().catch(() => null)) as
+            | { data?: PersistenceGatewayEnvelope }
+            | PersistenceGatewayEnvelope
+            | null;
+          backendPersistence =
+            json && typeof json === 'object' && 'data' in json && json.data
+              ? (json.data as PersistenceGatewayEnvelope)
+              : (json as PersistenceGatewayEnvelope | null) ?? {};
         }
       } catch (err) {
         console.warn(`[Gateway Defensive Check] [${contextLabel}] Failed to fetch /api/persistence:`, err);
       }
 
-      const localSnapshot = getLocalPersistence();
+      const localSnapshot = getLocalPersistence() as PersistenceGatewayEnvelope;
       const topMode = backendPersistence?.gateway?.mode;
       const ocMode = backendPersistence?.configs?.openclaw?.gateway?.mode;
       const isMissingOrClobbered =
@@ -181,8 +206,9 @@ export function useGatewayStatus({
           auto ? 'Gateway Auto-Onboarded' : 'Gateway Initialized',
           `Persisted gateway.mode="${savedGateway.mode}" to persistence.json and OpenClaw config.`
         );
-      } catch (err: any) {
-        const errMsg = err?.message || 'Unable to initialize gateway configuration';
+      } catch (err: unknown) {
+        const errMsg =
+          err instanceof Error ? err.message : 'Unable to initialize gateway configuration';
         setGatewayStatus((prev) => ({
           ...prev,
           checked: true,
@@ -223,8 +249,10 @@ export function useGatewayStatus({
         const openclawGateway = persistedData?.configs?.openclaw?.gateway;
         const statusPayload = statusRes && statusRes.ok ? await statusRes.json().catch(() => null) : null;
 
-        const pickGatewayWithMode = (...candidates: any[]) => {
-          const objects = candidates.filter((c) => c && typeof c === 'object' && !Array.isArray(c));
+        const pickGatewayWithMode = (...candidates: unknown[]): GatewayCandidate | null => {
+          const objects = candidates.filter(
+            (c): c is GatewayCandidate => Boolean(c && typeof c === 'object' && !Array.isArray(c))
+          );
           return objects.find((c) => typeof c.mode === 'string' && c.mode.trim().length > 0) || objects[0] || null;
         };
         const resolvedGateway = pickGatewayWithMode(topGateway, openclawGateway, statusPayload?.gateway);
@@ -327,7 +355,7 @@ export function useGatewayStatus({
             auto: true,
           });
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         setGatewayStatus({
           checked: true,
           modeExists: false,
@@ -336,7 +364,7 @@ export function useGatewayStatus({
           clobbered: true,
           port: 8082,
           bind: 'lan',
-          error: err?.message || 'Could not inspect persistence.json',
+          error: err instanceof Error ? err.message : 'Could not inspect persistence.json',
           message:
             "Gateway validation failed while inspecting persistence.json. Click 'Reset/Re-onboard' to initialize gateway.mode='local'.",
           lastCheckedAt: new Date().toISOString(),

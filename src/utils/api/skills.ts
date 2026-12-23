@@ -67,7 +67,7 @@ export async function fetchAgentInstalledSkills(agentId: AgentId): Promise<Agent
       lastSyncedAt: new Date().toISOString(),
       error: data?.error || `HTTP ${res.status}`,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     const fallback = DEFAULT_AGENT_INSTALLED_SKILLS[agentId] || [];
     return {
       success: false,
@@ -76,7 +76,7 @@ export async function fetchAgentInstalledSkills(agentId: AgentId): Promise<Agent
       skills: fallback,
       summary: summarizeSkillsList(fallback),
       lastSyncedAt: new Date().toISOString(),
-      error: err?.message || 'Failed to fetch agent installed skills',
+      error: err instanceof Error ? err.message : 'Failed to fetch agent installed skills',
     };
   }
 }
@@ -106,11 +106,11 @@ export async function upgradeAgentSkill(
       message: data?.message,
       error: data?.error || (!res.ok ? `Upgrade failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Skill upgrade request failed',
+      error: err instanceof Error ? err.message : 'Skill upgrade request failed',
     };
   }
 }
@@ -138,11 +138,11 @@ export async function reinstallAgentSkill(
       message: data?.message,
       error: data?.error || (!res.ok ? `Reinstall failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Skill reinstall request failed',
+      error: err instanceof Error ? err.message : 'Skill reinstall request failed',
     };
   }
 }
@@ -167,11 +167,11 @@ export async function upgradeAllAgentSkills(agentId: AgentId): Promise<AgentSkil
       message: data?.message,
       error: data?.error || (!res.ok ? `Batch upgrade failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Batch skill upgrade request failed',
+      error: err instanceof Error ? err.message : 'Batch skill upgrade request failed',
     };
   }
 }
@@ -208,11 +208,11 @@ export async function installSkillForAgent(
       message: data?.message,
       error: data?.error || (!res.ok ? `Install failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
-      error: err?.message || 'Install skill request failed',
+      error: err instanceof Error ? err.message : 'Install skill request failed',
     };
   }
 }
@@ -239,13 +239,13 @@ export async function uninstallSkillForAgent(
       message: data?.message,
       error: data?.error || (!res.ok ? `Uninstall failed (HTTP ${res.status})` : undefined),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       agentId,
       removedSkillId: undefined,
       skills: undefined,
-      error: err?.message || 'Uninstall skill request failed',
+      error: err instanceof Error ? err.message : 'Uninstall skill request failed',
     };
   }
 }
