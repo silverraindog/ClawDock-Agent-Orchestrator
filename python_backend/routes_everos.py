@@ -15,16 +15,21 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
 from starlette.responses import JSONResponse
 
 from everos_client import (
     call_everos_v2_api,
+    clear_everos_gateway_logs,
     fetch_remote_memories,
+    list_everos_gateway_logs,
     normalize_remote_memories,
     normalize_remote_skills,
     normalize_remote_tasks,
     probe_everos_daemon_health,
     resolve_everos_api_targets,
+    subscribe_everos_gateway_logs,
+    verify_everos_endpoints,
 )
 
 router = APIRouter(tags=["everos"])
@@ -467,6 +472,104 @@ async def update_everos_config(request: Request) -> Any:
         "config": _config_store,
         "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
     }
+
+
+@router.post("/api/everos/verify-endpoints")
+async def verify_everos_daemon_endpoints(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    raw_url = body.get("serverUrl")
+    candidate = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else _resolve_server_url(request)
+    check = resolve_everos_api_targets(candidate)
+    if not check.get("valid"):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "overallStatus": "offline",
+                "reachable": False,
+                "error": check.get("error", "Invalid serverUrl"),
+                "endpoints": [],
+            },
+        )
+    try:
+        timeout_ms = max(400, min(8000, int(body.get("timeoutMs", 2500))))
+    except (TypeError, ValueError):
+        timeout_ms = 2500
+    return await verify_everos_endpoints(check["baseUrl"], timeout_sec=timeout_ms / 1000.0)
+
+
+@router.get("/api/everos/gateway-logs")
+def get_everos_gateway_logs(
+    request: Request,
+    method: str = "",
+    outcome: str = "",
+    search: str = "",
+    limit: int = 80,
+) -> Dict[str, Any]:
+    result = list_everos_gateway_logs(method=method, outcome=outcome, search=search, limit=limit)
+    server_url = _resolve_server_url(request)
+    resolved = resolve_everos_api_targets(server_url)
+    return {
+        "success": True,
+        "logs": result["logs"],
+        "totalCount": result["totalCount"],
+        "serverUrl": server_url,
+        "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
+    }
+
+
+@router.get("/api/everos/gateway-logs/stream")
+async def stream_everos_gateway_logs(request: Request) -> StreamingResponse:
+    server_url = _resolve_server_url(request)
+    resolved = resolve_everos_api_targets(server_url)
+    queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=100)
+    loop = asyncio.get_running_loop()
+
+    def _on_event(entry: Dict[str, Any]) -> None:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, entry)
+        except Exception:
+            pass
+
+    unsubscribe = subscribe_everos_gateway_logs(_on_event)
+
+    async def _event_generator():
+        try:
+            snapshot = list_everos_gateway_logs(limit=80)
+            init_payload = json.dumps({
+                "success": True,
+                "logs": snapshot["logs"],
+                "totalCount": snapshot["totalCount"],
+                "serverUrl": server_url,
+                "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
+            })
+            yield f"event: gateway-snapshot\ndata: {init_payload}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    entry = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    ev_payload = json.dumps({
+                        "entry": entry,
+                        "totalCount": list_everos_gateway_logs(limit=1)["totalCount"],
+                    })
+                    yield f"event: gateway-event\ndata: {ev_payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield f": heartbeat {int(time.time() * 1000)}\n\n"
+        finally:
+            unsubscribe()
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.delete("/api/everos/gateway-logs")
+def clear_everos_gateway_logs_route() -> Dict[str, Any]:
+    cleared = clear_everos_gateway_logs()
+    return {"success": True, "cleared": cleared}
 
 
 def _filter_memories_local(items: List[Dict[str, Any]], bot: Optional[str], mem_type: Optional[str], search: Optional[str]) -> List[Dict[str, Any]]:

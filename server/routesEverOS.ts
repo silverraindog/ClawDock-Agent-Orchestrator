@@ -4,11 +4,15 @@ import path from 'path';
 import type { EverOSMemoryItem } from '../src/types';
 import {
   callEverosV2Api,
+  clearEverosGatewayLogs,
+  listEverosGatewayLogs,
   normalizeRemoteMemories,
   normalizeRemoteSkills,
   normalizeRemoteTasks,
   probeEverosDaemonHealth,
   resolveEverosApiTargets,
+  subscribeEverosGatewayLogs,
+  verifyEverosEndpoints,
 } from './everosClient';
 
 export interface EverOSBotSyncEntry {
@@ -531,6 +535,89 @@ export function createEverOSRouter(
       config: configStore,
       apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
     });
+  });
+
+  router.post('/api/everos/verify-endpoints', async (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const candidateUrl =
+      typeof body.serverUrl === 'string' && body.serverUrl.trim()
+        ? body.serverUrl.trim()
+        : configStore.serverUrl;
+    const check = resolveEverosApiTargets(candidateUrl);
+    if ('error' in check) {
+      return res.status(400).json({
+        success: false,
+        overallStatus: 'offline',
+        reachable: false,
+        error: check.error,
+        endpoints: [],
+      });
+    }
+    const rawTimeout = Number(body.timeoutMs ?? 2500);
+    const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(400, Math.min(8000, rawTimeout)) : 2500;
+    const report = await verifyEverosEndpoints(check.baseUrl, timeoutMs);
+    return res.json(report);
+  });
+
+  router.get('/api/everos/gateway-logs', (req, res) => {
+    const method = typeof req.query.method === 'string' ? req.query.method : '';
+    const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : '';
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 80;
+    const result = listEverosGatewayLogs({ method, outcome, search, limit });
+    const resolved = resolveEverosApiTargets(configStore.serverUrl);
+    return res.json({
+      success: true,
+      logs: result.logs,
+      totalCount: result.totalCount,
+      serverUrl: configStore.serverUrl,
+      apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
+    });
+  });
+
+  router.get('/api/everos/gateway-logs/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    let closed = false;
+    const snapshot = listEverosGatewayLogs({ limit: 80 });
+    const resolved = resolveEverosApiTargets(configStore.serverUrl);
+    res.write(
+      `event: gateway-snapshot\ndata: ${JSON.stringify({
+        success: true,
+        logs: snapshot.logs,
+        totalCount: snapshot.totalCount,
+        serverUrl: configStore.serverUrl,
+        apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
+      })}\n\n`
+    );
+
+    const unsubscribe = subscribeEverosGatewayLogs((entry) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: gateway-event\ndata: ${JSON.stringify({ entry, totalCount: listEverosGatewayLogs({ limit: 1 }).totalCount })}\n\n`);
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      closed = true;
+      unsubscribe();
+      clearInterval(heartbeat);
+    });
+  });
+
+  router.delete('/api/everos/gateway-logs', (_req, res) => {
+    const cleared = clearEverosGatewayLogs();
+    return res.json({ success: true, cleared });
   });
 
   router.get('/api/everos/memories', async (req, res) => {

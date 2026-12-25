@@ -110,6 +110,34 @@ class EverosV2ClientTests(unittest.TestCase):
             self.assertIn(("GET", "/health"), recorded_paths)
             self.assertIn(("POST", "/api/v2/memory/get"), recorded_paths)
             self.assertIn(("GET", "/api/v2/tasks"), recorded_paths)
+
+            everos_client.clear_everos_gateway_logs()
+            report = asyncio.run(everos_client.verify_everos_endpoints(url))
+            self.assertTrue(report["success"])
+            self.assertEqual(report["overallStatus"], "healthy")
+            self.assertEqual(report["reachableCount"], 5)
+            self.assertEqual(report["totalEndpoints"], 5)
+            self.assertIsInstance(report["avgLatencyMs"], int)
+
+            logs = everos_client.list_everos_gateway_logs(limit=20)
+            self.assertEqual(logs["totalCount"], 5)
+            everos_client.record_everos_gateway_event({
+                "method": "POST",
+                "endpointPath": "/api/v2/memory/search",
+                "targetUrl": f"{url}/api/v2/memory/search",
+                "operation": "memory_search",
+                "ok": True,
+                "status": 200,
+                "latencyMs": 14,
+                "requestPayload": {"api_key": "sk-secret-key", "query": "probe"},
+                "responsePayload": {"token": "Bearer secret-jwt"},
+                "error": None,
+            })
+            filtered = everos_client.list_everos_gateway_logs(search="probe")
+            self.assertEqual(filtered["logs"][0]["requestPayload"]["api_key"], "[REDACTED]")
+            self.assertEqual(filtered["logs"][0]["responsePayload"]["token"], "[REDACTED]")
+            cleared = everos_client.clear_everos_gateway_logs()
+            self.assertGreaterEqual(cleared, 6)
         finally:
             server.shutdown()
             server.server_close()

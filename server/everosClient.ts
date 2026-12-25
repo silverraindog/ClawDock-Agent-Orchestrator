@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { AgentId, AgentTaskItem, EverOSMemoryItem, EverOSMemoryType, EverOSSkillItem } from '../src/types';
+import { redactSensitiveData } from './middleware';
 
 export interface ValidatedEverosTargets {
   valid: true;
@@ -84,14 +86,196 @@ export interface EverosRemoteCallResult {
   error: string | null;
 }
 
+export interface EverosGatewayLogEntry {
+  id: string;
+  timestamp: string;
+  method: string;
+  endpointPath: string;
+  targetUrl: string;
+  operation: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  requestPayload: unknown;
+  responsePayload: unknown;
+  error: string | null;
+}
+
+export interface EverosEndpointCheckResult {
+  id: string;
+  label: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  url: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number | null;
+  error: string | null;
+  responsePreview: unknown;
+}
+
+export interface EverosVerificationReport {
+  success: boolean;
+  overallStatus: 'healthy' | 'degraded' | 'offline';
+  reachable: boolean;
+  serverUrl: string;
+  apiBase: string;
+  checkedAt: string;
+  reachableCount: number;
+  totalEndpoints: number;
+  avgLatencyMs: number | null;
+  maxLatencyMs: number | null;
+  error: string | null;
+  endpoints: EverosEndpointCheckResult[];
+}
+
+const MAX_GATEWAY_LOG_ENTRIES = 120;
+const gatewayLogsBuffer: EverosGatewayLogEntry[] = [];
+const gatewayLogListeners = new Set<(entry: EverosGatewayLogEntry) => void>();
+
+function boundPayloadDepthAndSize(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === 'string') {
+    return value.length > 2000 ? `${value.slice(0, 2000)}… (${value.length} chars)` : value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (depth >= 5) return '[Truncated nested object]';
+  if (Array.isArray(value)) {
+    const sliced = value.slice(0, 20).map((item) => boundPayloadDepthAndSize(item, depth + 1));
+    if (value.length > 20) {
+      sliced.push(`… (+${value.length - 20} more items)`);
+    }
+    return sliced;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>);
+    for (const [key, val] of entries.slice(0, 30)) {
+      out[key] = boundPayloadDepthAndSize(val, depth + 1);
+    }
+    if (entries.length > 30) {
+      out._truncatedKeys = entries.length - 30;
+    }
+    return out;
+  }
+  return String(value).slice(0, 500);
+}
+
+function sanitizeGatewayPayload(value: unknown): unknown {
+  if (value === undefined) return null;
+  try {
+    const redacted = redactSensitiveData(value);
+    return boundPayloadDepthAndSize(redacted);
+  } catch {
+    return '[Unserializable payload]';
+  }
+}
+
+function inferOperationName(method: string, pathname: string, explicit?: string): string {
+  if (explicit) return explicit;
+  if (pathname.endsWith('/health')) return 'health_probe';
+  if (pathname.endsWith('/memory/get')) return 'memory_get';
+  if (pathname.endsWith('/memory/add')) return 'memory_add';
+  if (pathname.endsWith('/memory/search')) return 'memory_search';
+  if (pathname.endsWith('/memory/delete_by_ids') || pathname.endsWith('/memory/delete')) return 'memory_delete';
+  if (pathname.endsWith('/ome/trigger')) return 'ome_trigger';
+  if (pathname.endsWith('/cascade/quiesce')) return 'cascade_quiesce';
+  if (pathname.endsWith('/tasks')) return 'tasks_list';
+  return `${method.toLowerCase()}_${pathname.replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9]+/g, '_') || 'root'}`;
+}
+
+export function recordEverosGatewayEvent(entry: Omit<EverosGatewayLogEntry, 'id' | 'timestamp'>): EverosGatewayLogEntry {
+  const sanitized: EverosGatewayLogEntry = {
+    ...entry,
+    id: `evg_${crypto.randomUUID().slice(0, 12)}`,
+    timestamp: new Date().toISOString(),
+    targetUrl: String(redactSensitiveData(entry.targetUrl)),
+    requestPayload: sanitizeGatewayPayload(entry.requestPayload),
+    responsePayload: sanitizeGatewayPayload(entry.responsePayload),
+    error: entry.error ? String(redactSensitiveData(entry.error)).slice(0, 240) : null,
+  };
+  gatewayLogsBuffer.unshift(sanitized);
+  if (gatewayLogsBuffer.length > MAX_GATEWAY_LOG_ENTRIES) {
+    gatewayLogsBuffer.length = MAX_GATEWAY_LOG_ENTRIES;
+  }
+  for (const listener of gatewayLogListeners) {
+    try {
+      listener(sanitized);
+    } catch {
+      // ignore disconnected listener errors
+    }
+  }
+  return sanitized;
+}
+
+export function listEverosGatewayLogs(filters: {
+  method?: string;
+  outcome?: string;
+  search?: string;
+  limit?: number;
+} = {}): { logs: EverosGatewayLogEntry[]; totalCount: number } {
+  let items = [...gatewayLogsBuffer];
+  const methodFilter = String(filters.method || '').trim().toUpperCase();
+  if (methodFilter && methodFilter !== 'ALL') {
+    items = items.filter((item) => item.method === methodFilter);
+  }
+  const outcomeFilter = String(filters.outcome || '').trim().toLowerCase();
+  if (outcomeFilter === 'ok' || outcomeFilter === 'success') {
+    items = items.filter((item) => item.ok);
+  } else if (outcomeFilter === 'error' || outcomeFilter === 'errors') {
+    items = items.filter((item) => !item.ok);
+  }
+  const searchFilter = String(filters.search || '').trim().toLowerCase();
+  if (searchFilter) {
+    items = items.filter((item) => {
+      const hay = `${item.endpointPath} ${item.operation} ${item.error || ''} ${JSON.stringify(item.requestPayload ?? '')} ${JSON.stringify(item.responsePayload ?? '')}`.toLowerCase();
+      return hay.includes(searchFilter);
+    });
+  }
+  const rawLimit = Number(filters.limit ?? 80);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(MAX_GATEWAY_LOG_ENTRIES, rawLimit)) : 80;
+  return {
+    logs: items.slice(0, limit),
+    totalCount: gatewayLogsBuffer.length,
+  };
+}
+
+export function clearEverosGatewayLogs(): number {
+  const count = gatewayLogsBuffer.length;
+  gatewayLogsBuffer.length = 0;
+  return count;
+}
+
+export function subscribeEverosGatewayLogs(listener: (entry: EverosGatewayLogEntry) => void): () => void {
+  gatewayLogListeners.add(listener);
+  return () => {
+    gatewayLogListeners.delete(listener);
+  };
+}
+
 export async function callEverosHttp(
   url: string,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; timeoutMs?: number } = {}
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: unknown;
+    timeoutMs?: number;
+    operation?: string;
+    skipGatewayLog?: boolean;
+  } = {}
 ): Promise<EverosRemoteCallResult> {
+  const method = init.method || 'GET';
   const timeoutMs = init.timeoutMs ?? 4000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
+  let endpointPath = url;
+  try {
+    endpointPath = new URL(url).pathname || '/';
+  } catch {
+    endpointPath = url;
+  }
+  const operation = inferOperationName(method, endpointPath, init.operation);
+
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
     let serializedBody: string | undefined;
@@ -100,7 +284,7 @@ export async function callEverosHttp(
       serializedBody = JSON.stringify(init.body);
     }
     const res = await fetch(url, {
-      method: init.method || 'GET',
+      method,
       headers,
       ...(serializedBody !== undefined ? { body: serializedBody } : {}),
       redirect: 'manual',
@@ -122,7 +306,7 @@ export async function callEverosHttp(
         (parsedData && typeof parsedData === 'object' && (parsedData.detail || parsedData.error || parsedData.message)) ||
         (typeof parsedData === 'string' && parsedData.slice(0, 160)) ||
         `HTTP ${res.status}`;
-      return {
+      const result: EverosRemoteCallResult = {
         ok: false,
         status: res.status,
         url,
@@ -130,8 +314,23 @@ export async function callEverosHttp(
         data: parsedData,
         error: String(detail),
       };
+      if (!init.skipGatewayLog) {
+        recordEverosGatewayEvent({
+          method,
+          endpointPath,
+          targetUrl: url,
+          operation,
+          ok: false,
+          status: res.status,
+          latencyMs,
+          requestPayload: init.body ?? null,
+          responsePayload: parsedData,
+          error: result.error,
+        });
+      }
+      return result;
     }
-    return {
+    const result: EverosRemoteCallResult = {
       ok: true,
       status: res.status,
       url,
@@ -139,6 +338,21 @@ export async function callEverosHttp(
       data: parsedData,
       error: null,
     };
+    if (!init.skipGatewayLog) {
+      recordEverosGatewayEvent({
+        method,
+        endpointPath,
+        targetUrl: url,
+        operation,
+        ok: true,
+        status: res.status,
+        latencyMs,
+        requestPayload: init.body ?? null,
+        responsePayload: parsedData,
+        error: null,
+      });
+    }
+    return result;
   } catch (err: any) {
     clearTimeout(timer);
     const latencyMs = Math.max(1, Date.now() - startedAt);
@@ -146,6 +360,20 @@ export async function callEverosHttp(
       err?.name === 'AbortError'
         ? `Timed out connecting to ${url}`
         : String(err?.cause?.message || err?.message || `Failed to connect to ${url}`).slice(0, 180);
+    if (!init.skipGatewayLog) {
+      recordEverosGatewayEvent({
+        method,
+        endpointPath,
+        targetUrl: url,
+        operation,
+        ok: false,
+        status: null,
+        latencyMs,
+        requestPayload: init.body ?? null,
+        responsePayload: null,
+        error: detail,
+      });
+    }
     return {
       ok: false,
       status: null,
@@ -220,7 +448,13 @@ export async function probeEverosDaemonHealth(
 export async function callEverosV2Api(
   serverUrl: string,
   endpointPath: string,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; timeoutMs?: number } = {}
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: unknown;
+    timeoutMs?: number;
+    operation?: string;
+    skipGatewayLog?: boolean;
+  } = {}
 ): Promise<EverosRemoteCallResult & { apiBase: string }> {
   const targets = resolveEverosApiTargets(serverUrl);
   if ('error' in targets) {
@@ -238,6 +472,167 @@ export async function callEverosV2Api(
   const fullUrl = `${targets.apiBase}${suffix}`;
   const res = await callEverosHttp(fullUrl, init);
   return { ...res, apiBase: targets.apiBase };
+}
+
+export async function verifyEverosEndpoints(
+  serverUrl: string,
+  timeoutMs = 2500
+): Promise<EverosVerificationReport> {
+  const checkedAt = new Date().toISOString();
+  const targets = resolveEverosApiTargets(serverUrl);
+  if ('error' in targets) {
+    return {
+      success: false,
+      overallStatus: 'offline',
+      reachable: false,
+      serverUrl: String(serverUrl || ''),
+      apiBase: '',
+      checkedAt,
+      reachableCount: 0,
+      totalEndpoints: 0,
+      avgLatencyMs: null,
+      maxLatencyMs: null,
+      error: targets.error,
+      endpoints: [],
+    };
+  }
+
+  const healthUrl = targets.healthCandidates[0] || `${targets.origin}/health`;
+  const healthPath = new URL(healthUrl).pathname || '/health';
+  const apiPathPrefix = new URL(targets.apiBase).pathname.replace(/\/+$/, '') || '/api/v2';
+
+  const specs: Array<{
+    id: string;
+    label: string;
+    method: 'GET' | 'POST';
+    path: string;
+    url: string;
+    operation: string;
+    body?: unknown;
+  }> = [
+    {
+      id: 'health',
+      label: 'Daemon Health Check',
+      method: 'GET',
+      path: healthPath,
+      url: healthUrl,
+      operation: 'verify_health',
+    },
+    {
+      id: 'tasks',
+      label: 'OME Task Queue',
+      method: 'GET',
+      path: `${apiPathPrefix}/tasks`,
+      url: `${targets.apiBase}/tasks`,
+      operation: 'verify_tasks',
+    },
+    {
+      id: 'memory_episode',
+      label: 'Episode Track Read',
+      method: 'POST',
+      path: `${apiPathPrefix}/memory/get`,
+      url: `${targets.apiBase}/memory/get`,
+      operation: 'verify_memory_episode',
+      body: {
+        memory_type: 'episode',
+        user_id: 'default',
+        app_id: 'clawdock',
+        project_id: 'default',
+        page: 1,
+        page_size: 1,
+      },
+    },
+    {
+      id: 'memory_skill',
+      label: 'Skill Track Read',
+      method: 'POST',
+      path: `${apiPathPrefix}/memory/get`,
+      url: `${targets.apiBase}/memory/get`,
+      operation: 'verify_memory_skill',
+      body: {
+        memory_type: 'agent_skill',
+        agent_id: 'hermes-agent',
+        app_id: 'clawdock',
+        project_id: 'default',
+        page: 1,
+        page_size: 1,
+      },
+    },
+    {
+      id: 'memory_search',
+      label: 'Hybrid mRAG Search',
+      method: 'POST',
+      path: `${apiPathPrefix}/memory/search`,
+      url: `${targets.apiBase}/memory/search`,
+      operation: 'verify_memory_search',
+      body: {
+        query: 'healthcheck',
+        method: 'hybrid',
+        retrieve_method: 'hybrid',
+        top_k: 1,
+        app_id: 'clawdock',
+      },
+    },
+  ];
+
+  const endpoints = await Promise.all(
+    specs.map(async (spec): Promise<EverosEndpointCheckResult> => {
+      const res = await callEverosHttp(spec.url, {
+        method: spec.method,
+        body: spec.body,
+        timeoutMs,
+        operation: spec.operation,
+      });
+      return {
+        id: spec.id,
+        label: spec.label,
+        method: spec.method,
+        path: spec.path,
+        url: spec.url,
+        ok: res.ok,
+        status: res.status,
+        latencyMs: res.latencyMs,
+        error: res.error,
+        responsePreview: sanitizeGatewayPayload(res.data),
+      };
+    })
+  );
+
+  const reachableCount = endpoints.filter((ep) => ep.ok).length;
+  const okLatencies = endpoints
+    .filter((ep) => ep.ok && typeof ep.latencyMs === 'number')
+    .map((ep) => ep.latencyMs as number);
+  const allLatencies = endpoints
+    .filter((ep) => typeof ep.latencyMs === 'number')
+    .map((ep) => ep.latencyMs as number);
+  const metricPool = okLatencies.length > 0 ? okLatencies : allLatencies;
+  const avgLatencyMs =
+    metricPool.length > 0
+      ? Math.round(metricPool.reduce((acc, v) => acc + v, 0) / metricPool.length)
+      : null;
+  const maxLatencyMs = metricPool.length > 0 ? Math.max(...metricPool) : null;
+
+  const overallStatus: EverosVerificationReport['overallStatus'] =
+    reachableCount === endpoints.length
+      ? 'healthy'
+      : reachableCount > 0
+        ? 'degraded'
+        : 'offline';
+
+  return {
+    success: true,
+    overallStatus,
+    reachable: reachableCount > 0,
+    serverUrl: targets.baseUrl,
+    apiBase: targets.apiBase,
+    checkedAt,
+    reachableCount,
+    totalEndpoints: endpoints.length,
+    avgLatencyMs,
+    maxLatencyMs,
+    error: reachableCount === 0 ? endpoints.find((ep) => ep.error)?.error || 'EverOS daemon unreachable' : null,
+    endpoints,
+  };
 }
 
 function mapRemoteMemoryType(rawType: unknown): EverOSMemoryType {

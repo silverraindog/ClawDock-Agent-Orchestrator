@@ -474,6 +474,49 @@ export interface EverOSStats {
   lastSyncTime: string;
 }
 
+export interface EverosEndpointCheckResult {
+  id: string;
+  label: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  url: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number | null;
+  error: string | null;
+  responsePreview: unknown;
+}
+
+export interface EverosVerificationReport {
+  success: boolean;
+  overallStatus: 'healthy' | 'degraded' | 'offline';
+  reachable: boolean;
+  serverUrl: string;
+  apiBase: string;
+  checkedAt: string;
+  reachableCount: number;
+  totalEndpoints: number;
+  avgLatencyMs: number | null;
+  maxLatencyMs: number | null;
+  error: string | null;
+  endpoints: EverosEndpointCheckResult[];
+}
+
+export interface EverosGatewayLogEntry {
+  id: string;
+  timestamp: string;
+  method: string;
+  endpointPath: string;
+  targetUrl: string;
+  operation: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  requestPayload: unknown;
+  responsePayload: unknown;
+  error: string | null;
+}
+
 export interface AgentTaskItem {
   id: string;
   title: string;

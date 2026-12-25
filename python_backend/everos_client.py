@@ -6,8 +6,10 @@ import asyncio
 import datetime
 import ipaddress
 import json
+import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 try:
@@ -113,14 +115,171 @@ def _call_everos_http_urllib(
             return err.code, raw
 
 
+_MAX_GATEWAY_LOG_ENTRIES = 120
+_gateway_logs_buffer: List[Dict[str, Any]] = []
+_gateway_log_listeners: set[Callable[[Dict[str, Any]], None]] = set()
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(token|secret|apikey|api_key|password|passphrase|routing_key|vaultSecret|authorization|proxy-authorization|auth_token|private_key|cookie|set-cookie)",
+    re.IGNORECASE,
+)
+_SECRET_VALUE_PATTERNS = [
+    (re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\b(sk-(?:ant-|or-|proj-)?)[A-Za-z0-9_-]{12,}"), r"\1[REDACTED]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}"), "[REDACTED]"),
+    (re.compile(r"\b(gh[pousr]_)[A-Za-z0-9_]{16,}"), r"\1[REDACTED]"),
+    (re.compile(r"\b(xox[baprs]-)[A-Za-z0-9-]{12,}"), r"\1[REDACTED]"),
+    (re.compile(r"([?&](?:key|api_key|apikey|token|access_token|secret)=)[^&\s]+", re.IGNORECASE), r"\1[REDACTED]"),
+]
+
+
+def _redact_text(text: str) -> str:
+    out = text
+    for pattern, repl in _SECRET_VALUE_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def _sanitize_gateway_payload(value: Any, depth: int = 0) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        redacted = _redact_text(value)
+        return f"{redacted[:2000]}… ({len(redacted)} chars)" if len(redacted) > 2000 else redacted
+    if isinstance(value, (bool, int, float)):
+        return value
+    if depth >= 5:
+        return "[Truncated nested object]"
+    if isinstance(value, list):
+        sliced = [_sanitize_gateway_payload(item, depth + 1) for item in value[:20]]
+        if len(value) > 20:
+            sliced.append(f"… (+{len(value) - 20} more items)")
+        return sliced
+    if isinstance(value, dict):
+        out: Dict[str, Any] = {}
+        items = list(value.items())
+        for key, val in items[:30]:
+            k_str = str(key)
+            if _SENSITIVE_KEY_RE.search(k_str):
+                out[k_str] = "[REDACTED]"
+            else:
+                out[k_str] = _sanitize_gateway_payload(val, depth + 1)
+        if len(items) > 30:
+            out["_truncatedKeys"] = len(items) - 30
+        return out
+    return _redact_text(str(value))[:500]
+
+
+def _infer_operation_name(method: str, pathname: str, explicit: Optional[str] = None) -> str:
+    if explicit:
+        return explicit
+    if pathname.endswith("/health"):
+        return "health_probe"
+    if pathname.endswith("/memory/get"):
+        return "memory_get"
+    if pathname.endswith("/memory/add"):
+        return "memory_add"
+    if pathname.endswith("/memory/search"):
+        return "memory_search"
+    if pathname.endswith("/memory/delete_by_ids") or pathname.endswith("/memory/delete"):
+        return "memory_delete"
+    if pathname.endswith("/ome/trigger"):
+        return "ome_trigger"
+    if pathname.endswith("/cascade/quiesce"):
+        return "cascade_quiesce"
+    if pathname.endswith("/tasks"):
+        return "tasks_list"
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", pathname.strip("/")) or "root"
+    return f"{method.lower()}_{cleaned}"
+
+
+def record_everos_gateway_event(entry: Dict[str, Any]) -> Dict[str, Any]:
+    sanitized = {
+        **entry,
+        "id": f"evg_{uuid.uuid4().hex[:12]}",
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "targetUrl": _redact_text(str(entry.get("targetUrl") or "")),
+        "requestPayload": _sanitize_gateway_payload(entry.get("requestPayload")),
+        "responsePayload": _sanitize_gateway_payload(entry.get("responsePayload")),
+        "error": _redact_text(str(entry["error"]))[:240] if entry.get("error") else None,
+    }
+    _gateway_logs_buffer.insert(0, sanitized)
+    if len(_gateway_logs_buffer) > _MAX_GATEWAY_LOG_ENTRIES:
+        del _gateway_logs_buffer[_MAX_GATEWAY_LOG_ENTRIES:]
+    for listener in list(_gateway_log_listeners):
+        try:
+            listener(sanitized)
+        except Exception:
+            pass
+    return sanitized
+
+
+def list_everos_gateway_logs(
+    method: str = "",
+    outcome: str = "",
+    search: str = "",
+    limit: int = 80,
+) -> Dict[str, Any]:
+    items = list(_gateway_logs_buffer)
+    m_filter = method.strip().upper()
+    if m_filter and m_filter != "ALL":
+        items = [item for item in items if item.get("method") == m_filter]
+    o_filter = outcome.strip().lower()
+    if o_filter in ("ok", "success"):
+        items = [item for item in items if item.get("ok")]
+    elif o_filter in ("error", "errors"):
+        items = [item for item in items if not item.get("ok")]
+    s_filter = search.strip().lower()
+    if s_filter:
+        filtered: List[Dict[str, Any]] = []
+        for item in items:
+            hay = " ".join([
+                str(item.get("endpointPath") or ""),
+                str(item.get("operation") or ""),
+                str(item.get("error") or ""),
+                json.dumps(item.get("requestPayload"), default=str),
+                json.dumps(item.get("responsePayload"), default=str),
+            ]).lower()
+            if s_filter in hay:
+                filtered.append(item)
+        items = filtered
+    bounded_limit = max(1, min(_MAX_GATEWAY_LOG_ENTRIES, int(limit or 80)))
+    return {
+        "logs": items[:bounded_limit],
+        "totalCount": len(_gateway_logs_buffer),
+    }
+
+
+def clear_everos_gateway_logs() -> int:
+    count = len(_gateway_logs_buffer)
+    _gateway_logs_buffer.clear()
+    return count
+
+
+def subscribe_everos_gateway_logs(listener: Callable[[Dict[str, Any]], None]) -> Callable[[], None]:
+    _gateway_log_listeners.add(listener)
+
+    def _unsub() -> None:
+        _gateway_log_listeners.discard(listener)
+
+    return _unsub
+
+
 async def call_everos_http(
     url: str,
     method: str = "GET",
     body: Optional[Any] = None,
     timeout_sec: float = 4.0,
+    operation: Optional[str] = None,
+    skip_gateway_log: bool = False,
 ) -> Dict[str, Any]:
     started = time.monotonic()
     headers = {"Accept": "application/json"}
+    try:
+        endpoint_path = urlsplit(url).path or "/"
+    except Exception:
+        endpoint_path = url
+    op_name = _infer_operation_name(method, endpoint_path, operation)
     try:
         if httpx is not None:
             async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
@@ -147,14 +306,41 @@ async def call_everos_http(
                 detail = parsed_data.get("detail") or parsed_data.get("error") or parsed_data.get("message")
             elif isinstance(parsed_data, str) and parsed_data.strip():
                 detail = parsed_data.strip()[:160]
+            err_msg = str(detail or f"HTTP {status_code}")
+            if not skip_gateway_log:
+                record_everos_gateway_event({
+                    "method": method,
+                    "endpointPath": endpoint_path,
+                    "targetUrl": url,
+                    "operation": op_name,
+                    "ok": False,
+                    "status": status_code,
+                    "latencyMs": latency_ms,
+                    "requestPayload": body,
+                    "responsePayload": parsed_data,
+                    "error": err_msg,
+                })
             return {
                 "ok": False,
                 "status": status_code,
                 "url": url,
                 "latencyMs": latency_ms,
                 "data": parsed_data,
-                "error": str(detail or f"HTTP {status_code}"),
+                "error": err_msg,
             }
+        if not skip_gateway_log:
+            record_everos_gateway_event({
+                "method": method,
+                "endpointPath": endpoint_path,
+                "targetUrl": url,
+                "operation": op_name,
+                "ok": True,
+                "status": status_code,
+                "latencyMs": latency_ms,
+                "requestPayload": body,
+                "responsePayload": parsed_data,
+                "error": None,
+            })
         return {
             "ok": True,
             "status": status_code,
@@ -166,6 +352,19 @@ async def call_everos_http(
     except Exception as exc:
         latency_ms = max(1, int(round((time.monotonic() - started) * 1000)))
         detail = str(exc).strip()[:180] or f"Failed to connect to {url}"
+        if not skip_gateway_log:
+            record_everos_gateway_event({
+                "method": method,
+                "endpointPath": endpoint_path,
+                "targetUrl": url,
+                "operation": op_name,
+                "ok": False,
+                "status": None,
+                "latencyMs": latency_ms,
+                "requestPayload": body,
+                "responsePayload": None,
+                "error": detail,
+            })
         return {
             "ok": False,
             "status": None,
@@ -225,6 +424,8 @@ async def call_everos_v2_api(
     method: str = "GET",
     body: Optional[Any] = None,
     timeout_sec: float = 4.0,
+    operation: Optional[str] = None,
+    skip_gateway_log: bool = False,
 ) -> Dict[str, Any]:
     targets = resolve_everos_api_targets(server_url)
     if not targets.get("valid"):
@@ -239,8 +440,156 @@ async def call_everos_v2_api(
         }
     suffix = endpoint_path if endpoint_path.startswith("/") else f"/{endpoint_path}"
     full_url = f"{targets['apiBase']}{suffix}"
-    res = await call_everos_http(full_url, method=method, body=body, timeout_sec=timeout_sec)
+    res = await call_everos_http(
+        full_url,
+        method=method,
+        body=body,
+        timeout_sec=timeout_sec,
+        operation=operation,
+        skip_gateway_log=skip_gateway_log,
+    )
     return {**res, "apiBase": targets["apiBase"]}
+
+
+async def verify_everos_endpoints(server_url: str, timeout_sec: float = 2.5) -> Dict[str, Any]:
+    checked_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    targets = resolve_everos_api_targets(server_url)
+    if not targets.get("valid"):
+        return {
+            "success": False,
+            "overallStatus": "offline",
+            "reachable": False,
+            "serverUrl": str(server_url or ""),
+            "apiBase": "",
+            "checkedAt": checked_at,
+            "reachableCount": 0,
+            "totalEndpoints": 0,
+            "avgLatencyMs": None,
+            "maxLatencyMs": None,
+            "error": targets.get("error"),
+            "endpoints": [],
+        }
+
+    health_url = (targets.get("healthCandidates") or [f"{targets['origin']}/health"])[0]
+    health_path = urlsplit(health_url).path or "/health"
+    api_prefix = urlsplit(targets["apiBase"]).path.rstrip("/") or "/api/v2"
+
+    specs: List[Dict[str, Any]] = [
+        {
+            "id": "health",
+            "label": "Daemon Health Check",
+            "method": "GET",
+            "path": health_path,
+            "url": health_url,
+            "operation": "verify_health",
+            "body": None,
+        },
+        {
+            "id": "tasks",
+            "label": "OME Task Queue",
+            "method": "GET",
+            "path": f"{api_prefix}/tasks",
+            "url": f"{targets['apiBase']}/tasks",
+            "operation": "verify_tasks",
+            "body": None,
+        },
+        {
+            "id": "memory_episode",
+            "label": "Episode Track Read",
+            "method": "POST",
+            "path": f"{api_prefix}/memory/get",
+            "url": f"{targets['apiBase']}/memory/get",
+            "operation": "verify_memory_episode",
+            "body": {
+                "memory_type": "episode",
+                "user_id": "default",
+                "app_id": "clawdock",
+                "project_id": "default",
+                "page": 1,
+                "page_size": 1,
+            },
+        },
+        {
+            "id": "memory_skill",
+            "label": "Skill Track Read",
+            "method": "POST",
+            "path": f"{api_prefix}/memory/get",
+            "url": f"{targets['apiBase']}/memory/get",
+            "operation": "verify_memory_skill",
+            "body": {
+                "memory_type": "agent_skill",
+                "agent_id": "hermes-agent",
+                "app_id": "clawdock",
+                "project_id": "default",
+                "page": 1,
+                "page_size": 1,
+            },
+        },
+        {
+            "id": "memory_search",
+            "label": "Hybrid mRAG Search",
+            "method": "POST",
+            "path": f"{api_prefix}/memory/search",
+            "url": f"{targets['apiBase']}/memory/search",
+            "operation": "verify_memory_search",
+            "body": {
+                "query": "healthcheck",
+                "method": "hybrid",
+                "retrieve_method": "hybrid",
+                "top_k": 1,
+                "app_id": "clawdock",
+            },
+        },
+    ]
+
+    async def _run_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+        res = await call_everos_http(
+            spec["url"],
+            method=spec["method"],
+            body=spec["body"],
+            timeout_sec=timeout_sec,
+            operation=spec["operation"],
+        )
+        return {
+            "id": spec["id"],
+            "label": spec["label"],
+            "method": spec["method"],
+            "path": spec["path"],
+            "url": spec["url"],
+            "ok": res["ok"],
+            "status": res["status"],
+            "latencyMs": res["latencyMs"],
+            "error": res["error"],
+            "responsePreview": _sanitize_gateway_payload(res.get("data")),
+        }
+
+    endpoints = list(await asyncio.gather(*[_run_spec(spec) for spec in specs]))
+    reachable_count = sum(1 for ep in endpoints if ep["ok"])
+    ok_latencies = [ep["latencyMs"] for ep in endpoints if ep["ok"] and isinstance(ep.get("latencyMs"), int)]
+    all_latencies = [ep["latencyMs"] for ep in endpoints if isinstance(ep.get("latencyMs"), int)]
+    metric_pool = ok_latencies or all_latencies
+    avg_latency = round(sum(metric_pool) / len(metric_pool)) if metric_pool else None
+    max_latency = max(metric_pool) if metric_pool else None
+    overall_status = (
+        "healthy" if reachable_count == len(endpoints)
+        else "degraded" if reachable_count > 0
+        else "offline"
+    )
+    first_error = next((ep["error"] for ep in endpoints if ep.get("error")), None)
+    return {
+        "success": True,
+        "overallStatus": overall_status,
+        "reachable": reachable_count > 0,
+        "serverUrl": targets["baseUrl"],
+        "apiBase": targets["apiBase"],
+        "checkedAt": checked_at,
+        "reachableCount": reachable_count,
+        "totalEndpoints": len(endpoints),
+        "avgLatencyMs": avg_latency,
+        "maxLatencyMs": max_latency,
+        "error": (first_error or "EverOS daemon unreachable") if reachable_count == 0 else None,
+        "endpoints": endpoints,
+    }
 
 
 def _map_remote_memory_type(raw_type: Any) -> str:

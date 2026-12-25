@@ -6,10 +6,17 @@ import express from 'express';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import { resolveEverosApiTargets } from '../../server/everosClient';
+import {
+  clearEverosGatewayLogs,
+  listEverosGatewayLogs,
+  recordEverosGatewayEvent,
+  resolveEverosApiTargets,
+} from '../../server/everosClient';
 import { createEverOSRouter } from '../../server/routesEverOS';
 import { EverOSTab } from '../components/EverOSTab';
 import { EverOSSettingsView } from '../components/everos/EverOSSettingsView';
+import { EverOSHealthVerificationWidget } from '../components/everos/EverOSHealthVerificationWidget';
+import { EverOSGatewayLogViewer } from '../components/everos/EverOSGatewayLogViewer';
 import { DEFAULT_EVEROS_CONFIG } from '../data/everosData';
 
 describe('EverOS v2 URL resolution & SSRF safeguards', () => {
@@ -283,13 +290,142 @@ describe('EverOS v2 live proxy HTTP integration & offline fallback', () => {
     expect(offlineStatus.live).toBe(false);
     expect(offlineStatus.source).toBe('local-cache');
   });
+
+  it('verifies all EverOS endpoints with latency probes, records redacted request/response gateway logs, and streams SSE events', async () => {
+    clearEverosGatewayLogs();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawdock-everos-verify-'));
+    tempDirs.push(tmpDir);
+
+    let failTasks = false;
+    const stubDaemon = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'GET' && req.url === '/health') {
+          res.end(JSON.stringify({ status: 'ok', api_key: 'sk-test-secret-should-redact' }));
+          return;
+        }
+        if (req.method === 'GET' && req.url === '/api/v2/tasks') {
+          if (failTasks) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ detail: 'Task queue backend error' }));
+            return;
+          }
+          res.end(JSON.stringify({ tasks: [] }));
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/api/v2/memory/get') {
+          res.end(JSON.stringify({ episodes: [], agent_skills: [] }));
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/api/v2/memory/search') {
+          res.end(JSON.stringify({ memories: [] }));
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'not found' }));
+      });
+    });
+
+    await new Promise<void>((resolve) => stubDaemon.listen(0, '127.0.0.1', () => resolve()));
+    servers.push(stubDaemon);
+    const daemonAddr = stubDaemon.address() as { port: number };
+    const daemonUrl = `http://127.0.0.1:${daemonAddr.port}`;
+
+    const app = express();
+    app.use(express.json());
+    const { router } = createEverOSRouter({ dataDir: tmpDir });
+    app.use(router);
+
+    const apiServer = http.createServer(app);
+    await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', () => resolve()));
+    servers.push(apiServer);
+    const apiAddr = apiServer.address() as { port: number };
+    const apiOrigin = `http://127.0.0.1:${apiAddr.port}`;
+
+    // Healthy verify-endpoints pass
+    const verifyHealthyRes = await fetch(`${apiOrigin}/api/everos/verify-endpoints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl: daemonUrl }),
+    });
+    const verifyHealthy = await verifyHealthyRes.json();
+    expect(verifyHealthyRes.status).toBe(200);
+    expect(verifyHealthy.overallStatus).toBe('healthy');
+    expect(verifyHealthy.reachableCount).toBe(5);
+    expect(verifyHealthy.totalEndpoints).toBe(5);
+    expect(typeof verifyHealthy.avgLatencyMs).toBe('number');
+    expect(verifyHealthy.endpoints.map((e: any) => e.id)).toEqual([
+      'health',
+      'tasks',
+      'memory_episode',
+      'memory_skill',
+      'memory_search',
+    ]);
+
+    // Gateway logs recorded request and redacted response payloads
+    const logsRes = await fetch(`${apiOrigin}/api/everos/gateway-logs?limit=20`);
+    const logsJson = await logsRes.json();
+    expect(logsJson.success).toBe(true);
+    expect(logsJson.logs.length).toBeGreaterThanOrEqual(5);
+    const healthLog = logsJson.logs.find((l: any) => l.operation === 'verify_health');
+    expect(healthLog).toBeTruthy();
+    expect(healthLog.ok).toBe(true);
+    expect(healthLog.responsePayload.api_key).toBe('[REDACTED]');
+
+    // Degraded verdict when /api/v2/tasks returns 500
+    failTasks = true;
+    const verifyDegraded = await (
+      await fetch(`${apiOrigin}/api/everos/verify-endpoints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl: daemonUrl }),
+      })
+    ).json();
+    expect(verifyDegraded.overallStatus).toBe('degraded');
+    expect(verifyDegraded.reachableCount).toBe(4);
+    const failedTasks = verifyDegraded.endpoints.find((e: any) => e.id === 'tasks');
+    expect(failedTasks.ok).toBe(false);
+    expect(failedTasks.status).toBe(500);
+    expect(failedTasks.error).toContain('Task queue backend error');
+
+    // Invalid URL rejected with 400
+    const badVerifyRes = await fetch(`${apiOrigin}/api/everos/verify-endpoints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverUrl: 'http://169.254.169.254/latest' }),
+    });
+    expect(badVerifyRes.status).toBe(400);
+
+    // Clear logs works cleanly
+    recordEverosGatewayEvent({
+      method: 'POST',
+      endpointPath: '/api/v2/memory/search',
+      targetUrl: `${daemonUrl}/api/v2/memory/search`,
+      operation: 'memory_search',
+      ok: true,
+      status: 200,
+      latencyMs: 12,
+      requestPayload: { token: 'secret-token-value', query: 'hello' },
+      responsePayload: { status: 'ok' },
+      error: null,
+    });
+    const listFiltered = listEverosGatewayLogs({ search: 'hello' });
+    expect(listFiltered.logs[0].requestPayload).toEqual({ token: '[REDACTED]', query: 'hello' });
+
+    const delLogsJson = await (await fetch(`${apiOrigin}/api/everos/gateway-logs`, { method: 'DELETE' })).json();
+    expect(delLogsJson.success).toBe(true);
+    expect(listEverosGatewayLogs().totalCount).toBe(0);
+  });
 });
 
 describe('EverOS UI live status & settings controls', () => {
-  it('removes stale Port 8080 claim and renders Save & Reconnect button with /api/v2 hint', () => {
+  it('removes stale Port 8080 claim and renders Gateway Health & Logs tab, verification widget, and log viewer', () => {
     const tabHtml = renderToStaticMarkup(React.createElement(EverOSTab));
     expect(tabHtml).not.toContain('Daemon Active (Port 8080)');
     expect(tabHtml).toContain('Probing Daemon...');
+    expect(tabHtml).toContain('Gateway Health &amp; Logs');
 
     const settingsHtml = renderToStaticMarkup(
       React.createElement(EverOSSettingsView, {
@@ -301,9 +437,74 @@ describe('EverOS UI live status & settings controls', () => {
         apiBase: 'http://everos:8888/api/v2',
         copiedId: null,
         onCopyToClipboard: () => {},
+        onToggleAutoProbe: () => {},
+        onRunVerification: () => {},
       })
     );
     expect(settingsHtml).toContain('Save &amp; Reconnect');
     expect(settingsHtml).toContain('http://everos:8888/api/v2');
+    expect(settingsHtml).toContain('EverOS Endpoint Connectivity &amp; Health Verification');
+
+    const widgetHtml = renderToStaticMarkup(
+      React.createElement(EverOSHealthVerificationWidget, {
+        serverUrl: 'http://everos:8888',
+        apiBase: 'http://everos:8888/api/v2',
+        report: {
+          success: true,
+          overallStatus: 'degraded',
+          reachable: true,
+          serverUrl: 'http://everos:8888',
+          apiBase: 'http://everos:8888/api/v2',
+          checkedAt: '2026-12-25T03:00:00.000Z',
+          reachableCount: 4,
+          totalEndpoints: 5,
+          avgLatencyMs: 22,
+          maxLatencyMs: 41,
+          error: null,
+          endpoints: [
+            {
+              id: 'health',
+              label: 'Daemon Health Check',
+              method: 'GET',
+              path: '/health',
+              url: 'http://everos:8888/health',
+              ok: true,
+              status: 200,
+              latencyMs: 12,
+              error: null,
+              responsePreview: { status: 'ok' },
+            },
+            {
+              id: 'tasks',
+              label: 'OME Task Queue',
+              method: 'GET',
+              path: '/api/v2/tasks',
+              url: 'http://everos:8888/api/v2/tasks',
+              ok: false,
+              status: 503,
+              latencyMs: 41,
+              error: 'Queue starting',
+              responsePreview: null,
+            },
+          ],
+        },
+        isProbing: false,
+        probeError: null,
+        autoProbeEnabled: false,
+        onToggleAutoProbe: () => {},
+        onRunVerification: () => {},
+      })
+    );
+    expect(widgetHtml).toContain('Degraded');
+    expect(widgetHtml).toContain('4 / 5');
+    expect(widgetHtml).toContain('22 ms');
+    expect(widgetHtml).toContain('Queue starting');
+
+    const logViewerHtml = renderToStaticMarkup(
+      React.createElement(EverOSGatewayLogViewer, {
+        apiBase: 'http://everos:8888/api/v2',
+      })
+    );
+    expect(logViewerHtml).toContain('EverOS API Gateway Event Log');
   });
 });

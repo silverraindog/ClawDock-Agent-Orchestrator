@@ -32,7 +32,8 @@ import {
   BarChart3,
   Network,
   LayoutGrid,
-  Camera
+  Camera,
+  ShieldCheck,
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -41,6 +42,7 @@ import {
   EverOSSkillItem, 
   EverOSStats, 
   EverOSMemoryType,
+  EverosVerificationReport,
   AgentTaskItem,
   MemoryTaskRelationship
 } from '../types';
@@ -59,6 +61,8 @@ import { EverOSSettingsView } from './everos/EverOSSettingsView';
 import { EverOSStoreMemoryModal } from './everos/EverOSStoreMemoryModal';
 import { EverOSMatrixView } from './everos/EverOSMatrixView';
 import { EverOSMragBenchView } from './everos/EverOSMragBenchView';
+import { EverOSHealthVerificationWidget } from './everos/EverOSHealthVerificationWidget';
+import { EverOSGatewayLogViewer } from './everos/EverOSGatewayLogViewer';
 
 interface EverOSTabProps {
   onOpenAgentConfig?: (agentId: AgentId) => void;
@@ -66,7 +70,7 @@ interface EverOSTabProps {
 
 export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   // State
-  const [activeSubTab, setActiveSubTab] = useState<'matrix' | 'mrag' | 'graph' | 'bank' | 'skills' | 'analytics' | 'config'>('matrix');
+  const [activeSubTab, setActiveSubTab] = useState<'matrix' | 'mrag' | 'graph' | 'bank' | 'skills' | 'analytics' | 'gateway' | 'config'>('matrix');
   const [config, setConfig] = useState<EverOSConfig>(DEFAULT_EVEROS_CONFIG);
   const [stats, setStats] = useState<EverOSStats>(INITIAL_EVEROS_STATS);
   const [memories, setMemories] = useState<EverOSMemoryItem[]>(INITIAL_EVEROS_MEMORIES);
@@ -105,6 +109,41 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   const [resolvedApiBase, setResolvedApiBase] = useState<string>('');
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [saveConfigNotice, setSaveConfigNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verificationReport, setVerificationReport] = useState<EverosVerificationReport | null>(null);
+  const [isProbingEndpoints, setIsProbingEndpoints] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [autoProbeEnabled, setAutoProbeEnabled] = useState(false);
+  const [gatewayLogRefreshSignal, setGatewayLogRefreshSignal] = useState(0);
+
+  const runEndpointVerification = useCallback(async (overrideUrl?: string) => {
+    setIsProbingEndpoints(true);
+    setProbeError(null);
+    try {
+      const res = await fetch('/api/everos/verify-endpoints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(overrideUrl ? { serverUrl: overrideUrl } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        setProbeError(data?.error || `Endpoint probe failed (HTTP ${res.status})`);
+        if (Array.isArray(data?.endpoints)) {
+          setVerificationReport(data as EverosVerificationReport);
+        }
+        return;
+      }
+      const report = data as EverosVerificationReport;
+      setVerificationReport(report);
+      if (report.apiBase) setResolvedApiBase(report.apiBase);
+      setDaemonReachable(Boolean(report.reachable));
+      setSyncStatus(report.reachable ? 'Synced' : 'Offline');
+      setGatewayLogRefreshSignal((n) => n + 1);
+    } catch (err: any) {
+      setProbeError(err?.message || 'Network error verifying EverOS endpoints.');
+    } finally {
+      setIsProbingEndpoints(false);
+    }
+  }, []);
 
   const loadEverOSHubData = useCallback(() => {
     setSyncStatus('Syncing...');
@@ -188,10 +227,19 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       .catch(() => { /* fallback */ });
   }, []);
 
-  // Load live data
+  // Load live data and initial endpoint verification
   useEffect(() => {
     loadEverOSHubData();
-  }, [loadEverOSHubData]);
+    void runEndpointVerification();
+  }, [loadEverOSHubData, runEndpointVerification]);
+
+  useEffect(() => {
+    if (!autoProbeEnabled) return;
+    const timer = setInterval(() => {
+      void runEndpointVerification();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [autoProbeEnabled, runEndpointVerification]);
 
   const handleSaveConfig = () => {
     setIsSavingConfig(true);
@@ -216,6 +264,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
           text: `Saved EverOS URL (${data.config?.serverUrl || config.serverUrl}) and refreshed daemon connection.`,
         });
         loadEverOSHubData();
+        void runEndpointVerification(data.config?.serverUrl || config.serverUrl);
       })
       .catch((err) => {
         setSaveConfigNotice({ ok: false, text: err?.message || 'Network error saving EverOS configuration.' });
@@ -720,6 +769,19 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
         </button>
 
         <button
+          id="everos-tab-gateway"
+          onClick={() => setActiveSubTab('gateway')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
+            activeSubTab === 'gateway'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+              : 'bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          Gateway Health &amp; Logs
+        </button>
+
+        <button
           id="everos-tab-config"
           onClick={() => setActiveSubTab('config')}
           className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
@@ -894,7 +956,30 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       )}
 
       {/* ==================================================================== */}
-      {/* 7. SUB-VIEW: RUNTIME SETTINGS & DOCKER COMPOSE                       */}
+      {/* 7. SUB-VIEW: GATEWAY HEALTH PROBES & REQUEST/RESPONSE EVENT LOGS     */}
+      {/* ==================================================================== */}
+      {activeSubTab === 'gateway' && (
+        <div className="space-y-6">
+          <EverOSHealthVerificationWidget
+            serverUrl={config.serverUrl}
+            apiBase={resolvedApiBase}
+            report={verificationReport}
+            isProbing={isProbingEndpoints}
+            probeError={probeError}
+            autoProbeEnabled={autoProbeEnabled}
+            onToggleAutoProbe={() => setAutoProbeEnabled((prev) => !prev)}
+            onRunVerification={() => void runEndpointVerification()}
+          />
+          <EverOSGatewayLogViewer
+            apiBase={resolvedApiBase || `${config.serverUrl.replace(/\/+$/, '')}/api/v2`}
+            onRunVerification={() => void runEndpointVerification()}
+            refreshSignal={gatewayLogRefreshSignal}
+          />
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* 8. SUB-VIEW: RUNTIME SETTINGS & DOCKER COMPOSE                       */}
       {/* ==================================================================== */}
       {activeSubTab === 'config' && (
         <EverOSSettingsView
@@ -908,6 +993,13 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
           apiBase={resolvedApiBase}
           copiedId={copiedId}
           onCopyToClipboard={copyToClipboard}
+          verificationReport={verificationReport}
+          isProbingEndpoints={isProbingEndpoints}
+          probeError={probeError}
+          autoProbeEnabled={autoProbeEnabled}
+          onToggleAutoProbe={() => setAutoProbeEnabled((prev) => !prev)}
+          onRunVerification={() => void runEndpointVerification()}
+          onOpenGatewayLogs={() => setActiveSubTab('gateway')}
         />
       )}
 

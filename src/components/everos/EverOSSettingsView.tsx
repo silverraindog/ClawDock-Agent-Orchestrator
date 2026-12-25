@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, Copy, Database, Sliders } from 'lucide-react';
-import type { EverOSConfig } from '../../types';
+import type { EverOSConfig, EverosVerificationReport } from '../../types';
+import { EverOSHealthVerificationWidget } from './EverOSHealthVerificationWidget';
 
 const EVEROS_COMPOSE_SNIPPET = `everos:
   image: evermind/everos-server:latest
@@ -30,6 +31,13 @@ export interface EverOSSettingsViewProps {
   apiBase?: string;
   copiedId: string | null;
   onCopyToClipboard: (text: string, id: string) => void;
+  verificationReport?: EverosVerificationReport | null;
+  isProbingEndpoints?: boolean;
+  probeError?: string | null;
+  autoProbeEnabled?: boolean;
+  onToggleAutoProbe?: () => void;
+  onRunVerification?: () => void;
+  onOpenGatewayLogs?: () => void;
 }
 
 export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
@@ -43,6 +51,13 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
   apiBase,
   copiedId,
   onCopyToClipboard,
+  verificationReport = null,
+  isProbingEndpoints = false,
+  probeError = null,
+  autoProbeEnabled = false,
+  onToggleAutoProbe,
+  onRunVerification,
+  onOpenGatewayLogs,
 }) => {
   const effectiveApiBase =
     apiBase || `${(config.serverUrl || 'http://everos:8888').replace(/\/+$/, '')}/api/v2`;
@@ -155,6 +170,20 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
           </pre>
         </div>
       </div>
+
+      {onRunVerification && onToggleAutoProbe && (
+        <EverOSHealthVerificationWidget
+          serverUrl={config.serverUrl}
+          apiBase={effectiveApiBase}
+          report={verificationReport}
+          isProbing={isProbingEndpoints}
+          probeError={probeError}
+          autoProbeEnabled={autoProbeEnabled}
+          onToggleAutoProbe={onToggleAutoProbe}
+          onRunVerification={onRunVerification}
+          onOpenGatewayLogs={onOpenGatewayLogs}
+        />
+      )}
     </div>
   );
 };
