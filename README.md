@@ -32,7 +32,8 @@ A unified Docker orchestration and configuration studio for **Hermes-Agent**, **
    - Custom `SKILL.md` authoring tool.
 4. **Model Context Protocol (MCP) Server Registry**
    - Connect official MCP servers (Filesystem, GitHub, Brave Search, PostgreSQL, SQLite, Docker, Puppeteer, Fetch).
-   - Custom MCP server registration with `stdio` and `sse` transports.
+   - Custom MCP server registration with `stdio`, `sse`, and `http` transports.
+   - Live HTTP/SSE connectivity probes via `POST /api/mcp/probe` (with `/mcp` ↔ `/sse` fallback).
 5. **Interactive Agent Console**
    - Live prompt execution with step-by-step chain-of-thought traces and tool execution logs.
 
@@ -238,6 +239,57 @@ to trust only that proxy. Restart the ClawDock service after changing settings.
 
 This integration does not yet include chat, OAuth login flows, skill
 installation, or channel QR binding. Use the launcher for those operations.
+
+### EverOS, `everos.toml`, and `everos-mcp`
+
+ClawDock connects all four agents to a shared EverOS memory daemon and HTTP/SSE MCP bridge on `claw-network`:
+
+- **Core daemon (`everos`):** Serves the EverOS v2 API at `http://everos:8888/api/v2/*` (health check at `http://everos:8888/health`).
+- **MCP bridge (`everos-mcp`):** Runs `uvx everos-mcp` on port `8765` with:
+  - `EVEROS_BASE_URL=http://everos:8888`
+  - `EVEROS_MCP_TRANSPORT=http`
+  - `EVEROS_MCP_HOST=0.0.0.0`
+  - `EVEROS_MCP_PORT=8765`
+- **Agent wiring:** `docker-compose.yml` sets `EVEROS_MCP_URL=http://everos-mcp:8765/mcp` on `clawdock-orchestrator`, `hermes`, `zeroclaw`, `openclaw`, and `picoclaw-launcher`. Default native configs register the `everos` MCP server at `http://everos-mcp:8765/mcp`. Start the bridge with `docker compose up -d everos-mcp` and re-sync agent configs so running containers pick up the endpoint.
+- **`everos.toml` mount point:** Mounted on `everos` at `/opt/bots/home/everos/everos.toml:/data/everos/everos.toml` with `EVEROS_CONFIG_PATH=/data/everos/everos.toml` (and `EVEROS_CONFIG_PATH=/opt/bots/home/everos/everos.toml` on `clawdock-orchestrator` through its `/opt/bots/home` mount). Before the first `docker compose up`, create the file on the host so Docker does not create a directory instead:
+
+  ```bash
+  mkdir -p /opt/bots/home/everos && touch /opt/bots/home/everos/everos.toml
+  ```
+
+- **Orchestrator UI:** Open **EverOS → Runtime Settings & Docker** for the **EverOS Configuration File (`everos.toml`)** section. It provides starter presets (`Local Keyword-Only`, `OpenRouter + DeepInfra`, `Ollama Local`), structured editors for `[server]`, `[llm]`, `[embedding]`, `[rerank]`, and `[multimodal]`, a raw TOML view, copy/download actions, and in-place saves that preserve the bind-mount inode (restart `everos` after saving to apply changes). Saved API keys are redacted as `<REDACTED>` on read/preview, and blank key fields keep the existing key on disk unless explicitly cleared.
+- **Health & gateway logs:** Open **EverOS → Gateway Health & Logs** for live latency probes and real-time request/response payload logs.
+
+Key EverOS & MCP API endpoints (implemented in both Express and FastAPI):
+
+| Method & Path | Purpose |
+|---|---|
+| `GET /api/everos/toml-config` | Reads `everos.toml` (path confined to `EVEROS_CONFIG_PATH` / `EVEROS_TOML_PATH` or `<dataDir>/everos.toml`) with secrets redacted |
+| `POST /api/everos/toml-config` | Validates and writes structured (`mode: "structured"`) or raw (`mode: "raw"`) TOML, preserving blank/redacted secrets |
+| `POST /api/everos/verify-endpoints` | Probes EverOS endpoints under `http://everos:8888` and reports status and latency |
+| `GET /api/everos/gateway-logs` | Lists recent EverOS gateway request/response events (SSE stream at `/api/everos/gateway-logs/stream`; clear with `DELETE`) |
+| `POST /api/mcp/probe` | Probes HTTP/SSE MCP endpoints (JSON-RPC `initialize` for `/mcp`, stream check for `/sse`, with `/mcp` ↔ `/sse` fallback) |
+| `POST /api/mcp/install-to-agent` | Adds or updates an MCP server entry on an agent (`mcpServerConfig` or legacy `server`), deduplicating by `id`/`name` |
+
+### Agent & Contributor Conventions
+
+For AI agents and contributors modifying this repository:
+
+- **Express ↔ FastAPI parity:** Every non-wildcard API route registered in `server/routes*.ts` must have an identical route in `python_backend/routes_*.py`. Verified by `src/__tests__/backendParity.test.ts`.
+- **Strict TypeScript hygiene:** Files in `src/hooks/` and `src/utils/api/` must not contain loose `any` types (e.g., use `catch (err: unknown)` and narrow with `instanceof Error`). Verified by `src/__tests__/execDryRunAndRefactor.test.tsx`.
+- **Secrets & config safety:** Do not commit hardcoded API keys (`src/__tests__/noHardcodedSecrets.test.ts`). Keep server-side file writes confined to configured roots and mask secrets in API responses.
+- **Relevant files (EverOS / MCP):**
+  - Express backend: `server/everosToml.ts`, `server/routesEverOS.ts`, `server/routesMcp.ts`, `server/defaultNativeFiles.ts`
+  - FastAPI backend: `python_backend/everos_toml.py`, `python_backend/routes_everos.py`, `python_backend/routes_mcp.py`
+  - Frontend: `src/components/everos/EverOSTomlConfigCard.tsx`, `src/components/everos/EverOSSettingsView.tsx`, `src/components/MCPTab.tsx`, `src/components/mcp/MCPServerModals.tsx`, `src/hooks/usePresetsAndCatalog.ts`
+- **Verification commands:**
+
+  ```bash
+  npm run lint
+  npm run build
+  npx vitest run
+  python -m pytest -q python_backend
+  ```
 
 ### Migrating the athena bot containers
 
