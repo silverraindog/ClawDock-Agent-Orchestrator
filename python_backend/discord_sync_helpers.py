@@ -238,6 +238,19 @@ def _get_agent_env_file_ids_py(agent_id: str) -> List[str]:
     return mapping.get(agent_id, [])
 
 
+_DEFAULT_GET_AGENT_ENV_FILE_IDS_PY = _get_agent_env_file_ids_py
+
+
+def _resolve_agent_env_file_ids_py(agent_id: str) -> List[str]:
+    try:
+        fn = getattr(_m(), "_get_agent_env_file_ids_py", None)
+        if callable(fn) and fn is not _DEFAULT_GET_AGENT_ENV_FILE_IDS_PY:
+            return fn(agent_id)
+    except Exception:
+        pass
+    return _get_agent_env_file_ids_py(agent_id)
+
+
 def _is_env_placeholder_or_mask_py(raw: Any) -> bool:
     if not isinstance(raw, str):
         return True
@@ -269,7 +282,7 @@ def _normalize_discord_bot_token_py(raw: Any) -> str:
 def _read_agent_env_map_py(agent_id: str) -> Dict[str, str]:
     out: Dict[str, str] = {}
     catalog = env_files.catalog()
-    for file_id in _get_agent_env_file_ids_py(agent_id):
+    for file_id in _resolve_agent_env_file_ids_py(agent_id):
         entry = catalog.get(file_id)
         if not entry:
             continue
@@ -296,7 +309,7 @@ def _upsert_agent_env_vars_py(agent_id: str, upserts: List[Dict[str, Any]]) -> N
     if not upserts:
         return
     catalog = env_files.catalog()
-    for file_id in _get_agent_env_file_ids_py(agent_id):
+    for file_id in _resolve_agent_env_file_ids_py(agent_id):
         entry = catalog.get(file_id)
         if not entry:
             continue

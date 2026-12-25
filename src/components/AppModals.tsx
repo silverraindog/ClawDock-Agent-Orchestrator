@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import type {
   AgentFullConfig,
   AgentId,
@@ -14,42 +14,44 @@ import type { ClawDockConfigBundle } from '../utils/configBundle';
 import type { RestartConfirmationState } from '../hooks/useContainerLifecycle';
 import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import type { ToastKind } from '../hooks/useToastQueue';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import type { SaveConfirmationState } from './AuthorizeContainerModal';
 import type { CommandPaletteAction } from './CommandPaletteModal';
+import { TabErrorBoundary } from './TabErrorBoundary';
 import type { ToastMessage } from './Toast';
 import ToastContainer from './Toast';
 
-const ConfigBundleModal = lazy(() =>
+const ConfigBundleModal = lazyWithRetry(() =>
   import('./ConfigBundleModal').then((m) => ({ default: m.ConfigBundleModal }))
 );
-const KeyboardShortcutsModal = lazy(() =>
+const KeyboardShortcutsModal = lazyWithRetry(() =>
   import('./KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
-const RestartConfirmModal = lazy(() =>
+const RestartConfirmModal = lazyWithRetry(() =>
   import('./RestartConfirmModal').then((m) => ({ default: m.RestartConfirmModal }))
 );
-const ConfigSnapshotHistoryModal = lazy(() =>
+const ConfigSnapshotHistoryModal = lazyWithRetry(() =>
   import('./ConfigSnapshotHistoryModal').then((m) => ({ default: m.ConfigSnapshotHistoryModal }))
 );
-const AuthorizeContainerModal = lazy(() =>
+const AuthorizeContainerModal = lazyWithRetry(() =>
   import('./AuthorizeContainerModal').then((m) => ({ default: m.AuthorizeContainerModal }))
 );
-const PreSaveValidationModal = lazy(() =>
+const PreSaveValidationModal = lazyWithRetry(() =>
   import('./config/PreSaveValidationModal').then((m) => ({ default: m.PreSaveValidationModal }))
 );
-const ContainerDiscoveryModal = lazy(() =>
+const ContainerDiscoveryModal = lazyWithRetry(() =>
   import('./ContainerDiscoveryModal').then((m) => ({ default: m.ContainerDiscoveryModal }))
 );
-const UnsavedChangesModal = lazy(() =>
+const UnsavedChangesModal = lazyWithRetry(() =>
   import('./UnsavedChangesModal').then((m) => ({ default: m.UnsavedChangesModal }))
 );
-const CommandPaletteModal = lazy(() =>
+const CommandPaletteModal = lazyWithRetry(() =>
   import('./CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
 );
-const BulkUpdateSummaryModal = lazy(() =>
+const BulkUpdateSummaryModal = lazyWithRetry(() =>
   import('./BulkUpdateSummaryModal').then((m) => ({ default: m.BulkUpdateSummaryModal }))
 );
-const OperatorProfileModal = lazy(() =>
+const OperatorProfileModal = lazyWithRetry(() =>
   import('./auth/OperatorProfileModal').then((m) => ({ default: m.OperatorProfileModal }))
 );
 
@@ -177,119 +179,156 @@ export const AppModals: React.FC<AppModalsProps> = ({
   toasts,
   onDismissToast,
 }) => {
+  const openModalKey = [
+    isDiscoveryOpen && 'discovery',
+    saveConfirmationState?.isOpen && 'auth',
+    isSnapshotHistoryOpen && 'history',
+    isPreSaveModalOpen && 'presave',
+    pendingAgentSwitch && 'unsaved',
+    isCommandPaletteOpen && 'palette',
+    isBulkUpdateSummaryOpen && 'bulk',
+    restartConfirmationState?.isOpen && 'restart',
+    isConfigBundleOpen && 'bundle',
+    isShortcutsOpen && 'shortcuts',
+    isProfileOpen && 'profile',
+  ]
+    .filter(Boolean)
+    .join(',');
+
   return (
     <>
-      <Suspense fallback={null}>
-        <ContainerDiscoveryModal
-          isOpen={isDiscoveryOpen}
-          onClose={onCloseDiscovery}
-          agents={agents}
-          onBindContainer={onBindContainer}
-          onUnbindContainer={onUnbindContainer}
-          onStartAgent={onStartAgent}
-        />
+      {openModalKey && (
+        <TabErrorBoundary tabLabel="dialog" resetKey={openModalKey}>
+          <Suspense fallback={null}>
+            {isDiscoveryOpen && (
+              <ContainerDiscoveryModal
+                isOpen={isDiscoveryOpen}
+                onClose={onCloseDiscovery}
+                agents={agents}
+                onBindContainer={onBindContainer}
+                onUnbindContainer={onUnbindContainer}
+                onStartAgent={onStartAgent}
+              />
+            )}
 
-        {saveConfirmationState?.isOpen && (
-          <AuthorizeContainerModal
-            state={saveConfirmationState}
-            onClose={onCloseSaveConfirmation}
-            onToggleWebhookNotifications={onToggleWebhookNotifications}
-            onSaveFileOnly={onSaveFileOnly}
-            onAuthorizeAndExecute={onAuthorizeAndExecute}
-            onRollbackConfig={onRollbackSaveConfig}
-            onOpenHistory={() => {
-              onCloseSaveConfirmation();
-              onOpenSnapshotHistory();
-            }}
-          />
-        )}
+            {saveConfirmationState?.isOpen && (
+              <AuthorizeContainerModal
+                state={saveConfirmationState}
+                onClose={onCloseSaveConfirmation}
+                onToggleWebhookNotifications={onToggleWebhookNotifications}
+                onSaveFileOnly={onSaveFileOnly}
+                onAuthorizeAndExecute={onAuthorizeAndExecute}
+                onRollbackConfig={onRollbackSaveConfig}
+                onOpenHistory={() => {
+                  onCloseSaveConfirmation();
+                  onOpenSnapshotHistory();
+                }}
+              />
+            )}
 
-        <ConfigSnapshotHistoryModal
-          isOpen={isSnapshotHistoryOpen}
-          agentId={selectedAgentId}
-          agentName={currentAgent?.name || selectedAgentId}
-          currentConfig={currentConfig}
-          lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
-          onClose={onCloseSnapshotHistory}
-          onRestoreSnapshot={onRestoreSnapshot}
-        />
+            {isSnapshotHistoryOpen && (
+              <ConfigSnapshotHistoryModal
+                isOpen={isSnapshotHistoryOpen}
+                agentId={selectedAgentId}
+                agentName={currentAgent?.name || selectedAgentId}
+                currentConfig={currentConfig}
+                lastKnownGood={lastKnownGoodConfigs[selectedAgentId] || null}
+                onClose={onCloseSnapshotHistory}
+                onRestoreSnapshot={onRestoreSnapshot}
+              />
+            )}
 
-        <PreSaveValidationModal
-          isOpen={isPreSaveModalOpen}
-          agentId={selectedAgentId}
-          agentName={currentAgent?.name || selectedAgentId}
-          nextConfig={currentConfig}
-          baselineConfig={lastKnownGoodConfigs[selectedAgentId]}
-          isContainerRunning={currentAgent.status === 'running'}
-          restartContainer={true}
-          onClose={onClosePreSaveModal}
-          onSave={({ restartContainer, checkpointLabel }) => {
-            if (checkpointLabel && onSaveCheckpoint) {
-              onSaveCheckpoint(selectedAgentId, checkpointLabel);
-            }
-            onSaveConfig(restartContainer);
-          }}
-        />
+            {isPreSaveModalOpen && (
+              <PreSaveValidationModal
+                isOpen={isPreSaveModalOpen}
+                agentId={selectedAgentId}
+                agentName={currentAgent?.name || selectedAgentId}
+                nextConfig={currentConfig}
+                baselineConfig={lastKnownGoodConfigs[selectedAgentId]}
+                isContainerRunning={currentAgent.status === 'running'}
+                restartContainer={true}
+                onClose={onClosePreSaveModal}
+                onSave={({ restartContainer, checkpointLabel }) => {
+                  if (checkpointLabel && onSaveCheckpoint) {
+                    onSaveCheckpoint(selectedAgentId, checkpointLabel);
+                  }
+                  onSaveConfig(restartContainer);
+                }}
+              />
+            )}
 
-        <UnsavedChangesModal
-          isOpen={Boolean(pendingAgentSwitch)}
-          currentAgentName={currentAgent?.name || selectedAgentId}
-          targetAgentName={
-            commandPaletteAgents.find((ag) => ag.id === pendingAgentSwitch?.targetAgentId)?.name ||
-            pendingAgentSwitch?.targetAgentId ||
-            ''
-          }
-          changedEntries={changedEntries}
-          onCancel={onCancelAgentSwitch}
-          onKeepDraftAndSwitch={onKeepDraftAndSwitch}
-          onDiscardAndSwitch={onDiscardAndSwitch}
-          onSaveAndSwitch={onSaveAndSwitch}
-        />
+            {pendingAgentSwitch && (
+              <UnsavedChangesModal
+                isOpen={Boolean(pendingAgentSwitch)}
+                currentAgentName={currentAgent?.name || selectedAgentId}
+                targetAgentName={
+                  commandPaletteAgents.find((ag) => ag.id === pendingAgentSwitch.targetAgentId)?.name ||
+                  pendingAgentSwitch.targetAgentId
+                }
+                changedEntries={changedEntries}
+                onCancel={onCancelAgentSwitch}
+                onKeepDraftAndSwitch={onKeepDraftAndSwitch}
+                onDiscardAndSwitch={onDiscardAndSwitch}
+                onSaveAndSwitch={onSaveAndSwitch}
+              />
+            )}
 
-        <CommandPaletteModal
-          isOpen={isCommandPaletteOpen}
-          onClose={onCloseCommandPalette}
-          agents={commandPaletteAgents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={onSelectAgent}
-          onNavigateTab={onNavigateTab}
-          extraActions={commandPaletteExtraActions}
-        />
+            {isCommandPaletteOpen && (
+              <CommandPaletteModal
+                isOpen={isCommandPaletteOpen}
+                onClose={onCloseCommandPalette}
+                agents={commandPaletteAgents}
+                selectedAgentId={selectedAgentId}
+                onSelectAgent={onSelectAgent}
+                onNavigateTab={onNavigateTab}
+                extraActions={commandPaletteExtraActions}
+              />
+            )}
 
-        {isBulkUpdateSummaryOpen && (
-          <BulkUpdateSummaryModal
-            isOpen={isBulkUpdateSummaryOpen}
-            onClose={onCloseBulkUpdateSummary}
-            updates={lastBulkUpdate}
-          />
-        )}
+            {isBulkUpdateSummaryOpen && (
+              <BulkUpdateSummaryModal
+                isOpen={isBulkUpdateSummaryOpen}
+                onClose={onCloseBulkUpdateSummary}
+                updates={lastBulkUpdate}
+              />
+            )}
 
-        <RestartConfirmModal
-          state={restartConfirmationState}
-          onCancel={onCancelRestart}
-          onConfirm={onConfirmRestart}
-        />
+            {restartConfirmationState?.isOpen && (
+              <RestartConfirmModal
+                state={restartConfirmationState}
+                onCancel={onCancelRestart}
+                onConfirm={onConfirmRestart}
+              />
+            )}
 
-        <ConfigBundleModal
-          isOpen={isConfigBundleOpen}
-          onClose={onCloseConfigBundle}
-          configs={configs}
-          presets={presets}
-          onImportConfigs={onImportConfigs}
-        />
+            {isConfigBundleOpen && (
+              <ConfigBundleModal
+                isOpen={isConfigBundleOpen}
+                onClose={onCloseConfigBundle}
+                configs={configs}
+                presets={presets}
+                onImportConfigs={onImportConfigs}
+              />
+            )}
 
-        <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={onCloseShortcuts} />
+            {isShortcutsOpen && (
+              <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={onCloseShortcuts} />
+            )}
 
-        <OperatorProfileModal
-          isOpen={isProfileOpen}
-          onClose={onCloseProfile}
-          session={operatorSession}
-          tenants={tenants}
-          onSwitchTenant={onSwitchTenant}
-          onLogout={onLogout}
-          onAddToast={onAddToast}
-        />
-      </Suspense>
+            {isProfileOpen && (
+              <OperatorProfileModal
+                isOpen={isProfileOpen}
+                onClose={onCloseProfile}
+                session={operatorSession}
+                tenants={tenants}
+                onSwitchTenant={onSwitchTenant}
+                onLogout={onLogout}
+                onAddToast={onAddToast}
+              />
+            )}
+          </Suspense>
+        </TabErrorBoundary>
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={onDismissToast} />
     </>
