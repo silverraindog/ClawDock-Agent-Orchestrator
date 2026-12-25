@@ -160,7 +160,14 @@ class ReleaseMetadataTests(unittest.TestCase):
                              "ghcr.io/silverraindog/clawdock-agent-orchestrator:1.2.3")
             self.assertEqual(updated["services"]["everos"]["image"],
                              "ghcr.io/silverraindog/everos:1.2.3")
-            self.assertEqual(updated["services"]["hermes"]["image"], compose["services"]["hermes"]["image"])
+            self.assertEqual(updated["services"]["hermes"]["image"],
+                             "ghcr.io/silverraindog/clawdock-hermes:1.2.3")
+            self.assertEqual(updated["services"]["zeroclaw"]["image"],
+                             "ghcr.io/silverraindog/clawdock-zeroclaw:1.2.3")
+            self.assertEqual(updated["services"]["openclaw"]["image"],
+                             "ghcr.io/silverraindog/clawdock-openclaw:1.2.3")
+            self.assertEqual(updated["services"]["picoclaw"]["image"],
+                             "ghcr.io/silverraindog/clawdock-picoclaw:1.2.3")
 
             for invalid in (
                 original.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),
