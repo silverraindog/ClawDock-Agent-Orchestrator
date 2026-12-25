@@ -210,6 +210,129 @@ html[data-density="compact"] table td {
   animation: memoryLatencyTick 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes tabPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes subTabPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawerSlideOut {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdropFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dockBarEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-tab-panel-enter {
+  animation: tabPanelEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-subtab-panel-enter {
+  animation: subTabPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-enter {
+  animation: drawerSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-exit {
+  animation: drawerSlideOut 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.animate-backdrop-enter {
+  animation: backdropFadeIn 220ms ease-out both;
+}
+
+.animate-backdrop-exit {
+  animation: backdropFadeOut 200ms ease-in both;
+}
+
+.animate-dock-enter {
+  animation: dockBarEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sidebar-rail-transition {
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+
+.sidebar-label-transition {
+  transition: opacity 180ms ease,
+    max-width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tab-btn-transition {
+  transition: color 180ms ease,
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tab-btn-transition:active {
+  transform: scale(0.98);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-health-ring,
   .animate-health-beat,
@@ -218,7 +341,24 @@ html[data-density="compact"] table td {
   .animate-health-badge-halo,
   .animate-memory-status-ring,
   .animate-memory-status-pulse,
-  .animate-memory-latency-tick {
+  .animate-memory-latency-tick,
+  .animate-tab-panel-enter,
+  .animate-subtab-panel-enter,
+  .animate-drawer-enter,
+  .animate-drawer-exit,
+  .animate-backdrop-enter,
+  .animate-backdrop-exit,
+  .animate-dock-enter {
     animation: none;
+  }
+
+  .sidebar-rail-transition,
+  .sidebar-label-transition,
+  .tab-btn-transition {
+    transition: none;
+  }
+
+  .tab-btn-transition:active {
+    transform: none;
   }
 }

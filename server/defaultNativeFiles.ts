@@ -115,10 +115,17 @@ storage:
   max_history_turns: 100
   vector_db_url: "http://everos:8888"
 
+mcp_servers:
+  everos:
+    enabled: true
+    transport: "http"
+    url: "http://everos-mcp:8765/mcp"
+
 env:
   HERMES_LOG_LEVEL: "INFO"
   PYTHONUNBUFFERED: "1"
-  WORKSPACE_ROOT: "/workspace"`
+  WORKSPACE_ROOT: "/workspace"
+  EVEROS_MCP_URL: "http://everos-mcp:8765/mcp"`
   },
   'openclaw': {
     fileName: 'openclaw.json',
@@ -141,6 +148,7 @@ env:
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
           "EVEROS_ENDPOINT": "http://everos:8888",
+          "EVEROS_MCP_URL": "http://everos-mcp:8765/mcp",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -303,6 +311,11 @@ env:
       },
       "mcp": {
         "servers": {
+          "everos": {
+            "enabled": true,
+            "transport": "http",
+            "url": "http://everos-mcp:8765/mcp"
+          },
           "openclaw-vps": {
             "enabled": true,
             "command": "openclaw-mcp-client",
@@ -380,7 +393,8 @@ env:
         NODE_ENV: "production",
         OPENCLAW_ENABLE_PLUGINS: "true",
         OPENCLAW_PLUGIN_EVEROS: "true",
-        EVEROS_ENDPOINT: "http://everos:8888"
+        EVEROS_ENDPOINT: "http://everos:8888",
+        EVEROS_MCP_URL: "http://everos-mcp:8765/mcp"
       }
     }, null, 2)
   },
@@ -405,6 +419,7 @@ env:
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
           "EVEROS_ENDPOINT": "http://everos:8888",
+          "EVEROS_MCP_URL": "http://everos-mcp:8765/mcp",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -631,6 +646,11 @@ db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
 
+[mcp_servers.everos]
+enabled = true
+transport = "http"
+url = "http://everos-mcp:8765/mcp"
+
 [channels.telegram.main]
 enabled = true
 bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
@@ -687,6 +707,15 @@ quickstart_completed = true`
       tools: {
         skills: { enabled: true },
         read_file: { enabled: true, mode: "bytes" }
+      },
+      mcp: {
+        servers: {
+          everos: {
+            enabled: true,
+            transport: "http",
+            url: "http://everos-mcp:8765/mcp"
+          }
+        }
       },
       heartbeat: {
         enabled: true,

@@ -88,7 +88,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   const [newServerCommand, setNewServerCommand] = useState('');
   const [newServerArgs, setNewServerArgs] = useState('');
   const [newServerCategory, setNewServerCategory] = useState('Custom');
-  const [newServerTransport, setNewServerTransport] = useState<'stdio' | 'sse'>('stdio');
+  const [newServerTransport, setNewServerTransport] = useState<'stdio' | 'sse' | 'http'>('stdio');
   const [newServerUrl, setNewServerUrl] = useState('');
 
   // JSON Config Import State
@@ -312,12 +312,17 @@ export const MCPTab: React.FC<MCPTabProps> = ({
     };
 
     try {
-      await fetch('/api/mcp/install-to-agent', {
+      const resp = await fetch('/api/mcp/install-to-agent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId: targetBot, server: newInstalledServer })
-      }).catch(() => {});
-    } catch {}
+        body: JSON.stringify({ agentId: targetBot, mcpServerConfig: newInstalledServer })
+      });
+      if (!resp.ok) {
+        console.warn('[MCPTab] Failed to persist MCP server to agent:', targetBot, resp.status);
+      }
+    } catch (err) {
+      console.warn('[MCPTab] Error persisting MCP server to agent:', err);
+    }
 
     onAddCustomServer(newInstalledServer);
   };
@@ -500,7 +505,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       transport: newServerTransport,
       command: newServerTransport === 'stdio' ? (newServerCommand.trim() || 'npx') : undefined,
       args: newServerTransport === 'stdio' ? newServerArgs.split(' ').map(s => s.trim()).filter(Boolean) : undefined,
-      url: newServerTransport === 'sse' ? newServerUrl.trim() : undefined,
+      url: newServerTransport !== 'stdio' ? newServerUrl.trim() : undefined,
       env: {},
       enabled: true,
       category: newServerCategory.trim() || 'Custom',

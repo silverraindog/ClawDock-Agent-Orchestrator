@@ -147,7 +147,7 @@ export default function App() {
                     aria-controls="clawdock-tabpanel"
                     tabIndex={isActive ? 0 : -1}
                     onClick={() => c.setCurrentTab(tab.id as MainTab)}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
@@ -306,7 +306,7 @@ export default function App() {
           </div>
 
           {c.menuLayout === 'stacked' && (
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/60 dark:border-slate-800/60">
+            <div className="animate-subtab-panel-enter flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/60 dark:border-slate-800/60">
               <div
                 role="tablist"
                 aria-label="System Engine and Diagnostics Navigation"
@@ -329,7 +329,7 @@ export default function App() {
                       aria-controls="clawdock-tabpanel"
                       tabIndex={isActive ? 0 : -1}
                       onClick={() => c.setCurrentTab(tab.id as MainTab)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                      className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                         isActive
                           ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
@@ -481,7 +481,7 @@ export default function App() {
 
         {/* Docked Bottom Menu */}
         {c.menuLayout === 'docked_bottom' && (
-          <aside className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between shadow-2xl flex-wrap gap-2">
+          <aside className="animate-dock-enter fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between shadow-2xl flex-wrap gap-2">
             <div
               role="tablist"
               aria-label="Docked System Navigation"
@@ -504,7 +504,7 @@ export default function App() {
                     aria-controls="clawdock-tabpanel"
                     tabIndex={isActive ? 0 : -1}
                     onClick={() => c.setCurrentTab(tab.id as MainTab)}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'

@@ -83,23 +83,25 @@ export const ConsoleAndLogsHubTab: React.FC<ConsoleAndLogsHubTabProps> = ({
         </span>
       </div>
 
-      {activeSection === 'console' ? (
-        <ConsoleTab
-          agent={agent}
-          messages={messages}
-          execHistory={execHistory}
-          bulkOperationLogs={bulkOperationLogs}
-          onSendMessage={onSendMessage}
-          onClearHistory={onClearHistory}
-          isThinking={isThinking}
-        />
-      ) : (
-        <AgentLogsTab
-          agents={agents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={(id) => onSelectAgent(id as AgentId)}
-        />
-      )}
+      <div key={activeSection} className="animate-subtab-panel-enter">
+        {activeSection === 'console' ? (
+          <ConsoleTab
+            agent={agent}
+            messages={messages}
+            execHistory={execHistory}
+            bulkOperationLogs={bulkOperationLogs}
+            onSendMessage={onSendMessage}
+            onClearHistory={onClearHistory}
+            isThinking={isThinking}
+          />
+        ) : (
+          <AgentLogsTab
+            agents={agents}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={(id) => onSelectAgent(id as AgentId)}
+          />
+        )}
+      </div>
     </div>
   );
 };

@@ -150,29 +150,31 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
         onAddToast={onAddToast}
       />
 
-      {currentView === 'compose-preview' ? (
-        <ComposePreviewEditor agents={agents} dockerInfo={dockerInfo} onAddToast={onAddToast} />
-      ) : currentView === 'docker' ? (
-        <DockerTab
-          agents={agents}
-          selectedAgentId={selectedAgentId}
-          dockerInfo={dockerInfo}
-          containerLogs={containerLogs}
-          onStartAgent={onStartAgent}
-          onStopAgent={onStopAgent}
-          onRestartAgent={onRestartAgent}
-          onRestartAllContainers={onRestartAllContainers}
-          onInstallAgent={onInstallAgent}
-          onRefreshDetect={onRefreshDetect}
-          onOpenDiscovery={onOpenDiscovery}
-          onOpenOpenClawDoctor={onOpenOpenClawDoctor}
-          onAddToast={onAddToast}
-          activeTenantId={activeTenantId}
-          isReadOnly={isReadOnly}
-        />
-      ) : (
-        <DockerPathsTab onAddToast={onAddToast} />
-      )}
+      <div key={currentView} className="animate-subtab-panel-enter">
+        {currentView === 'compose-preview' ? (
+          <ComposePreviewEditor agents={agents} dockerInfo={dockerInfo} onAddToast={onAddToast} />
+        ) : currentView === 'docker' ? (
+          <DockerTab
+            agents={agents}
+            selectedAgentId={selectedAgentId}
+            dockerInfo={dockerInfo}
+            containerLogs={containerLogs}
+            onStartAgent={onStartAgent}
+            onStopAgent={onStopAgent}
+            onRestartAgent={onRestartAgent}
+            onRestartAllContainers={onRestartAllContainers}
+            onInstallAgent={onInstallAgent}
+            onRefreshDetect={onRefreshDetect}
+            onOpenDiscovery={onOpenDiscovery}
+            onOpenOpenClawDoctor={onOpenOpenClawDoctor}
+            onAddToast={onAddToast}
+            activeTenantId={activeTenantId}
+            isReadOnly={isReadOnly}
+          />
+        ) : (
+          <DockerPathsTab onAddToast={onAddToast} />
+        )}
+      </div>
     </div>
   );
 };

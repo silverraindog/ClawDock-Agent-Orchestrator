@@ -461,6 +461,76 @@ export interface EverOSConfig {
   botSync: Record<AgentId, EverOSBotSyncConfig>;
 }
 
+export type EverOSTomlStorageEngine = 'markdown_sqlite_lancedb' | 'markdown_sqlite' | 'markdown_only';
+export type EverOSTomlLogLevel = 'debug' | 'info' | 'warning' | 'error';
+
+export interface EverOSTomlConfig {
+  server: {
+    port: number;
+    log_level: EverOSTomlLogLevel;
+    storage_dir: string;
+    storage_engine: EverOSTomlStorageEngine;
+    hybrid_mrag_alpha: number;
+    case_consolidation: boolean;
+    consolidation_interval_min: number;
+  };
+  llm: {
+    model: string;
+    base_url: string;
+    api_key: string;
+  };
+  embedding: {
+    enabled: boolean;
+    model: string;
+    base_url: string;
+    api_key: string;
+    timeout_seconds: number;
+    max_retries: number;
+    batch_size: number;
+  };
+  rerank: {
+    enabled: boolean;
+    model: string;
+    base_url: string;
+    api_key: string;
+    timeout_seconds: number;
+    max_retries: number;
+    batch_size: number;
+    max_concurrent: number;
+  };
+  multimodal: {
+    enabled: boolean;
+    model: string;
+    base_url: string;
+    api_key: string;
+    max_concurrency: number;
+    file_uri_max_bytes: number;
+    file_uri_allow_dirs: string[];
+  };
+}
+
+export interface EverOSTomlApiKeyStatus {
+  llm: boolean;
+  embedding: boolean;
+  rerank: boolean;
+  multimodal: boolean;
+}
+
+export interface EverOSTomlConfigResponse {
+  success: boolean;
+  path: string;
+  exists: boolean;
+  isDirectoryError?: boolean;
+  updatedAt: string | null;
+  mountHostPath: string;
+  mountContainerPath: string;
+  config: EverOSTomlConfig;
+  apiKeyStatus: EverOSTomlApiKeyStatus;
+  rawToml: string;
+  warnings?: string[];
+  message?: string;
+}
+
 export interface EverOSStats {
   status: 'healthy' | 'syncing' | 'offline';
   totalMemories: number;

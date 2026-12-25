@@ -263,6 +263,161 @@ async def run_mcp_container(request: Request) -> Any:
         return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
 
 
+_BLOCKED_METADATA_HOSTS = {
+    "169.254.169.254",
+    "metadata.google.internal",
+    "metadata.goog",
+}
+
+
+def _is_blocked_mcp_probe_host(hostname: str) -> bool:
+    lower = (hostname or "").lower().strip("[]")
+    return (
+        not lower
+        or lower in _BLOCKED_METADATA_HOSTS
+        or lower.startswith("169.254.")
+        or lower.startswith("fe80:")
+        or lower.startswith("::ffff:169.254.")
+    )
+
+
+def _build_mcp_probe_candidates(raw_url: str) -> List[str]:
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(raw_url.strip())
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    trimmed_path = (parsed.path or "").rstrip("/")
+    raw_candidates: List[str] = [f"{origin}{trimmed_path}"]
+    if trimmed_path.endswith("/mcp"):
+        raw_candidates.append(f"{origin}{trimmed_path[:-4]}/sse")
+    elif trimmed_path.endswith("/sse"):
+        raw_candidates.append(f"{origin}{trimmed_path[:-4]}/mcp")
+    else:
+        raw_candidates.append(f"{origin}{trimmed_path}/mcp")
+        raw_candidates.append(f"{origin}{trimmed_path}/sse")
+    seen = set()
+    out: List[str] = []
+    for candidate in raw_candidates:
+        if candidate not in seen:
+            seen.add(candidate)
+            out.append(candidate)
+    return out
+
+
+async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
+    started_at = time.monotonic()
+    candidates = _build_mcp_probe_candidates(raw_url)
+    last_status: Optional[int] = None
+    last_url = candidates[0] if candidates else raw_url
+    last_error = ""
+
+    init_payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "clawdock-probe", "version": "1.0.0"},
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+        for candidate in candidates:
+            last_url = candidate
+            is_sse = candidate.endswith("/sse")
+            try:
+                if is_sse:
+                    async with client.stream("GET", candidate, headers={"Accept": "text/event-stream"}) as resp:
+                        status = resp.status_code
+                else:
+                    resp = await client.post(
+                        candidate,
+                        json=init_payload,
+                        headers={"Accept": "application/json, text/event-stream"},
+                    )
+                    status = resp.status_code
+                latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+                last_status = status
+                if 200 <= status < 300:
+                    return {
+                        "reachable": True,
+                        "httpStatus": status,
+                        "latencyMs": latency_ms,
+                        "probedUrl": candidate,
+                        "transportDetected": "sse" if is_sse else "http",
+                        "message": f"MCP endpoint responded HTTP {status} ({latency_ms}ms) at {candidate}.",
+                    }
+                if status in (400, 405, 406):
+                    return {
+                        "reachable": True,
+                        "httpStatus": status,
+                        "latencyMs": latency_ms,
+                        "probedUrl": candidate,
+                        "transportDetected": "sse" if is_sse else "http",
+                        "message": f"MCP endpoint listening (HTTP {status}, {latency_ms}ms) at {candidate}.",
+                    }
+                if status in (401, 403):
+                    return {
+                        "reachable": True,
+                        "httpStatus": status,
+                        "latencyMs": latency_ms,
+                        "probedUrl": candidate,
+                        "transportDetected": "sse" if is_sse else "http",
+                        "message": f"MCP endpoint requires auth (HTTP {status}) at {candidate}.",
+                    }
+                if status != 404:
+                    last_error = f"HTTP {status} at {candidate}"
+            except Exception as exc:
+                msg = str(exc).strip() or exc.__class__.__name__
+                last_error = msg[:160]
+                lower = msg.lower()
+                if any(tok in lower for tok in ("name or service not known", "connection refused", "getaddrinfo failed", "enotfound")):
+                    break
+
+    latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+    return {
+        "reachable": False,
+        "httpStatus": last_status,
+        "latencyMs": latency_ms,
+        "probedUrl": last_url,
+        "transportDetected": None,
+        "message": (
+            f"MCP endpoint unreachable at {last_url}: {last_error}. Start everos-mcp on port 8765 pointing EVEROS_BASE_URL=http://everos:8888."
+            if last_error
+            else f"No MCP endpoint found (HTTP {last_status if last_status is not None else 'none'}) at {last_url}."
+        ),
+    }
+
+
+@router.post("/api/mcp/probe")
+async def probe_mcp_endpoint(request: Request) -> Any:
+    from urllib.parse import urlsplit
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    raw_url = body.get("url").strip() if isinstance(body.get("url"), str) else ""
+    if not raw_url:
+        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Missing MCP endpoint url."})
+    parsed = urlsplit(raw_url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Invalid MCP endpoint URL."})
+    if parsed.username or parsed.password or _is_blocked_mcp_probe_host(parsed.hostname or ""):
+        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Blocked host or embedded credentials in MCP endpoint URL."})
+
+    probe = await _probe_mcp_http_endpoint(raw_url)
+    return {
+        "success": True,
+        **probe,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
 @router.post("/api/mcp/install-to-agent")
 async def install_mcp_to_agent(request: Request) -> Any:
     try:
@@ -273,7 +428,7 @@ async def install_mcp_to_agent(request: Request) -> Any:
         body = {}
 
     agent_id = body.get("agentId").strip() if isinstance(body.get("agentId"), str) else ""
-    server_config = body.get("mcpServerConfig")
+    server_config = body.get("mcpServerConfig") if "mcpServerConfig" in body else body.get("server")
 
     if not is_supported_agent_id(agent_id):
         return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported or missing agentId."})
@@ -290,12 +445,28 @@ async def install_mcp_to_agent(request: Request) -> Any:
             persistence["configs"][agent_id]["mcpServers"] = []
 
         sanitized = _strip_unsafe_keys(server_config)
-        persistence["configs"][agent_id]["mcpServers"].append(sanitized)
+        items = persistence["configs"][agent_id]["mcpServers"]
+        existing_idx = next(
+            (
+                idx
+                for idx, entry in enumerate(items)
+                if isinstance(entry, dict)
+                and (
+                    (sanitized.get("id") and entry.get("id") == sanitized.get("id"))
+                    or (sanitized.get("name") and entry.get("name") == sanitized.get("name"))
+                )
+            ),
+            -1,
+        )
+        if existing_idx >= 0:
+            items[existing_idx] = sanitized
+        else:
+            items.append(sanitized)
         _save_persistence(request, persistence, "mcp_install_to_agent")
         return {
             "success": True,
             "agentId": agent_id,
-            "mcpServers": persistence["configs"][agent_id]["mcpServers"],
+            "mcpServers": items,
         }
     except Exception as exc:
         return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})

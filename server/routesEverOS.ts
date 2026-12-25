@@ -14,6 +14,15 @@ import {
   subscribeEverosGatewayLogs,
   verifyEverosEndpoints,
 } from './everosClient';
+import {
+  EVEROS_TOML_CONTAINER_MOUNT,
+  EVEROS_TOML_HOST_MOUNT,
+  loadRawEverOSTomlConfig,
+  normalizeAndValidateEverOSTomlConfig,
+  parseRawEverOSToml,
+  readEverOSTomlFromDisk,
+  writeEverOSTomlToDisk,
+} from './everosToml';
 
 export interface EverOSBotSyncEntry {
   enabled: boolean;
@@ -535,6 +544,57 @@ export function createEverOSRouter(
       config: configStore,
       apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
     });
+  });
+
+  router.get('/api/everos/toml-config', (_req, res) => {
+    const result = readEverOSTomlFromDisk(resolveStorageRoot());
+    return res.json({
+      success: true,
+      ...result,
+    });
+  });
+
+  router.post('/api/everos/toml-config', (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const storageRoot = resolveStorageRoot();
+    const existing = loadRawEverOSTomlConfig(storageRoot);
+    const clearApiKeys = isPlainRecord(body.clearApiKeys) ? body.clearApiKeys : undefined;
+    const mode = body.mode === 'raw' ? 'raw' : 'structured';
+
+    const validated =
+      mode === 'raw'
+        ? parseRawEverOSToml(String(body.rawToml || ''), existing, clearApiKeys)
+        : normalizeAndValidateEverOSTomlConfig(body.config ?? body, existing, clearApiKeys);
+
+    if (!validated.ok && 'error' in validated) {
+      return res.status(400).json({ success: false, error: validated.error });
+    }
+    if (!('config' in validated)) {
+      return res.status(400).json({ success: false, error: 'Invalid EverOS TOML configuration.' });
+    }
+
+    try {
+      const written = writeEverOSTomlToDisk(storageRoot, validated.config);
+      return res.json({
+        success: true,
+        path: written.path,
+        exists: true,
+        isDirectoryError: false,
+        updatedAt: written.updatedAt,
+        mountHostPath: EVEROS_TOML_HOST_MOUNT,
+        mountContainerPath: EVEROS_TOML_CONTAINER_MOUNT,
+        config: written.config,
+        apiKeyStatus: written.apiKeyStatus,
+        rawToml: written.rawToml,
+        warnings: [],
+        message: `Saved everos.toml to ${written.path}. Restart the everos container to apply changes if it uses a single-file bind mount.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Failed to write everos.toml',
+      });
+    }
   });
 
   router.post('/api/everos/verify-endpoints', async (req, res) => {

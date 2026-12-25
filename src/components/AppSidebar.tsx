@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { Building2, LogOut, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Building2, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from 'lucide-react';
 import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
 import { useModalEscape } from '../utils/useModalEscape';
@@ -71,6 +71,47 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
   useModalEscape(isMobileMenuOpen, onCloseMobileMenu, false, mobileDrawerRef);
 
+  const [isDesktopCollapsed, setIsDesktopCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('clawdock_sidebar_collapsed');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleDesktopSidebar = () => {
+    setIsDesktopCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('clawdock_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  // Keep mobile drawer mounted briefly on close so slide-out animation completes cleanly
+  const [renderMobileDrawer, setRenderMobileDrawer] = useState(isMobileMenuOpen);
+  const [isMobileClosing, setIsMobileClosing] = useState(false);
+
+  useEffect(() => {
+    if (isMobileMenuOpen) {
+      setRenderMobileDrawer(true);
+      setIsMobileClosing(false);
+      return;
+    }
+    if (!renderMobileDrawer) return;
+    setIsMobileClosing(true);
+    const timer = window.setTimeout(() => {
+      setRenderMobileDrawer(false);
+      setIsMobileClosing(false);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [isMobileMenuOpen, renderMobileDrawer]);
+
   const navItems = [...topNavItems, ...bottomNavItems];
   const agentList = agents.length > 0 ? agents : fallbackAgents;
   const activeCount = agents.filter((a) => a.status === 'running').length;
@@ -80,20 +121,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   return (
     <>
       {/* Mobile Slide-out Drawer */}
-      {isMobileMenuOpen && (
+      {renderMobileDrawer && (
         <div
           ref={mobileDrawerRef}
           tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label="Mobile Navigation"
-          className="fixed inset-0 z-50 flex md:hidden"
+          aria-hidden={isMobileClosing ? 'true' : undefined}
+          className={`fixed inset-0 z-50 flex md:hidden ${isMobileClosing ? 'pointer-events-none' : ''}`}
         >
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
+            className={`fixed inset-0 bg-black/70 backdrop-blur-sm ${
+              isMobileClosing ? 'animate-backdrop-exit' : 'animate-backdrop-enter'
+            }`}
             onClick={onCloseMobileMenu}
           />
-          <div className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-left duration-200">
+          <div
+            className={`relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full z-10 ${
+              isMobileClosing ? 'animate-drawer-exit' : 'animate-drawer-enter'
+            }`}
+          >
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
@@ -324,31 +372,68 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </div>
       )}
 
-      {/* Sleek Left Sidebar Rail */}
-      <aside className="w-16 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-5 gap-6 bg-slate-50 dark:bg-slate-950 shrink-0 hidden md:flex">
-        <button
-          type="button"
-          onClick={() => onSelectTab('dashboard')}
-          className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20 cursor-pointer hover:bg-indigo-500 transition-colors"
-          title="ClawDock Manager"
-          aria-label="Go to Dashboard"
-        >
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="text-white"
+      {/* Collapsible Left Sidebar Rail */}
+      <aside
+        data-collapsed={isDesktopCollapsed ? 'true' : 'false'}
+        className={`sidebar-rail-transition ${
+          isDesktopCollapsed ? 'w-16 px-2 items-center' : 'w-56 px-3 items-stretch'
+        } border-r border-slate-200 dark:border-slate-800 flex flex-col py-5 gap-5 bg-slate-50 dark:bg-slate-950 shrink-0 hidden md:flex overflow-hidden`}
+      >
+        <div className={`flex items-center gap-2 ${isDesktopCollapsed ? 'flex-col' : 'justify-between'}`}>
+          <button
+            type="button"
+            onClick={() => onSelectTab('dashboard')}
+            className="flex items-center gap-2.5 cursor-pointer group min-w-0"
+            title="ClawDock Manager"
+            aria-label="Go to Dashboard"
           >
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-          </svg>
-        </button>
+            <span className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20 group-hover:bg-indigo-500 transition-colors shrink-0">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="text-white"
+              >
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+              </svg>
+            </span>
+            <span
+              className={`sidebar-label-transition text-left ${
+                isDesktopCollapsed ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none' : 'max-w-[120px] opacity-100 translate-x-0'
+              }`}
+            >
+              <span className="block text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">
+                ClawDock
+              </span>
+              <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 leading-tight truncate">
+                Fleet Manager
+              </span>
+            </span>
+          </button>
 
-        <nav className="flex flex-col gap-3 flex-1">
+          <button
+            type="button"
+            data-testid="sidebar-collapse-toggle"
+            onClick={toggleDesktopSidebar}
+            aria-expanded={!isDesktopCollapsed}
+            aria-label={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80 transition-colors cursor-pointer shrink-0"
+          >
+            {isDesktopCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+
+        <nav className={`flex flex-col gap-2 flex-1 ${isDesktopCollapsed ? 'items-center' : 'items-stretch'}`}>
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = isNavItemActive(currentTab, item.id);
@@ -359,16 +444,30 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 id={`sidebar-nav-${item.id}`}
                 onClick={() => onSelectTab(item.id as MainTab)}
                 title={item.label}
-                className={`p-2.5 rounded-xl transition-all relative group flex items-center justify-center ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`tab-btn-transition relative group flex items-center rounded-xl cursor-pointer ${
+                  isDesktopCollapsed ? 'p-2.5 justify-center w-10 h-10' : 'px-3 py-2 justify-start gap-2.5 w-full'
+                } ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
                 }`}
               >
-                <Icon className="w-5 h-5" />
+                <Icon className="w-5 h-5 shrink-0" />
+                <span
+                  className={`sidebar-label-transition text-xs font-medium ${
+                    isDesktopCollapsed
+                      ? 'max-w-0 opacity-0 -translate-x-2 pointer-events-none'
+                      : 'max-w-[140px] opacity-100 translate-x-0 flex-1 text-left truncate'
+                  }`}
+                >
+                  {item.label}
+                </span>
                 {item.badge !== undefined && item.badge > 0 && (
                   <span
-                    className={`absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center ${
+                    className={`${
+                      isDesktopCollapsed ? 'absolute -top-1 -right-1 w-4 h-4' : 'px-1.5 py-0.5 min-w-[18px]'
+                    } rounded-full text-[9px] font-bold flex items-center justify-center shrink-0 transition-all duration-200 ${
                       isActive ? 'bg-white text-indigo-700' : 'bg-indigo-500 text-white'
                     }`}
                   >
@@ -382,9 +481,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         <div
           data-testid="sidebar-health-panel"
-          className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col items-center gap-2 w-full px-1.5"
+          className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col items-stretch gap-2 w-full"
         >
-          <div className="flex flex-col items-center gap-1.5 w-full" title="Agent Container Health (Keys 1–4)">
+          <div
+            className={`flex flex-col gap-1.5 w-full ${isDesktopCollapsed ? 'items-center' : 'items-stretch'}`}
+            title="Agent Container Health (Keys 1–4)"
+          >
             {agentList.map((ag, index) => {
               const isSelected = ag.id === selectedAgentId;
               const isAgentTransitioning = Boolean(sidebarTransitionMap[ag.id]) || ag.status === 'restarting';
@@ -413,7 +515,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   onClick={() => onSelectAgent(ag.id)}
                   title={`${ag.name} (Shortcut ${index + 1}): ${ag.status}${ag.status === 'running' ? ` • Up ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${isDirty ? ' • Unsaved changes' : ''}`}
                   aria-label={`${ag.name} container health: ${ag.status}${ag.status === 'running' ? `, uptime ${formatContainerUptime(ag.uptimeSeconds)}` : ''}${isDirty ? ', has unsaved changes' : ''}`}
-                  className={`relative w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
+                  className={`relative rounded-lg border flex transition-[width,padding,transform,opacity,background-color,border-color,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
+                    isDesktopCollapsed
+                      ? 'w-12 py-1 px-1 flex-col items-center justify-center gap-0.5'
+                      : 'w-full py-1.5 px-2.5 flex-row items-center justify-between gap-2'
+                  } ${
                     isSelected
                       ? `${getHealthBadgeClasses(ag.status, isAgentTransitioning)} ring-1 ring-indigo-400/50`
                       : `bg-white/90 dark:bg-slate-900/80 ${unselectedStatusBorder} ${isAgentTransitioning ? 'animate-health-badge-pulse ring-1 ring-current/35' : ''} hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-200/70 dark:hover:bg-slate-800/80`
@@ -432,18 +538,20 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       className="pointer-events-none absolute -inset-px rounded-[inherit] border border-current/40 animate-health-badge-halo"
                     />
                   )}
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
                     <ContainerHealthDot status={ag.status} size="xs" transitioning={isAgentTransitioning} />
                     <span
                       key={ag.status}
-                      className="text-[9px] font-mono font-bold uppercase tracking-tighter animate-health-badge-transition leading-none"
+                      className={`${
+                        isDesktopCollapsed ? 'text-[9px] font-mono uppercase tracking-tighter' : 'text-[11px] font-medium truncate'
+                      } font-bold animate-health-badge-transition leading-none`}
                     >
-                      {ag.name.slice(0, 2)}
+                      {isDesktopCollapsed ? ag.name.slice(0, 2) : ag.name}
                     </span>
                   </span>
                   <span
                     data-testid={`sidebar-agent-uptime-${ag.id}`}
-                    className={`text-[8px] font-mono leading-none tabular-nums whitespace-nowrap ${
+                    className={`text-[8px] font-mono leading-none tabular-nums whitespace-nowrap shrink-0 ${
                       ag.status === 'running' ? 'opacity-90' : 'opacity-65'
                     }`}
                   >
@@ -456,32 +564,54 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <div
             data-testid="sidebar-docker-health-indicator"
             data-health-status={dockerHealthy ? 'running' : 'stopped'}
-            className={`w-12 py-1 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${getHealthBadgeClasses(
+            className={`rounded-lg border flex transition-[width,padding,transform,opacity,background-color,border-color,box-shadow] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isDesktopCollapsed
+                ? 'w-12 mx-auto py-1 px-1 flex-col items-center justify-center gap-0.5'
+                : 'w-full py-1.5 px-2.5 flex-row items-center justify-between gap-2'
+            } ${getHealthBadgeClasses(
               dockerHealthy ? 'running' : 'stopped',
               Object.keys(sidebarTransitionMap).length > 0
             )}`}
             title={`Docker Engine: ${activeCount}/${totalCount} running`}
           >
-            <ContainerHealthDot
-              status={dockerHealthy ? 'running' : 'stopped'}
-              size="xs"
-              transitioning={Object.keys(sidebarTransitionMap).length > 0}
-            />
-            <span className="text-[8px] font-mono leading-none tabular-nums font-semibold">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <ContainerHealthDot
+                status={dockerHealthy ? 'running' : 'stopped'}
+                size="xs"
+                transitioning={Object.keys(sidebarTransitionMap).length > 0}
+              />
+              {!isDesktopCollapsed && (
+                <span className="text-[11px] font-semibold truncate leading-none">
+                  Docker Engine
+                </span>
+              )}
+            </span>
+            <span className="text-[8px] font-mono leading-none tabular-nums font-semibold shrink-0">
               {activeCount}/{totalCount}
             </span>
           </div>
           {operatorSession && (
-            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col items-center gap-1.5 w-full">
+            <div
+              className={`pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex gap-1.5 w-full ${
+                isDesktopCollapsed ? 'flex-col items-center' : 'flex-row items-center'
+              }`}
+            >
               {onOpenProfile && (
                 <button
                   type="button"
                   onClick={onOpenProfile}
                   title={`Operator Profile: ${operatorSession.displayName || operatorSession.email} (${operatorSession.role})`}
                   aria-label="Open operator profile"
-                  className="w-10 h-9 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center transition-colors cursor-pointer"
+                  className={`${
+                    isDesktopCollapsed ? 'w-10 h-9 justify-center' : 'flex-1 h-9 px-2.5 justify-start gap-2'
+                  } rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center transition-colors cursor-pointer min-w-0`}
                 >
-                  <ShieldCheck className="w-4 h-4" />
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  {!isDesktopCollapsed && (
+                    <span className="text-[11px] font-medium truncate">
+                      {operatorSession.displayName || operatorSession.email}
+                    </span>
+                  )}
                 </button>
               )}
               {onLogout && (
@@ -490,7 +620,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   onClick={onLogout}
                   title="Sign out"
                   aria-label="Sign out"
-                  className="w-10 h-8 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-rose-500/10 text-slate-500 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-10 h-9 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-rose-500/10 text-slate-500 hover:text-rose-500 flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>

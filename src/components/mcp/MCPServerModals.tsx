@@ -184,8 +184,8 @@ export interface AddCustomServerModalProps {
   setNewServerCommand: (s: string) => void;
   newServerArgs: string;
   setNewServerArgs: (s: string) => void;
-  newServerTransport: 'stdio' | 'sse';
-  setNewServerTransport: (t: 'stdio' | 'sse') => void;
+  newServerTransport: 'stdio' | 'sse' | 'http';
+  setNewServerTransport: (t: 'stdio' | 'sse' | 'http') => void;
   newServerUrl: string;
   setNewServerUrl: (s: string) => void;
 }
@@ -276,11 +276,12 @@ export const AddCustomServerModal: React.FC<AddCustomServerModalProps> = ({
             </label>
             <select
               value={newServerTransport}
-              onChange={(e) => setNewServerTransport(e.target.value as 'stdio' | 'sse')}
+              onChange={(e) => setNewServerTransport(e.target.value as 'stdio' | 'sse' | 'http')}
               className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             >
-              <option value="stdio">stdio (Standard Input/Output process)</option>
+              <option value="http">http (Streamable HTTP / MCP endpoint)</option>
               <option value="sse">sse (Server-Sent Events HTTP endpoint)</option>
+              <option value="stdio">stdio (Standard Input/Output process)</option>
             </select>
           </div>
 
@@ -316,12 +317,12 @@ export const AddCustomServerModal: React.FC<AddCustomServerModalProps> = ({
           ) : (
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block mb-1">
-                SSE Endpoint URL
+                HTTP / SSE Endpoint URL
               </label>
               <input
                 type="url"
                 required
-                placeholder="https://myserver.example.com/sse"
+                placeholder="http://everos-mcp:8765/mcp"
                 value={newServerUrl}
                 onChange={(e) => setNewServerUrl(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 text-xs font-mono text-cyan-700 dark:text-cyan-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"

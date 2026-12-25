@@ -2,19 +2,23 @@ import React from 'react';
 import { Check, Copy, Database, Sliders } from 'lucide-react';
 import type { EverOSConfig, EverosVerificationReport } from '../../types';
 import { EverOSHealthVerificationWidget } from './EverOSHealthVerificationWidget';
+import { EverOSTomlConfigCard } from './EverOSTomlConfigCard';
 
 const EVEROS_COMPOSE_SNIPPET = `everos:
-  image: evermind/everos-server:latest
+  image: ghcr.io/silverraindog/everos:0.11.0
   container_name: everos
   restart: unless-stopped
   ports:
     - "8888:8888"
   volumes:
-    - ./data/everos:/data/everos
-    - ./workspace:/workspace:ro
+    - /opt/bots/home/everos/data:/data/everos
+    # Create before first start: touch /opt/bots/home/everos/everos.toml
+    - /opt/bots/home/everos/everos.toml:/data/everos/everos.toml
   environment:
     - EVEROS_PORT=8888
     - EVEROS_STORAGE_DIR=/data/everos
+    - EVEROS_ROOT=/data/everos
+    - EVEROS_CONFIG_PATH=/data/everos/everos.toml
     - EVEROS_DEFAULT_STORAGE=markdown_sqlite_lancedb
     - EVEROS_HYBRID_MRAG_ALPHA=0.60
   networks:
@@ -170,6 +174,11 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
           </pre>
         </div>
       </div>
+
+      <EverOSTomlConfigCard
+        copiedId={copiedId}
+        onCopyToClipboard={onCopyToClipboard}
+      />
 
       {onRunVerification && onToggleAutoProbe && (
         <EverOSHealthVerificationWidget

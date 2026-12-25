@@ -289,6 +289,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
         onGoHome={() => onSetCurrentTab('dashboard')}
       >
         <Suspense fallback={<TabLoadingFallback />}>
+          <div key={currentTab} className="animate-tab-panel-enter">
           {currentTab === 'dashboard' && (
             <DashboardTab
               agent={currentAgent}
@@ -605,6 +606,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
               onTenantsUpdated={() => void onRefreshSession()}
             />
           )}
+          </div>
         </Suspense>
       </TabErrorBoundary>
     </>

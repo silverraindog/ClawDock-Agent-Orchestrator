@@ -31,6 +31,15 @@ from everos_client import (
     subscribe_everos_gateway_logs,
     verify_everos_endpoints,
 )
+from everos_toml import (
+    EVEROS_TOML_CONTAINER_MOUNT,
+    EVEROS_TOML_HOST_MOUNT,
+    load_raw_everos_toml_config,
+    normalize_and_validate_everos_toml_config,
+    parse_raw_everos_toml,
+    read_everos_toml_from_disk,
+    write_everos_toml_to_disk,
+)
 
 router = APIRouter(tags=["everos"])
 
@@ -472,6 +481,49 @@ async def update_everos_config(request: Request) -> Any:
         "config": _config_store,
         "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
     }
+
+
+@router.get("/api/everos/toml-config")
+def get_everos_toml_config() -> Dict[str, Any]:
+    result = read_everos_toml_from_disk(_storage_root())
+    return {"success": True, **result}
+
+
+@router.post("/api/everos/toml-config")
+async def save_everos_toml_config(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    storage_root = _storage_root()
+    existing = load_raw_everos_toml_config(storage_root)
+    clear_api_keys = body.get("clearApiKeys") if isinstance(body.get("clearApiKeys"), dict) else None
+    mode = "raw" if body.get("mode") == "raw" else "structured"
+
+    if mode == "raw":
+        ok, result = parse_raw_everos_toml(str(body.get("rawToml") or ""), existing, clear_api_keys)
+    else:
+        payload = body.get("config") if isinstance(body.get("config"), dict) else body
+        ok, result = normalize_and_validate_everos_toml_config(payload, existing, clear_api_keys)
+
+    if not ok or not isinstance(result, dict):
+        return JSONResponse(status_code=400, content={"success": False, "error": str(result)})
+
+    try:
+        written = write_everos_toml_to_disk(storage_root, result)
+        return {
+            "success": True,
+            "path": written["path"],
+            "exists": True,
+            "isDirectoryError": False,
+            "updatedAt": written["updatedAt"],
+            "mountHostPath": EVEROS_TOML_HOST_MOUNT,
+            "mountContainerPath": EVEROS_TOML_CONTAINER_MOUNT,
+            "config": written["config"],
+            "apiKeyStatus": written["apiKeyStatus"],
+            "rawToml": written["rawToml"],
+            "warnings": [],
+            "message": f"Saved everos.toml to {written['path']}. Restart the everos container to apply changes if it uses a single-file bind mount.",
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc) or "Failed to write everos.toml"})
 
 
 @router.post("/api/everos/verify-endpoints")

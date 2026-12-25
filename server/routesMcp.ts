@@ -250,10 +250,184 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
     }
   });
 
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  'metadata.google.internal',
+  'metadata.goog',
+]);
+
+function isBlockedMcpProbeHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return (
+    !lower ||
+    BLOCKED_METADATA_HOSTS.has(lower) ||
+    lower.startsWith('169.254.') ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('::ffff:169.254.')
+  );
+}
+
+function buildMcpProbeCandidates(rawUrl: string): string[] {
+  const parsed = new URL(rawUrl.trim());
+  const trimmedPath = (parsed.pathname || '').replace(/\/+$/, '');
+  const candidates: string[] = [`${parsed.origin}${trimmedPath || ''}`];
+  if (trimmedPath.endsWith('/mcp')) {
+    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/sse`);
+  } else if (trimmedPath.endsWith('/sse')) {
+    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/mcp`);
+  } else {
+    candidates.push(`${parsed.origin}${trimmedPath}/mcp`);
+    candidates.push(`${parsed.origin}${trimmedPath}/sse`);
+  }
+  return Array.from(new Set(candidates));
+}
+
+async function probeMcpHttpEndpoint(rawUrl: string): Promise<{
+  reachable: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  probedUrl: string;
+  transportDetected: 'http' | 'sse' | null;
+  message: string;
+}> {
+  const startedAt = Date.now();
+  const candidates = buildMcpProbeCandidates(rawUrl);
+  let lastStatus: number | null = null;
+  let lastUrl = candidates[0] || rawUrl;
+  let lastError = '';
+
+  const initPayload = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'clawdock-probe', version: '1.0.0' },
+    },
+  });
+
+  for (const candidate of candidates) {
+    lastUrl = candidate;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const isSse = candidate.endsWith('/sse');
+    try {
+      const response = await fetch(candidate, {
+        method: isSse ? 'GET' : 'POST',
+        headers: isSse
+          ? { Accept: 'text/event-stream' }
+          : { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        ...(isSse ? {} : { body: initPayload }),
+        signal: controller.signal,
+      });
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      lastStatus = response.status;
+      // Abort streaming SSE body immediately once headers arrive
+      if (response.body) {
+        try {
+          await response.body.cancel();
+        } catch {
+          // ignore stream cancel error
+        }
+      }
+      if (response.status >= 200 && response.status < 300) {
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint responded HTTP ${response.status} (${latencyMs}ms) at ${candidate}.`,
+        };
+      }
+      // 400/405/406 means a live HTTP server is listening on this MCP path
+      if ([400, 405, 406].includes(response.status)) {
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint listening (HTTP ${response.status}, ${latencyMs}ms) at ${candidate}.`,
+        };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint requires auth (HTTP ${response.status}) at ${candidate}.`,
+        };
+      }
+      if (response.status !== 404) {
+        lastError = `HTTP ${response.status} at ${candidate}`;
+      }
+    } catch (err: any) {
+      const code = err?.cause?.code || err?.code || '';
+      const rawMsg = err?.name === 'AbortError' ? 'timed out' : String(err?.message || 'connection failed');
+      lastError = code ? `${rawMsg} (${code})` : rawMsg;
+      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ECONNREFUSED') {
+        break;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    reachable: false,
+    httpStatus: lastStatus,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    probedUrl: lastUrl,
+    transportDetected: null,
+    message: lastError
+      ? `MCP endpoint unreachable at ${lastUrl}: ${lastError}. Start everos-mcp on port 8765 pointing EVEROS_BASE_URL=http://everos:8888.`
+      : `No MCP endpoint found (HTTP ${lastStatus ?? 'none'}) at ${lastUrl}.`,
+  };
+}
+
+  router.post('/api/mcp/probe', async (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).json({ success: false, reachable: false, error: 'Missing MCP endpoint url.' });
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ success: false, reachable: false, error: 'Invalid MCP endpoint URL.' });
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return res.status(400).json({
+        success: false,
+        reachable: false,
+        error: `Unsupported URL scheme: ${parsed.protocol}`,
+      });
+    }
+    if (parsed.username || parsed.password || isBlockedMcpProbeHost(parsed.hostname)) {
+      return res.status(400).json({
+        success: false,
+        reachable: false,
+        error: 'Blocked host or embedded credentials in MCP endpoint URL.',
+      });
+    }
+
+    const probe = await probeMcpHttpEndpoint(rawUrl);
+    return res.json({
+      success: true,
+      ...probe,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
   router.post('/api/mcp/install-to-agent', (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
     const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
-    const mcpServerConfig = body.mcpServerConfig;
+    const mcpServerConfig = body.mcpServerConfig ?? body.server;
 
     if (!isSupportedAgentId(agentId)) {
       return res.status(400).json({ success: false, error: 'Unsupported or missing agentId.' });
@@ -275,12 +449,22 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
       }
 
       const sanitizedServer = stripUnsafeKeys(mcpServerConfig);
-      persistence.configs[agentId].mcpServers.push(sanitizedServer);
+      const list = persistence.configs[agentId].mcpServers as Record<string, any>[];
+      const existingIdx = list.findIndex(
+        (entry) =>
+          (sanitizedServer.id && entry?.id === sanitizedServer.id) ||
+          (sanitizedServer.name && entry?.name === sanitizedServer.name)
+      );
+      if (existingIdx >= 0) {
+        list[existingIdx] = sanitizedServer;
+      } else {
+        list.push(sanitizedServer);
+      }
       deps.savePersistence(persistence, 'mcp_install_to_agent');
 
       const serverName = typeof sanitizedServer.name === 'string' ? sanitizedServer.name : 'unnamed';
       deps.log('INFO', 'mcp-orchestrator', `Installed MCP server ${serverName} to agent ${agentId}`);
-      return res.json({ success: true, agentId, mcpServers: persistence.configs[agentId].mcpServers });
+      return res.json({ success: true, agentId, mcpServers: list });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'Failed to install MCP server' });
     }

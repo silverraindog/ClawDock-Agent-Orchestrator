@@ -118,35 +118,37 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
         </div>
       </div>
 
-      {activeSection === 'agent-skills' ? (
-        <AgentSkillsTab
-          agents={agents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={onSelectAgent}
-          skills={installedSkills}
-          allAgentSkillsMap={allAgentSkillsMap}
-          isLoading={isLoadingInstalled}
-          busyAction={busyAction}
-          operationLogs={operationLogs}
-          onRefreshSkills={onRefreshSkills}
-          onUpgradeSkill={onUpgradeSkill}
-          onUpgradeAllSkills={onUpgradeAllSkills}
-          onReinstallSkill={onReinstallSkill}
-          onRemoveSkill={onRemoveSkill}
-          onNavigateMarketplace={() => onChangeSection('skills')}
-        />
-      ) : (
-        <SkillsTab
-          skills={catalogSkills}
-          onToggleSkill={onToggleSkill}
-          onBatchToggleSkills={onBatchToggleSkills}
-          onAddCustomSkill={onAddCustomSkill}
-          onSyncOpenClawRemote={onSyncOpenClawRemote}
-          isSyncingRemote={isSyncingRemote}
-          selectedAgentName={selectedAgentName}
-          onOpenAgentSkills={() => onChangeSection('agent-skills')}
-        />
-      )}
+      <div key={activeSection} className="animate-subtab-panel-enter">
+        {activeSection === 'agent-skills' ? (
+          <AgentSkillsTab
+            agents={agents}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={onSelectAgent}
+            skills={installedSkills}
+            allAgentSkillsMap={allAgentSkillsMap}
+            isLoading={isLoadingInstalled}
+            busyAction={busyAction}
+            operationLogs={operationLogs}
+            onRefreshSkills={onRefreshSkills}
+            onUpgradeSkill={onUpgradeSkill}
+            onUpgradeAllSkills={onUpgradeAllSkills}
+            onReinstallSkill={onReinstallSkill}
+            onRemoveSkill={onRemoveSkill}
+            onNavigateMarketplace={() => onChangeSection('skills')}
+          />
+        ) : (
+          <SkillsTab
+            skills={catalogSkills}
+            onToggleSkill={onToggleSkill}
+            onBatchToggleSkills={onBatchToggleSkills}
+            onAddCustomSkill={onAddCustomSkill}
+            onSyncOpenClawRemote={onSyncOpenClawRemote}
+            isSyncingRemote={isSyncingRemote}
+            selectedAgentName={selectedAgentName}
+            onOpenAgentSkills={() => onChangeSection('agent-skills')}
+          />
+        )}
+      </div>
     </div>
   );
 };

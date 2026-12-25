@@ -798,6 +798,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       {/* ==================================================================== */}
       {/* 3. SUB-VIEW: CROSS-BOT MEMORY MATRIX                                 */}
       {/* ==================================================================== */}
+      <div key={activeSubTab} className="animate-subtab-panel-enter space-y-6">
       {activeSubTab === 'matrix' && (
         <EverOSMatrixView
           config={config}
@@ -1002,6 +1003,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
           onOpenGatewayLogs={() => setActiveSubTab('gateway')}
         />
       )}
+      </div>
 
       {/* ==================================================================== */}
       {/* 8. MODAL: STORE NEW MEMORY                                           */}

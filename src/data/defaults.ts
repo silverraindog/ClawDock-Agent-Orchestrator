@@ -863,20 +863,20 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
   {
     id: 'mcp-everos',
     name: 'EverOS Memory Runtime MCP Server',
-    description: 'EverMind AI persistent memory operating system: Markdown-native storage, SQLite + LanceDB hybrid mRAG, and self-evolving case-to-skill consolidation for all agents.',
-    transport: 'sse',
-    command: 'everos',
-    args: ['mcp', '--port', '8888', '--storage', '/data/everos'],
+    description: 'EverMind AI persistent memory MCP bridge (everos-mcp) exposing HTTP/SSE on port 8765 in front of the core EverOS API at http://everos:8888.',
+    transport: 'http',
+    command: 'uvx',
+    args: ['everos-mcp'],
     env: {
-      EVEROS_URL: 'http://everos:8888',
-      EVEROS_STORAGE_PATH: '/data/everos',
-      EVEROS_STORAGE_ENGINE: 'markdown_sqlite_lancedb',
-      EVEROS_HYBRID_MRAG_ALPHA: '0.6'
+      EVEROS_BASE_URL: 'http://everos:8888',
+      EVEROS_MCP_TRANSPORT: 'http',
+      EVEROS_MCP_HOST: '0.0.0.0',
+      EVEROS_MCP_PORT: '8765'
     },
-    url: 'http://everos:8888/sse',
+    url: 'http://everos-mcp:8765/mcp',
     enabled: true,
     category: 'Memory',
-    status: 'connected',
+    status: 'disconnected',
     toolsProvided: [
       'everos_store_memory',
       'everos_retrieve_mrag',

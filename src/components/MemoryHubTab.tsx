@@ -86,21 +86,23 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
         </div>
       </div>
 
-      {activeSection === 'everos' ? (
-        <EverOSTab onOpenAgentConfig={onOpenAgentConfig} />
-      ) : (
-        <MemoryBackendTab
-          agents={agents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={onSelectAgent}
-          configs={configs}
-          onUpdateAgentStorage={onUpdateAgentStorage}
-          onUpdateFleetStorage={onUpdateFleetStorage}
-          onSaveAgentConfig={onSaveAgentConfig}
-          onAddToast={onAddToast}
-          onNavigateEverOS={() => onChangeSection('everos')}
-        />
-      )}
+      <div key={activeSection} className="animate-subtab-panel-enter">
+        {activeSection === 'everos' ? (
+          <EverOSTab onOpenAgentConfig={onOpenAgentConfig} />
+        ) : (
+          <MemoryBackendTab
+            agents={agents}
+            selectedAgentId={selectedAgentId}
+            onSelectAgent={onSelectAgent}
+            configs={configs}
+            onUpdateAgentStorage={onUpdateAgentStorage}
+            onUpdateFleetStorage={onUpdateFleetStorage}
+            onSaveAgentConfig={onSaveAgentConfig}
+            onAddToast={onAddToast}
+            onNavigateEverOS={() => onChangeSection('everos')}
+          />
+        )}
+      </div>
     </div>
   );
 };

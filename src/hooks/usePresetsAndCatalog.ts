@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type {
   AgentFullConfig,
   AgentId,
@@ -189,13 +189,66 @@ export function usePresetsAndCatalog({
     [addToast]
   );
 
+  const mcpServersRef = useRef<MCPServerConfig[]>(mcpServers);
+  mcpServersRef.current = mcpServers;
+
   const handleTestMCPServer = useCallback(
-    (serverId: string) => {
+    async (serverId: string) => {
+      const target = mcpServersRef.current.find((m) => m.id === serverId);
+      if (!target) return;
+      if (!target.url) {
+        addToast(
+          'info',
+          'Stdio MCP Server',
+          `${target.name} uses stdio (${target.command || 'command'}) inside its agent container rather than an HTTP/SSE URL.`
+        );
+        return;
+      }
+
       setMcpServers((prev) => prev.map((m) => (m.id === serverId ? { ...m, status: 'testing' } : m)));
-      setTimeout(() => {
-        setMcpServers((prev) => prev.map((m) => (m.id === serverId ? { ...m, status: 'connected' } : m)));
-        addToast('success', 'MCP Ping Successful', 'JSON-RPC handshake verified.');
-      }, 600);
+      try {
+        const res = await fetch('/api/mcp/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: target.url }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const reachable = Boolean(res.ok && data?.reachable);
+        setMcpServers((prev) =>
+          prev.map((m) =>
+            m.id === serverId
+              ? {
+                  ...m,
+                  status: reachable ? 'connected' : 'disconnected',
+                  ...(reachable && data?.probedUrl ? { url: data.probedUrl } : {}),
+                  ...(reachable && (data?.transportDetected === 'http' || data?.transportDetected === 'sse')
+                    ? { transport: data.transportDetected }
+                    : {}),
+                }
+              : m
+          )
+        );
+        if (reachable) {
+          addToast(
+            'success',
+            'MCP Endpoint Reachable',
+            data?.message || `Verified ${target.url}.`
+          );
+        } else {
+          addToast(
+            'error',
+            'MCP Endpoint Unreachable',
+            data?.message || data?.error || `Could not reach ${target.url}.`
+          );
+        }
+      } catch (err: any) {
+        setMcpServers((prev) => prev.map((m) => (m.id === serverId ? { ...m, status: 'disconnected' } : m)));
+        addToast(
+          'error',
+          'MCP Probe Failed',
+          err?.message || `Could not reach ${target.url}.`
+        );
+      }
     },
     [addToast]
   );
