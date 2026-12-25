@@ -241,12 +241,13 @@ export function usePresetsAndCatalog({
             data?.message || data?.error || `Could not reach ${target.url}.`
           );
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : '';
         setMcpServers((prev) => prev.map((m) => (m.id === serverId ? { ...m, status: 'disconnected' } : m)));
         addToast(
           'error',
           'MCP Probe Failed',
-          err?.message || `Could not reach ${target.url}.`
+          message || `Could not reach ${target.url}.`
         );
       }
     },
