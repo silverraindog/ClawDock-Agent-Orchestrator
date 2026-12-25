@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import { X, Check, Download, ExternalLink, ShieldCheck, Box, Terminal } from 'lucide-react';
 import { SkillItem } from '../types';
 import { useModalEscape } from '../utils/useModalEscape';
@@ -15,12 +15,15 @@ export const SkillModal: React.FC<SkillModalProps> = ({
   onToggleInstall
 }) => {
   const titleId = useId();
-  useModalEscape(Boolean(skill), onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(Boolean(skill), onClose, false, dialogRef);
   if (!skill) return null;
 
   return (
     <div
       id="skill-modal-backdrop"
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

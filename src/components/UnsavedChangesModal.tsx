@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import { AlertTriangle, Save, Trash2, ArrowRightLeft, X } from 'lucide-react';
 import type { ConfigDiffEntry } from '../utils/configDiff';
 import { useModalEscape } from '../utils/useModalEscape';
@@ -26,7 +26,8 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
 }) => {
   const titleId = useId();
   const descId = useId();
-  useModalEscape(isOpen, onCancel);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(isOpen, onCancel, false, dialogRef);
 
   if (!isOpen) return null;
 
@@ -35,6 +36,8 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-testid="unsaved-changes-modal"
       role="dialog"
       aria-modal="true"

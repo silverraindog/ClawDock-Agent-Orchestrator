@@ -1,6 +1,15 @@
 import express, { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
+import type { EverOSMemoryItem } from '../src/types';
+import {
+  callEverosV2Api,
+  normalizeRemoteMemories,
+  normalizeRemoteSkills,
+  normalizeRemoteTasks,
+  probeEverosDaemonHealth,
+  resolveEverosApiTargets,
+} from './everosClient';
 
 export interface EverOSBotSyncEntry {
   enabled: boolean;
@@ -385,7 +394,7 @@ export function createEverOSRouter(
   options: EverOSRouterOptions = {}
 ): { router: Router; configStore: EverOSConfigStore } {
   const router = express.Router();
-  let memoriesStore = createInitialMemories();
+  let memoriesStore: EverOSMemoryItem[] = createInitialMemories() as EverOSMemoryItem[];
   let skillsStore = createInitialSkills();
   const configStore = createInitialConfig();
   let tasksStore = createInitialTasks();
@@ -454,61 +463,219 @@ export function createEverOSRouter(
 
   loadPersistedState();
 
-  router.get('/api/everos/status', (_req, res) => {
+  router.get('/api/everos/status', async (_req, res) => {
+    const probe = await probeEverosDaemonHealth(configStore.serverUrl, 2000);
+    const payloadStats =
+      probe.payload && typeof probe.payload === 'object' ? probe.payload : {};
+
     return res.json({
-      status: 'healthy',
-      totalMemories: memoriesStore.length,
-      totalCases: 47,
-      consolidatedSkills: skillsStore.length,
-      vectorEmbeddings: memoriesStore.length * 6 + 148,
-      markdownFiles: memoriesStore.length + 30,
-      hybridSearchLatencyMs: 312,
-      diskUsageMb: 42.8,
-      activeBots: 4,
-      lastSyncTime: 'Just now',
-      storageEngine: 'Markdown-Native + SQLite BM25 + LanceDB Vectors',
+      status: probe.reachable ? 'healthy' : 'offline',
+      live: probe.reachable,
+      daemonReachable: probe.reachable,
+      source: probe.reachable ? 'everos-daemon' : 'local-cache',
+      probedUrl: probe.probedUrl,
+      apiBase: probe.apiBase,
+      daemonHttpStatus: probe.httpStatus,
+      errorDetail: probe.error,
+      totalMemories: Number.isFinite(Number(payloadStats.total_memories ?? payloadStats.totalMemories))
+        ? Number(payloadStats.total_memories ?? payloadStats.totalMemories)
+        : memoriesStore.length,
+      totalCases: Number.isFinite(Number(payloadStats.total_cases ?? payloadStats.totalCases))
+        ? Number(payloadStats.total_cases ?? payloadStats.totalCases)
+        : 47,
+      consolidatedSkills: Number.isFinite(Number(payloadStats.consolidated_skills ?? payloadStats.consolidatedSkills))
+        ? Number(payloadStats.consolidated_skills ?? payloadStats.consolidatedSkills)
+        : skillsStore.length,
+      vectorEmbeddings: Number.isFinite(Number(payloadStats.vector_embeddings ?? payloadStats.vectorEmbeddings))
+        ? Number(payloadStats.vector_embeddings ?? payloadStats.vectorEmbeddings)
+        : memoriesStore.length * 6 + 148,
+      markdownFiles: Number.isFinite(Number(payloadStats.markdown_files ?? payloadStats.markdownFiles))
+        ? Number(payloadStats.markdown_files ?? payloadStats.markdownFiles)
+        : memoriesStore.length + 30,
+      hybridSearchLatencyMs: probe.latencyMs ?? 312,
+      diskUsageMb: Number.isFinite(Number(payloadStats.disk_usage_mb ?? payloadStats.diskUsageMb))
+        ? Number(payloadStats.disk_usage_mb ?? payloadStats.diskUsageMb)
+        : 42.8,
+      activeBots: Object.values(configStore.botSync).filter((b) => b.enabled).length || 4,
+      lastSyncTime: probe.reachable ? 'Just now (Live Daemon)' : 'Local cache',
+      storageEngine: String(
+        payloadStats.storage_engine || payloadStats.storageEngine || 'Markdown-Native + SQLite BM25 + LanceDB Vectors'
+      ),
       serverUrl: configStore.serverUrl,
       persisted: true,
     });
   });
 
   router.get('/api/everos/config', (_req, res) => {
-    return res.json(configStore);
+    const resolved = resolveEverosApiTargets(configStore.serverUrl);
+    return res.json({
+      ...configStore,
+      apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
+    });
   });
 
   router.post('/api/everos/config', (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
+    if (typeof body.serverUrl === 'string' && body.serverUrl.trim()) {
+      const check = resolveEverosApiTargets(body.serverUrl);
+      if ('error' in check) {
+        return res.status(400).json({ success: false, error: check.error });
+      }
+      body.serverUrl = check.baseUrl;
+    }
     applyEverOSConfigPatch(configStore, body);
     persistState();
-    return res.json({ success: true, config: configStore });
+    const resolved = resolveEverosApiTargets(configStore.serverUrl);
+    return res.json({
+      success: true,
+      config: configStore,
+      apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
+    });
   });
 
-  router.get('/api/everos/memories', (req, res) => {
+  router.get('/api/everos/memories', async (req, res) => {
     const bot = typeof req.query.bot === 'string' ? req.query.bot : '';
     const type = typeof req.query.type === 'string' ? req.query.type : '';
     const search = typeof req.query.search === 'string' ? req.query.search : '';
-    let result = [...memoriesStore];
-    if (bot && bot !== 'all') {
-      result = result.filter(
-        (m) => m.sourceBot === bot || m.targetBots.includes(bot) || m.targetBots.includes('all')
-      );
+
+    const applyLocalFilters = (items: EverOSMemoryItem[]) => {
+      let filtered = [...items];
+      if (bot && bot !== 'all') {
+        filtered = filtered.filter(
+          (m) => m.sourceBot === bot || m.targetBots.includes(bot as any) || m.targetBots.includes('all')
+        );
+      }
+      if (type && type !== 'all') {
+        filtered = filtered.filter((m) => m.type === type);
+      }
+      if (search) {
+        const q = search.toLowerCase();
+        filtered = filtered.filter(
+          (m) =>
+            m.title.toLowerCase().includes(q) ||
+            m.content.toLowerCase().includes(q) ||
+            m.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return filtered;
+    };
+
+    const resolved = resolveEverosApiTargets(configStore.serverUrl);
+    if (!('error' in resolved)) {
+      if (search.trim()) {
+        const searchBody: Record<string, any> = {
+          query: search.trim(),
+          method: 'hybrid',
+          retrieve_method: 'hybrid',
+          top_k: 25,
+          app_id: 'clawdock',
+        };
+        if (bot && bot !== 'all') {
+          if (bot === 'user') searchBody.user_id = 'default';
+          else searchBody.agent_id = bot;
+        }
+        const remoteSearch = await callEverosV2Api(configStore.serverUrl, '/memory/search', {
+          method: 'POST',
+          body: searchBody,
+          timeoutMs: 3000,
+        });
+        if (remoteSearch.ok) {
+          const remoteItems = applyLocalFilters(
+            normalizeRemoteMemories(remoteSearch.data, configStore.hybridMragAlpha)
+          );
+          return res.json({
+            memories: remoteItems,
+            count: remoteItems.length,
+            live: true,
+            source: 'everos-daemon',
+            apiBase: remoteSearch.apiBase,
+            remoteEndpoint: remoteSearch.url,
+          });
+        }
+      } else {
+        const trackRequests: Array<Record<string, any>> = [];
+        const targetAgents =
+          bot && bot !== 'all' && bot !== 'user'
+            ? [bot]
+            : ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+        if (!type || type === 'all' || type === 'fact' || type === 'preference' || type === 'code_snippet') {
+          trackRequests.push({
+            memory_type: type === 'preference' ? 'profile' : 'episode',
+            user_id: bot === 'user' ? 'user' : 'default',
+            app_id: 'clawdock',
+            project_id: 'default',
+            page: 1,
+            page_size: 50,
+          });
+        }
+        if (!type || type === 'all' || type === 'case' || type === 'skill') {
+          const agentMemType = type === 'skill' ? 'agent_skill' : 'agent_case';
+          for (const aid of targetAgents) {
+            trackRequests.push({
+              memory_type: agentMemType,
+              agent_id: aid,
+              app_id: 'clawdock',
+              project_id: 'default',
+              page: 1,
+              page_size: 50,
+            });
+          }
+        }
+        if (trackRequests.length > 0) {
+          const firstCall = await callEverosV2Api(configStore.serverUrl, '/memory/get', {
+            method: 'POST',
+            body: trackRequests[0],
+            timeoutMs: 2500,
+          });
+          if (firstCall.ok) {
+            const restCalls =
+              trackRequests.length > 1
+                ? await Promise.all(
+                    trackRequests.slice(1).map((bodyPayload) =>
+                      callEverosV2Api(configStore.serverUrl, '/memory/get', {
+                        method: 'POST',
+                        body: bodyPayload,
+                        timeoutMs: 2500,
+                      })
+                    )
+                  )
+                : [];
+            const combined: EverOSMemoryItem[] = [];
+            const seenIds = new Set<string>();
+            for (const callRes of [firstCall, ...restCalls]) {
+              if (!callRes.ok) continue;
+              for (const item of normalizeRemoteMemories(callRes.data, configStore.hybridMragAlpha)) {
+                if (!seenIds.has(item.id)) {
+                  seenIds.add(item.id);
+                  combined.push(item);
+                }
+              }
+            }
+            const filtered = applyLocalFilters(combined);
+            return res.json({
+              memories: filtered,
+              count: filtered.length,
+              live: true,
+              source: 'everos-daemon',
+              apiBase: firstCall.apiBase,
+              remoteEndpoint: firstCall.url,
+            });
+          }
+        }
+      }
     }
-    if (type && type !== 'all') {
-      result = result.filter((m) => m.type === type);
-    }
-    if (search) {
-      const q = search.toLowerCase();
-      result = result.filter(
-        (m) =>
-          m.title.toLowerCase().includes(q) ||
-          m.content.toLowerCase().includes(q) ||
-          m.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    }
-    return res.json({ memories: result, count: result.length });
+
+    const result = applyLocalFilters(memoriesStore);
+    return res.json({
+      memories: result,
+      count: result.length,
+      live: false,
+      source: 'local-cache',
+      apiBase: 'apiBase' in resolved ? resolved.apiBase : '',
+    });
   });
 
-  router.post('/api/everos/memories', (req, res) => {
+  router.post('/api/everos/memories', async (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
     const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 240) : 'Untitled Memory';
     const content = typeof body.content === 'string' ? body.content : '';
@@ -525,13 +692,54 @@ export function createEverOSRouter(
       : ['custom'];
     const slug = title.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 64) || 'item';
 
+    const nowIso = new Date().toISOString();
+    const remotePayload: Record<string, any> = {
+      app_id: 'clawdock',
+      project_id: 'default',
+      session_id: `clawdock-ui-${sourceBot}`,
+      user_id: sourceBot === 'user' ? 'default' : 'default',
+      ...(sourceBot !== 'user' ? { agent_id: sourceBot } : {}),
+      messages: [
+        {
+          sender_id: sourceBot,
+          sender_name: sourceBot,
+          role: sourceBot === 'user' ? 'user' : 'assistant',
+          content: title ? `# ${title}\n\n${content}` : content,
+          timestamp: nowIso,
+        },
+      ],
+      metadata: {
+        title,
+        type,
+        tags,
+        targetBots,
+      },
+    };
+
+    const remoteRes = await callEverosV2Api(configStore.serverUrl, '/memory/add', {
+      method: 'POST',
+      body: remotePayload,
+      timeoutMs: 4000,
+    });
+
+    const remoteId =
+      (remoteRes.ok &&
+        remoteRes.data &&
+        typeof remoteRes.data === 'object' &&
+        (remoteRes.data.memory_id ||
+          remoteRes.data.id ||
+          remoteRes.data.result?.memory_id ||
+          remoteRes.data.result?.id ||
+          remoteRes.data.data?.memory_id)) ||
+      null;
+
     const newMemory = {
-      id: 'mem-' + Date.now().toString(36),
+      id: remoteId ? String(remoteId) : 'mem-' + Date.now().toString(36),
       title,
       content,
-      type,
-      sourceBot,
-      targetBots: targetBots.length > 0 ? targetBots : ['all'],
+      type: type as EverOSMemoryItem['type'],
+      sourceBot: sourceBot as EverOSMemoryItem['sourceBot'],
+      targetBots: (targetBots.length > 0 ? targetBots : ['all']) as EverOSMemoryItem['targetBots'],
       tags: tags.length > 0 ? tags : ['custom'],
       relevanceScore: 0.95,
       bm25Score: 0.93,
@@ -540,31 +748,98 @@ export function createEverOSRouter(
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       lastAccessed: 'Just now',
       accessCount: 1,
-    };
+    } as EverOSMemoryItem;
     memoriesStore.unshift(newMemory);
     persistState();
-    return res.json({ success: true, memory: newMemory });
+    return res.json({
+      success: true,
+      memory: newMemory,
+      live: remoteRes.ok,
+      source: remoteRes.ok ? 'everos-daemon' : 'local-cache',
+      remoteEndpoint: remoteRes.url,
+      remoteStatus: remoteRes.status,
+      remoteResult: remoteRes.ok ? remoteRes.data : undefined,
+      upstreamError: remoteRes.ok ? null : remoteRes.error,
+    });
   });
 
-  router.delete('/api/everos/memories/:id', (req, res) => {
+  router.delete('/api/everos/memories/:id', async (req, res) => {
     const id = String(req.params.id || '');
+    let remoteRes = await callEverosV2Api(configStore.serverUrl, '/memory/delete_by_ids', {
+      method: 'POST',
+      body: { ids: [id], memory_ids: [id] },
+      timeoutMs: 3000,
+    });
+    if (!remoteRes.ok && (remoteRes.status === 404 || remoteRes.status === 405 || remoteRes.status === 422)) {
+      remoteRes = await callEverosV2Api(configStore.serverUrl, '/memory/delete', {
+        method: 'POST',
+        body: { id, memory_id: id },
+        timeoutMs: 3000,
+      });
+    }
+
     memoriesStore = memoriesStore.filter((m) => m.id !== id);
     persistState();
-    return res.json({ success: true, message: `Removed memory ${id}` });
+    return res.json({
+      success: true,
+      message: remoteRes.ok
+        ? `Deleted memory ${id} on EverOS daemon (${remoteRes.url})`
+        : `Removed memory ${id} from local cache`,
+      live: remoteRes.ok,
+      source: remoteRes.ok ? 'everos-daemon' : 'local-cache',
+      remoteEndpoint: remoteRes.url,
+      upstreamError: remoteRes.ok ? null : remoteRes.error,
+    });
   });
 
-  router.post('/api/everos/search', (req, res) => {
+  router.post('/api/everos/search', async (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
     const query = typeof body.query === 'string' ? body.query : '';
     const rawAlpha = Number(body.alpha ?? 0.6);
     const alpha = Number.isFinite(rawAlpha) ? Math.max(0, Math.min(1, rawAlpha)) : 0.6;
     const botId = typeof body.botId === 'string' ? body.botId : '';
-    const q = query.toLowerCase();
+    const explicitMethod = typeof body.method === 'string' ? body.method.trim() : '';
+    const retrieveMethod = explicitMethod || (alpha <= 0.1 ? 'keyword' : alpha >= 0.9 ? 'vector' : 'hybrid');
 
+    const remoteSearchBody: Record<string, any> = {
+      query: query.trim() || '*',
+      method: retrieveMethod,
+      retrieve_method: retrieveMethod,
+      top_k: 10,
+      app_id: 'clawdock',
+    };
+    if (botId && botId !== 'all') {
+      if (botId === 'user') remoteSearchBody.user_id = 'default';
+      else remoteSearchBody.agent_id = botId;
+    }
+
+    const remoteRes = await callEverosV2Api(configStore.serverUrl, '/memory/search', {
+      method: 'POST',
+      body: remoteSearchBody,
+      timeoutMs: 4000,
+    });
+    if (remoteRes.ok) {
+      const normalized = normalizeRemoteMemories(remoteRes.data, alpha);
+      normalized.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
+      return res.json({
+        query,
+        alpha,
+        method: retrieveMethod,
+        latencyMs: remoteRes.latencyMs,
+        engine: `EverOS v2 Daemon (${retrieveMethod})`,
+        results: normalized.slice(0, 10),
+        live: true,
+        source: 'everos-daemon',
+        apiBase: remoteRes.apiBase,
+        remoteEndpoint: remoteRes.url,
+      });
+    }
+
+    const q = query.toLowerCase();
     let pool = memoriesStore;
     if (botId && botId !== 'all') {
       pool = pool.filter(
-        (m) => m.sourceBot === botId || m.targetBots.includes(botId) || m.targetBots.includes('all')
+        (m) => m.sourceBot === botId || m.targetBots.some((tb) => tb === botId || tb === 'all')
       );
     }
 
@@ -604,13 +879,50 @@ export function createEverOSRouter(
     return res.json({
       query,
       alpha,
-      latencyMs: 165,
-      engine: 'LanceDB v0.14 + SQLite BM25',
+      method: retrieveMethod,
+      latencyMs: remoteRes.latencyMs || 165,
+      engine: 'LanceDB v0.14 + SQLite BM25 (Local Fallback)',
       results: scored.slice(0, 5),
+      live: false,
+      source: 'local-cache',
+      apiBase: remoteRes.apiBase,
+      upstreamError: remoteRes.error,
     });
   });
 
-  router.post('/api/everos/consolidate', (_req, res) => {
+  router.post('/api/everos/consolidate', async (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const remoteRes = await callEverosV2Api(configStore.serverUrl, '/ome/trigger', {
+      method: 'POST',
+      body: {
+        name: typeof body.strategy === 'string' && body.strategy.trim() ? body.strategy.trim() : 'reflect_episodes',
+        force: body.force !== undefined ? Boolean(body.force) : true,
+        timeout: 10.0,
+      },
+      timeoutMs: 8000,
+    });
+
+    if (remoteRes.ok) {
+      const skillsCheck = await callEverosV2Api(configStore.serverUrl, '/memory/get', {
+        method: 'POST',
+        body: { memory_type: 'agent_skill', agent_id: 'hermes-agent', page: 1, page_size: 20 },
+        timeoutMs: 2500,
+      });
+      const remoteSkills = skillsCheck.ok ? normalizeRemoteSkills(skillsCheck.data) : [];
+      const newSkill = remoteSkills[0] || null;
+      return res.json({
+        success: true,
+        live: true,
+        source: 'everos-daemon',
+        remoteEndpoint: remoteRes.url,
+        remoteResult: remoteRes.data,
+        message: 'EverOS daemon Offline Memory Evolution (OME) consolidation completed.',
+        casesProcessed: Number(remoteRes.data?.cases_processed ?? remoteRes.data?.casesProcessed ?? 0),
+        skillsGenerated: Number(remoteRes.data?.skills_generated ?? remoteRes.data?.skillsGenerated ?? (newSkill ? 1 : 0)),
+        ...(newSkill ? { newSkill } : {}),
+      });
+    }
+
     const newSkill = {
       id: 'skill-' + Date.now().toString(36),
       name: 'Autonomous Multi-Channel Message Debounce & Sync',
@@ -628,7 +940,10 @@ export function createEverOSRouter(
 
     return res.json({
       success: true,
-      message: 'EverOS self-evolving consolidation cycle completed successfully.',
+      live: false,
+      source: 'local-cache',
+      upstreamError: remoteRes.error,
+      message: 'EverOS daemon offline — executed local consolidation cache fallback.',
       casesProcessed: 7,
       skillsGenerated: 1,
       newSkill,
@@ -646,17 +961,82 @@ export function createEverOSRouter(
     return res.json({ success: true, botSync: configStore.botSync });
   });
 
-  router.get('/api/everos/skills', (_req, res) => {
-    return res.json({ skills: skillsStore, count: skillsStore.length });
+  router.get('/api/everos/skills', async (_req, res) => {
+    const first = await callEverosV2Api(configStore.serverUrl, '/memory/get', {
+      method: 'POST',
+      body: { memory_type: 'agent_skill', agent_id: 'hermes-agent', page: 1, page_size: 50 },
+      timeoutMs: 2500,
+    });
+    if (first.ok) {
+      const rest = await Promise.all(
+        ['zeroclaw', 'openclaw', 'picoclaw'].map((aid) =>
+          callEverosV2Api(configStore.serverUrl, '/memory/get', {
+            method: 'POST',
+            body: { memory_type: 'agent_skill', agent_id: aid, page: 1, page_size: 50 },
+            timeoutMs: 2500,
+          })
+        )
+      );
+      const merged: typeof skillsStore = [];
+      const seen = new Set<string>();
+      for (const r of [first, ...rest]) {
+        if (!r.ok) continue;
+        for (const item of normalizeRemoteSkills(r.data)) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+      }
+      return res.json({
+        skills: merged,
+        count: merged.length,
+        live: true,
+        source: 'everos-daemon',
+        apiBase: first.apiBase,
+      });
+    }
+    return res.json({
+      skills: skillsStore,
+      count: skillsStore.length,
+      live: false,
+      source: 'local-cache',
+      apiBase: first.apiBase,
+      upstreamError: first.error,
+    });
   });
 
-  router.get('/api/everos/tasks', (req, res) => {
+  router.get('/api/everos/tasks', async (req, res) => {
     const agentId = typeof req.query.agentId === 'string' ? req.query.agentId : '';
+    const remoteRes = await callEverosV2Api(configStore.serverUrl, '/tasks', {
+      method: 'GET',
+      timeoutMs: 2500,
+    });
+    if (remoteRes.ok) {
+      let remoteTasks = normalizeRemoteTasks(remoteRes.data);
+      if (agentId && agentId !== 'all') {
+        remoteTasks = remoteTasks.filter((t) => t.agentId === agentId);
+      }
+      return res.json({
+        tasks: remoteTasks,
+        count: remoteTasks.length,
+        live: true,
+        source: 'everos-daemon',
+        apiBase: remoteRes.apiBase,
+      });
+    }
     let tasks = [...tasksStore];
     if (agentId && agentId !== 'all') {
       tasks = tasks.filter((t) => t.agentId === agentId);
     }
-    return res.json({ tasks, count: tasks.length });
+    return res.json({
+      tasks,
+      count: tasks.length,
+      live: false,
+      source: 'local-cache',
+      apiBase: remoteRes.apiBase,
+      upstreamError: remoteRes.error,
+    });
   });
 
   router.get('/api/everos/relationships', (req, res) => {
@@ -785,12 +1165,25 @@ export function createEverOSRouter(
     }
   });
 
-  const handleVectorSync: express.RequestHandler = (_req, res) => {
+  const handleVectorSync: express.RequestHandler = async (_req, res) => {
     try {
       const storageDir = resolveStorageRoot();
       const vectorDbDir = resolveInsideRoot(storageDir, 'lancedb');
       const sqliteDbPath = resolveInsideRoot(storageDir, 'bm25_index.sqlite');
       fs.mkdirSync(vectorDbDir, { recursive: true });
+
+      let remoteSync = await callEverosV2Api(configStore.serverUrl, '/cascade/quiesce', {
+        method: 'POST',
+        body: { flush: true },
+        timeoutMs: 3000,
+      });
+      if (!remoteSync.ok && (remoteSync.status === 404 || remoteSync.status === 405)) {
+        remoteSync = await callEverosV2Api(configStore.serverUrl, '/ome/trigger', {
+          method: 'POST',
+          body: { name: 'reflect_episodes', force: true, timeout: 8.0 },
+          timeoutMs: 4000,
+        });
+      }
 
       const timestamp = new Date().toISOString();
       const timeFormatted = new Date().toLocaleTimeString([], {
@@ -807,8 +1200,10 @@ export function createEverOSRouter(
       const syncState = {
         lastSyncTimestamp: timestamp,
         lastSyncTimeFormatted: timeFormatted,
-        status: 'consolidated',
-        containerHostBridge: 'active',
+        status: remoteSync.ok ? 'consolidated' : 'local_fallback',
+        containerHostBridge: remoteSync.ok ? 'everos-v2-daemon' : 'local-cache',
+        remoteEndpoint: remoteSync.url,
+        remoteStatus: remoteSync.status,
         vectorDb: {
           engine: 'LanceDB v0.14',
           path: vectorDbDir,
@@ -827,7 +1222,14 @@ export function createEverOSRouter(
 
       return res.json({
         success: true,
-        message: `Vector database memory consolidated between agent container and host persistence storage (${syncedVectorsCount} LanceDB vectors, ${syncedMemoriesCount} memories synced).`,
+        live: remoteSync.ok,
+        source: remoteSync.ok ? 'everos-daemon' : 'local-cache',
+        remoteEndpoint: remoteSync.url,
+        remoteStatus: remoteSync.status,
+        upstreamError: remoteSync.ok ? null : remoteSync.error,
+        message: remoteSync.ok
+          ? `Synced with live EverOS daemon at ${remoteSync.url} and updated local snapshot (${syncedVectorsCount} LanceDB vectors).`
+          : `EverOS daemon offline (${remoteSync.error || 'unreachable'}); saved local persistence state instead.`,
         timestamp: timeFormatted,
         syncState,
       });

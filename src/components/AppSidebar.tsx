@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Building2, LogOut, ShieldCheck, X } from 'lucide-react';
 import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
+import { useModalEscape } from '../utils/useModalEscape';
 import { MainTab, isNavItemActive } from '../config/navigation';
 import {
   ContainerHealthBadge,
@@ -67,6 +68,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onOpenProfile,
   onLogout,
 }) => {
+  const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
+  useModalEscape(isMobileMenuOpen, onCloseMobileMenu, false, mobileDrawerRef);
+
   const navItems = [...topNavItems, ...bottomNavItems];
   const agentList = agents.length > 0 ? agents : fallbackAgents;
   const activeCount = agents.filter((a) => a.status === 'running').length;
@@ -77,7 +81,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     <>
       {/* Mobile Slide-out Drawer */}
       {isMobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
+        <div
+          ref={mobileDrawerRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile Navigation"
+          className="fixed inset-0 z-50 flex md:hidden"
+        >
           <div
             className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
             onClick={onCloseMobileMenu}

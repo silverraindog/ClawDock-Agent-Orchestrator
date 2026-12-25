@@ -15,6 +15,12 @@ import {
   runDockerFileAsync,
   runDockerFileSync,
 } from './dockerExec';
+import {
+  activateDockerProfile,
+  createDockerProfile,
+  deleteDockerProfile,
+  listDockerProfiles,
+} from './dockerProfilesStore';
 
 export interface DockerConnectionLog {
   id: string;
@@ -263,7 +269,8 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       return res.sendStatus(200);
     }
     await reconcileWithDocker().catch(() => {});
-    const socketPath = resolveDockerSocketPath();
+    const tcpHost = (process.env.DOCKER_HOST || '').trim();
+    const socketPath = tcpHost.startsWith('tcp://') ? tcpHost : resolveDockerSocketPath();
     const socketExists = hasDockerControlChannel();
     const runningCount = Object.values(agentStates).filter((s: any) => s?.status === 'running').length;
     res.setHeader('Content-Type', 'application/json');
@@ -277,6 +284,65 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       runningContainers: runningCount,
       socketPath,
       environment: socketExists ? 'linux_native' : 'cloud_container',
+    });
+  });
+
+  // Multi-Host Docker Endpoint Profiles
+  router.get('/api/docker/profiles', (_req, res) => {
+    const state = listDockerProfiles();
+    return res.json({
+      success: true,
+      ...state,
+      dockerAvailable: hasDockerControlChannel(),
+    });
+  });
+
+  router.post('/api/docker/profiles', (req, res) => {
+    const { name, uri, description, tlsVerify, activate } = req.body || {};
+    const result = createDockerProfile({ name, uri, description, tlsVerify, activate: Boolean(activate) });
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.status(201).json({
+      success: true,
+      profile: result.profile,
+      ...result.state,
+      dockerAvailable: hasDockerControlChannel(),
+    });
+  });
+
+  router.post('/api/docker/profiles/:id/activate', async (req, res) => {
+    const result = activateDockerProfile(req.params.id);
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    recordDockerConnectionAttempt(
+      hasDockerControlChannel(),
+      hasDockerControlChannel() ? undefined : `Switched profile to ${result.profile.uri} (control channel unreachable)`,
+      `Activated Docker endpoint profile "${result.profile.name}" (${result.profile.uri})`,
+      result.profile.uri
+    );
+    await reconcileWithDocker().catch(() => {});
+    return res.json({
+      success: true,
+      profile: result.profile,
+      ...result.state,
+      dockerAvailable: hasDockerControlChannel(),
+      socketPath: result.profile.kind === 'tcp' ? result.profile.uri : resolveDockerSocketPath(),
+      dockerHost: process.env.DOCKER_HOST || '',
+    });
+  });
+
+  router.delete('/api/docker/profiles/:id', (req, res) => {
+    const result = deleteDockerProfile(req.params.id);
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    return res.json({
+      success: true,
+      deletedId: result.deletedId,
+      ...result.state,
+      dockerAvailable: hasDockerControlChannel(),
     });
   });
 
@@ -425,7 +491,7 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
 
   // Force Manual Link & Ping Validation Endpoint
   router.post('/api/docker/containers/ping', (req, res) => {
-    const { containerId, containerName } = req.body || {};
+    const { containerId, containerName, manualForce } = req.body || {};
     if (!containerId && !containerName) {
       return res.status(400).json({ error: 'containerId or containerName is required' });
     }
@@ -435,15 +501,21 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       return res.status(400).json({ error: 'Invalid container identifier.' });
     }
     const target = assertSafeContainerRef(rawTarget);
+    const hasControl = hasDockerControlChannel();
+    const allowForce = manualForce === true || manualForce === 'true';
+
     let reachable = false;
-    let resolvedId = typeof containerId === 'string' && isSafeContainerRef(containerId.trim()) ? containerId.trim() : 'c_manual';
+    let resolvedId = typeof containerId === 'string' && isSafeContainerRef(containerId.trim()) ? containerId.trim() : '';
     let resolvedName =
       typeof containerName === 'string' && isSafeContainerRef(containerName.trim()) ? containerName.trim() : target;
     let image = 'custom-agent:latest';
-    let status = 'running';
+    let status = 'stopped';
     let detailMessage = '';
 
     try {
+      if (!hasControl) {
+        throw new Error('Docker control channel unavailable');
+      }
       const inspectOut = runDockerFileSync(
         ['inspect', target, '--format', '{{.Id}},{{.Name}},{{.State.Running}},{{.Config.Image}}'],
         {
@@ -466,25 +538,48 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       const found = [...getDynamicDiscoveredHostContainers(), ...discoveredHostContainers].find(
         (c) => c.id === target || c.name.toLowerCase() === target.toLowerCase()
       );
-      if (found) {
+      if (found && hasControl) {
         reachable = true;
         resolvedId = found.id;
         resolvedName = found.name;
         image = found.image;
         status = found.status;
         detailMessage = `Container ${found.name} matched in internal discovery register.`;
-      } else {
+      } else if (allowForce) {
         reachable = true;
         resolvedId = target.substring(0, 12);
         resolvedName = target;
-        detailMessage = 'Container forced manually (socket ping bypassed).';
+        status = 'running';
+        detailMessage = 'Container linked manually (manualForce bypass).';
+      } else {
+        const socketPath = resolveDockerSocketPath();
+        return res.status(hasControl ? 404 : 503).json({
+          success: false,
+          reachable: false,
+          simulated: false,
+          containerId: resolvedId || target.substring(0, 12),
+          containerName: resolvedName,
+          status: 'unreachable',
+          error: hasControl
+            ? `Container "${target}" was not found on the Docker host.`
+            : `Docker control channel unavailable at ${socketPath}; cannot ping "${target}".`,
+          message: hasControl
+            ? `Container "${target}" was not found on the Docker host.`
+            : `Docker control channel unavailable at ${socketPath}. Pass manualForce: true to force-bind.`,
+          remediation: [
+            'Ensure Docker Desktop or dockerd is running and reachable.',
+            'Verify the container name or ID with `docker ps -a`.',
+            'Use Force Manual Link (manualForce: true) only if you intend to bind an offline placeholder.',
+          ],
+        });
       }
     }
 
-    res.json({
+    return res.json({
       success: true,
       reachable,
-      containerId: resolvedId,
+      simulated: allowForce && !hasControl,
+      containerId: resolvedId || target.substring(0, 12),
       containerName: resolvedName,
       image,
       status,

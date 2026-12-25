@@ -450,10 +450,40 @@ router.all('/api/agents/:id/exec', (req, res) => {
 // Install agent in Docker
 router.post('/api/agents/:id/install', (req, res) => {
   const agentId = req.params.id;
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
+  const socketPath = resolveDockerSocketPath();
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    `Ensure the Docker socket (${socketPath}) is mounted or DOCKER_HOST is configured.`,
+    'Deploy the agent service via Docker Compose first, or send { "dryRun": true } to preview.',
+  ];
+
   if (!hasDockerControlChannel()) {
+    if (isDryRun) {
+      const currentVersion = (deps.getAgentStates()[agentId] as { version?: string } | undefined)?.version || 'v1.0.0';
+      const currentImage =
+        (deps.getAgentStates()[agentId] as { dockerImage?: string } | undefined)?.dockerImage ||
+        getAgentImageForVersion(agentId, currentVersion);
+      return res.json({
+        success: true,
+        agentId,
+        dockerImage: currentImage,
+        version: currentVersion,
+        simulated: true,
+        dryRun: true,
+        message: `Image ${currentImage} ready for ${agentId} (dry-run preview).`,
+      });
+    }
     return res.status(503).json({
       success: false,
-      error: `Docker control channel unavailable at ${resolveDockerSocketPath()}; cannot install ${agentId} without a real container runtime.`,
+      simulated: false,
+      dryRun: false,
+      error: `Docker control channel unavailable at ${socketPath}; cannot install ${agentId} without a real container runtime.`,
+      remediation,
     });
   }
 
@@ -462,7 +492,10 @@ router.post('/api/agents/:id/install', (req, res) => {
   if (!realContainerId) {
     return res.status(503).json({
       success: false,
+      simulated: false,
+      dryRun: false,
       error: `No real Docker container was created or discovered for ${agentId}. Deploy the service via Docker Compose first.`,
+      remediation,
     });
   }
 
@@ -769,10 +802,50 @@ router.all(['/api/agents/:id/doctor-fix', '/api/agents/:id/doctor-fix/'], (req, 
 
 // Bulk restart all agent containers
 router.post('/api/containers/restart-all', (req, res) => {
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
+  const socketPath = resolveDockerSocketPath();
+  const hasControl = hasDockerControlChannel();
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    `Ensure the Docker socket (${socketPath}) is mounted or DOCKER_HOST is configured.`,
+    'Send { "dryRun": true } to preview a fleet restart without a live Docker daemon.',
+  ];
+
   const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
+  if (!hasControl && !isDryRun) {
+    return res.status(503).json({
+      success: false,
+      simulated: false,
+      dryRun: false,
+      count: agentIds.length,
+      results: agentIds.map((id) => ({
+        agentId: id,
+        success: false,
+        simulated: false,
+        dryRun: false,
+        error: `Docker control channel unavailable at ${socketPath}.`,
+      })),
+      error: `Docker control channel unavailable at ${socketPath}; cannot restart containers.`,
+      remediation,
+      message: `Docker control channel unavailable at ${socketPath}.`,
+    });
+  }
+
   const results = agentIds.map(id => {
-    if (!hasDockerControlChannel()) {
-      return { agentId: id, success: false, error: 'Docker is unavailable.' };
+    if (!hasControl && isDryRun) {
+      return {
+        agentId: id,
+        success: true,
+        status: deps.getAgentStates()[id]?.status || 'stopped',
+        action: 'restarted',
+        simulated: true,
+        dryRun: true,
+        message: `[dry-run] Would restart container for ${id}.`,
+      };
     }
     const candidates = [deps.getAgentStates()[id]?.containerName, deps.getAgentStates()[id]?.containerId, ...AGENT_CONTAINER_MAPPING[id]]
       .filter((value): value is string => Boolean(value && !value.startsWith('c_')));
@@ -787,17 +860,29 @@ router.post('/api/containers/restart-all', (req, res) => {
           deps.getAgentStates()[id].containerId = target;
           deps.getAgentStates()[id].logs.push(`[${new Date().toLocaleTimeString()}] [Docker Engine] Container restarted.`);
         }
-        return { agentId: id, success: true, status: 'running', action: 'restarted' };
+        return { agentId: id, success: true, status: 'running', action: 'restarted', simulated: false, dryRun: false };
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Docker restart failed.';
       }
     }
-    return { agentId: id, success: false, error: lastError };
+    return { agentId: id, success: false, simulated: false, dryRun: false, error: lastError };
   });
   savePersistentState();
   const success = results.every(result => result.success);
-  res.json({ success, count: results.length, results,
-    message: success ? 'All containers restarted.' : 'One or more containers could not be restarted.' });
+  const statusCode = success || isDryRun ? 200 : 503;
+  return res.status(statusCode).json({
+    success,
+    simulated: !hasControl && isDryRun,
+    dryRun: !hasControl && isDryRun,
+    count: results.length,
+    results,
+    ...(success ? {} : { remediation, error: 'One or more containers could not be restarted.' }),
+    message: success
+      ? isDryRun && !hasControl
+        ? 'All containers restart previewed in dry-run mode.'
+        : 'All containers restarted.'
+      : 'One or more containers could not be restarted.',
+  });
 });
 
 // Stop agent

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyRound,
   LogOut,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { OperatorSessionInfo, TenantWorkspace } from '../../hooks/useOperatorSession';
 import { rbacApi } from '../../utils/api/enterprise';
+import { useModalEscape } from '../../utils/useModalEscape';
 
 export interface ActiveOperatorSessionItem {
   id: string;
@@ -69,19 +70,14 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
     }
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!isOpen || initialSessions) return;
     void loadSessions();
   }, [isOpen, initialSessions, loadSessions]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  useModalEscape(Boolean(isOpen && session), onClose, false, dialogRef);
 
   if (!isOpen || !session) return null;
 
@@ -147,6 +143,8 @@ export const OperatorProfileModal: React.FC<OperatorProfileModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"

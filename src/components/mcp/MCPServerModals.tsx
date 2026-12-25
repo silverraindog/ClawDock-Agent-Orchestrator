@@ -41,6 +41,7 @@ export const ConfigureServerModal: React.FC<ConfigureServerModalProps> = ({
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -215,6 +216,7 @@ export const AddCustomServerModal: React.FC<AddCustomServerModalProps> = ({
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

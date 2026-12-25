@@ -163,6 +163,7 @@ export const ConfigBundleModal: React.FC<ConfigBundleModalProps> = ({
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

@@ -24,6 +24,10 @@ export interface EverOSSettingsViewProps {
   setConfig: React.Dispatch<React.SetStateAction<EverOSConfig>>;
   isSyncingMemory: boolean;
   onSyncEverOSMemory: () => void;
+  onSaveConfig?: () => void;
+  isSavingConfig?: boolean;
+  saveConfigNotice?: { ok: boolean; text: string } | null;
+  apiBase?: string;
   copiedId: string | null;
   onCopyToClipboard: (text: string, id: string) => void;
 }
@@ -33,19 +37,53 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
   setConfig,
   isSyncingMemory,
   onSyncEverOSMemory,
+  onSaveConfig,
+  isSavingConfig = false,
+  saveConfigNotice = null,
+  apiBase,
   copiedId,
   onCopyToClipboard,
 }) => {
+  const effectiveApiBase =
+    apiBase || `${(config.serverUrl || 'http://everos:8888').replace(/\/+$/, '')}/api/v2`;
+
   return (
     <div className="space-y-6">
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-          EverOS Daemon &amp; Docker Storage Setup
-        </h3>
-        <p className="text-xs text-slate-600 dark:text-slate-400">
-          The EverOS runtime daemon connects directly into the containerized stack alongside Hermes, ZeroClaw, OpenClaw, and PicoClaw.
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              EverOS Daemon &amp; Docker Storage Setup
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Proxies live EverOS v2 requests (<code className="font-mono">{effectiveApiBase}</code>) when the EverOS daemon is reachable.
+            </p>
+          </div>
+          {onSaveConfig && (
+            <button
+              type="button"
+              id="everos-save-config-btn"
+              onClick={onSaveConfig}
+              disabled={isSavingConfig}
+              className="shrink-0 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50 cursor-pointer"
+            >
+              {isSavingConfig ? 'Saving & Reconnecting...' : 'Save & Reconnect'}
+            </button>
+          )}
+        </div>
+
+        {saveConfigNotice && (
+          <div
+            className={`p-3 rounded-xl text-xs border ${
+              saveConfigNotice.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {saveConfigNotice.text}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
           <div className="space-y-1.5">
@@ -56,7 +94,7 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
               onChange={(e) => setConfig((prev) => ({ ...prev, serverUrl: e.target.value }))}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-mono"
             />
-            <span className="text-[10px] text-slate-500">Internal Docker DNS hostname: http://everos:8888</span>
+            <span className="text-[10px] text-slate-500">Base URL (e.g. http://everos:8888 &rarr; probes /health and proxies /api/v2/*)</span>
           </div>
 
           <div className="space-y-1.5">
@@ -79,7 +117,7 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
               Container &ndash; Host Storage Vector Memory Sync
             </div>
             <p className="text-[11px] text-slate-700 dark:text-slate-300">
-              Flushes in-memory LanceDB vector embeddings and SQLite BM25 indices directly into the host persistent mount{' '}
+              Triggers live EverOS OME/cascade sync and flushes local snapshot state into{' '}
               <code className="text-emerald-700 dark:text-emerald-300 font-mono">./data/everos</code>.
             </p>
           </div>

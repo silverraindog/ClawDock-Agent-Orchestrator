@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { AlertTriangle, Bell, BellOff, Info, Save, ShieldCheck, X } from 'lucide-react';
 import { AgentId } from '../types';
 import { PreflightReport } from '../utils/configPreflight';
 import { ConfigDiffEntry, SaveReviewReason } from '../utils/configDiff';
+import { useModalEscape } from '../utils/useModalEscape';
 import { ConfigPreflightPanel } from './ConfigPreflightPanel';
 import { ConfigDiffViewer } from './ConfigDiffViewer';
 
@@ -45,17 +46,8 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
   onRollbackConfig,
   onOpenHistory,
 }) => {
-  useEffect(() => {
-    if (!state?.isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [state?.isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(Boolean(state?.isOpen), onClose, false, dialogRef);
 
   if (!state?.isOpen) return null;
 
@@ -74,6 +66,8 @@ export const AuthorizeContainerModal: React.FC<AuthorizeContainerModalProps> = (
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"

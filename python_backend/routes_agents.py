@@ -165,8 +165,15 @@ def doctor_fix_agent(agent_id: str):
 
 
 @router.post("/api/containers/restart-all")
-def restart_all_containers():
+async def restart_all_containers(request: Request):
     m = _m()
+    dry_run = request.query_params.get("dryRun") in ("true", "1")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("dryRun") in (True, "true", "1", 1):
+            dry_run = True
+    except Exception:
+        pass
     gw = m._get_persisted_gateway_settings()
     m.sync_openclaw_gateway_config(
         mode=gw["mode"], port=gw["port"], bind=gw["bind"], auth=gw["auth"], restart_if_needed=False
@@ -174,18 +181,30 @@ def restart_all_containers():
     agent_ids = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
     results = []
     for aid in agent_ids:
-        res = m.docker_mgr.restart_container(aid)
-        if res.get("emulated") or not res.get("containerRestarted", res.get("success", False)):
+        res = m.docker_mgr.restart_container(aid, dry_run=dry_run)
+        if not dry_run and (res.get("emulated") or not res.get("containerRestarted", res.get("success", False))):
             res = {**res, "success": False, "error": res.get("error") or "Container was not restarted."}
         results.append({"agentId": aid, **res})
     success = all(result.get("success") for result in results)
-    return {
+    payload = {
         "success": success,
+        "simulated": dry_run and any(r.get("simulated") for r in results),
+        "dryRun": dry_run,
         "count": len(results),
         "results": results,
-        "message": "All containers restarted" if success else "One or more containers could not be restarted.",
-        **({} if success else {"error": "One or more containers could not be restarted."}),
+        "message": (
+            "All containers restart previewed in dry-run mode."
+            if (success and dry_run)
+            else ("All containers restarted" if success else "One or more containers could not be restarted.")
+        ),
+        **({} if success else {
+            "error": "One or more containers could not be restarted.",
+            "remediation": m.docker_mgr._docker_remediation_steps(),
+        }),
     }
+    if not success and not dry_run:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 @router.post("/api/agents/{agent_id}/stop")

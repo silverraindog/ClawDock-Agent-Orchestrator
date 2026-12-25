@@ -353,8 +353,10 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
               onRestartAgent={onRestartAgent}
               onRestartAllAgents={onRestartAllAgents}
               onOpenAgentTab={(agentId, tab) => onRequestAgentSwitch(agentId, tab)}
+              onNavigateTab={onNavigateTab}
               onResetAgentToSaved={onResetConfigToSaved}
               onDiscardAllUnsaved={onDiscardAllUnsaved}
+              onUpdateAgentConfig={onUpdateAgentConfigWithHistory}
               onOpenConfigBackup={onOpenConfigBundle}
               onDownloadSupportBundle={onDownloadSupportBundle}
               onPreflightRefreshed={({ clean, warnings, blockers }) =>
@@ -362,6 +364,13 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
                   blockers > 0 ? 'error' : warnings > 0 ? 'info' : 'success',
                   'Fleet Pre-flight Refreshed',
                   `${clean} clean, ${warnings} warning(s), ${blockers} blocker(s).`
+                )
+              }
+              onBulkPreflightRepaired={({ totalFixes, touchedAgents }) =>
+                onAddToast(
+                  'success',
+                  'Fleet Auto-Fix Applied',
+                  `Applied ${totalFixes} safe fix(es) across ${touchedAgents.join(', ')}. Review diffs and Save to persist.`
                 )
               }
             />

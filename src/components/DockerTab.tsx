@@ -37,6 +37,7 @@ import { AgentInfo, DockerSystemInfo, AgentId } from '../types';
 import { DockerLogsInspector } from './DockerLogsInspector';
 import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
 import { SelectedContainerMetricsDrawer } from './dashboard/SelectedContainerMetricsDrawer';
+import { DockerProfilesCard } from './docker/DockerProfilesCard';
 import { useAgentTelemetryStream } from '../hooks/useAgentTelemetryStream';
 import { useDockerSocketLogsStream } from '../hooks/useDiagnosticsStreams';
 
@@ -496,6 +497,13 @@ volumes:
           </div>
         )}
       </div>
+
+      {/* Multi-Host Docker Endpoint Profiles */}
+      <DockerProfilesCard
+        isReadOnly={isReadOnly}
+        onProfileActivated={onRefreshDetect}
+        onAddToast={onAddToast}
+      />
 
       {/* OpenClaw Schema Migration Doctor Fix Banner */}
       <div className="p-5 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-50 dark:from-amber-950/40 to-white dark:to-slate-900 border-l-4 border-l-amber-500 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg">

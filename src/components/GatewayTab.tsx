@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AgentId, AgentFullConfig, GatewayOnboardingStatus } from '../types';
 import { AgentGatewayDockerSetup } from './AgentGatewayDockerSetup';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 interface GatewayTabProps {
   selectedAgentId: AgentId;
@@ -267,11 +268,15 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           className="inline-flex items-center p-1 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           role="tablist"
           aria-label="Gateway management views"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(e, ['agentgateway', 'openclaw'] as const, gatewayView, setGatewayView)
+          }
         >
           <button
             type="button"
             role="tab"
             aria-selected={gatewayView === 'agentgateway'}
+            tabIndex={gatewayView === 'agentgateway' ? 0 : -1}
             data-testid="gateway-subtab-agentgateway"
             onClick={() => setGatewayView('agentgateway')}
             className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
@@ -288,6 +293,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             type="button"
             role="tab"
             aria-selected={gatewayView === 'openclaw'}
+            tabIndex={gatewayView === 'openclaw' ? 0 : -1}
             data-testid="gateway-subtab-openclaw"
             onClick={() => setGatewayView('openclaw')}
             className={`whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${

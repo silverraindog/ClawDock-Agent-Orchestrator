@@ -10,7 +10,7 @@ from typing import Any, Dict
 from urllib.parse import urlsplit
 
 import yaml
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from docker_manager import get_docker_env, resolve_docker_socket_path
@@ -378,7 +378,7 @@ def sync_agentgateway_compose(payload: Dict[str, Any] = Body(default={})):
 
 
 @router.post("/api/agentgateway/container/{action}")
-def control_agentgateway_container(action: str, payload: Dict[str, Any] = Body(default={})):
+def control_agentgateway_container(action: str, request: Request, payload: Dict[str, Any] = Body(default={})):
     m = _m()
     act = (action or "").lower()
     if act not in ("start", "stop", "restart", "remove"):
@@ -388,6 +388,10 @@ def control_agentgateway_container(action: str, payload: Dict[str, Any] = Body(d
     settings = validated["settings"] if (isinstance(payload, dict) and payload) else loaded["settings"]
     paths = m._agentgateway_paths()
     exec_logs = []
+    dry_run = (
+        request.query_params.get("dryRun") in ("true", "1")
+        or (isinstance(payload, dict) and payload.get("dryRun") in (True, "true", "1", 1))
+    )
     if act in ("start", "restart"):
         paths["base"].mkdir(parents=True, exist_ok=True)
         paths["data"].mkdir(parents=True, exist_ok=True)
@@ -398,19 +402,28 @@ def control_agentgateway_container(action: str, payload: Dict[str, Any] = Body(d
         m.write_persistence_all(next_data, f"POST /api/agentgateway/container/{act}")
 
     if not resolve_docker_socket_path():
-        next_status = "running" if act in ("start", "restart") else "stopped"
-        m.AGENT_STATES["agentgateway"] = {
-            "status": next_status,
-            "containerId": "sim_agentgateway" if next_status == "running" else "",
-            "logs": (m.AGENT_STATES.get("agentgateway", {}).get("logs") or []) + [
-                f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [AgentGateway] {act.upper()} ({settings['containerName']})"
-            ],
-        }
+        if dry_run:
+            exec_logs.append(
+                f"{datetime.datetime.now(datetime.timezone.utc).isoformat()} [AgentGateway dry-run] Would {act.upper()} ({settings['containerName']})"
+            )
+            res = m._agentgateway_status_payload()
+            res["simulated"] = True
+            res["dryRun"] = True
+            res["execLogs"] = exec_logs
+            res["message"] = f"AgentGateway {act} previewed in dry-run mode (Docker daemon unavailable)."
+            return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
         res = m._agentgateway_status_payload()
-        res["simulated"] = True
+        res["success"] = False
+        res["simulated"] = False
+        res["dryRun"] = False
         res["execLogs"] = exec_logs
-        res["message"] = f"AgentGateway {act} recorded (Docker daemon unavailable in sandbox preview)."
-        return JSONResponse(content=res, headers={"Cache-Control": "no-store"})
+        res["error"] = f'Docker control channel unavailable; cannot {act} AgentGateway container "{settings["containerName"]}".'
+        res["remediation"] = [
+            "Start Docker Desktop or the dockerd daemon on the host.",
+            "Mount the Docker socket or configure DOCKER_HOST.",
+            'Pass {"dryRun": true} to preview this container action without Docker.',
+        ]
+        return JSONResponse(status_code=503, content=res, headers={"Cache-Control": "no-store"})
 
     cname = settings["containerName"]
     if act == "stop":
@@ -436,6 +449,7 @@ def control_agentgateway_container(action: str, payload: Dict[str, Any] = Body(d
             raise HTTPException(502, (run_res.stderr or run_res.stdout or "Failed to launch AgentGateway container.").strip())
     res = m._agentgateway_status_payload()
     res["simulated"] = False
+    res["dryRun"] = False
     res["execLogs"] = exec_logs
     res["message"] = f"AgentGateway container {act} completed."
     return JSONResponse(content=res, headers={"Cache-Control": "no-store"})

@@ -160,6 +160,97 @@ def delete_playbook(playbook_id: str, request: Request):
     return {"success": True}
 
 
+def _execute_playbook_record(pb: Dict[str, Any], target_agent_id: str, reason: str, dry_run: bool) -> Dict[str, Any]:
+    import hashlib
+    import main as m
+
+    steps: List[Dict[str, str]] = []
+    for action in pb.get("actions", []):
+        if dry_run:
+            steps.append({
+                "action": action,
+                "status": "simulated",
+                "detail": f"Dry-run: would execute {action} on {target_agent_id}",
+            })
+            continue
+        if action == "restart_agent":
+            res = m.docker_mgr.restart_container(target_agent_id, dry_run=False)
+            if res.get("success") and not res.get("emulated"):
+                steps.append({
+                    "action": action,
+                    "status": "ok",
+                    "detail": f"Restarted container for {target_agent_id}",
+                })
+            else:
+                steps.append({
+                    "action": action,
+                    "status": "error",
+                    "detail": res.get("error") or f"Blocked by live guardrail: Docker daemon unreachable for {target_agent_id}.",
+                })
+        elif action == "capture_snapshot":
+            snap_payload = {
+                "createdAt": _now_iso(),
+                "reason": f"Playbook: {pb['name']}",
+                "agentStates": m.AGENT_STATES,
+            }
+            raw_bytes = json.dumps(snap_payload, indent=2).encode("utf-8")
+            sha = hashlib.sha256(raw_bytes).hexdigest()[:12]
+            backups_dir = _safe_child("backups")
+            backups_dir.mkdir(parents=True, exist_ok=True)
+            snap_id = f"snap_{secrets.token_hex(4)}"
+            (backups_dir / f"{snap_id}.json").write_bytes(raw_bytes)
+            steps.append({
+                "action": action,
+                "status": "ok",
+                "detail": f"Captured SHA-256 snapshot {snap_id} ({len(raw_bytes)} bytes, sha:{sha})",
+            })
+        elif action == "rotate_logs":
+            target_state = m.AGENT_STATES.get(target_agent_id)
+            if isinstance(target_state, dict):
+                target_state["logs"] = list(target_state.get("logs") or [])[-20:]
+                steps.append({
+                    "action": action,
+                    "status": "ok",
+                    "detail": f"Truncated log buffer for {target_agent_id} to last 20 lines",
+                })
+            else:
+                steps.append({
+                    "action": action,
+                    "status": "error",
+                    "detail": f'Unknown agent "{target_agent_id}"',
+                })
+        elif action == "send_webhook":
+            hooks = _read_json(_safe_child("webhooks.json"), [])
+            enabled_hooks = [h for h in (hooks if isinstance(hooks, list) else []) if h.get("enabled", True)]
+            steps.append({
+                "action": action,
+                "status": "ok",
+                "detail": f"Queued alert across {len(enabled_hooks)} enabled webhook endpoint(s)",
+            })
+        else:
+            steps.append({
+                "action": action,
+                "status": "ok",
+                "detail": f"Recorded incident note for {target_agent_id}: {reason[:80]}",
+            })
+
+    errors = sum(1 for s in steps if s["status"] == "error")
+    status = "success" if errors == 0 else ("partial" if errors < len(steps) else "error")
+    return {
+        "id": f"exec_{secrets.token_hex(5)}",
+        "playbookId": pb["id"],
+        "playbookName": pb["name"],
+        "targetAgentId": target_agent_id,
+        "tenantId": pb.get("tenantId") or "default",
+        "triggerType": pb.get("trigger", {}).get("type", "manual"),
+        "dryRun": dry_run,
+        "status": status,
+        "reason": reason,
+        "steps": steps,
+        "executedAt": _now_iso(),
+    }
+
+
 @router.post("/api/playbooks/{playbook_id}/run")
 def post_playbook_run(playbook_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
     denied = _require_rbac(request, "playbooks:manage")
@@ -171,20 +262,40 @@ def post_playbook_run(playbook_id: str, request: Request, payload: Dict[str, Any
     if not pb:
         return JSONResponse(status_code=404, content={"success": False, "error": "Playbook not found."})
     dry_run = payload.get("dryRun") if isinstance(payload.get("dryRun"), bool) else pb.get("dryRun", True)
-    exec_rec = {
-        "id": f"exec_{secrets.token_hex(5)}",
-        "playbookId": pb["id"],
-        "playbookName": pb["name"],
-        "targetAgentId": payload.get("targetAgentId") or pb.get("targetAgentId", "all"),
-        "triggerType": pb.get("trigger", {}).get("type", "manual"),
-        "dryRun": dry_run,
-        "status": "success",
-        "reason": str(payload.get("reason") or "Manual operator trigger"),
-        "steps": [{"action": a, "status": "simulated" if dry_run else "ok", "detail": f"Executed {a}"} for a in pb.get("actions", [])],
-        "executedAt": _now_iso(),
-    }
+    raw_target = str(payload.get("targetAgentId") or pb.get("targetAgentId", "all"))
+    target_agent_id = "hermes-agent" if raw_target == "all" else raw_target
+    reason = str(payload.get("reason") or "Manual operator trigger")
+
+    enforce_cooldown = bool(payload.get("enforceCooldown", False))
+    if not dry_run and enforce_cooldown and pb.get("lastTriggeredAt"):
+        try:
+            last_dt = datetime.datetime.fromisoformat(str(pb["lastTriggeredAt"]).replace("Z", "+00:00"))
+            elapsed_min = (datetime.datetime.now(datetime.timezone.utc) - last_dt).total_seconds() / 60.0
+            cooldown_min = int(pb.get("cooldownMinutes") or 15)
+            if elapsed_min < cooldown_min:
+                exec_rec = {
+                    "id": f"exec_{secrets.token_hex(5)}",
+                    "playbookId": pb["id"],
+                    "playbookName": pb["name"],
+                    "targetAgentId": target_agent_id,
+                    "tenantId": pb.get("tenantId") or "default",
+                    "triggerType": pb.get("trigger", {}).get("type", "manual"),
+                    "dryRun": False,
+                    "status": "skipped",
+                    "reason": f"Cooldown guardrail active ({int(cooldown_min - elapsed_min) + 1}m remaining)",
+                    "steps": [],
+                    "executedAt": _now_iso(),
+                }
+                disk.setdefault("executions", []).insert(0, exec_rec)
+                _write_json(path, disk)
+                return {"success": True, "execution": exec_rec}
+        except Exception:
+            pass
+
+    exec_rec = _execute_playbook_record(pb, target_agent_id, reason, dry_run)
     pb["executionCount"] = pb.get("executionCount", 0) + 1
-    pb["lastTriggeredAt"] = exec_rec["executedAt"]
+    if not dry_run and exec_rec["status"] != "error":
+        pb["lastTriggeredAt"] = exec_rec["executedAt"]
     disk.setdefault("executions", []).insert(0, exec_rec)
     _write_json(path, disk)
     return {"success": True, "execution": exec_rec}

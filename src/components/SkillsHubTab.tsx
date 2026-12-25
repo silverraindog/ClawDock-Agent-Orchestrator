@@ -3,6 +3,7 @@ import { Boxes, PackageCheck } from 'lucide-react';
 import { AgentId, AgentInfo, AgentInstalledSkill, SkillItem } from '../types';
 import { SkillsTab } from './SkillsTab';
 import { AgentSkillsTab } from './AgentSkillsTab';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 export type SkillsHubSection = 'skills' | 'agent-skills';
 
@@ -71,6 +72,9 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
         <div
           role="tablist"
           aria-label="Skills sections"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(e, ['skills', 'agent-skills'] as const, activeSection, onChangeSection)
+          }
           className="inline-flex items-center rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 gap-1"
         >
           <button
@@ -78,6 +82,7 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
             role="tab"
             data-testid="skills-hub-catalog-btn"
             aria-selected={activeSection === 'skills'}
+            tabIndex={activeSection === 'skills' ? 0 : -1}
             onClick={() => onChangeSection('skills')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'skills'
@@ -96,6 +101,7 @@ export const SkillsHubTab: React.FC<SkillsHubTabProps> = ({
             role="tab"
             data-testid="skills-hub-installed-btn"
             aria-selected={activeSection === 'agent-skills'}
+            tabIndex={activeSection === 'agent-skills' ? 0 : -1}
             onClick={() => onChangeSection('agent-skills')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'agent-skills'

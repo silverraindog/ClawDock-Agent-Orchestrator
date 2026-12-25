@@ -26,6 +26,7 @@ import {
   Upload,
   Play
 } from 'lucide-react';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 import {
   AgentFullConfig,
   AgentId,
@@ -480,7 +481,19 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
       )}
 
       {/* Sub-Tabs */}
-      <div className="flex items-center gap-1.5 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div
+        role="tablist"
+        aria-label="Agent configuration sections"
+        onKeyDown={(e) =>
+          handleAriaTabListKeyDown(
+            e,
+            subTabs.map((tab) => tab.id),
+            subTab,
+            setSubTab
+          )
+        }
+        className="flex items-center gap-1.5 flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3"
+      >
         {subTabs.map(tab => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -488,6 +501,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => setSubTab(tab.id)}
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                 active

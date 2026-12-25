@@ -1,4 +1,4 @@
-import React, { useState, useId } from 'react';
+import React, { useState, useId, useRef } from 'react';
 import { useModalEscape } from '../utils/useModalEscape';
 import { 
   GitBranch, 
@@ -62,7 +62,8 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
   const [errorCode, setErrorCode] = useState<string | null>(null);
 
   const titleId = useId();
-  useModalEscape(isOpen, onClose, isPushing);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(isOpen, onClose, isPushing, dialogRef);
 
   if (!isOpen) return null;
 
@@ -224,6 +225,8 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

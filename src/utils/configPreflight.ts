@@ -513,3 +513,254 @@ export function runConfigPreflight(
     source,
   };
 }
+
+export interface FleetPreflightFixAction {
+  agentId: AgentId;
+  checkId: string;
+  field: string;
+  previousValue: unknown;
+  nextValue: unknown;
+  summary: string;
+}
+
+export interface FleetPreflightRepairPlan {
+  fixes: FleetPreflightFixAction[];
+  touchedAgents: AgentId[];
+  fixedConfigByAgent: Partial<Record<AgentId, AgentFullConfig>>;
+  totalFixes: number;
+}
+
+const DEFAULT_MODEL_BY_AGENT: Record<AgentId, { provider: string; model: string }> = {
+  'hermes-agent': { provider: 'anthropic', model: 'claude-3-7-sonnet' },
+  zeroclaw: { provider: 'deepseek', model: 'deepseek-r1' },
+  openclaw: { provider: 'openai', model: 'gpt-4o' },
+  picoclaw: { provider: 'ollama', model: 'qwen2.5-coder:7b' },
+};
+
+const DEFAULT_DISCORD_ENV_BY_AGENT: Record<AgentId, string> = {
+  'hermes-agent': 'env:HERMES_DISCORD_TOKEN',
+  zeroclaw: 'env:ZEROCLAW_DISCORD_TOKEN',
+  openclaw: 'env:OPENCLAW_DISCORD_TOKEN',
+  picoclaw: 'env:PICOCLAW_DISCORD_TOKEN',
+};
+
+function repairUrlOrFallback(raw: string, fallbackUrl: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallbackUrl;
+  if (isCorruptedEndpoint(trimmed)) return fallbackUrl;
+  if (!/^https?:\/\//i.test(trimmed)) {
+    const scheme =
+      /^(localhost|127\.0\.0\.1|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|[a-z0-9-]+:\d+)/i.test(trimmed)
+        ? 'http://'
+        : 'https://';
+    const candidate = `${scheme}${trimmed.replace(/^\/+/, '')}`;
+    return isValidHttpUrl(candidate) ? candidate : fallbackUrl;
+  }
+  return isValidHttpUrl(trimmed) ? trimmed : fallbackUrl;
+}
+
+export function computeFleetPreflightRepairs(
+  configs: Partial<Record<AgentId, AgentFullConfig>>,
+  targetAgentIds: readonly AgentId[] = SUPPORTED_AGENT_IDS
+): FleetPreflightRepairPlan {
+  const fixes: FleetPreflightFixAction[] = [];
+  const fixedConfigByAgent: Partial<Record<AgentId, AgentFullConfig>> = {};
+  const touchedSet = new Set<AgentId>();
+
+  for (const agentId of targetAgentIds) {
+    const original = configs[agentId];
+    if (!original) continue;
+
+    // Deep-clone only the nested sections we may touch
+    const next: Record<string, any> = JSON.parse(JSON.stringify(original));
+    next.model = next.model && typeof next.model === 'object' ? next.model : { provider: '', model: '' };
+    next.channels = next.channels && typeof next.channels === 'object' ? next.channels : {};
+    next.storage = next.storage && typeof next.storage === 'object' ? next.storage : {};
+
+    const agentDefaults = DEFAULT_MODEL_BY_AGENT[agentId];
+
+    // 1. Missing model.model
+    const curModel = typeof next.model.model === 'string' ? next.model.model.trim() : '';
+    if (!curModel) {
+      const prevProvider = next.model.provider;
+      next.model.model = agentDefaults.model;
+      if (!next.model.provider || !String(next.model.provider).trim()) {
+        next.model.provider = agentDefaults.provider;
+      }
+      fixes.push({
+        agentId,
+        checkId: 'model-name',
+        field: 'model.model',
+        previousValue: original.model?.model ?? '',
+        nextValue: next.model.model,
+        summary: `Set default model to ${next.model.model}${prevProvider !== next.model.provider ? ` (${next.model.provider})` : ''}`,
+      });
+      touchedSet.add(agentId);
+    }
+
+    // 2. Malformed or missing-scheme model.baseUrl
+    const curBaseUrl = typeof next.model.baseUrl === 'string' ? next.model.baseUrl.trim() : '';
+    if (curBaseUrl && (isCorruptedEndpoint(curBaseUrl) || !isValidHttpUrl(curBaseUrl))) {
+      const provider = String(next.model.provider || '').trim().toLowerCase();
+      const repaired =
+        provider === 'ollama' || provider === 'custom'
+          ? repairUrlOrFallback(curBaseUrl, 'http://192.168.1.49:11434')
+          : isCorruptedEndpoint(curBaseUrl)
+            ? ''
+            : repairUrlOrFallback(curBaseUrl, '');
+      next.model.baseUrl = repaired;
+      fixes.push({
+        agentId,
+        checkId: 'model-base-url',
+        field: 'model.baseUrl',
+        previousValue: curBaseUrl,
+        nextValue: repaired,
+        summary: repaired
+          ? `Normalized malformed model Base URL to ${repaired}`
+          : 'Cleared corrupted legacy model Base URL',
+      });
+      touchedSet.add(agentId);
+    }
+
+    // 3. Discord enabled without token/env ref
+    const discord =
+      next.channels.discord && typeof next.channels.discord === 'object'
+        ? (next.channels.discord as Record<string, any>)
+        : null;
+    if (discord && discord.enabled) {
+      const curToken = typeof discord.botToken === 'string' ? discord.botToken.trim() : '';
+      if (!curToken || isPlaceholderToken(curToken)) {
+        const defaultRef = DEFAULT_DISCORD_ENV_BY_AGENT[agentId];
+        discord.botToken = defaultRef;
+        fixes.push({
+          agentId,
+          checkId: 'discord-token',
+          field: 'channels.discord.botToken',
+          previousValue: curToken,
+          nextValue: defaultRef,
+          summary: `Bound Discord bot token to ${defaultRef}`,
+        });
+        touchedSet.add(agentId);
+      }
+    }
+
+    // 4. EverOS URL validation repair
+    if (next.storage.memoryBackend === 'everos') {
+      const vUrl = typeof next.storage.vectorDbUrl === 'string' ? next.storage.vectorDbUrl.trim() : '';
+      if (vUrl && !isValidHttpUrl(vUrl)) {
+        const repairedV = repairUrlOrFallback(vUrl, 'http://everos:8888');
+        next.storage.vectorDbUrl = repairedV;
+        fixes.push({
+          agentId,
+          checkId: 'everos-url',
+          field: 'storage.vectorDbUrl',
+          previousValue: vUrl,
+          nextValue: repairedV,
+          summary: `Repaired EverOS endpoint URL to ${repairedV}`,
+        });
+        touchedSet.add(agentId);
+      }
+      const eUrl = typeof next.storage.embeddingBaseUrl === 'string' ? next.storage.embeddingBaseUrl.trim() : '';
+      if (eUrl && !isValidHttpUrl(eUrl)) {
+        const repairedE = repairUrlOrFallback(eUrl, 'http://192.168.1.49:11434');
+        next.storage.embeddingBaseUrl = repairedE;
+        fixes.push({
+          agentId,
+          checkId: 'everos-url',
+          field: 'storage.embeddingBaseUrl',
+          previousValue: eUrl,
+          nextValue: repairedE,
+          summary: `Repaired EverOS embedding Base URL to ${repairedE}`,
+        });
+        touchedSet.add(agentId);
+      }
+    }
+
+    // 5. OpenClaw-specific repairs
+    if (agentId === 'openclaw') {
+      next.gateway = next.gateway && typeof next.gateway === 'object' ? next.gateway : {};
+      const gwMode = typeof next.gateway.mode === 'string' ? next.gateway.mode.trim() : '';
+      if (!gwMode) {
+        next.gateway.mode = 'local';
+        fixes.push({
+          agentId,
+          checkId: 'openclaw-gateway-mode',
+          field: 'gateway.mode',
+          previousValue: '',
+          nextValue: 'local',
+          summary: 'Set OpenClaw gateway.mode to "local"',
+        });
+        touchedSet.add(agentId);
+      }
+
+      if (discord) {
+        const clientId = typeof discord.clientId === 'string' ? discord.clientId.trim() : '';
+        if (DUMMY_APP_IDS.has(clientId)) {
+          discord.clientId = '';
+          fixes.push({
+            agentId,
+            checkId: 'openclaw-discord-appid',
+            field: 'channels.discord.clientId',
+            previousValue: clientId,
+            nextValue: '',
+            summary: 'Removed dummy Discord application ID placeholder',
+          });
+          touchedSet.add(agentId);
+        }
+      }
+    }
+
+    // 6. PicoClaw numeric version repair
+    if (agentId === 'picoclaw' && next.version !== undefined) {
+      const numeric =
+        typeof next.version === 'number'
+          ? next.version
+          : Number.parseInt(String(next.version ?? ''), 10);
+      if (Number.isNaN(numeric)) {
+        const prev = next.version;
+        next.version = 2;
+        fixes.push({
+          agentId,
+          checkId: 'picoclaw-version',
+          field: 'version',
+          previousValue: prev,
+          nextValue: 2,
+          summary: 'Normalized non-numeric PicoClaw config version to 2',
+        });
+        touchedSet.add(agentId);
+      }
+    }
+
+    // 7. Hermes MoA empty proposers/aggregator repair
+    if (agentId === 'hermes-agent' && next.moa && next.moa.enabled) {
+      const proposers = Array.isArray(next.moa.proposerModels)
+        ? next.moa.proposerModels.filter((m: unknown) => typeof m === 'string' && m.trim())
+        : [];
+      const aggregator = typeof next.moa.aggregatorModel === 'string' ? next.moa.aggregatorModel.trim() : '';
+      if (proposers.length === 0 && !aggregator) {
+        next.moa.proposerModels = ['claude-3-7-sonnet', 'deepseek-r1', 'gpt-4o'];
+        next.moa.aggregatorModel = next.model.model || 'claude-3-7-sonnet';
+        fixes.push({
+          agentId,
+          checkId: 'hermes-moa-models',
+          field: 'moa.proposerModels',
+          previousValue: [],
+          nextValue: next.moa.proposerModels,
+          summary: `Populated MoA proposer pipeline and aggregator (${next.moa.aggregatorModel})`,
+        });
+        touchedSet.add(agentId);
+      }
+    }
+
+    if (touchedSet.has(agentId)) {
+      fixedConfigByAgent[agentId] = next as AgentFullConfig;
+    }
+  }
+
+  return {
+    fixes,
+    touchedAgents: Array.from(touchedSet),
+    fixedConfigByAgent,
+    totalFixes: fixes.length,
+  };
+}

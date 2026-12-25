@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -57,8 +57,9 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
   const [confirmApply, setConfirmApply] = useState(false);
   const [copied, setCopied] = useState(false);
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  useModalEscape(isOpen && variant === 'modal', onClose);
+  useModalEscape(isOpen && variant === 'modal', onClose, false, dialogRef);
 
   const runPreview = useCallback(async () => {
     setActionBusy('preview');
@@ -391,6 +392,8 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
   if (variant === 'modal') {
     return (
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

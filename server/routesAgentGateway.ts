@@ -101,14 +101,13 @@ function inspectAgentGatewayRuntime(containerName: string) {
     : AGENTGATEWAY_DEFAULT_SETTINGS.containerName;
 
   if (!hasDockerControlChannel()) {
-    const sim = deps.getAgentStates()['agentgateway'];
     return {
       dockerAvailable: false,
-      status: sim?.status || 'stopped',
-      containerId: sim?.containerId || '',
+      status: 'stopped',
+      containerId: '',
       containerName: safeName,
-      detail: 'Docker socket unavailable in preview; managing configuration & simulated state.',
-      logs: sim?.logs?.slice(-30) || [],
+      detail: 'Docker control channel unavailable; configure a socket profile or pass dryRun: true to preview.',
+      logs: (deps.getAgentStates()['agentgateway']?.logs || []).slice(-30),
     };
   }
 
@@ -368,24 +367,41 @@ router.post('/api/agentgateway/container/:action', (req, res) => {
     saveClawdockPersistence(next, `POST /api/agentgateway/container/${action}`);
   }
 
-  if (!hasDockerControlChannel()) {
-    const nextStatus = action === 'start' || action === 'restart' ? 'running' : 'stopped';
-    if (!deps.getAgentStates()['agentgateway']) {
-      deps.getAgentStates()['agentgateway'] = { status: nextStatus, containerId: 'sim_agentgateway', logs: [] };
-    }
-    deps.getAgentStates()['agentgateway'].status = nextStatus;
-    deps.getAgentStates()['agentgateway'].containerId = nextStatus === 'running' ? 'sim_agentgateway' : '';
-    const logLine = `${new Date().toISOString()} [AgentGateway] ${action.toUpperCase()} (${settings.containerName}, image=${settings.image}, gwPort=${settings.gatewayPort}, adminPort=${settings.adminPort})`;
-    deps.getAgentStates()['agentgateway'].logs.push(logLine);
-    savePersistentState();
-    execLogs.push(logLine);
+  const isDryRun =
+    req.body?.dryRun === true ||
+    req.body?.dryRun === 'true' ||
+    req.query.dryRun === 'true' ||
+    req.query.dryRun === '1';
 
-    const updated = loadAgentGatewayState();
-    return res.json({
-      ...buildAgentGatewayStatusResponse(updated),
-      simulated: true,
+  const remediation = [
+    'Start Docker Desktop or the dockerd daemon on the host.',
+    'Ensure the Docker socket or DOCKER_HOST profile is reachable from ClawDock.',
+    'Send { "dryRun": true } to preview the container action without a live Docker daemon.',
+  ];
+
+  if (!hasDockerControlChannel()) {
+    const previewLine = `${new Date().toISOString()} [AgentGateway dry-run] Would ${action.toUpperCase()} (${settings.containerName}, image=${settings.image}, gwPort=${settings.gatewayPort}, adminPort=${settings.adminPort})`;
+    if (isDryRun) {
+      execLogs.push(previewLine);
+      const updated = loadAgentGatewayState();
+      return res.json({
+        ...buildAgentGatewayStatusResponse(updated),
+        simulated: true,
+        dryRun: true,
+        execLogs,
+        message: `AgentGateway ${action} previewed in dry-run mode (Docker daemon unavailable).`,
+      });
+    }
+
+    const errorMsg = `Docker control channel unavailable; cannot ${action} AgentGateway container "${settings.containerName}".`;
+    return res.status(503).json({
+      ...buildAgentGatewayStatusResponse(loadAgentGatewayState()),
+      success: false,
+      simulated: false,
+      dryRun: false,
+      error: errorMsg,
+      remediation,
       execLogs,
-      message: `AgentGateway ${action} recorded (Docker daemon unavailable in sandbox preview).`,
     });
   }
 
@@ -454,6 +470,7 @@ router.post('/api/agentgateway/container/:action', (req, res) => {
     return res.json({
       ...buildAgentGatewayStatusResponse(updated),
       simulated: false,
+      dryRun: false,
       execLogs,
       message: `AgentGateway container ${action} completed.`,
     });

@@ -239,6 +239,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       data-testid="command-palette-modal"
       className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
       role="dialog"

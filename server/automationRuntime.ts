@@ -68,12 +68,36 @@ export function createAutomationRuntime(deps: AutomationRuntimeDeps) {
     restartAgent: async (targetId) => {
       const target = deps.getAgentStates()[targetId];
       if (!target) return { ok: false, detail: `Unknown agent "${targetId}"` };
-      target.status = 'running';
-      target.startedAt = new Date().toISOString();
-      target.uptimeSeconds = 0;
-      target.logs = [...(target.logs || []), `[Playbook] Auto-remediation restarted ${targetId}`].slice(-200);
-      deps.savePersistentState();
-      return { ok: true, detail: `Restarted ${targetId} (${hasDockerControlChannel() ? 'docker' : 'preview'} runtime)` };
+      if (!hasDockerControlChannel()) {
+        return {
+          ok: false,
+          detail: `Blocked by live guardrail: Docker daemon is unreachable; cannot restart ${targetId} without dryRun.`,
+        };
+      }
+      const { AGENT_CONTAINER_MAPPING, getDockerExecEnv } = await import('./dockerControl');
+      const { isSafeContainerRef, runDockerFileSync } = await import('./dockerExec');
+      const candidates = [target.containerName, target.containerId, ...(AGENT_CONTAINER_MAPPING[targetId] || [targetId])]
+        .filter((v): v is string => Boolean(v && !String(v).startsWith('c_')));
+      for (const cand of candidates) {
+        if (!isSafeContainerRef(cand)) continue;
+        try {
+          runDockerFileSync(['restart', '-t', '5', cand], {
+            timeout: 15000,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: getDockerExecEnv(),
+          });
+          target.status = 'running';
+          target.startedAt = new Date().toISOString();
+          target.uptimeSeconds = 0;
+          target.logs = [...(target.logs || []), `[Playbook] Auto-remediation restarted container ${cand}`].slice(-200);
+          deps.savePersistentState();
+          return { ok: true, detail: `Restarted container ${cand} via Docker engine` };
+        } catch {}
+      }
+      return {
+        ok: false,
+        detail: `No live container found for "${targetId}" to restart.`,
+      };
     },
     captureSnapshot: async (label) => {
       const snap = backupScheduler.createSnapshot(label, 'scheduled');

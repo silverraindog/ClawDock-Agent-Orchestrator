@@ -5,6 +5,7 @@ import { DockerTab } from './DockerTab';
 import { DockerPathsTab } from './DockerPathsTab';
 import { ComposePreviewEditor } from './docker/ComposePreviewEditor';
 import { OpenClawDoctorDrawer } from './diagnostics/OpenClawDoctorDrawer';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 export interface DockerHubTabProps {
   activeSection: 'docker' | 'docker-paths';
@@ -52,9 +53,31 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80">
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Docker hub sections"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(
+              e,
+              ['docker', 'docker-paths', 'compose-preview'] as const,
+              currentView,
+              (next) => {
+                if (next === 'compose-preview') {
+                  setComposePreviewActive(true);
+                } else {
+                  setComposePreviewActive(false);
+                  onChangeSection(next);
+                }
+              }
+            )
+          }
+          className="flex flex-wrap items-center gap-2"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={currentView === 'docker'}
+            tabIndex={currentView === 'docker' ? 0 : -1}
             onClick={() => {
               setComposePreviewActive(false);
               onChangeSection('docker');
@@ -70,6 +93,9 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={currentView === 'docker-paths'}
+            tabIndex={currentView === 'docker-paths' ? 0 : -1}
             onClick={() => {
               setComposePreviewActive(false);
               onChangeSection('docker-paths');
@@ -85,6 +111,9 @@ export const DockerHubTab: React.FC<DockerHubTabProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={currentView === 'compose-preview'}
+            tabIndex={currentView === 'compose-preview' ? 0 : -1}
             onClick={() => setComposePreviewActive(true)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
               currentView === 'compose-preview'

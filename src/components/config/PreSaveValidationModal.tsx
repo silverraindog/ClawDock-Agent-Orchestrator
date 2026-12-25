@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -19,6 +19,7 @@ import {
   type ConfigDiffEntry,
   type ConfigSnapshotRecord,
 } from '../../utils/configDiff';
+import { useModalEscape } from '../../utils/useModalEscape';
 import { ConfigPreflightPanel } from '../ConfigPreflightPanel';
 import { ConfigDiffViewer } from '../ConfigDiffViewer';
 
@@ -46,10 +47,13 @@ export const PreSaveValidationModal: React.FC<PreSaveValidationModalProps> = ({
   onSave,
 }) => {
   const modalId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [restartContainer, setRestartContainer] = useState(initialRestartContainer);
   const [selectedBaselineId, setSelectedBaselineId] = useState<string>('last-saved');
   const [checkpointLabel, setCheckpointLabel] = useState('');
   const [showSnapshotsList, setShowSnapshotsList] = useState(false);
+
+  useModalEscape(isOpen, onClose, false, dialogRef);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -85,6 +89,8 @@ export const PreSaveValidationModal: React.FC<PreSaveValidationModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"

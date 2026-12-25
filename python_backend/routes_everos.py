@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import datetime
 import json
@@ -15,6 +16,16 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
 from starlette.responses import JSONResponse
+
+from everos_client import (
+    call_everos_v2_api,
+    fetch_remote_memories,
+    normalize_remote_memories,
+    normalize_remote_skills,
+    normalize_remote_tasks,
+    probe_everos_daemon_health,
+    resolve_everos_api_targets,
+)
 
 router = APIRouter(tags=["everos"])
 
@@ -47,6 +58,9 @@ def _default_server_url() -> str:
 
 
 def _resolve_server_url(request: Request) -> str:
+    configured = str(_config_store.get("serverUrl") or "").strip()
+    if configured:
+        return configured
     resolver = getattr(request.app.state, "resolve_everos_url", None)
     if callable(resolver):
         try:
@@ -55,7 +69,7 @@ def _resolve_server_url(request: Request) -> str:
                 return url
         except Exception:
             pass
-    return str(_config_store.get("serverUrl") or _default_server_url())
+    return _default_server_url()
 
 
 def _resolve_inside_root(root_dir: Path, *parts: str) -> Path:
@@ -385,47 +399,85 @@ async def _read_json_dict(request: Request) -> Dict[str, Any]:
 
 
 @router.get("/api/everos/status")
-def get_everos_status(request: Request) -> Dict[str, Any]:
+async def get_everos_status(request: Request) -> Dict[str, Any]:
+    server_url = _resolve_server_url(request)
+    probe = await probe_everos_daemon_health(server_url, timeout_sec=2.0)
+    payload_stats = probe.get("payload") if isinstance(probe.get("payload"), dict) else {}
+
+    def _num(key1: str, key2: str, default: float) -> float:
+        raw = payload_stats.get(key1, payload_stats.get(key2))
+        try:
+            if raw is not None and not isinstance(raw, bool):
+                return float(raw)
+        except (TypeError, ValueError):
+            pass
+        return default
+
+    bot_sync = _config_store.get("botSync") if isinstance(_config_store.get("botSync"), dict) else {}
+    active_bots = sum(1 for v in bot_sync.values() if isinstance(v, dict) and v.get("enabled")) or 4
+
     return {
-        "status": "healthy",
-        "totalMemories": len(_memories_store),
-        "totalCases": 47,
-        "consolidatedSkills": len(_skills_store),
-        "vectorEmbeddings": len(_memories_store) * 6 + 148,
-        "markdownFiles": len(_memories_store) + 30,
-        "hybridSearchLatencyMs": 312,
-        "diskUsageMb": 42.8,
-        "activeBots": 4,
-        "lastSyncTime": "Just now",
-        "storageEngine": "Markdown-Native + SQLite BM25 + LanceDB Vectors",
-        "serverUrl": _resolve_server_url(request),
+        "status": "healthy" if probe["reachable"] else "offline",
+        "live": probe["reachable"],
+        "daemonReachable": probe["reachable"],
+        "source": "everos-daemon" if probe["reachable"] else "local-cache",
+        "probedUrl": probe["probedUrl"],
+        "apiBase": probe["apiBase"],
+        "daemonHttpStatus": probe["httpStatus"],
+        "errorDetail": probe["error"],
+        "totalMemories": int(_num("total_memories", "totalMemories", float(len(_memories_store)))),
+        "totalCases": int(_num("total_cases", "totalCases", 47.0)),
+        "consolidatedSkills": int(_num("consolidated_skills", "consolidatedSkills", float(len(_skills_store)))),
+        "vectorEmbeddings": int(_num("vector_embeddings", "vectorEmbeddings", float(len(_memories_store) * 6 + 148))),
+        "markdownFiles": int(_num("markdown_files", "markdownFiles", float(len(_memories_store) + 30))),
+        "hybridSearchLatencyMs": probe["latencyMs"] if probe["latencyMs"] is not None else 312,
+        "diskUsageMb": _num("disk_usage_mb", "diskUsageMb", 42.8),
+        "activeBots": active_bots,
+        "lastSyncTime": "Just now (Live Daemon)" if probe["reachable"] else "Local cache",
+        "storageEngine": str(payload_stats.get("storage_engine") or payload_stats.get("storageEngine") or "Markdown-Native + SQLite BM25 + LanceDB Vectors"),
+        "serverUrl": server_url,
         "persisted": True,
     }
 
 
 @router.get("/api/everos/config")
-def get_everos_config() -> Dict[str, Any]:
-    return _config_store
+def get_everos_config(request: Request) -> Dict[str, Any]:
+    server_url = _resolve_server_url(request)
+    resolved = resolve_everos_api_targets(server_url)
+    return {
+        **_config_store,
+        "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
+    }
 
 
 @router.post("/api/everos/config")
-async def update_everos_config(request: Request) -> Dict[str, Any]:
+async def update_everos_config(request: Request) -> Any:
     body = await _read_json_dict(request)
+    raw_url = body.get("serverUrl")
+    if isinstance(raw_url, str) and raw_url.strip():
+        check = resolve_everos_api_targets(raw_url)
+        if not check.get("valid"):
+            return JSONResponse(status_code=400, content={"success": False, "error": check.get("error", "Invalid serverUrl")})
+        body["serverUrl"] = check["baseUrl"]
     _apply_config_patch(body)
     _save_state()
-    return {"success": True, "config": _config_store}
+    resolved = resolve_everos_api_targets(_resolve_server_url(request))
+    return {
+        "success": True,
+        "config": _config_store,
+        "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
+    }
 
 
-@router.get("/api/everos/memories")
-def list_everos_memories(bot: Optional[str] = None, type: Optional[str] = None, search: Optional[str] = None) -> Dict[str, Any]:
-    result = list(_memories_store)
+def _filter_memories_local(items: List[Dict[str, Any]], bot: Optional[str], mem_type: Optional[str], search: Optional[str]) -> List[Dict[str, Any]]:
+    result = list(items)
     if bot and bot != "all":
         result = [
             m for m in result
             if m.get("sourceBot") == bot or bot in (m.get("targetBots") or []) or "all" in (m.get("targetBots") or [])
         ]
-    if type and type != "all":
-        result = [m for m in result if m.get("type") == type]
+    if mem_type and mem_type != "all":
+        result = [m for m in result if m.get("type") == mem_type]
     if search:
         q = search.lower()
         result = [
@@ -434,7 +486,39 @@ def list_everos_memories(bot: Optional[str] = None, type: Optional[str] = None, 
             or q in str(m.get("content", "")).lower()
             or any(q in str(t).lower() for t in (m.get("tags") or []))
         ]
-    return {"memories": result, "count": len(result)}
+    return result
+
+
+@router.get("/api/everos/memories")
+async def list_everos_memories(
+    request: Request,
+    bot: Optional[str] = None,
+    type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> Dict[str, Any]:
+    server_url = _resolve_server_url(request)
+    alpha = float(_config_store.get("hybridMragAlpha", 0.6))
+    remote = await fetch_remote_memories(server_url, bot or "", type or "", search or "", alpha)
+    if remote is not None:
+        filtered = _filter_memories_local(remote["memories"], bot, type, search)
+        return {
+            "memories": filtered,
+            "count": len(filtered),
+            "live": True,
+            "source": "everos-daemon",
+            "apiBase": remote["apiBase"],
+            "remoteEndpoint": remote["remoteEndpoint"],
+        }
+
+    result = _filter_memories_local(_memories_store, bot, type, search)
+    resolved = resolve_everos_api_targets(server_url)
+    return {
+        "memories": result,
+        "count": len(result),
+        "live": False,
+        "source": "local-cache",
+        "apiBase": resolved.get("apiBase", "") if resolved.get("valid") else "",
+    }
 
 
 @router.post("/api/everos/memories")
@@ -453,8 +537,32 @@ async def create_everos_memory(request: Request) -> Dict[str, Any]:
     tags = [t.strip() for t in raw_tags if isinstance(t, str) and t.strip()][:32] if isinstance(raw_tags, list) else ["custom"]
     slug = re.sub(r"[^a-z0-9]", "_", title.lower())[:64] or "item"
 
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    remote_payload: Dict[str, Any] = {
+        "app_id": "clawdock",
+        "project_id": "default",
+        "session_id": f"clawdock-ui-{source_bot}",
+        "user_id": "default",
+        **({"agent_id": source_bot} if source_bot != "user" else {}),
+        "messages": [
+            {
+                "sender_id": source_bot,
+                "sender_name": source_bot,
+                "role": "user" if source_bot == "user" else "assistant",
+                "content": f"# {title}\n\n{content}" if title else content,
+                "timestamp": now_iso,
+            }
+        ],
+        "metadata": {"title": title, "type": mem_type, "tags": tags, "targetBots": target_bots},
+    }
+    remote_res = await call_everos_v2_api(_resolve_server_url(request), "/memory/add", method="POST", body=remote_payload, timeout_sec=4.0)
+    remote_id = None
+    if remote_res["ok"] and isinstance(remote_res.get("data"), dict):
+        rd = remote_res["data"]
+        remote_id = rd.get("memory_id") or rd.get("id") or (rd.get("result") or {}).get("memory_id") or (rd.get("result") or {}).get("id")
+
     new_memory = {
-        "id": f"mem-{int(time.time() * 1000):x}",
+        "id": str(remote_id) if remote_id else f"mem-{int(time.time() * 1000):x}",
         "title": title,
         "content": content,
         "type": mem_type,
@@ -471,15 +579,36 @@ async def create_everos_memory(request: Request) -> Dict[str, Any]:
     }
     _memories_store.insert(0, new_memory)
     _save_state()
-    return {"success": True, "memory": new_memory}
+    return {
+        "success": True,
+        "memory": new_memory,
+        "live": remote_res["ok"],
+        "source": "everos-daemon" if remote_res["ok"] else "local-cache",
+        "remoteEndpoint": remote_res["url"],
+        "remoteStatus": remote_res["status"],
+        "remoteResult": remote_res["data"] if remote_res["ok"] else None,
+        "upstreamError": None if remote_res["ok"] else remote_res["error"],
+    }
 
 
 @router.delete("/api/everos/memories/{memory_id}")
-def delete_everos_memory(memory_id: str) -> Dict[str, Any]:
+async def delete_everos_memory(memory_id: str, request: Request) -> Dict[str, Any]:
     global _memories_store
+    server_url = _resolve_server_url(request)
+    remote_res = await call_everos_v2_api(server_url, "/memory/delete_by_ids", method="POST", body={"ids": [memory_id], "memory_ids": [memory_id]}, timeout_sec=3.0)
+    if not remote_res["ok"] and remote_res["status"] in (404, 405, 422):
+        remote_res = await call_everos_v2_api(server_url, "/memory/delete", method="POST", body={"id": memory_id, "memory_id": memory_id}, timeout_sec=3.0)
+
     _memories_store = [m for m in _memories_store if m.get("id") != memory_id]
     _save_state()
-    return {"success": True, "message": f"Removed memory {memory_id}"}
+    return {
+        "success": True,
+        "message": f"Deleted memory {memory_id} on EverOS daemon ({remote_res['url']})" if remote_res["ok"] else f"Removed memory {memory_id} from local cache",
+        "live": remote_res["ok"],
+        "source": "everos-daemon" if remote_res["ok"] else "local-cache",
+        "remoteEndpoint": remote_res["url"],
+        "upstreamError": None if remote_res["ok"] else remote_res["error"],
+    }
 
 
 @router.post("/api/everos/search")
@@ -491,8 +620,41 @@ async def search_everos_mrag(request: Request) -> Dict[str, Any]:
     except (TypeError, ValueError):
         alpha = 0.6
     bot_id = body.get("botId") if isinstance(body.get("botId"), str) else ""
-    q = query.lower()
+    explicit_method = body.get("method").strip() if isinstance(body.get("method"), str) else ""
+    retrieve_method = explicit_method or ("keyword" if alpha <= 0.1 else "vector" if alpha >= 0.9 else "hybrid")
 
+    remote_body: Dict[str, Any] = {
+        "query": query.strip() or "*",
+        "method": retrieve_method,
+        "retrieve_method": retrieve_method,
+        "top_k": 10,
+        "app_id": "clawdock",
+    }
+    if bot_id and bot_id != "all":
+        if bot_id == "user":
+            remote_body["user_id"] = "default"
+        else:
+            remote_body["agent_id"] = bot_id
+
+    remote_res = await call_everos_v2_api(_resolve_server_url(request), "/memory/search", method="POST", body=remote_body, timeout_sec=4.0)
+    if remote_res["ok"]:
+        normalized = normalize_remote_memories(remote_res["data"], alpha)
+        normalized.sort(key=lambda item: float(item.get("relevanceScore", 0.0)), reverse=True)
+        return {
+            "query": query,
+            "alpha": alpha,
+            "method": retrieve_method,
+            "latencyMs": remote_res["latencyMs"],
+            "engine": f"EverOS v2 Daemon ({retrieve_method})",
+            "results": normalized[:10],
+            "live": True,
+            "source": "everos-daemon",
+            "apiBase": remote_res["apiBase"],
+            "remoteEndpoint": remote_res["url"],
+            "status": "success",
+        }
+
+    q = query.lower()
     pool = list(_memories_store)
     if bot_id and bot_id != "all":
         pool = [
@@ -531,15 +693,55 @@ async def search_everos_mrag(request: Request) -> Dict[str, Any]:
     return {
         "query": query,
         "alpha": alpha,
-        "latencyMs": 165,
-        "engine": "LanceDB v0.14 + SQLite BM25",
+        "method": retrieve_method,
+        "latencyMs": remote_res["latencyMs"] or 165,
+        "engine": "LanceDB v0.14 + SQLite BM25 (Local Fallback)",
         "results": scored[:5],
+        "live": False,
+        "source": "local-cache",
+        "apiBase": remote_res["apiBase"],
+        "upstreamError": remote_res["error"],
         "status": "success",
     }
 
 
 @router.post("/api/everos/consolidate")
-def consolidate_everos_cases() -> Dict[str, Any]:
+async def consolidate_everos_cases(request: Request) -> Dict[str, Any]:
+    body = await _read_json_dict(request)
+    strategy = body.get("strategy").strip() if isinstance(body.get("strategy"), str) and body.get("strategy").strip() else "reflect_episodes"
+    force_flag = bool(body.get("force", True))
+    server_url = _resolve_server_url(request)
+
+    remote_res = await call_everos_v2_api(
+        server_url,
+        "/ome/trigger",
+        method="POST",
+        body={"name": strategy, "force": force_flag, "timeout": 10.0},
+        timeout_sec=8.0,
+    )
+    if remote_res["ok"]:
+        skills_res = await call_everos_v2_api(
+            server_url,
+            "/memory/get",
+            method="POST",
+            body={"memory_type": "agent_skill", "agent_id": "hermes-agent", "page": 1, "page_size": 20},
+            timeout_sec=2.5,
+        )
+        remote_skills = normalize_remote_skills(skills_res["data"]) if skills_res["ok"] else []
+        new_skill = remote_skills[0] if remote_skills else None
+        rd = remote_res["data"] if isinstance(remote_res.get("data"), dict) else {}
+        return {
+            "success": True,
+            "live": True,
+            "source": "everos-daemon",
+            "remoteEndpoint": remote_res["url"],
+            "remoteResult": remote_res["data"],
+            "message": "EverOS daemon Offline Memory Evolution (OME) consolidation completed.",
+            "casesProcessed": int(rd.get("cases_processed") or rd.get("casesProcessed") or 0),
+            "skillsGenerated": int(rd.get("skills_generated") or rd.get("skillsGenerated") or (1 if new_skill else 0)),
+            **({"newSkill": new_skill} if new_skill else {}),
+        }
+
     new_skill = {
         "id": f"skill-{int(time.time() * 1000):x}",
         "name": "Autonomous Multi-Channel Message Debounce & Sync",
@@ -556,7 +758,10 @@ def consolidate_everos_cases() -> Dict[str, Any]:
     _save_state()
     return {
         "success": True,
-        "message": "EverOS self-evolving consolidation cycle completed successfully.",
+        "live": False,
+        "source": "local-cache",
+        "upstreamError": remote_res["error"],
+        "message": "EverOS daemon offline — executed local consolidation cache fallback.",
         "casesProcessed": 7,
         "skillsGenerated": 1,
         "newSkill": new_skill,
@@ -575,16 +780,78 @@ async def toggle_everos_bot_sync(request: Request) -> Dict[str, Any]:
 
 
 @router.get("/api/everos/skills")
-def list_everos_skills() -> Dict[str, Any]:
-    return {"skills": _skills_store, "count": len(_skills_store)}
+async def list_everos_skills(request: Request) -> Dict[str, Any]:
+    server_url = _resolve_server_url(request)
+    first = await call_everos_v2_api(
+        server_url,
+        "/memory/get",
+        method="POST",
+        body={"memory_type": "agent_skill", "agent_id": "hermes-agent", "page": 1, "page_size": 50},
+        timeout_sec=2.5,
+    )
+    if first["ok"]:
+        rest = await asyncio.gather(*[
+            call_everos_v2_api(
+                server_url,
+                "/memory/get",
+                method="POST",
+                body={"memory_type": "agent_skill", "agent_id": aid, "page": 1, "page_size": 50},
+                timeout_sec=2.5,
+            )
+            for aid in ("zeroclaw", "openclaw", "picoclaw")
+        ])
+        merged: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for r in [first, *rest]:
+            if not r.get("ok"):
+                continue
+            for item in normalize_remote_skills(r.get("data")):
+                if item["id"] not in seen:
+                    seen.add(item["id"])
+                    merged.append(item)
+        return {
+            "skills": merged,
+            "count": len(merged),
+            "live": True,
+            "source": "everos-daemon",
+            "apiBase": first["apiBase"],
+        }
+    return {
+        "skills": _skills_store,
+        "count": len(_skills_store),
+        "live": False,
+        "source": "local-cache",
+        "apiBase": first["apiBase"],
+        "upstreamError": first["error"],
+    }
 
 
 @router.get("/api/everos/tasks")
-def list_everos_tasks(agentId: Optional[str] = None) -> Dict[str, Any]:
+async def list_everos_tasks(request: Request, agentId: Optional[str] = None) -> Dict[str, Any]:
+    remote_res = await call_everos_v2_api(_resolve_server_url(request), "/tasks", method="GET", timeout_sec=2.5)
+    if remote_res["ok"]:
+        remote_tasks = normalize_remote_tasks(remote_res["data"])
+        if agentId and agentId != "all":
+            remote_tasks = [t for t in remote_tasks if t.get("agentId") == agentId]
+        return {
+            "tasks": remote_tasks,
+            "count": len(remote_tasks),
+            "live": True,
+            "source": "everos-daemon",
+            "apiBase": remote_res["apiBase"],
+        }
+
     tasks = list(_tasks_store)
     if agentId and agentId != "all":
         tasks = [t for t in tasks if t.get("agentId") == agentId]
-    return {"tasks": tasks, "count": len(tasks)}
+    return {
+        "tasks": tasks,
+        "count": len(tasks),
+        "live": False,
+        "source": "local-cache",
+        "apiBase": remote_res["apiBase"],
+        "upstreamError": remote_res["error"],
+    }
 
 
 @router.get("/api/everos/relationships")
@@ -703,12 +970,22 @@ async def create_everos_snapshot(request: Request) -> Any:
         return JSONResponse(status_code=500, content={"error": "Failed to create snapshot", "details": str(exc)})
 
 
-def _sync_everos_vector_memory() -> Any:
+async def _sync_everos_vector_memory(server_url: str) -> Any:
     try:
         storage_dir = _storage_root()
         vector_db_dir = _resolve_inside_root(storage_dir, "lancedb")
         sqlite_db_path = _resolve_inside_root(storage_dir, "bm25_index.sqlite")
         vector_db_dir.mkdir(parents=True, exist_ok=True)
+
+        remote_sync = await call_everos_v2_api(server_url, "/cascade/quiesce", method="POST", body={"flush": True}, timeout_sec=3.0)
+        if not remote_sync["ok"] and remote_sync["status"] in (404, 405):
+            remote_sync = await call_everos_v2_api(
+                server_url,
+                "/ome/trigger",
+                method="POST",
+                body={"name": "reflect_episodes", "force": True, "timeout": 8.0},
+                timeout_sec=4.0,
+            )
 
         now = datetime.datetime.now(datetime.timezone.utc)
         timestamp = now.isoformat()
@@ -720,8 +997,10 @@ def _sync_everos_vector_memory() -> Any:
         sync_state = {
             "lastSyncTimestamp": timestamp,
             "lastSyncTimeFormatted": time_formatted,
-            "status": "consolidated",
-            "containerHostBridge": "active",
+            "status": "consolidated" if remote_sync["ok"] else "local_fallback",
+            "containerHostBridge": "everos-v2-daemon" if remote_sync["ok"] else "local-cache",
+            "remoteEndpoint": remote_sync["url"],
+            "remoteStatus": remote_sync["status"],
             "vectorDb": {
                 "engine": "LanceDB v0.14",
                 "path": str(vector_db_dir),
@@ -740,7 +1019,16 @@ def _sync_everos_vector_memory() -> Any:
         sync_log_path.write_text(json.dumps(sync_state, indent=2), encoding="utf-8")
         return {
             "success": True,
-            "message": f"Vector database memory consolidated ({vectors_count} LanceDB vectors, {memories_count} memories synced).",
+            "live": remote_sync["ok"],
+            "source": "everos-daemon" if remote_sync["ok"] else "local-cache",
+            "remoteEndpoint": remote_sync["url"],
+            "remoteStatus": remote_sync["status"],
+            "upstreamError": None if remote_sync["ok"] else remote_sync["error"],
+            "message": (
+                f"Synced with live EverOS daemon at {remote_sync['url']} ({vectors_count} LanceDB vectors)."
+                if remote_sync["ok"]
+                else f"EverOS daemon offline ({remote_sync['error'] or 'unreachable'}); saved local persistence state instead."
+            ),
             "timestamp": time_formatted,
             "syncState": sync_state,
         }
@@ -749,10 +1037,10 @@ def _sync_everos_vector_memory() -> Any:
 
 
 @router.post("/api/everos/sync-memory")
-def sync_everos_memory() -> Any:
-    return _sync_everos_vector_memory()
+async def sync_everos_memory(request: Request) -> Any:
+    return await _sync_everos_vector_memory(_resolve_server_url(request))
 
 
 @router.post("/api/everos/sync")
-def sync_everos() -> Any:
-    return _sync_everos_vector_memory()
+async def sync_everos(request: Request) -> Any:
+    return await _sync_everos_vector_memory(_resolve_server_url(request))

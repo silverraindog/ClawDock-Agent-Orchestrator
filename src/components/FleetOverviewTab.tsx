@@ -18,10 +18,11 @@ import {
   Sliders,
   Square,
   Undo2,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { AgentFullConfig, AgentId, AgentInfo, DockerSystemInfo, GatewayOnboardingStatus } from '../types';
-import { runConfigPreflight, SUPPORTED_AGENT_IDS } from '../utils/configPreflight';
+import { computeFleetPreflightRepairs, runConfigPreflight, SUPPORTED_AGENT_IDS } from '../utils/configPreflight';
 import { computeConfigDiff, type ConfigDiffEntry } from '../utils/configDiff';
 import { deriveFleetHealthAlerts, type FleetHealthAlert } from '../utils/healthAlerts';
 import { ContainerHealthBadge } from './ContainerHealthDot';
@@ -49,9 +50,11 @@ export interface FleetOverviewTabProps {
   onNavigateTab?: (tab: string) => void;
   onResetAgentToSaved?: (agentId: AgentId) => void;
   onDiscardAllUnsaved?: () => void;
+  onUpdateAgentConfig?: (agentId: AgentId, cfg: AgentFullConfig) => void;
   onOpenConfigBackup: () => void;
   onDownloadSupportBundle: () => Promise<void> | void;
   onPreflightRefreshed?: (summary: { clean: number; warnings: number; blockers: number }) => void;
+  onBulkPreflightRepaired?: (summary: { totalFixes: number; touchedAgents: AgentId[] }) => void;
 }
 
 export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
@@ -73,9 +76,11 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   onNavigateTab,
   onResetAgentToSaved,
   onDiscardAllUnsaved,
+  onUpdateAgentConfig,
   onOpenConfigBackup,
   onDownloadSupportBundle,
   onPreflightRefreshed,
+  onBulkPreflightRepaired,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FleetFilter>('all');
@@ -86,6 +91,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   const [isRestartingAll, setIsRestartingAll] = useState(false);
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const [confirmRestartAll, setConfirmRestartAll] = useState(false);
+  const [confirmAutoFix, setConfirmAutoFix] = useState(false);
   const [preflightNonce, setPreflightNonce] = useState(0);
   const [lastCheckedLabel, setLastCheckedLabel] = useState<string>('Live');
 
@@ -195,6 +201,25 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
     } finally {
       setIsExportingBundle(false);
     }
+  };
+
+  const repairPlan = useMemo(() => computeFleetPreflightRepairs(configs), [configs, preflightNonce]);
+
+  const handleConfirmAutoFix = () => {
+    if (!onUpdateAgentConfig || repairPlan.totalFixes === 0) return;
+    setConfirmAutoFix(false);
+    for (const agentId of repairPlan.touchedAgents) {
+      const nextCfg = repairPlan.fixedConfigByAgent[agentId];
+      if (nextCfg) {
+        onUpdateAgentConfig(agentId, nextCfg);
+      }
+    }
+    setPreflightNonce((n) => n + 1);
+    setLastCheckedLabel(new Date().toLocaleTimeString([], { hour12: false }));
+    onBulkPreflightRepaired?.({
+      totalFixes: repairPlan.totalFixes,
+      touchedAgents: repairPlan.touchedAgents,
+    });
   };
 
   const handleConfirmRestartAll = async () => {
@@ -317,6 +342,24 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
               </button>
             )}
 
+            {onUpdateAgentConfig && repairPlan.totalFixes > 0 && (
+              <button
+                type="button"
+                data-testid="fleet-auto-fix-btn"
+                disabled={isReadOnly}
+                title={isReadOnly ? 'Read-only viewer role cannot modify configs' : 'Preview & apply safe deterministic fixes across fleet pre-flight issues'}
+                onClick={() => {
+                  setConfirmDiscardAll(false);
+                  setConfirmRestartAll(false);
+                  setConfirmAutoFix((prev) => !prev);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Auto-Fix ({repairPlan.totalFixes})</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="fleet-restart-all-btn"
@@ -324,6 +367,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
               title={isReadOnly ? 'Read-only viewer role cannot restart containers' : 'Restart all containers'}
               onClick={() => {
                 setConfirmDiscardAll(false);
+                setConfirmAutoFix(false);
                 setConfirmRestartAll((prev) => !prev);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-300/70 dark:border-rose-500/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -335,6 +379,50 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
         </div>
 
         {/* Inline Safe Confirmations */}
+        {confirmAutoFix && onUpdateAgentConfig && repairPlan.totalFixes > 0 && (
+          <div
+            role="alert"
+            data-testid="fleet-confirm-autofix-bar"
+            className="flex flex-col gap-2.5 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-500/35 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200">
+                <Wrench className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  Apply <strong>{repairPlan.totalFixes}</strong> safe configuration remediation
+                  {repairPlan.totalFixes === 1 ? '' : 's'} across{' '}
+                  <strong>{repairPlan.touchedAgents.length}</strong> agent
+                  {repairPlan.touchedAgents.length === 1 ? '' : 's'}? (Undoable in Config history.)
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmAutoFix(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="fleet-confirm-autofix-btn"
+                  onClick={handleConfirmAutoFix}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Apply Safe Fixes ({repairPlan.totalFixes})
+                </button>
+              </div>
+            </div>
+            <ul className="space-y-1 pl-6 list-disc text-[11px] text-emerald-800 dark:text-emerald-300">
+              {repairPlan.fixes.map((fx, idx) => (
+                <li key={`${fx.agentId}-${fx.checkId}-${idx}`}>
+                  <span className="font-mono font-semibold">{fx.agentId}</span> · <code className="font-mono">{fx.field}</code>: {fx.summary}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {confirmDiscardAll && onDiscardAllUnsaved && metrics.unsavedAgents > 0 && (
           <div
             role="alert"

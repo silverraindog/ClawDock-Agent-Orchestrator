@@ -56,9 +56,11 @@ interface AgentGatewayStatusResponse {
   adminUiUrl: string;
   runtime: AgentGatewayRuntime;
   simulated?: boolean;
+  dryRun?: boolean;
   execLogs?: string[];
   message?: string;
   error?: string;
+  remediation?: string[];
 }
 
 interface ProbeResult {
@@ -308,24 +310,38 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     }
   };
 
-  const handleContainerAction = async (action: 'start' | 'stop' | 'restart' | 'remove') => {
+  const [remediationSteps, setRemediationSteps] = useState<string[]>([]);
+  const [lastBlockedAction, setLastBlockedAction] = useState<'start' | 'stop' | 'restart' | 'remove' | null>(null);
+
+  const handleContainerAction = async (
+    action: 'start' | 'stop' | 'restart' | 'remove',
+    options?: { dryRun?: boolean }
+  ) => {
     setRunningAction(action);
     setErrorMsg(null);
+    setRemediationSteps([]);
+    setLastBlockedAction(null);
     setStatusNote(null);
     try {
       const res = await fetch(`/api/agentgateway/container/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings, configYaml }),
+        body: JSON.stringify({ settings, configYaml, dryRun: Boolean(options?.dryRun) }),
       });
       const data = (await res.json()) as AgentGatewayStatusResponse;
       if (!res.ok || !data.success) {
+        if (Array.isArray(data.remediation) && data.remediation.length > 0) {
+          setRemediationSteps(data.remediation);
+        }
+        if (res.status === 503) {
+          setLastBlockedAction(action);
+        }
         throw new Error(data.error || `Container ${action} failed (HTTP ${res.status})`);
       }
       applyServerPayload(data, false);
       const msg = data.message || `AgentGateway container ${action} completed.`;
       setStatusNote(msg);
-      onAddToast?.('success', `Container ${action}`, msg);
+      onAddToast?.(options?.dryRun ? 'info' : 'success', `Container ${action}`, msg);
     } catch (err: any) {
       const msg = err?.message || `Container ${action} failed.`;
       setErrorMsg(msg);
@@ -557,10 +573,30 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
       {errorMsg && (
         <div
           role="alert"
-          className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-500/35 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2.5"
+          className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-500/35 text-rose-800 dark:text-rose-200 text-xs space-y-2"
         >
-          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-          <span>{errorMsg}</span>
+          <div className="flex items-center justify-between gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+            {lastBlockedAction && (
+              <button
+                type="button"
+                onClick={() => void handleContainerAction(lastBlockedAction, { dryRun: true })}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-[11px] font-semibold cursor-pointer"
+              >
+                Preview {lastBlockedAction} (Dry-Run)
+              </button>
+            )}
+          </div>
+          {remediationSteps.length > 0 && (
+            <ul className="list-disc pl-6 space-y-0.5 text-[11px] text-rose-700 dark:text-rose-300">
+              {remediationSteps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

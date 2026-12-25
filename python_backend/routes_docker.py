@@ -13,6 +13,12 @@ from fastapi.responses import JSONResponse
 
 import semver_utils
 from docker_manager import resolve_docker_socket_path
+from docker_profiles_store import (
+    activate_docker_profile,
+    create_docker_profile,
+    delete_docker_profile,
+    list_docker_profiles,
+)
 
 router = APIRouter()
 
@@ -23,6 +29,12 @@ def _m():
     import main
 
     return main
+
+
+def _has_docker_control() -> bool:
+    socket_path = resolve_docker_socket_path()
+    docker_host = os.environ.get("DOCKER_HOST", "").strip()
+    return bool(socket_path and os.path.exists(socket_path)) or docker_host.startswith("tcp://")
 
 
 @router.get("/api/health")
@@ -79,7 +91,70 @@ def update_runtime_state(payload: Dict[str, Any] = Body(...)):
 @router.api_route("/api/docker/status", methods=["GET", "OPTIONS"])
 @router.api_route("/api/docker/status/", methods=["GET", "OPTIONS"])
 def get_docker_status():
-    return _m().docker_mgr.get_system_info()
+    info = _m().docker_mgr.get_system_info()
+    docker_host = os.environ.get("DOCKER_HOST", "").strip()
+    if docker_host.startswith("tcp://"):
+        info["socketPath"] = docker_host
+    return info
+
+
+@router.get("/api/docker/profiles")
+def get_docker_profiles():
+    state = list_docker_profiles()
+    return {
+        "success": True,
+        **state,
+        "dockerAvailable": _has_docker_control(),
+    }
+
+
+@router.post("/api/docker/profiles")
+def add_docker_profile(payload: Dict[str, Any] = Body(...)):
+    ok, status_code, body = create_docker_profile(
+        name=payload.get("name"),
+        uri=payload.get("uri"),
+        description=payload.get("description", ""),
+        tls_verify=bool(payload.get("tlsVerify", False)),
+        activate=bool(payload.get("activate", False)),
+    )
+    if not ok:
+        return JSONResponse(status_code=status_code, content=body)
+    if payload.get("activate"):
+        mgr = _m().docker_mgr
+        mgr.client = None
+        mgr._init_client()
+    return JSONResponse(
+        status_code=status_code,
+        content={**body, "dockerAvailable": _has_docker_control()},
+    )
+
+
+@router.post("/api/docker/profiles/{profile_id}/activate")
+def switch_docker_profile(profile_id: str):
+    ok, status_code, body = activate_docker_profile(profile_id)
+    if not ok:
+        return JSONResponse(status_code=status_code, content=body)
+    mgr = _m().docker_mgr
+    mgr.client = None
+    mgr._init_client()
+    prof = body["profile"]
+    return {
+        **body,
+        "dockerAvailable": _has_docker_control(),
+        "socketPath": prof["uri"] if prof.get("kind") == "tcp" else resolve_docker_socket_path(),
+        "dockerHost": os.environ.get("DOCKER_HOST", ""),
+    }
+
+
+@router.delete("/api/docker/profiles/{profile_id}")
+def remove_docker_profile(profile_id: str):
+    ok, status_code, body = delete_docker_profile(profile_id)
+    if not ok:
+        return JSONResponse(status_code=status_code, content=body)
+    return {
+        **body,
+        "dockerAvailable": _has_docker_control(),
+    }
 
 
 @router.get("/api/docker/containers/search")
@@ -133,28 +208,63 @@ def unbind_container(payload: Dict[str, Any] = Body(...)):
 def ping_container(payload: Dict[str, Any] = Body(...)):
     m = _m()
     target = (payload.get("containerId") or payload.get("containerName") or "").strip()
+    allow_force = payload.get("manualForce") in (True, "true", "1", 1)
     if not target:
         raise HTTPException(status_code=400, detail="containerId or containerName is required")
-    for item in m.docker_mgr.search_containers_wildcard("*"):
-        if item.get("id") == target or item.get("name", "").lower() == target.lower():
-            return {
-                "success": True,
-                "reachable": True,
-                "containerId": item["id"],
-                "containerName": item["name"],
-                "image": item.get("image", "custom-agent:latest"),
-                "status": item.get("status", "running"),
-                "message": f"Container {item['name']} ({item['id']}) verified via Docker socket bridge.",
-            }
-    return {
-        "success": True,
-        "reachable": True,
-        "containerId": target[:12],
-        "containerName": target,
-        "image": "custom-agent:latest",
-        "status": "running",
-        "message": f"Container {target} registered for manual link.",
-    }
+    socket_path = resolve_docker_socket_path()
+    has_control = bool(socket_path and os.path.exists(socket_path)) or bool(
+        (os.environ.get("DOCKER_HOST") or "").strip().startswith("tcp://")
+    )
+    if has_control:
+        for item in m.docker_mgr.search_containers_wildcard("*"):
+            if item.get("id") == target or item.get("name", "").lower() == target.lower():
+                return {
+                    "success": True,
+                    "reachable": True,
+                    "simulated": False,
+                    "containerId": item["id"],
+                    "containerName": item["name"],
+                    "image": item.get("image", "custom-agent:latest"),
+                    "status": item.get("status", "running"),
+                    "message": f"Container {item['name']} ({item['id']}) verified via Docker socket bridge.",
+                }
+    if allow_force:
+        return {
+            "success": True,
+            "reachable": True,
+            "simulated": not has_control,
+            "containerId": target[:12],
+            "containerName": target,
+            "image": "custom-agent:latest",
+            "status": "running",
+            "message": f"Container {target} registered for manual link (manualForce bypass).",
+        }
+    return JSONResponse(
+        status_code=404 if has_control else 503,
+        content={
+            "success": False,
+            "reachable": False,
+            "simulated": False,
+            "containerId": target[:12],
+            "containerName": target,
+            "status": "unreachable",
+            "error": (
+                f'Container "{target}" was not found on the Docker host.'
+                if has_control
+                else f'Docker control channel unavailable; cannot ping "{target}".'
+            ),
+            "message": (
+                f'Container "{target}" was not found on the Docker host.'
+                if has_control
+                else f'Docker control channel unavailable. Pass manualForce: true to force-bind.'
+            ),
+            "remediation": [
+                "Ensure Docker Desktop or dockerd is running and reachable.",
+                "Verify the container name or ID with `docker ps -a`.",
+                "Use Force Manual Link (manualForce: true) only to bind an offline placeholder.",
+            ],
+        },
+    )
 
 
 @router.post("/api/docker/cleanup")

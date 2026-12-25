@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { SystemUpdateItem } from '../types';
 import { useModalEscape } from '../utils/useModalEscape';
@@ -11,7 +11,8 @@ interface BulkUpdateSummaryModalProps {
 
 export const BulkUpdateSummaryModal: React.FC<BulkUpdateSummaryModalProps> = ({ isOpen, onClose, updates }) => {
   const titleId = useId();
-  useModalEscape(isOpen, onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(isOpen, onClose, false, dialogRef);
   if (!isOpen) return null;
 
   const successful = updates.filter(u => u.status === 'up_to_date');
@@ -19,6 +20,8 @@ export const BulkUpdateSummaryModal: React.FC<BulkUpdateSummaryModalProps> = ({ 
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

@@ -227,10 +227,10 @@ def _inspect_agentgateway_runtime(container_name: str) -> Dict[str, Any]:
         sim = main.AGENT_STATES.get("agentgateway") or {}
         return {
             "dockerAvailable": False,
-            "status": sim.get("status", "stopped"),
-            "containerId": sim.get("containerId", ""),
+            "status": "stopped",
+            "containerId": "",
             "containerName": safe_name,
-            "detail": "Docker socket unavailable in preview; managing configuration & simulated state.",
+            "detail": "Docker control channel unavailable; configure a socket profile or pass dryRun=True to preview.",
             "logs": (sim.get("logs") or [])[-30:],
         }
     try:

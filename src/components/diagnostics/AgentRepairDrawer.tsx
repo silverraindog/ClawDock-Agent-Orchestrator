@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -88,8 +88,9 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  useModalEscape(isOpen && variant === 'modal', onClose);
+  useModalEscape(isOpen && variant === 'modal', onClose, false, dialogRef);
 
   useEffect(() => {
     if (isOpen && initialAgentId) {
@@ -567,6 +568,8 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
   if (variant === 'modal') {
     return (
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

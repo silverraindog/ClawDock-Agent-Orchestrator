@@ -26,6 +26,7 @@ import {
   YAxis,
 } from 'recharts';
 import { opsApi } from '../utils/api/enterprise';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 type OpsSubTab = 'anomalies' | 'playbooks' | 'federation' | 'webhooks' | 'metrics';
 
@@ -222,7 +223,19 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2">
+      <div
+        role="tablist"
+        aria-label="Operations sections"
+        onKeyDown={(e) =>
+          handleAriaTabListKeyDown(
+            e,
+            tabs.map((t) => t.id),
+            subTab,
+            setSubTab
+          )
+        }
+        className="flex flex-wrap gap-2"
+      >
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -230,6 +243,9 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
             <button
               key={t.id}
               type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => setSubTab(t.id)}
               className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
                 active

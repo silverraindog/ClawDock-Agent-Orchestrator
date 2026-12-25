@@ -1,4 +1,4 @@
-import React, { useState, useId, useCallback } from 'react';
+import React, { useState, useId, useCallback, useRef } from 'react';
 import { useModalEscape } from '../utils/useModalEscape';
 import {
   Sparkles,
@@ -66,8 +66,9 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const createModalTitleId = useId();
+  const createModalRef = useRef<HTMLDivElement>(null);
   const closeCreateModal = useCallback(() => setIsCreateModalOpen(false), []);
-  useModalEscape(isCreateModalOpen, closeCreateModal);
+  useModalEscape(isCreateModalOpen, closeCreateModal, false, createModalRef);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
   const [jsonExportModalOpen, setJsonExportModalOpen] = useState(false);
@@ -741,6 +742,8 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
       {/* Create / Edit Snapshot Modal */}
       {isCreateModalOpen && (
         <div
+          ref={createModalRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby={createModalTitleId}

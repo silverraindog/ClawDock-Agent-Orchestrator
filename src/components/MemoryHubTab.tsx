@@ -3,6 +3,7 @@ import { Brain, Database } from 'lucide-react';
 import { AgentFullConfig, AgentId, AgentInfo, StorageConfig } from '../types';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import { EverOSTab } from './EverOSTab';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 export type MemoryHubSection = 'memory-backend' | 'everos';
 
@@ -45,6 +46,9 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
         <div
           role="tablist"
           aria-label="Memory sections"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(e, ['memory-backend', 'everos'] as const, activeSection, onChangeSection)
+          }
           className="inline-flex items-center rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 gap-1"
         >
           <button
@@ -52,6 +56,7 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
             role="tab"
             data-testid="memory-hub-backend-btn"
             aria-selected={activeSection === 'memory-backend'}
+            tabIndex={activeSection === 'memory-backend' ? 0 : -1}
             onClick={() => onChangeSection('memory-backend')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'memory-backend'
@@ -67,6 +72,7 @@ export const MemoryHubTab: React.FC<MemoryHubTabProps> = ({
             role="tab"
             data-testid="memory-hub-everos-btn"
             aria-selected={activeSection === 'everos'}
+            tabIndex={activeSection === 'everos' ? 0 : -1}
             onClick={() => onChangeSection('everos')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               activeSection === 'everos'

@@ -5,6 +5,7 @@ import type { AgentExecResult } from '../utils/apiBridge';
 import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
 import { ConsoleTab } from './ConsoleTab';
 import { AgentLogsTab } from './AgentLogsTab';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 export interface ConsoleAndLogsHubTabProps {
   activeSection: 'console' | 'agent-logs';
@@ -38,9 +39,19 @@ export const ConsoleAndLogsHubTab: React.FC<ConsoleAndLogsHubTabProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80">
-        <div className="flex items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Console and runtime log sections"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(e, ['console', 'agent-logs'] as const, activeSection, onChangeSection)
+          }
+          className="flex items-center gap-2"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'console'}
+            tabIndex={activeSection === 'console' ? 0 : -1}
             onClick={() => onChangeSection('console')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
               activeSection === 'console'
@@ -53,6 +64,9 @@ export const ConsoleAndLogsHubTab: React.FC<ConsoleAndLogsHubTabProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'agent-logs'}
+            tabIndex={activeSection === 'agent-logs' ? 0 : -1}
             onClick={() => onChangeSection('agent-logs')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
               activeSection === 'agent-logs'

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Clock, History, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { AgentFullConfig, AgentId, LastKnownGoodConfigSnapshot } from '../types';
 import {
@@ -55,7 +55,8 @@ export const ConfigSnapshotHistoryModal: React.FC<ConfigSnapshotHistoryModalProp
   onRestoreSnapshot,
 }) => {
   const titleId = useId();
-  useModalEscape(isOpen, onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(isOpen, onClose, false, dialogRef);
 
   const [records, setRecords] = useState<ConfigSnapshotRecord[]>(() =>
     initialSnapshots ?? loadConfigSnapshots(agentId)
@@ -126,6 +127,8 @@ export const ConfigSnapshotHistoryModal: React.FC<ConfigSnapshotHistoryModalProp
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-testid="snapshot-history-modal"
       role="dialog"
       aria-modal="true"

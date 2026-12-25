@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useId, useRef, useState } from 'react';
 import { AlertOctagon, AlertTriangle, Info, X } from 'lucide-react';
+import { useModalEscape } from '../utils/useModalEscape';
 
 export type ConfirmDialogTone = 'default' | 'warning' | 'danger';
 
@@ -42,18 +43,9 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
 }) => {
   const titleId = useId();
   const messageId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, busy, onCancel]);
+  useModalEscape(isOpen, onCancel, busy, dialogRef);
 
   if (!isOpen) return null;
 
@@ -75,6 +67,8 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-testid={testId}
       role="dialog"
       aria-modal="true"

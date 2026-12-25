@@ -1,4 +1,4 @@
-import React, { useState, useId } from 'react';
+import React, { useState, useId, useRef } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -97,8 +97,9 @@ export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
   const [inspectingLog, setInspectingLog] = useState<ServerRequestLog | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const modalTitleId = useId();
+  const inspectDialogRef = useRef<HTMLDivElement | null>(null);
 
-  useModalEscape(Boolean(inspectingLog), () => setInspectingLog(null));
+  useModalEscape(Boolean(inspectingLog), () => setInspectingLog(null), false, inspectDialogRef);
 
   const handleCopy = (content: unknown, key: string) => {
     const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
@@ -287,6 +288,8 @@ export const RequestLogsTable: React.FC<RequestLogsTableProps> = ({
       {/* Inspect Modal with full ARIA dialog attributes */}
       {inspectingLog && (
         <div
+          ref={inspectDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby={modalTitleId}

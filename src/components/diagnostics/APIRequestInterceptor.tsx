@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId, useCallback } from 'react';
+import React, { useState, useEffect, useId, useCallback, useRef } from 'react';
 import { useModalEscape } from '../../utils/useModalEscape';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import {
@@ -39,8 +39,9 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
   const { serverRequestLogs, loading, error, refresh, clearLogs } = useServerRequestLogs();
   const [inspectModalLog, setInspectModalLog] = useState<ServerRequestLog | null>(null);
   const inspectModalTitleId = useId();
+  const inspectDialogRef = useRef<HTMLDivElement>(null);
   const closeInspectModal = useCallback(() => setInspectModalLog(null), []);
-  useModalEscape(Boolean(inspectModalLog), closeInspectModal);
+  useModalEscape(Boolean(inspectModalLog), closeInspectModal, false, inspectDialogRef);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [windowLogs, setWindowLogs] = useState<ServerRequestLog[]>(() => {
     if (typeof window !== 'undefined') {
@@ -414,6 +415,8 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
       {/* Inspect Modal Dialog */}
       {inspectModalLog && (
         <div
+          ref={inspectDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby={inspectModalTitleId}

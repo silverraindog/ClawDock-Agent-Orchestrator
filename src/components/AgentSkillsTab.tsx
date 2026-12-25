@@ -16,6 +16,7 @@ import {
 import { AgentId, AgentInfo, AgentInstalledSkill } from '../types';
 import { getAgentSkillBaseDir } from '../data/agentDefaultSkills';
 import { ContainerHealthDot } from './ContainerHealthDot';
+import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 interface AgentSkillsTabProps {
   agents: AgentInfo[];
@@ -187,6 +188,14 @@ export const AgentSkillsTab: React.FC<AgentSkillsTabProps> = ({
           className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
           role="tablist"
           aria-label="Select agent to inspect installed skills"
+          onKeyDown={(e) =>
+            handleAriaTabListKeyDown(
+              e,
+              agents.map((a) => a.id),
+              selectedAgentId,
+              onSelectAgent
+            )
+          }
         >
           {agents.map(agent => {
             const isActive = agent.id === selectedAgentId;
@@ -201,6 +210,7 @@ export const AgentSkillsTab: React.FC<AgentSkillsTabProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
                 data-testid={`agent-skills-selector-${agent.id}`}
                 onClick={() => onSelectAgent(agent.id)}
                 className={`text-left p-3 rounded-xl border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${

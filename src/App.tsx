@@ -1,749 +1,152 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React from 'react';
 import {
-  LayoutDashboard,
-  Sliders,
-  Boxes,
-  Server,
-  Container,
-  Terminal,
-  Code2,
-  Activity,
-  Layers,
-  ArrowUpCircle,
-  BookmarkCheck,
   PanelBottom,
   PanelTop,
   History,
-  FolderTree,
-  Network,
-  Database,
   FileJson,
   Keyboard,
-  LayoutGrid,
   Sun,
   Moon,
   Rows3,
   Rows4,
-  Radar,
-  Workflow,
-  ShieldCheck,
 } from 'lucide-react';
-import {
-  AgentId,
-  AgentInfo,
-  AgentFullConfig,
-  ChatMessage,
-  LastKnownGoodConfigSnapshot,
-} from './types';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from './data/defaults';
-import {
-  saveLocalPersistence,
-  getLocalAgentStates,
-  AgentExecResult,
-  getLocalLastKnownGoodConfigs,
-  getLocalCheckpointHistory,
-} from './utils/apiBridge';
-
+import { saveLocalPersistence } from './utils/apiBridge';
+import type { AgentId } from './types';
 import { Navbar } from './components/Navbar';
 import { AppTabContent } from './components/AppTabContent';
 import { AppModals } from './components/AppModals';
 import { MainTab, isNavItemActive } from './config/navigation';
-import { getLatestConfigSnapshot, unwrapConfigSnapshot } from './utils/configDiff';
-import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from './utils/diagnosticBundle';
 import { AppSidebar } from './components/AppSidebar';
 import { SimulationModeBanner } from './components/SimulationModeBanner';
-import { useToastQueue } from './hooks/useToastQueue';
-import { useDockerStatus } from './hooks/useDockerStatus';
-import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { useUiPreferences } from './hooks/useUiPreferences';
-import { useConfigHistory } from './hooks/useConfigHistory';
-import { useUnsavedChanges } from './hooks/useUnsavedChanges';
-import { useGatewayStatus } from './hooks/useGatewayStatus';
-import { useAgentSkillsState } from './hooks/useAgentSkillsState';
-import { usePresetsAndCatalog } from './hooks/usePresetsAndCatalog';
-import { useUpdatesManager } from './hooks/useUpdatesManager';
-import { isReadOnlyViewerSession, useOperatorSession } from './hooks/useOperatorSession';
-import { useAgentConsoleAndActions } from './hooks/useAgentConsoleAndActions';
-import { useAgentFleetBootstrap } from './hooks/useAgentFleetBootstrap';
-import { useContainerLifecycle, type BulkOperationLog } from './hooks/useContainerLifecycle';
-import { useConfigPersistence } from './hooks/useConfigPersistence';
-import { buildCommandPaletteExtraActions } from './utils/commandPaletteActions';
 import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
-import { deriveFleetHealthAlerts } from './utils/healthAlerts';
-import type { InjectionStatusInfo } from './components/ConfigInjectionAlert';
-import type { VerboseLogData } from './components/VerboseLogInspector';
+import { useClawDockController } from './hooks/useClawDockController';
+
+function handleTabListKeyDown(
+  e: React.KeyboardEvent<HTMLElement>,
+  items: Array<{ id: string }>,
+  currentId: MainTab,
+  onSelect: (tab: MainTab) => void,
+  idPrefix: string
+) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+  e.preventDefault();
+  const idx = Math.max(0, items.findIndex((t) => isNavItemActive(currentId, t.id)));
+  let nextIdx = idx;
+  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = items.length - 1;
+  const target = items[nextIdx];
+  if (target) {
+    onSelect(target.id as MainTab);
+    document.getElementById(`${idPrefix}${target.id}`)?.focus();
+  }
+}
 
 export default function App() {
-  const {
-    rbacStatus,
-    session: operatorSession,
-    tenants,
-    loading: authLoading,
-    authBusy,
-    authError,
-    refreshSession,
-    bootstrapOwner,
-    loginOperator,
-    logoutOperator,
-    switchTenant,
-  } = useOperatorSession();
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [isSnapshotHistoryOpen, setIsSnapshotHistoryOpen] = useState(false);
-  const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
-  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const {
-    theme,
-    density,
-    menuLayout,
-    isCompact,
-    isDark,
-    toggleTheme,
-    toggleDensity,
-    toggleMenuLayout: handleToggleMenuLayout,
-  } = useUiPreferences();
-  const switchAfterSaveRef = useRef<{ targetAgentId: AgentId; targetTab?: MainTab } | null>(null);
-
-  const [agents, setAgents] = useState<AgentInfo[]>(() => {
-    try {
-      const local = getLocalAgentStates();
-      if (local && Object.keys(local).length > 0) {
-        const getVersionFromImage = (image?: string): string | null => {
-          if (!image) return null;
-          const parts = image.split(':');
-          if (parts.length > 1) {
-            const tag = parts[parts.length - 1];
-            if (tag && tag !== 'latest') return tag;
-          }
-          return null;
-        };
-
-        return INITIAL_AGENTS.filter(a => local[a.id] !== undefined).map(a => {
-          const s = local[a.id];
-          const img = s.dockerImage || a.dockerImage;
-          const extractedVer = getVersionFromImage(img);
-          const ver = extractedVer || s.version || a.version;
-          return {
-            ...a,
-            status: s.status || a.status,
-            containerId: s.containerId !== undefined ? s.containerId : a.containerId,
-            containerName: s.containerName || a.containerName,
-            version: ver,
-            dockerImage: img,
-            uptimeHistory: s.uptimeHistory || a.uptimeHistory,
-            latencyHistory: s.latencyHistory || a.latencyHistory,
-            uptimePct: s.uptimePct ?? a.uptimePct,
-            avgLatencyMs: s.avgLatencyMs ?? a.avgLatencyMs
-          };
-        });
-      }
-    } catch {}
-    return [];
-  });
-  const agentsRef = useRef(agents);
-  agentsRef.current = agents;
-  const [selectedAgentId, setSelectedAgentId] = useState<AgentId>('hermes-agent');
-  const selectedAgentIdRef = useRef(selectedAgentId);
-  selectedAgentIdRef.current = selectedAgentId;
-  const [configs, setConfigs] = useState<Record<AgentId, AgentFullConfig>>(DEFAULT_CONFIGS);
-  const configsRef = useRef(configs);
-  configsRef.current = configs;
-  const [savedConfigs, setSavedConfigs] = useState<Record<AgentId, AgentFullConfig>>(() =>
-    JSON.parse(JSON.stringify(DEFAULT_CONFIGS))
-  );
-  const savedConfigsRef = useRef(savedConfigs);
-  savedConfigsRef.current = savedConfigs;
-  const {
-    recordChange: recordConfigChange,
-    undo: undoConfigHistory,
-    redo: redoConfigHistory,
-    getStackInfo: getConfigHistoryInfo,
-  } = useConfigHistory();
-  const updateAgentConfigWithHistory = useCallback(
-    (agentId: AgentId, nextCfg: AgentFullConfig) => {
-      const prevCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
-      recordConfigChange(agentId, prevCfg, nextCfg);
-      setConfigs((prev) => {
-        const next = { ...prev, [agentId]: nextCfg };
-        configsRef.current = next;
-        saveLocalPersistence('configs', next);
-        return next;
-      });
-    },
-    [recordConfigChange]
-  );
-  const [lastKnownGoodConfigs, setLastKnownGoodConfigs] = useState<Record<AgentId, LastKnownGoodConfigSnapshot>>(() => {
-    return getLocalLastKnownGoodConfigs();
-  });
-  const [checkpointHistoryMap, setCheckpointHistoryMap] = useState<Record<AgentId, LastKnownGoodConfigSnapshot[]>>(() => {
-    return getLocalCheckpointHistory() as Record<AgentId, LastKnownGoodConfigSnapshot[]>;
-  });
-  const currentAgent =
-    agents?.find((a) => a.id === selectedAgentId) ||
-    agents?.[0] || {
-      id: selectedAgentId || 'zeroclaw',
-      name: selectedAgentId || 'Agent',
-      status: 'stopped',
-      defaultPort: 8080,
-      containerId: undefined,
-      framework: 'Agent Framework',
-      language: 'TypeScript',
-      version: '1.0.0',
-      description: '',
-      dockerImage: '',
-      cpuUsagePct: 0,
-      memoryUsageMb: 0,
-      uptimePct: 100,
-      avgLatencyMs: 0,
-    };
-  const currentConfig = configs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId];
-
-  const [injectionAlertsMap, setInjectionAlertsMap] = useState<Partial<Record<AgentId, InjectionStatusInfo>>>({});
-  const [injectionVerboseLogsMap, setInjectionVerboseLogsMap] = useState<Partial<Record<AgentId, VerboseLogData>>>({});
-
-  const setInjectionAlert = useCallback((agentId: AgentId, info: InjectionStatusInfo | null) => {
-    setInjectionAlertsMap((prev) => ({
-      ...prev,
-      [agentId]: info || undefined,
-    }));
-  }, []);
-
-  const setInjectionVerboseLogForAgent = useCallback((agentId: AgentId, logData: VerboseLogData | null) => {
-    setInjectionVerboseLogsMap((prev) => ({
-      ...prev,
-      [agentId]: logData || undefined,
-    }));
-  }, []);
-
-  const [currentTab, setCurrentTab] = useState<MainTab>('dashboard');
-  const [openDoctorInConfig, setOpenDoctorInConfig] = useState(false);
-  useEffect(() => {
-    if (currentTab !== 'config') setOpenDoctorInConfig(false);
-  }, [currentTab]);
-  const { toasts, addToast, removeToast } = useToastQueue();
-  const [isThinking, setIsThinking] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isDiscoveryOpen, setIsDiscoveryOpen] = useState(false);
-  const [isPreSaveModalOpen, setIsPreSaveModalOpen] = useState(false);
-
-  const { dockerInfo, isSimulatedMode, refreshDockerStatus } = useDockerStatus();
-
-  const [containerLogs, setContainerLogs] = useState<string[]>([
-    '[Hermes Core] Initializing Nous Hermes 3.11 Runtime in Docker...',
-    '[Hermes Core] Mounting workspace volume at /workspace',
-    '[Hermes Core] SKILL.md specification engine loaded (9 skills active)',
-    '[Hermes Core] Channel listener: Telegram polling active [@developer, @admin]',
-    '[Hermes Core] Ready for autonomous tasks on port 8080'
-  ]);
-
-  const {
-    dirtyEntriesByAgent,
-    dirtyAgentIds,
-    dirtyCountByAgent,
-    currentDirtyEntries,
-    isCurrentAgentDirty,
-    pendingAgentSwitch,
-    setPendingAgentSwitch,
-    handleRequestAgentSwitch,
-  } = useUnsavedChanges({
-    configs,
-    savedConfigs,
-    selectedAgentId,
-    setSelectedAgentId,
-    setCurrentTab,
-  });
-
-  const handleUndoConfig = useCallback(
-    (agentId: AgentId = selectedAgentIdRef.current) => {
-      const currentCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
-      const restored = undoConfigHistory(agentId, currentCfg);
-      if (!restored) return;
-      setConfigs((prev) => {
-        const next = { ...prev, [agentId]: restored };
-        configsRef.current = next;
-        saveLocalPersistence('configs', next);
-        return next;
-      });
-    },
-    [undoConfigHistory]
-  );
-
-  const handleRedoConfig = useCallback(
-    (agentId: AgentId = selectedAgentIdRef.current) => {
-      const currentCfg = configsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
-      const restored = redoConfigHistory(agentId, currentCfg);
-      if (!restored) return;
-      setConfigs((prev) => {
-        const next = { ...prev, [agentId]: restored };
-        configsRef.current = next;
-        saveLocalPersistence('configs', next);
-        return next;
-      });
-    },
-    [redoConfigHistory]
-  );
-
-  const handleResetConfigToSaved = useCallback(
-    (agentId: AgentId = selectedAgentIdRef.current) => {
-      const saved = savedConfigsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
-      updateAgentConfigWithHistory(agentId, JSON.parse(JSON.stringify(saved)));
-      const label = agentsRef.current.find((a) => a.id === agentId)?.name || agentId;
-      addToast('info', 'Reset to Saved', `Reverted ${label} editor to last saved config (undoable).`);
-    },
-    [updateAgentConfigWithHistory, addToast]
-  );
-
-  const handleDiscardAllUnsaved = useCallback(() => {
-    if (dirtyAgentIds.length === 0) return;
-    const count = dirtyAgentIds.length;
-    dirtyAgentIds.forEach((id) => {
-      const saved = savedConfigsRef.current[id] || DEFAULT_CONFIGS[id];
-      updateAgentConfigWithHistory(id, JSON.parse(JSON.stringify(saved)));
-    });
-    addToast('info', 'Unsaved Drafts Discarded', `Reverted unsaved edits across ${count} agent(s).`);
-  }, [dirtyAgentIds, updateAgentConfigWithHistory, addToast]);
-
-  const {
-    gatewayStatus,
-    isSettingUpGateway,
-    logPersistenceStateForGatewayWrite,
-    handleSetupGateway,
-    checkGatewayOnboarding,
-  } = useGatewayStatus({
-    configsRef,
-    setConfigs,
-    setSavedConfigs,
-    setContainerLogs,
-    addToast,
-  });
-
-  const {
-    agentSkillsMap,
-    setAgentSkillsMap,
-    loadingAgentSkills,
-    busySkillAction,
-    skillOperationLogs,
-    loadAgentInstalledSkills,
-    handleUpgradeAgentSkill,
-    handleUpgradeAllAgentSkills,
-    handleReinstallAgentSkill,
-    handleRemoveAgentSkill,
-  } = useAgentSkillsState({
-    selectedAgentId,
-    selectedAgentIdRef,
-    currentTab,
-    addToast,
-  });
-
-  const {
-    skills,
-    setSkills,
-    mcpServers,
-    setMcpServers,
-    presets,
-    setPresets,
-    isSyncingRemote,
-    handleToggleSkill,
-    handleBatchToggleSkills,
-    handleAddCustomSkill,
-    handleToggleMCPServer,
-    handleTestMCPServer,
-    handleAddCustomMCPServer,
-    handleDeleteMCPServer,
-    handleBatchAddMCPServers,
-    handleSyncOpenClawRemote,
-    handleSavePresets,
-    handleApplyPresetToAgent,
-    handleApplyPresetToAllAgents,
-  } = usePresetsAndCatalog({
-    selectedAgentIdRef,
-    configsRef,
-    setConfigs,
-    setAgentSkillsMap,
-    onRecordConfigChange: recordConfigChange,
-    addToast,
-  });
-
-  const {
-    setUpdates,
-    isBulkUpdateSummaryOpen,
-    setIsBulkUpdateSummaryOpen,
-    lastBulkUpdate,
-  } = useUpdatesManager({
-    agents,
-    setAgents,
-    setSkills,
-    setContainerLogs,
-    addToast,
-  });
-
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [bulkOperationLogs, setBulkOperationLogs] = useState<BulkOperationLog[]>([]);
-
-  const addBulkLog = useCallback((log: BulkOperationLog) => setBulkOperationLogs((prev) => [log, ...prev]), []);
-  const updateBulkLog = useCallback(
-    (id: string, status: string) =>
-      setBulkOperationLogs((prev) => prev.map((l) => (l.id === id ? { ...l, status } : l))),
-    []
-  );
-
-  const [execHistory, setExecHistory] = useState<AgentExecResult[]>(() => {
-    try {
-      const saved = localStorage.getItem('clawdock_exec_history');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const { versionErrors, sidebarTransitionMap, refreshAgentVersions } = useAgentFleetBootstrap({
-    agents,
-    agentsRef,
-    configs,
-    execHistory,
-    setAgents,
-    setConfigs,
-    setSavedConfigs,
-    setUpdates,
-    setCheckpointHistoryMap,
-    setLastKnownGoodConfigs,
-    refreshDockerStatus,
-  });
-
-  const {
-    isDetecting,
-    restartConfirmationState,
-    closeRestartConfirmation,
-    handleDetectAgents,
-    handleDetectAllAgents,
-    handleStartAgent,
-    handleStopAgent,
-    handleRestartAgent,
-    executeConfirmedRestart,
-    handleRestartAllAgents,
-    handleInstallAgent,
-    handleInstallSelectedAgent,
-    handleBindContainer,
-    handleUnbindContainer,
-  } = useContainerLifecycle({
-    agents,
-    agentsRef,
-    selectedAgentIdRef,
-    currentAgentDefaultPort: currentAgent.defaultPort,
-    setAgents,
-    setContainerLogs,
-    addToast,
-    addBulkLog,
-    updateBulkLog,
-  });
-
-  const {
-    isSavingConfig,
-    connectionStatus,
-    saveConfirmationState,
-    setSaveConfirmationState,
-    handleSaveConfigRef,
-    fetchAndInjectConfig,
-    handleTestConnection,
-    handleSaveConfig,
-    handleResetDefaults,
-  } = useConfigPersistence({
-    selectedAgentId,
-    currentAgent,
-    currentConfig,
-    configs,
-    lastKnownGoodConfigs,
-    switchAfterSaveRef,
-    setConfigs,
-    setSavedConfigs,
-    setAgents,
-    setContainerLogs,
-    setSelectedAgentId,
-    setCurrentTab,
-    setLastKnownGoodConfigs,
-    setCheckpointHistoryMap,
-    setInjectionAlertsMap,
-    setInjectionAlert,
-    setInjectionVerboseLogForAgent,
-    updateAgentConfigWithHistory,
-    logPersistenceStateForGatewayWrite,
-    addToast,
-  });
-
-  const {
-    handleRestoreLastKnownGoodConfig,
-    handleRestoreSpecificCheckpoint,
-    handleDeleteCheckpoint,
-    handleSaveLastKnownGoodCheckpoint,
-    handleExecuteAgentCommand,
-    handleSendMessage,
-  } = useAgentConsoleAndActions({
-    selectedAgentId,
-    currentAgent,
-    currentConfig,
-    agents,
-    configs,
-    lastKnownGoodConfigs,
-    checkpointHistoryMap,
-    installedSkillsCount: skills.filter((s) => s.installed).length,
-    updateAgentConfigWithHistory,
-    setInjectionAlert,
-    setInjectionAlertsMap,
-    setLastKnownGoodConfigs,
-    setCheckpointHistoryMap,
-    setExecHistory,
-    setMessages,
-    setIsThinking,
-    addToast,
-  });
-
-  const handleDownloadSupportBundle = useCallback(async () => {
-    try {
-      const result = await buildDiagnosticSupportBundle({
-        agents: agentsRef.current.length > 0 ? agentsRef.current : INITIAL_AGENTS,
-        configs: configsRef.current,
-        savedConfigs: savedConfigsRef.current,
-        dockerInfo,
-        containerLogs,
-      });
-      downloadDiagnosticBundle(result.json, result.fileName);
-      addToast(
-        'success',
-        'Support Bundle Downloaded',
-        `Saved ${result.fileName} (${result.redactedConfigFields} secret field(s) redacted${result.serverIncluded ? ', includes server diagnostics' : ''}).`
-      );
-    } catch (err) {
-      addToast('error', 'Support Bundle Failed', err instanceof Error ? err.message : 'Could not generate diagnostic support bundle.');
-    }
-  }, [dockerInfo, containerLogs, addToast]);
-
-  const handleNavigateTab = useCallback((tab: string) => setCurrentTab(tab as MainTab), []);
-
-  const [openDoctorOnDiagnostics, setOpenDoctorOnDiagnostics] = useState(false);
-
-  const handleFixOpenClaw = useCallback(() => {
-    setOpenDoctorOnDiagnostics(true);
-    setCurrentTab('diagnostics');
-    addToast('info', 'OpenClaw Doctor', 'Opening live doctor preview in Diagnostics.');
-  }, [addToast]);
-
-  const handleDryRunActiveDiagnostic = useCallback(
-    (targetAgentId: AgentId) => {
-      const cmd = targetAgentId === 'openclaw' ? 'openclaw doctor --dry-run' : 'status --dry-run';
-      void handleExecuteAgentCommand(targetAgentId, cmd, { dryRun: true }).then((result) => {
-        setCurrentTab('console');
-        if (result.success) {
-          addToast('success', 'Dry-Run Complete', `Previewed "${cmd}" on ${targetAgentId}.`);
-        }
-      });
-    },
-    [addToast, handleExecuteAgentCommand]
-  );
-
-  const hasOpenModal =
-    isCommandPaletteOpen ||
-    isSnapshotHistoryOpen ||
-    isConfigBundleOpen ||
-    isShortcutsOpen ||
-    isDiscoveryOpen ||
-    isBulkUpdateSummaryOpen ||
-    Boolean(saveConfirmationState?.isOpen) ||
-    Boolean(restartConfirmationState?.isOpen) ||
-    Boolean(pendingAgentSwitch);
-
-  useKeyboardShortcuts({
-    hasOpenModal,
-    onToggleCommandPalette: () => setIsCommandPaletteOpen((prev) => !prev),
-    onSaveConfig: () => void handleSaveConfigRef.current(true),
-    onOpenSnapshotHistory: () => setIsSnapshotHistoryOpen(true),
-    onOpenConfigBackup: () => setIsConfigBundleOpen(true),
-    onToggleShortcutsHelp: () => setIsShortcutsOpen((prev) => !prev),
-    onSwitchAgentByIndex: (index) => {
-      const list = agents.length > 0 ? agents : INITIAL_AGENTS;
-      const target = list[index];
-      if (target) {
-        handleRequestAgentSwitch(target.id);
-      }
-    },
-    onUndo: () => handleUndoConfig(),
-    onRedo: () => handleRedoConfig(),
-  });
-
-  const handleOpenDiscoveryModal = useCallback(() => setIsDiscoveryOpen(true), []);
-  const handleAddContainerLog = useCallback((log: string) => setContainerLogs(prev => [...prev.slice(-199), log]), []);
-
-  const activeTenantId = operatorSession?.activeTenantId || 'default';
-  const isViewerOperator = isReadOnlyViewerSession(operatorSession);
-
-  const activeTenantObj = tenants.find(
-    (t) => t.id === operatorSession?.activeTenantId || t.slug === operatorSession?.activeTenantId
-  );
-  const tenantAllowedAgentIds = Array.isArray(activeTenantObj?.allowedAgents) && activeTenantObj.allowedAgents.length > 0
-    ? new Set(activeTenantObj.allowedAgents)
-    : null;
-  const tenantVisibleAgents = tenantAllowedAgentIds
-    ? agents.filter((a) => tenantAllowedAgentIds.has(a.id))
-    : agents;
-  const tenantFallbackAgents = tenantAllowedAgentIds
-    ? INITIAL_AGENTS.filter((a) => tenantAllowedAgentIds.has(a.id))
-    : INITIAL_AGENTS;
-
-  useEffect(() => {
-    if (!tenantAllowedAgentIds) return;
-    if (!tenantAllowedAgentIds.has(selectedAgentId)) {
-      const next = (tenantVisibleAgents[0] || tenantFallbackAgents[0])?.id;
-      if (next) setSelectedAgentId(next as AgentId);
-    }
-  }, [operatorSession?.activeTenantId, activeTenantObj?.allowedAgents, selectedAgentId]);
-
-  const currentAgentInstalledSkills = agentSkillsMap[selectedAgentId] || [];
-  const currentHistoryInfo = getConfigHistoryInfo(selectedAgentId);
-
-  const topNavItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'fleet', label: 'Fleet Matrix', icon: LayoutGrid, badge: dirtyAgentIds.length > 0 ? dirtyAgentIds.length : undefined },
-    { id: 'gateway', label: 'Gateway', icon: Network },
-    { id: 'config', label: 'Configuration', icon: Sliders },
-    { id: 'presets', label: 'Presets', icon: BookmarkCheck, badge: presets.length },
-    { 
-      id: 'memory-backend', 
-      label: 'Memory', 
-      icon: Database 
-    },
-    { 
-      id: 'skills', 
-      label: 'Skills', 
-      icon: Boxes, 
-      badge: currentAgentInstalledSkills.length + skills.filter(s => s.installed).length
-    },
-    { 
-      id: 'mcp', 
-      label: 'MCP Servers', 
-      icon: Server, 
-      badge: mcpServers.filter(m => m.enabled).length 
-    },
-    { id: 'docker-paths', label: 'Docker Paths', icon: FolderTree },
-    { id: 'operations', label: 'Operations', icon: Radar },
-    { id: 'pipelines', label: 'Pipelines', icon: Workflow }
-  ];
-
-  const bottomNavItems = [
-    { id: 'docker', label: 'Docker Engine', icon: Container },
-    { id: 'console', label: 'Console', icon: Terminal },
-    { id: 'agent-logs', label: 'Agent Logs', icon: Layers },
-    { 
-      id: 'updates', 
-      label: 'Updates', 
-      icon: ArrowUpCircle,
-      badge: 0
-    },
-    { id: 'export', label: 'Codebase', icon: Code2 },
-    { id: 'diagnostics', label: 'API Diagnostics', icon: Activity },
-    { id: 'security', label: 'Vault & RBAC', icon: ShieldCheck }
-  ];
-
-  const navItems = [...topNavItems, ...bottomNavItems];
-
-
+  const c = useClawDockController();
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 flex font-sans selection:bg-indigo-600 selection:text-white">
       <AppSidebar
-        isMobileMenuOpen={isMobileMenuOpen}
-        onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
-        currentTab={currentTab}
-        onSelectTab={(tab) => setCurrentTab(tab)}
-        topNavItems={topNavItems}
-        bottomNavItems={bottomNavItems}
-        agents={tenantVisibleAgents}
-        fallbackAgents={tenantFallbackAgents}
-        selectedAgentId={selectedAgentId}
-        currentAgent={currentAgent}
-        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-        sidebarTransitionMap={sidebarTransitionMap}
-        dirtyCountByAgent={dirtyCountByAgent}
-        isDetecting={isDetecting}
-        dockerInfo={dockerInfo}
-        menuLayout={menuLayout}
-        onToggleMenuLayout={handleToggleMenuLayout}
-        operatorSession={operatorSession}
-        tenants={tenants}
-        onSwitchTenant={(tid) => void switchTenant(tid)}
-        onOpenProfile={() => setIsProfileOpen(true)}
-        onLogout={() => void logoutOperator()}
+        isMobileMenuOpen={c.isMobileMenuOpen}
+        onCloseMobileMenu={() => c.setIsMobileMenuOpen(false)}
+        currentTab={c.currentTab}
+        onSelectTab={c.setCurrentTab}
+        topNavItems={c.topNavItems}
+        bottomNavItems={c.bottomNavItems}
+        agents={c.tenantVisibleAgents}
+        fallbackAgents={c.tenantFallbackAgents}
+        selectedAgentId={c.selectedAgentId}
+        currentAgent={c.currentAgent}
+        onSelectAgent={(id) => c.handleRequestAgentSwitch(id)}
+        sidebarTransitionMap={c.sidebarTransitionMap}
+        dirtyCountByAgent={c.dirtyCountByAgent}
+        isDetecting={c.isDetecting}
+        dockerInfo={c.dockerInfo}
+        menuLayout={c.menuLayout}
+        onToggleMenuLayout={c.handleToggleMenuLayout}
+        operatorSession={c.operatorSession}
+        tenants={c.tenants}
+        onSwitchTenant={(tid) => void c.switchTenant(tid)}
+        onOpenProfile={() => c.setIsProfileOpen(true)}
+        onLogout={() => void c.logoutOperator()}
       />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* Header matching Sleek Interface specification */}
         <Navbar
-          agents={tenantVisibleAgents}
-          selectedAgentId={selectedAgentId}
-          onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-          dockerInfo={dockerInfo}
-          onRefreshDetect={handleDetectAgents}
+          agents={c.tenantVisibleAgents}
+          selectedAgentId={c.selectedAgentId}
+          onSelectAgent={(id) => c.handleRequestAgentSwitch(id)}
+          dockerInfo={c.dockerInfo}
+          onRefreshDetect={c.handleDetectAgents}
           onToggleContainer={() => {
-            if (currentAgent.status === 'running') {
-              handleStopAgent(selectedAgentId);
+            if (c.currentAgent.status === 'running') {
+              c.handleStopAgent(c.selectedAgentId);
             } else {
-              handleStartAgent(selectedAgentId);
+              c.handleStartAgent(c.selectedAgentId);
             }
           }}
-          onRestartContainer={() => handleRestartAgent(selectedAgentId)}
-          isDetecting={isDetecting}
-          onOpenExport={() => setCurrentTab('export')}
-          onOpenDiscovery={() => setIsDiscoveryOpen(true)}
-          onOpenUpdates={() => setCurrentTab('updates')}
+          onRestartContainer={() => c.handleRestartAgent(c.selectedAgentId)}
+          isDetecting={c.isDetecting}
+          onOpenExport={() => c.setCurrentTab('export')}
+          onOpenDiscovery={() => c.setIsDiscoveryOpen(true)}
+          onOpenUpdates={() => c.setCurrentTab('updates')}
           updates={[]}
-          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-          versionErrors={versionErrors}
-          onResyncVersion={refreshAgentVersions}
-          operatorSession={operatorSession}
-          tenants={tenants}
-          onSwitchTenant={(tid) => void switchTenant(tid)}
-          onOpenProfile={() => setIsProfileOpen(true)}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenMobileMenu={() => c.setIsMobileMenuOpen(true)}
+          versionErrors={c.versionErrors}
+          onResyncVersion={c.refreshAgentVersions}
+          operatorSession={c.operatorSession}
+          tenants={c.tenants}
+          onSwitchTenant={(tid) => void c.switchTenant(tid)}
+          onOpenProfile={() => c.setIsProfileOpen(true)}
+          onOpenCommandPalette={() => c.setIsCommandPaletteOpen(true)}
           alertsNode={
             <GlobalAlertsPopover
-              fleetAlerts={deriveFleetHealthAlerts({
-                agents: agents.length > 0 ? agents : INITIAL_AGENTS,
-                configs,
-                savedConfigs,
-                gatewayStatus,
-                isSimulatedMode,
-              })}
-              activeTenantId={operatorSession?.activeTenantId}
+              fleetAlerts={c.fleetAlerts}
+              activeTenantId={c.operatorSession?.activeTenantId}
               onNavigate={(tab, agentId) => {
-                if (agentId) setSelectedAgentId(agentId);
-                setCurrentTab(tab);
+                if (agentId) c.setSelectedAgentId(agentId);
+                c.setCurrentTab(tab);
               }}
             />
           }
-          onLogout={() => void logoutOperator()}
+          onLogout={() => void c.logoutOperator()}
         />
 
         <SimulationModeBanner
-          isSimulated={isSimulatedMode}
-          socketPath={dockerInfo.socketPath}
-          onOpenDocker={() => setCurrentTab('docker')}
+          isSimulated={c.isSimulatedMode}
+          socketPath={c.dockerInfo.socketPath}
+          onOpenDocker={() => c.setCurrentTab('docker')}
         />
 
         {/* Navigation Bar: Top Menu & Bottom Menu (Zero Horizontal Scrolling) */}
         <div className="border-b border-slate-200 dark:border-slate-800 bg-white/75 dark:bg-slate-900/40 px-3 sm:px-6 lg:px-8 py-2 flex flex-col gap-1.5 transition-all">
-          {/* Top Menu: Workspace & Intelligence */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              role="tablist"
+              aria-label="Primary Workspace Navigation"
+              className="flex items-center gap-1.5 flex-wrap"
+              onKeyDown={(e) => handleTabListKeyDown(e, c.topNavItems, c.currentTab, c.setCurrentTab, 'main-tab-')}
+            >
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 select-none mr-0.5 shrink-0">
                 Top Menu
               </span>
-              {topNavItems.map((tab) => {
+              {c.topNavItems.map((tab) => {
                 const Icon = tab.icon;
-                const isActive = isNavItemActive(currentTab, tab.id);
+                const isActive = isNavItemActive(c.currentTab, tab.id);
                 return (
                   <button
                     key={tab.id}
                     id={`main-tab-${tab.id}`}
-                    onClick={() => setCurrentTab(tab.id as MainTab)}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls="clawdock-tabpanel"
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => c.setCurrentTab(tab.id as MainTab)}
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
@@ -753,9 +156,11 @@ export default function App() {
                     <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                        isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
+                          isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
                         {tab.badge}
                       </span>
                     )}
@@ -766,31 +171,31 @@ export default function App() {
 
             {/* Quick Agent Info & Docking Switch */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 text-xs text-slate-600 dark:text-slate-400">
-              {dirtyAgentIds.length > 0 && (
+              {c.dirtyAgentIds.length > 0 && (
                 <button
                   type="button"
                   data-testid="unsaved-changes-indicator"
                   onClick={() => {
-                    if (isCurrentAgentDirty) {
-                      void handleSaveConfig(true);
-                    } else if (dirtyAgentIds[0]) {
-                      handleRequestAgentSwitch(dirtyAgentIds[0], 'config');
+                    if (c.isCurrentAgentDirty) {
+                      void c.handleSaveConfig(true);
+                    } else if (c.dirtyAgentIds[0]) {
+                      c.handleRequestAgentSwitch(c.dirtyAgentIds[0], 'config');
                     }
                   }}
                   title={
-                    isCurrentAgentDirty
-                      ? `${currentDirtyEntries.length} unsaved change(s) on ${currentAgent?.name || selectedAgentId} — click to save (Ctrl/Cmd+S)`
-                      : `Unsaved draft edits on ${dirtyAgentIds.join(', ')}`
+                    c.isCurrentAgentDirty
+                      ? `${c.currentDirtyEntries.length} unsaved change(s) on ${c.currentAgent?.name || c.selectedAgentId} — click to save (Ctrl/Cmd+S)`
+                      : `Unsaved draft edits on ${c.dirtyAgentIds.join(', ')}`
                   }
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                   <span>
-                    {isCurrentAgentDirty
-                      ? `Unsaved (${currentDirtyEntries.length})`
-                      : `${dirtyAgentIds.length} Draft${dirtyAgentIds.length === 1 ? '' : 's'}`}
+                    {c.isCurrentAgentDirty
+                      ? `Unsaved (${c.currentDirtyEntries.length})`
+                      : `${c.dirtyAgentIds.length} Draft${c.dirtyAgentIds.length === 1 ? '' : 's'}`}
                   </span>
-                  {isCurrentAgentDirty && (
+                  {c.isCurrentAgentDirty && (
                     <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-50/90 dark:bg-slate-950/80 border border-amber-500/30 text-[9px] font-mono text-amber-700 dark:text-amber-300">
                       ⌘S
                     </kbd>
@@ -801,9 +206,9 @@ export default function App() {
                 type="button"
                 id="open-snapshot-history-btn"
                 data-testid="open-snapshot-history-btn"
-                onClick={() => setIsSnapshotHistoryOpen(true)}
+                onClick={() => c.setIsSnapshotHistoryOpen(true)}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                title={`Browse snapshot history for ${currentAgent?.name || selectedAgentId}`}
+                title={`Browse snapshot history for ${c.currentAgent?.name || c.selectedAgentId}`}
               >
                 <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span className="hidden sm:inline">History</span>
@@ -812,7 +217,7 @@ export default function App() {
                 type="button"
                 id="open-command-palette-btn"
                 data-testid="open-command-palette-btn"
-                onClick={() => setIsCommandPaletteOpen(true)}
+                onClick={() => c.setIsCommandPaletteOpen(true)}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Open Command Palette (Ctrl+K / Cmd+K)"
               >
@@ -824,7 +229,7 @@ export default function App() {
               <button
                 type="button"
                 data-testid="open-config-backup-btn"
-                onClick={() => setIsConfigBundleOpen(true)}
+                onClick={() => c.setIsConfigBundleOpen(true)}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Export or import secret-redacted JSON configuration backup (Ctrl/Cmd+Shift+B)"
               >
@@ -834,7 +239,7 @@ export default function App() {
               <button
                 type="button"
                 data-testid="open-shortcuts-btn"
-                onClick={() => setIsShortcutsOpen(true)}
+                onClick={() => c.setIsShortcutsOpen(true)}
                 className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
                 title="Keyboard Shortcuts (?)"
                 aria-label="Open keyboard shortcuts overlay"
@@ -844,14 +249,14 @@ export default function App() {
               <button
                 type="button"
                 data-testid="toggle-theme-btn"
-                onClick={toggleTheme}
+                onClick={c.toggleTheme}
                 className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                aria-pressed={!isDark}
-                data-theme={theme}
+                title={c.isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-label={c.isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-pressed={!c.isDark}
+                data-theme={c.theme}
               >
-                {isDark ? (
+                {c.isDark ? (
                   <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 ) : (
                   <Moon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
@@ -860,25 +265,26 @@ export default function App() {
               <button
                 type="button"
                 data-testid="toggle-density-btn"
-                onClick={toggleDensity}
+                onClick={c.toggleDensity}
                 className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                title={isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
-                aria-label={isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
-                aria-pressed={isCompact}
-                data-density={density}
+                title={c.isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
+                aria-label={c.isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
+                aria-pressed={c.isCompact}
+                data-density={c.density}
               >
-                {isCompact ? (
+                {c.isCompact ? (
                   <Rows4 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 ) : (
                   <Rows3 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 )}
               </button>
               <button
-                onClick={handleToggleMenuLayout}
+                type="button"
+                onClick={c.handleToggleMenuLayout}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors"
-                title={menuLayout === 'stacked' ? 'Dock Bottom Menu to screen footer' : 'Stack both menus at top'}
+                title={c.menuLayout === 'stacked' ? 'Dock Bottom Menu to screen footer' : 'Stack both menus at top'}
               >
-                {menuLayout === 'stacked' ? (
+                {c.menuLayout === 'stacked' ? (
                   <>
                     <PanelBottom className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span className="hidden sm:inline">Dock Bottom Menu</span>
@@ -892,28 +298,37 @@ export default function App() {
               </button>
               <span className="text-slate-700 hidden lg:inline">|</span>
               <div className="hidden lg:flex items-center gap-2">
-                <span>Agent: <strong className="text-slate-900 dark:text-white">{currentAgent?.name || 'Agent'}</strong></span>
+                <span>Agent: <strong className="text-slate-900 dark:text-white">{c.currentAgent?.name || 'Agent'}</strong></span>
                 <span className="text-slate-600">•</span>
-                <span>Port: <strong className="text-indigo-600 dark:text-indigo-400 font-mono">{currentAgent?.defaultPort || 8080}</strong></span>
+                <span>Port: <strong className="text-indigo-600 dark:text-indigo-400 font-mono">{c.currentAgent?.defaultPort || 8080}</strong></span>
               </div>
             </div>
           </div>
 
-          {/* Bottom Menu: System Engine & Diagnostics (When Stacked) */}
-          {menuLayout === 'stacked' && (
+          {c.menuLayout === 'stacked' && (
             <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-200/60 dark:border-slate-800/60">
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div
+                role="tablist"
+                aria-label="System Engine and Diagnostics Navigation"
+                className="flex items-center gap-1.5 flex-wrap"
+                onKeyDown={(e) => handleTabListKeyDown(e, c.bottomNavItems, c.currentTab, c.setCurrentTab, 'main-tab-')}
+              >
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700/60 select-none mr-0.5 shrink-0">
                   Bottom Menu
                 </span>
-                {bottomNavItems.map((tab) => {
+                {c.bottomNavItems.map((tab) => {
                   const Icon = tab.icon;
-                  const isActive = isNavItemActive(currentTab, tab.id);
+                  const isActive = isNavItemActive(c.currentTab, tab.id);
                   return (
                     <button
                       key={tab.id}
                       id={`main-tab-${tab.id}`}
-                      onClick={() => setCurrentTab(tab.id as MainTab)}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls="clawdock-tabpanel"
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => c.setCurrentTab(tab.id as MainTab)}
                       className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                         isActive
                           ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
@@ -923,9 +338,11 @@ export default function App() {
                       <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                       <span>{tab.label}</span>
                       {tab.badge !== undefined && tab.badge > 0 && (
-                        <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                          isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                        }`}>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
+                            isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
                           {tab.badge}
                         </span>
                       )}
@@ -934,141 +351,159 @@ export default function App() {
                 })}
               </div>
 
-              {/* Quick Docker telemetry status */}
               <div className="hidden lg:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[11px] text-slate-600 dark:text-slate-400">Daemon: <span className="font-mono text-slate-700 dark:text-slate-300">{dockerInfo.daemonVersion.split(' ')[0]}</span></span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Daemon: <span className="font-mono text-slate-700 dark:text-slate-300">{c.dockerInfo.daemonVersion.split(' ')[0]}</span>
+                </span>
                 <span className="text-slate-600">•</span>
-                <span className="text-[11px] text-slate-600 dark:text-slate-400">Containers: <span className="font-mono text-emerald-600 dark:text-emerald-400">{dockerInfo.runningContainers}/{dockerInfo.totalContainers}</span></span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Containers: <span className="font-mono text-emerald-600 dark:text-emerald-400">{c.dockerInfo.runningContainers}/{c.dockerInfo.totalContainers}</span>
+                </span>
               </div>
             </div>
           )}
         </div>
 
         {/* Viewport container */}
-        <main className={`clawdock-main-viewport flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto ${menuLayout === 'docked_bottom' ? 'pb-24' : ''}`}>
+        <main
+          id="clawdock-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`main-tab-${c.currentTab}`}
+          className={`clawdock-main-viewport flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto ${c.menuLayout === 'docked_bottom' ? 'pb-24' : ''}`}
+        >
           <AppTabContent
-            currentTab={currentTab}
-            currentTabLabel={navItems.find((item) => isNavItemActive(currentTab, item.id))?.label || currentTab}
-            selectedAgentId={selectedAgentId}
-            currentAgent={currentAgent}
-            currentConfig={currentConfig}
-            agents={agents}
-            tenantVisibleAgents={tenantVisibleAgents}
-            configs={configs}
-            savedConfigs={savedConfigs}
-            configsRef={configsRef}
-            dockerInfo={dockerInfo}
-            isSimulatedMode={isSimulatedMode}
-            skills={skills}
-            mcpServers={mcpServers}
-            presets={presets}
-            containerLogs={containerLogs}
-            versionErrors={versionErrors}
-            dirtyEntriesByAgent={dirtyEntriesByAgent}
-            isCurrentAgentDirty={isCurrentAgentDirty}
-            currentDirtyEntries={currentDirtyEntries}
-            currentHistoryInfo={currentHistoryInfo}
-            isSavingConfig={isSavingConfig}
-            connectionStatus={connectionStatus}
-            injectionAlertsMap={injectionAlertsMap}
-            injectionVerboseLogsMap={injectionVerboseLogsMap}
-            lastKnownGoodConfigs={lastKnownGoodConfigs}
-            checkpointHistoryMap={checkpointHistoryMap}
-            gatewayStatus={gatewayStatus}
-            isSettingUpGateway={isSettingUpGateway}
-            openDoctorInConfig={openDoctorInConfig}
-            openDoctorOnDiagnostics={openDoctorOnDiagnostics}
-            agentSkillsMap={agentSkillsMap}
-            currentAgentInstalledSkills={currentAgentInstalledSkills}
-            loadingAgentSkills={loadingAgentSkills}
-            busySkillAction={busySkillAction}
-            skillOperationLogs={skillOperationLogs}
-            isSyncingRemote={isSyncingRemote}
-            messages={messages}
-            execHistory={execHistory}
-            bulkOperationLogs={bulkOperationLogs}
-            isThinking={isThinking}
-            activeTenantId={activeTenantId}
-            operatorTenantId={operatorSession?.activeTenantId}
-            isViewerOperator={isViewerOperator}
-            onSetCurrentTab={setCurrentTab}
-            onNavigateTab={handleNavigateTab}
-            onRequestAgentSwitch={handleRequestAgentSwitch}
-            onSetInjectionAlert={setInjectionAlert}
-            onFetchAndInjectConfig={fetchAndInjectConfig}
-            onRestoreLastKnownGoodConfig={handleRestoreLastKnownGoodConfig}
-            onInstallSelectedAgent={handleInstallSelectedAgent}
-            onInstallAgent={handleInstallAgent}
-            onDetectAgents={handleDetectAgents}
-            onDetectAllAgents={handleDetectAllAgents}
-            onOpenDiscoveryModal={handleOpenDiscoveryModal}
-            onStartAgent={handleStartAgent}
-            onStopAgent={handleStopAgent}
-            onRestartAgent={handleRestartAgent}
-            onRestartAllAgents={handleRestartAllAgents}
-            onApplyPresetToAgent={handleApplyPresetToAgent}
-            onApplyPresetToAllAgents={handleApplyPresetToAllAgents}
-            onSavePresets={handleSavePresets}
-            onAddToast={addToast}
-            onAddContainerLog={handleAddContainerLog}
-            onResyncVersion={refreshAgentVersions}
-            onResetConfigToSaved={handleResetConfigToSaved}
-            onDiscardAllUnsaved={handleDiscardAllUnsaved}
-            onOpenConfigBundle={() => setIsConfigBundleOpen(true)}
-            onDownloadSupportBundle={handleDownloadSupportBundle}
-            onSetupGateway={handleSetupGateway}
-            onRefreshGatewayCheck={() => checkGatewayOnboarding(false)}
-            onUpdateAgentConfigWithHistory={updateAgentConfigWithHistory}
-            onSaveConfig={handleSaveConfig}
-            onResetDefaults={handleResetDefaults}
-            onExecuteAgentCommand={handleExecuteAgentCommand}
-            onSaveLastKnownGoodCheckpoint={handleSaveLastKnownGoodCheckpoint}
-            onRestoreSpecificCheckpoint={handleRestoreSpecificCheckpoint}
-            onDeleteCheckpoint={handleDeleteCheckpoint}
-            onTestConnection={handleTestConnection}
-            onUndoConfig={handleUndoConfig}
-            onRedoConfig={handleRedoConfig}
-            onRefreshSkills={(agentId) => loadAgentInstalledSkills(agentId, true)}
-            onUpgradeSkill={handleUpgradeAgentSkill}
-            onUpgradeAllSkills={handleUpgradeAllAgentSkills}
-            onReinstallSkill={handleReinstallAgentSkill}
-            onRemoveSkill={handleRemoveAgentSkill}
-            onToggleSkill={handleToggleSkill}
-            onBatchToggleSkills={handleBatchToggleSkills}
-            onAddCustomSkill={handleAddCustomSkill}
-            onSyncOpenClawRemote={handleSyncOpenClawRemote}
-            onToggleMCPServer={handleToggleMCPServer}
-            onTestMCPServer={handleTestMCPServer}
-            onAddCustomMCPServer={handleAddCustomMCPServer}
-            onDeleteMCPServer={handleDeleteMCPServer}
-            onBatchAddMCPServers={handleBatchAddMCPServers}
-            onOpenOpenClawDoctor={handleFixOpenClaw}
-            onCloseDoctorInDiagnostics={() => setOpenDoctorOnDiagnostics(false)}
-            onSendMessage={handleSendMessage}
+            currentTab={c.currentTab}
+            currentTabLabel={c.navItems.find((item) => isNavItemActive(c.currentTab, item.id))?.label || c.currentTab}
+            selectedAgentId={c.selectedAgentId}
+            currentAgent={c.currentAgent}
+            currentConfig={c.currentConfig}
+            agents={c.agents}
+            tenantVisibleAgents={c.tenantVisibleAgents}
+            configs={c.configs}
+            savedConfigs={c.savedConfigs}
+            configsRef={c.configsRef}
+            dockerInfo={c.dockerInfo}
+            isSimulatedMode={c.isSimulatedMode}
+            skills={c.skills}
+            mcpServers={c.mcpServers}
+            presets={c.presets}
+            containerLogs={c.containerLogs}
+            versionErrors={c.versionErrors}
+            dirtyEntriesByAgent={c.dirtyEntriesByAgent}
+            isCurrentAgentDirty={c.isCurrentAgentDirty}
+            currentDirtyEntries={c.currentDirtyEntries}
+            currentHistoryInfo={c.currentHistoryInfo}
+            isSavingConfig={c.isSavingConfig}
+            connectionStatus={c.connectionStatus}
+            injectionAlertsMap={c.injectionAlertsMap}
+            injectionVerboseLogsMap={c.injectionVerboseLogsMap}
+            lastKnownGoodConfigs={c.lastKnownGoodConfigs}
+            checkpointHistoryMap={c.checkpointHistoryMap}
+            gatewayStatus={c.gatewayStatus}
+            isSettingUpGateway={c.isSettingUpGateway}
+            openDoctorInConfig={c.openDoctorInConfig}
+            openDoctorOnDiagnostics={c.openDoctorOnDiagnostics}
+            agentSkillsMap={c.agentSkillsMap}
+            currentAgentInstalledSkills={c.currentAgentInstalledSkills}
+            loadingAgentSkills={c.loadingAgentSkills}
+            busySkillAction={c.busySkillAction}
+            skillOperationLogs={c.skillOperationLogs}
+            isSyncingRemote={c.isSyncingRemote}
+            messages={c.messages}
+            execHistory={c.execHistory}
+            bulkOperationLogs={c.bulkOperationLogs}
+            isThinking={c.isThinking}
+            activeTenantId={c.activeTenantId}
+            operatorTenantId={c.operatorSession?.activeTenantId}
+            isViewerOperator={c.isViewerOperator}
+            onSetCurrentTab={c.setCurrentTab}
+            onNavigateTab={c.handleNavigateTab}
+            onRequestAgentSwitch={c.handleRequestAgentSwitch}
+            onSetInjectionAlert={c.setInjectionAlert}
+            onFetchAndInjectConfig={c.fetchAndInjectConfig}
+            onRestoreLastKnownGoodConfig={c.handleRestoreLastKnownGoodConfig}
+            onInstallSelectedAgent={c.handleInstallSelectedAgent}
+            onInstallAgent={c.handleInstallAgent}
+            onDetectAgents={c.handleDetectAgents}
+            onDetectAllAgents={c.handleDetectAllAgents}
+            onOpenDiscoveryModal={c.handleOpenDiscoveryModal}
+            onStartAgent={c.handleStartAgent}
+            onStopAgent={c.handleStopAgent}
+            onRestartAgent={c.handleRestartAgent}
+            onRestartAllAgents={c.handleRestartAllAgents}
+            onApplyPresetToAgent={c.handleApplyPresetToAgent}
+            onApplyPresetToAllAgents={c.handleApplyPresetToAllAgents}
+            onSavePresets={c.handleSavePresets}
+            onAddToast={c.addToast}
+            onAddContainerLog={c.handleAddContainerLog}
+            onResyncVersion={c.refreshAgentVersions}
+            onResetConfigToSaved={c.handleResetConfigToSaved}
+            onDiscardAllUnsaved={c.handleDiscardAllUnsaved}
+            onOpenConfigBundle={() => c.setIsConfigBundleOpen(true)}
+            onDownloadSupportBundle={c.handleDownloadSupportBundle}
+            onSetupGateway={c.handleSetupGateway}
+            onRefreshGatewayCheck={() => c.checkGatewayOnboarding(false)}
+            onUpdateAgentConfigWithHistory={c.updateAgentConfigWithHistory}
+            onSaveConfig={c.handleSaveConfig}
+            onResetDefaults={c.handleResetDefaults}
+            onExecuteAgentCommand={c.handleExecuteAgentCommand}
+            onSaveLastKnownGoodCheckpoint={c.handleSaveLastKnownGoodCheckpoint}
+            onRestoreSpecificCheckpoint={c.handleRestoreSpecificCheckpoint}
+            onDeleteCheckpoint={c.handleDeleteCheckpoint}
+            onTestConnection={c.handleTestConnection}
+            onUndoConfig={c.handleUndoConfig}
+            onRedoConfig={c.handleRedoConfig}
+            onRefreshSkills={(agentId) => c.loadAgentInstalledSkills(agentId, true)}
+            onUpgradeSkill={c.handleUpgradeAgentSkill}
+            onUpgradeAllSkills={c.handleUpgradeAllAgentSkills}
+            onReinstallSkill={c.handleReinstallAgentSkill}
+            onRemoveSkill={c.handleRemoveAgentSkill}
+            onToggleSkill={c.handleToggleSkill}
+            onBatchToggleSkills={c.handleBatchToggleSkills}
+            onAddCustomSkill={c.handleAddCustomSkill}
+            onSyncOpenClawRemote={c.handleSyncOpenClawRemote}
+            onToggleMCPServer={c.handleToggleMCPServer}
+            onTestMCPServer={c.handleTestMCPServer}
+            onAddCustomMCPServer={c.handleAddCustomMCPServer}
+            onDeleteMCPServer={c.handleDeleteMCPServer}
+            onBatchAddMCPServers={c.handleBatchAddMCPServers}
+            onOpenOpenClawDoctor={c.handleFixOpenClaw}
+            onCloseDoctorInDiagnostics={() => c.setOpenDoctorOnDiagnostics(false)}
+            onSendMessage={c.handleSendMessage}
             onClearHistory={() => {
-              setMessages([]);
-              setExecHistory([]);
+              c.setMessages([]);
+              c.setExecHistory([]);
             }}
-            onRefreshSession={refreshSession}
+            onRefreshSession={c.refreshSession}
           />
         </main>
 
-        {/* Docked Bottom Menu (When docked to screen bottom) */}
-        {menuLayout === 'docked_bottom' && (
+        {/* Docked Bottom Menu */}
+        {c.menuLayout === 'docked_bottom' && (
           <aside className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between shadow-2xl flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              role="tablist"
+              aria-label="Docked System Navigation"
+              className="flex items-center gap-1.5 flex-wrap"
+              onKeyDown={(e) => handleTabListKeyDown(e, c.bottomNavItems, c.currentTab, c.setCurrentTab, 'dock-tab-')}
+            >
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700/60 select-none mr-0.5 shrink-0">
                 Bottom Menu
               </span>
-              {bottomNavItems.map((tab) => {
+              {c.bottomNavItems.map((tab) => {
                 const Icon = tab.icon;
-                const isActive = isNavItemActive(currentTab, tab.id);
+                const isActive = isNavItemActive(c.currentTab, tab.id);
                 return (
                   <button
                     key={tab.id}
                     id={`dock-tab-${tab.id}`}
-                    onClick={() => setCurrentTab(tab.id as MainTab)}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls="clawdock-tabpanel"
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => c.setCurrentTab(tab.id as MainTab)}
                     className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                       isActive
                         ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
@@ -1078,9 +513,11 @@ export default function App() {
                     <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`} />
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                        isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
+                          isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
                         {tab.badge}
                       </span>
                     )}
@@ -1090,7 +527,8 @@ export default function App() {
             </div>
 
             <button
-              onClick={handleToggleMenuLayout}
+              type="button"
+              onClick={c.handleToggleMenuLayout}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors shrink-0"
               title="Return to stacked layout at top"
             >
@@ -1102,154 +540,103 @@ export default function App() {
       </div>
 
       <AppModals
-        isCommandPaletteOpen={isCommandPaletteOpen}
-        onCloseCommandPalette={() => setIsCommandPaletteOpen(false)}
-        isSnapshotHistoryOpen={isSnapshotHistoryOpen}
-        onOpenSnapshotHistory={() => setIsSnapshotHistoryOpen(true)}
-        onCloseSnapshotHistory={() => setIsSnapshotHistoryOpen(false)}
-        isPreSaveModalOpen={isPreSaveModalOpen}
-        onClosePreSaveModal={() => setIsPreSaveModalOpen(false)}
-        isConfigBundleOpen={isConfigBundleOpen}
-        onCloseConfigBundle={() => setIsConfigBundleOpen(false)}
-        isShortcutsOpen={isShortcutsOpen}
-        onCloseShortcuts={() => setIsShortcutsOpen(false)}
-        isDiscoveryOpen={isDiscoveryOpen}
-        onCloseDiscovery={() => setIsDiscoveryOpen(false)}
-        isBulkUpdateSummaryOpen={isBulkUpdateSummaryOpen}
-        onCloseBulkUpdateSummary={() => setIsBulkUpdateSummaryOpen(false)}
-        isProfileOpen={isProfileOpen}
-        onCloseProfile={() => setIsProfileOpen(false)}
-        saveConfirmationState={saveConfirmationState}
+        isCommandPaletteOpen={c.isCommandPaletteOpen}
+        onCloseCommandPalette={() => c.setIsCommandPaletteOpen(false)}
+        isSnapshotHistoryOpen={c.isSnapshotHistoryOpen}
+        onOpenSnapshotHistory={() => c.setIsSnapshotHistoryOpen(true)}
+        onCloseSnapshotHistory={() => c.setIsSnapshotHistoryOpen(false)}
+        isPreSaveModalOpen={c.isPreSaveModalOpen}
+        onClosePreSaveModal={() => c.setIsPreSaveModalOpen(false)}
+        isConfigBundleOpen={c.isConfigBundleOpen}
+        onCloseConfigBundle={() => c.setIsConfigBundleOpen(false)}
+        isShortcutsOpen={c.isShortcutsOpen}
+        onCloseShortcuts={() => c.setIsShortcutsOpen(false)}
+        isDiscoveryOpen={c.isDiscoveryOpen}
+        onCloseDiscovery={() => c.setIsDiscoveryOpen(false)}
+        isBulkUpdateSummaryOpen={c.isBulkUpdateSummaryOpen}
+        onCloseBulkUpdateSummary={() => c.setIsBulkUpdateSummaryOpen(false)}
+        isProfileOpen={c.isProfileOpen}
+        onCloseProfile={() => c.setIsProfileOpen(false)}
+        saveConfirmationState={c.saveConfirmationState}
         onCloseSaveConfirmation={() => {
-          switchAfterSaveRef.current = null;
-          setSaveConfirmationState(null);
+          c.switchAfterSaveRef.current = null;
+          c.setSaveConfirmationState(null);
         }}
         onToggleWebhookNotifications={(enabled) =>
-          setSaveConfirmationState((prev) =>
-            prev ? { ...prev, webhookNotificationsEnabled: enabled } : prev
-          )
+          c.setSaveConfirmationState((prev) => (prev ? { ...prev, webhookNotificationsEnabled: enabled } : prev))
         }
         onSaveFileOnly={() => {
-          const state = saveConfirmationState;
-          setSaveConfirmationState(null);
+          const state = c.saveConfirmationState;
+          c.setSaveConfirmationState(null);
           if (state) {
-            handleSaveConfig(false, state.manualNativeContent, true, state.webhookNotificationsEnabled);
+            c.handleSaveConfig(false, state.manualNativeContent, true, state.webhookNotificationsEnabled);
           }
         }}
         onAuthorizeAndExecute={() => {
-          const state = saveConfirmationState;
-          setSaveConfirmationState(null);
+          const state = c.saveConfirmationState;
+          c.setSaveConfirmationState(null);
           if (state) {
             const shouldRestart = Boolean(state.restartContainer && (state.isContainerRunning ?? true));
             if (shouldRestart) {
-              setAgents((prev) =>
-                prev.map((ag) =>
-                  ag.id === state.agentId ? { ...ag, status: 'restarting', uptimeSeconds: 0 } : ag
-                )
+              c.setAgents((prev) =>
+                prev.map((ag) => (ag.id === state.agentId ? { ...ag, status: 'restarting', uptimeSeconds: 0 } : ag))
               );
             }
-            handleSaveConfig(shouldRestart, state.manualNativeContent, true, state.webhookNotificationsEnabled);
+            c.handleSaveConfig(shouldRestart, state.manualNativeContent, true, state.webhookNotificationsEnabled);
           }
         }}
-        onRollbackSaveConfig={
-          saveConfirmationState &&
-          (unwrapConfigSnapshot(lastKnownGoodConfigs[saveConfirmationState.agentId]) ||
-            getLatestConfigSnapshot(saveConfirmationState.agentId)?.config)
-            ? () => {
-                const state = saveConfirmationState;
-                if (!state) return;
-                const snapshot =
-                  unwrapConfigSnapshot(lastKnownGoodConfigs[state.agentId]) ||
-                  getLatestConfigSnapshot(state.agentId)?.config;
-                if (snapshot) {
-                  const cloned = JSON.parse(JSON.stringify(snapshot));
-                  setConfigs((prev) => {
-                    const next = { ...prev, [state.agentId]: cloned };
-                    saveLocalPersistence('configs', next);
-                    return next;
-                  });
-                  setSaveConfirmationState(null);
-                  addToast('info', 'Snapshot Restored', `Rolled back ${state.agentName} configuration to the previous snapshot.`);
-                }
-              }
-            : undefined
-        }
-        restartConfirmationState={restartConfirmationState}
-        onCancelRestart={closeRestartConfirmation}
-        onConfirmRestart={executeConfirmedRestart}
-        pendingAgentSwitch={pendingAgentSwitch}
-        changedEntries={currentDirtyEntries}
-        onCancelAgentSwitch={() => setPendingAgentSwitch(null)}
+        onRollbackSaveConfig={c.rollbackSaveConfig}
+        restartConfirmationState={c.restartConfirmationState}
+        onCancelRestart={c.closeRestartConfirmation}
+        onConfirmRestart={c.executeConfirmedRestart}
+        pendingAgentSwitch={c.pendingAgentSwitch}
+        changedEntries={c.currentDirtyEntries}
+        onCancelAgentSwitch={() => c.setPendingAgentSwitch(null)}
         onKeepDraftAndSwitch={() => {
-          if (!pendingAgentSwitch) return;
-          const { targetAgentId, targetTab } = pendingAgentSwitch;
-          setPendingAgentSwitch(null);
-          setSelectedAgentId(targetAgentId);
-          if (targetTab) setCurrentTab(targetTab);
+          if (!c.pendingAgentSwitch) return;
+          const { targetAgentId, targetTab } = c.pendingAgentSwitch;
+          c.setPendingAgentSwitch(null);
+          c.setSelectedAgentId(targetAgentId);
+          if (targetTab) c.setCurrentTab(targetTab);
         }}
         onDiscardAndSwitch={() => {
-          if (!pendingAgentSwitch) return;
-          const { targetAgentId, targetTab } = pendingAgentSwitch;
+          if (!c.pendingAgentSwitch) return;
+          const { targetAgentId, targetTab } = c.pendingAgentSwitch;
           const reverted = JSON.parse(
-            JSON.stringify(savedConfigs[selectedAgentId] || DEFAULT_CONFIGS[selectedAgentId])
+            JSON.stringify(c.savedConfigs[c.selectedAgentId] || DEFAULT_CONFIGS[c.selectedAgentId])
           );
-          updateAgentConfigWithHistory(selectedAgentId, reverted);
-          setPendingAgentSwitch(null);
-          setSelectedAgentId(targetAgentId);
-          if (targetTab) setCurrentTab(targetTab);
-          addToast('info', 'Draft Discarded', `Reverted unsaved edits on ${currentAgent?.name || selectedAgentId}.`);
+          c.updateAgentConfigWithHistory(c.selectedAgentId, reverted);
+          c.setPendingAgentSwitch(null);
+          c.setSelectedAgentId(targetAgentId);
+          if (targetTab) c.setCurrentTab(targetTab);
+          c.addToast('info', 'Draft Discarded', `Reverted unsaved edits on ${c.currentAgent?.name || c.selectedAgentId}.`);
         }}
         onSaveAndSwitch={() => {
-          if (!pendingAgentSwitch) return;
-          switchAfterSaveRef.current = pendingAgentSwitch;
-          setPendingAgentSwitch(null);
-          void handleSaveConfig(true);
+          if (!c.pendingAgentSwitch) return;
+          c.switchAfterSaveRef.current = c.pendingAgentSwitch;
+          c.setPendingAgentSwitch(null);
+          void c.handleSaveConfig(true);
         }}
-        agents={agents}
-        commandPaletteAgents={agents.length > 0 ? agents : INITIAL_AGENTS}
-        selectedAgentId={selectedAgentId}
-        currentAgent={currentAgent}
-        currentConfig={currentConfig}
-        lastKnownGoodConfigs={lastKnownGoodConfigs}
-        configs={configs}
-        presets={presets}
-        lastBulkUpdate={lastBulkUpdate}
-        commandPaletteExtraActions={buildCommandPaletteExtraActions({
-          currentAgent,
-          selectedAgentId,
-          isDark,
-          isCompact,
-          menuLayout,
-          operatorSession,
-          tenants,
-          onSaveConfig: () => void handleSaveConfig(true),
-          onOpenSnapshotHistory: () => setIsSnapshotHistoryOpen(true),
-          onOpenConfigBundle: () => setIsConfigBundleOpen(true),
-          onOpenShortcuts: () => setIsShortcutsOpen(true),
-          onNavigateTab: (tab) => setCurrentTab(tab),
-          onDownloadSupportBundle: () => void handleDownloadSupportBundle(),
-          onDetectAllAgents: () => void handleDetectAllAgents(),
-          onStartAgent: (id) => void handleStartAgent(id),
-          onStopAgent: (id) => void handleStopAgent(id),
-          onRestartAgent: (id) => handleRestartAgent(id),
-          onDryRunDiagnostic: handleDryRunActiveDiagnostic,
-          onOpenDoctor: handleFixOpenClaw,
-          onToggleTheme: toggleTheme,
-          onToggleCompactMode: toggleDensity,
-          onToggleMenuLayout: handleToggleMenuLayout,
-          onOpenProfile: () => setIsProfileOpen(true),
-          onSwitchTenant: (tid) => void switchTenant(tid),
-        })}
-        onSelectAgent={(id) => handleRequestAgentSwitch(id)}
-        onNavigateTab={(tab) => setCurrentTab(tab)}
-        onSaveConfig={(restart) => void handleSaveConfig(restart)}
-        onSaveCheckpoint={handleSaveLastKnownGoodCheckpoint}
+        agents={c.agents}
+        commandPaletteAgents={c.agents.length > 0 ? c.agents : INITIAL_AGENTS}
+        selectedAgentId={c.selectedAgentId}
+        currentAgent={c.currentAgent}
+        currentConfig={c.currentConfig}
+        lastKnownGoodConfigs={c.lastKnownGoodConfigs}
+        configs={c.configs}
+        presets={c.presets}
+        lastBulkUpdate={c.lastBulkUpdate}
+        commandPaletteExtraActions={c.commandPaletteExtraActions}
+        onSelectAgent={(id) => c.handleRequestAgentSwitch(id)}
+        onNavigateTab={(tab) => c.setCurrentTab(tab)}
+        onSaveConfig={(restart) => void c.handleSaveConfig(restart)}
+        onSaveCheckpoint={c.handleSaveLastKnownGoodCheckpoint}
         onRestoreSnapshot={(restoredConfig, label) => {
-          updateAgentConfigWithHistory(selectedAgentId, restoredConfig);
-          addToast(
+          c.updateAgentConfigWithHistory(c.selectedAgentId, restoredConfig);
+          c.addToast(
             'info',
             'Snapshot Loaded into Editor',
-            `Loaded "${label}" for ${currentAgent?.name || selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
+            `Loaded "${label}" for ${c.currentAgent?.name || c.selectedAgentId}. Review and press Save (Ctrl/Cmd+S) to apply.`
           );
         }}
         onImportConfigs={(mergedAgents, bundle) => {
@@ -1257,24 +644,24 @@ export default function App() {
           if (importedIds.length === 0) return;
           importedIds.forEach((id) => {
             const merged = mergedAgents[id];
-            if (merged) updateAgentConfigWithHistory(id, merged);
+            if (merged) c.updateAgentConfigWithHistory(id, merged);
           });
-          addToast(
+          c.addToast(
             'success',
             'Backup imported into editor',
             `Loaded ${importedIds.length} agent config(s) from ${new Date(bundle.exportedAt).toLocaleDateString()}. Existing secrets were preserved; review and save to apply.`
           );
         }}
-        onBindContainer={handleBindContainer}
-        onUnbindContainer={handleUnbindContainer}
-        onStartAgent={handleStartAgent}
-        operatorSession={operatorSession}
-        tenants={tenants}
-        onSwitchTenant={(tid) => void switchTenant(tid)}
-        onLogout={() => void logoutOperator()}
-        onAddToast={addToast}
-        toasts={toasts}
-        onDismissToast={removeToast}
+        onBindContainer={c.handleBindContainer}
+        onUnbindContainer={c.handleUnbindContainer}
+        onStartAgent={c.handleStartAgent}
+        operatorSession={c.operatorSession}
+        tenants={c.tenants}
+        onSwitchTenant={(tid) => void c.switchTenant(tid)}
+        onLogout={() => void c.logoutOperator()}
+        onAddToast={c.addToast}
+        toasts={c.toasts}
+        onDismissToast={c.removeToast}
       />
     </div>
   );

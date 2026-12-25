@@ -50,6 +50,7 @@ export const EverOSStoreMemoryModal: React.FC<EverOSStoreMemoryModalProps> = ({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4"
       >

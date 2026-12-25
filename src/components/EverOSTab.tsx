@@ -100,29 +100,55 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   const [consolidationSuccess, setConsolidationSuccess] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [syncStatus, setSyncStatus] = useState<'Synced' | 'Syncing...' | 'Offline'>('Synced');
+  const [syncStatus, setSyncStatus] = useState<'Synced' | 'Syncing...' | 'Offline'>('Syncing...');
+  const [daemonReachable, setDaemonReachable] = useState<boolean | null>(null);
+  const [resolvedApiBase, setResolvedApiBase] = useState<string>('');
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [saveConfigNotice, setSaveConfigNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Load live data
-  useEffect(() => {
+  const loadEverOSHubData = useCallback(() => {
     setSyncStatus('Syncing...');
+    fetch('/api/everos/config')
+      .then((res) => res.json())
+      .then((cfgData) => {
+        if (cfgData && typeof cfgData === 'object' && typeof cfgData.serverUrl === 'string') {
+          setConfig((prev) => ({
+            ...prev,
+            serverUrl: cfgData.serverUrl || prev.serverUrl,
+            storagePath: cfgData.storagePath || prev.storagePath,
+            storageEngine: cfgData.storageEngine || prev.storageEngine,
+            ...(cfgData.botSync ? { botSync: cfgData.botSync } : {}),
+          }));
+          if (typeof cfgData.apiBase === 'string' && cfgData.apiBase) {
+            setResolvedApiBase(cfgData.apiBase);
+          }
+        }
+      })
+      .catch(() => {});
+
     fetch('/api/everos/status')
       .then(res => res.json())
       .then(data => {
         if (data && data.status) {
           setStats(prev => ({ ...prev, ...data }));
           if (typeof data.serverUrl === 'string' && data.serverUrl.trim()) {
-            setConfig(prev => (
-              !prev.serverUrl || prev.serverUrl === 'http://everos:8080'
-                ? { ...prev, serverUrl: data.serverUrl.trim() }
-                : prev
-            ));
+            setConfig(prev => ({ ...prev, serverUrl: data.serverUrl.trim() }));
           }
-          setSyncStatus('Synced');
+          if (typeof data.apiBase === 'string' && data.apiBase.trim()) {
+            setResolvedApiBase(data.apiBase.trim());
+          }
+          const isLive = Boolean(data.live ?? data.daemonReachable);
+          setDaemonReachable(isLive);
+          setSyncStatus(isLive ? 'Synced' : 'Offline');
         } else {
+          setDaemonReachable(false);
           setSyncStatus('Offline');
         }
       })
-      .catch(() => { setSyncStatus('Synced'); });
+      .catch(() => {
+        setDaemonReachable(false);
+        setSyncStatus('Offline');
+      });
 
     fetch('/api/everos/memories')
       .then(res => res.json())
@@ -162,6 +188,41 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       .catch(() => { /* fallback */ });
   }, []);
 
+  // Load live data
+  useEffect(() => {
+    loadEverOSHubData();
+  }, [loadEverOSHubData]);
+
+  const handleSaveConfig = () => {
+    setIsSavingConfig(true);
+    setSaveConfigNotice(null);
+    fetch('/api/everos/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serverUrl: config.serverUrl,
+        storagePath: config.storagePath,
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          setSaveConfigNotice({ ok: false, text: data.error || 'Failed to save EverOS configuration.' });
+          return;
+        }
+        if (data.apiBase) setResolvedApiBase(data.apiBase);
+        setSaveConfigNotice({
+          ok: true,
+          text: `Saved EverOS URL (${data.config?.serverUrl || config.serverUrl}) and refreshed daemon connection.`,
+        });
+        loadEverOSHubData();
+      })
+      .catch((err) => {
+        setSaveConfigNotice({ ok: false, text: err?.message || 'Network error saving EverOS configuration.' });
+      })
+      .finally(() => setIsSavingConfig(false));
+  };
+
   const [isTakingSnapshot, setIsTakingSnapshot] = useState(false);
   const [isSyncingMemory, setIsSyncingMemory] = useState(false);
 
@@ -174,24 +235,26 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       .then(res => res.json())
       .then(data => {
         if (data.success) {
-          setSyncStatus('Synced');
+          const isLive = Boolean(data.live);
+          setDaemonReachable(isLive);
+          setSyncStatus(isLive ? 'Synced' : 'Offline');
           setStats(prev => ({
             ...prev,
             lastSyncTime: data.timestamp || 'Just now',
             vectorEmbeddings: data.syncState?.vectorDb?.vectorEmbeddings || prev.vectorEmbeddings
           }));
-          setConsolidationSuccess(data.message || 'Manual vector database memory consolidation completed between agent container and host persistence storage.');
+          setConsolidationSuccess(data.message || 'Vector database memory sync completed.');
           setTimeout(() => setConsolidationSuccess(null), 7000);
         } else {
+          setDaemonReachable(false);
           setSyncStatus('Offline');
           console.error('Failed to sync vector memory:', data.error);
         }
       })
       .catch(err => {
         console.error('Sync vector memory error:', err);
-        setSyncStatus('Synced');
-        setConsolidationSuccess('Vector database memory consolidated between agent container and host storage.');
-        setTimeout(() => setConsolidationSuccess(null), 5000);
+        setDaemonReachable(false);
+        setSyncStatus('Offline');
       })
       .finally(() => setIsSyncingMemory(false));
   };
@@ -401,9 +464,29 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
                 <Brain className="w-6 h-6" />
               </div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">EverOS Memory Operating System</h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                Daemon Active (Port 8080)
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-mono border flex items-center gap-1.5 ${
+                  daemonReachable === true
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                    : daemonReachable === false
+                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                      : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    daemonReachable === true
+                      ? 'bg-emerald-400 animate-pulse'
+                      : daemonReachable === false
+                        ? 'bg-amber-400'
+                        : 'bg-slate-400 animate-pulse'
+                  }`}
+                ></span>
+                {daemonReachable === true
+                  ? `Daemon Live (${resolvedApiBase || `${config.serverUrl.replace(/\/+$/, '')}/api/v2`})`
+                  : daemonReachable === false
+                    ? `Daemon Offline · Local Cache (${resolvedApiBase || `${config.serverUrl.replace(/\/+$/, '')}/api/v2`})`
+                    : 'Probing Daemon...'}
               </span>
               <span className={`px-2.5 py-0.5 rounded-full text-xs font-mono border flex items-center gap-1.5 ${
                 syncStatus === 'Synced' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' :
@@ -819,6 +902,10 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
           setConfig={setConfig}
           isSyncingMemory={isSyncingMemory}
           onSyncEverOSMemory={handleSyncEverOSMemory}
+          onSaveConfig={handleSaveConfig}
+          isSavingConfig={isSavingConfig}
+          saveConfigNotice={saveConfigNotice}
+          apiBase={resolvedApiBase}
           copiedId={copiedId}
           onCopyToClipboard={copyToClipboard}
         />

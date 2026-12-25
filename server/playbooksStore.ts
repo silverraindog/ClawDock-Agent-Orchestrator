@@ -277,7 +277,7 @@ export function createPlaybooksStore(customDir?: string) {
   const executePlaybook = async (
     id: string,
     executors: PlaybookExecutors,
-    context: { targetAgentId?: string; reason?: string; forceDryRun?: boolean } = {}
+    context: { targetAgentId?: string; reason?: string; forceDryRun?: boolean; enforceCooldown?: boolean } = {}
   ) => {
     const disk = readDisk();
     const pb = disk.playbooks.find((p) => p.id === id);
@@ -285,6 +285,30 @@ export function createPlaybooksStore(customDir?: string) {
 
     const dryRun = context.forceDryRun !== undefined ? context.forceDryRun : pb.dryRun;
     const targetAgentId = context.targetAgentId || (pb.targetAgentId === 'all' ? 'hermes-agent' : pb.targetAgentId);
+
+    if (!dryRun && context.enforceCooldown && pb.lastTriggeredAt) {
+      const elapsedMin = (Date.now() - Date.parse(pb.lastTriggeredAt)) / 60000;
+      if (Number.isFinite(elapsedMin) && elapsedMin < pb.cooldownMinutes) {
+        const remainingMin = Math.ceil(pb.cooldownMinutes - elapsedMin);
+        const skippedRecord: PlaybookExecutionRecord = {
+          id: `run_${crypto.randomBytes(4).toString('hex')}`,
+          playbookId: pb.id,
+          playbookName: pb.name,
+          targetAgentId,
+          tenantId: pb.tenantId || 'default',
+          triggerType: pb.trigger.type,
+          dryRun: false,
+          status: 'skipped',
+          reason: `Cooldown guardrail active (${remainingMin}m remaining of ${pb.cooldownMinutes}m window)`,
+          steps: [],
+          executedAt: new Date().toISOString(),
+        };
+        disk.executions.unshift(skippedRecord);
+        writeDisk(disk);
+        return { ok: true as const, execution: skippedRecord };
+      }
+    }
+
     const steps: PlaybookExecutionRecord['steps'] = [];
 
     for (const action of pb.actions) {
@@ -320,6 +344,8 @@ export function createPlaybooksStore(customDir?: string) {
     }
 
     const errors = steps.filter((s) => s.status === 'error').length;
+    const status: PlaybookExecutionRecord['status'] =
+      errors === 0 ? 'success' : errors < steps.length ? 'partial' : 'error';
     const record: PlaybookExecutionRecord = {
       id: `run_${crypto.randomBytes(4).toString('hex')}`,
       playbookId: pb.id,
@@ -328,13 +354,15 @@ export function createPlaybooksStore(customDir?: string) {
       tenantId: pb.tenantId || 'default',
       triggerType: pb.trigger.type,
       dryRun,
-      status: errors === 0 ? 'success' : errors < steps.length ? 'partial' : 'error',
+      status,
       reason: context.reason || 'Manual operator execution',
       steps,
       executedAt: new Date().toISOString(),
     };
 
-    pb.lastTriggeredAt = record.executedAt;
+    if (!dryRun && status !== 'error') {
+      pb.lastTriggeredAt = record.executedAt;
+    }
     pb.executionCount += 1;
     pb.updatedAt = record.executedAt;
     disk.executions.unshift(record);

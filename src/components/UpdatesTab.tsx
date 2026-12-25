@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { VerifiedUpdatesTab } from './VerifiedUpdatesTab';
 import { useModalEscape } from '../utils/useModalEscape';
 import type { AgentId } from '../types';
@@ -10,10 +10,13 @@ export interface UpdatesTabProps {
 }
 
 export const UpdatesTab: React.FC<UpdatesTabProps> = ({ selectedAgentId, isOpen = true, onClose }) => {
-  useModalEscape(Boolean(isOpen && onClose), () => onClose?.());
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(Boolean(isOpen && onClose), () => onClose?.(), false, dialogRef);
   if (!isOpen) return null;
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="System Updates"

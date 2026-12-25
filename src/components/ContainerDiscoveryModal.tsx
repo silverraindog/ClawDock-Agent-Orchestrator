@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { 
   Search, 
   Container, 
@@ -43,7 +43,8 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   onStartAgent
 }) => {
   const titleId = useId();
-  useModalEscape(isOpen, onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalEscape(isOpen, onClose, false, dialogRef);
   const linkableAgents = React.useMemo<AgentInfo[]>(() => {
     const map = new Map<AgentId, AgentInfo>();
     INITIAL_AGENTS.forEach(ag => map.set(ag.id, ag));
@@ -247,7 +248,11 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
       const pingRes = await fetch('/api/docker/containers/ping', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ containerId: manualContainerInput.trim(), containerName: manualContainerInput.trim() })
+        body: JSON.stringify({
+          containerId: manualContainerInput.trim(),
+          containerName: manualContainerInput.trim(),
+          manualForce: true,
+        })
       });
       const pingData = await pingRes.json();
 
@@ -280,6 +285,8 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
