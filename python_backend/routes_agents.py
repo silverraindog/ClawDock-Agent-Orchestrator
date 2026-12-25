@@ -181,7 +181,7 @@ async def restart_all_containers(request: Request):
     agent_ids = ["hermes-agent", "zeroclaw", "openclaw", "picoclaw"]
     results = []
     for aid in agent_ids:
-        res = m.docker_mgr.restart_container(aid, dry_run=dry_run)
+        res = m.docker_mgr.restart_container(aid, dry_run=True) if dry_run else m.docker_mgr.restart_container(aid)
         if not dry_run and (res.get("emulated") or not res.get("containerRestarted", res.get("success", False))):
             res = {**res, "success": False, "error": res.get("error") or "Container was not restarted."}
         results.append({"agentId": aid, **res})

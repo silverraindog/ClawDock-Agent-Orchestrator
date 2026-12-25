@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 import httpx
 import yaml
 
+import env_files
+
 
 def _m():
     import main

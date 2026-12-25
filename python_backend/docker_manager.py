@@ -546,9 +546,10 @@ class DockerManager:
         return None
 
     def _docker_remediation_steps(self) -> List[str]:
+        sock = getattr(self, "socket_path", None) or resolve_docker_socket_path()
         return [
             "Ensure Docker Desktop or the dockerd daemon is running on the host.",
-            f"Mount the Docker socket ({self.socket_path}) or configure DOCKER_HOST=tcp://...",
+            f"Mount the Docker socket ({sock}) or configure DOCKER_HOST=tcp://...",
             'Pass {"dryRun": true} to run a dry-run preview without a live Docker daemon.',
         ]
 
@@ -556,13 +557,14 @@ class DockerManager:
         """Start an existing stopped container via Docker SDK/CLI, or preview with dry_run=True."""
         candidates = self._resolve_container_candidates(agent_id_or_name)
         if not self._has_control_channel() and not dry_run:
+            sock = getattr(self, "socket_path", None) or resolve_docker_socket_path()
             return {
                 "success": False,
                 "statusCode": 503,
                 "status": "stopped",
                 "simulated": False,
                 "dryRun": False,
-                "error": f"Docker control channel unavailable at {self.socket_path}; cannot start '{agent_id_or_name}'.",
+                "error": f"Docker control channel unavailable at {sock}; cannot start '{agent_id_or_name}'.",
                 "remediation": self._docker_remediation_steps(),
             }
 
@@ -631,13 +633,14 @@ class DockerManager:
         """Stop a container (resolving candidate/bound names), or preview with dry_run=True."""
         candidates = self._resolve_container_candidates(agent_id_or_name)
         if not self._has_control_channel() and not dry_run:
+            sock = getattr(self, "socket_path", None) or resolve_docker_socket_path()
             return {
                 "success": False,
                 "statusCode": 503,
                 "status": "unknown",
                 "simulated": False,
                 "dryRun": False,
-                "error": f"Docker control channel unavailable at {self.socket_path}; cannot stop '{agent_id_or_name}'.",
+                "error": f"Docker control channel unavailable at {sock}; cannot stop '{agent_id_or_name}'.",
                 "remediation": self._docker_remediation_steps(),
             }
 
@@ -725,6 +728,7 @@ class DockerManager:
         exec_logs: List[str] = []
 
         if not self._has_control_channel() and not dry_run:
+            sock = getattr(self, "socket_path", None) or resolve_docker_socket_path()
             return {
                 "success": False,
                 "statusCode": 503,
@@ -733,9 +737,9 @@ class DockerManager:
                 "simulated": False,
                 "dryRun": False,
                 "status": "stopped",
-                "error": f"Docker socket unavailable ({self.socket_path}); cannot restart '{agent_id_or_name}'.",
+                "error": f"Docker socket unavailable ({sock}); cannot restart '{agent_id_or_name}'.",
                 "remediation": self._docker_remediation_steps(),
-                "execLogs": [f"Docker unavailable ({self.socket_path}); skipped restart."],
+                "execLogs": [f"Docker unavailable ({sock}); skipped restart."],
             }
 
         if self._validate_docker_client() and self.client:
@@ -817,7 +821,8 @@ class DockerManager:
                     "execLogs": exec_logs,
                 }
 
-        logger.warning(f"Docker socket not available ({self.socket_path}); running dry-run restart for '{agent_id_or_name}'")
+        sock = getattr(self, "socket_path", None) or resolve_docker_socket_path()
+        logger.warning(f"Docker socket not available ({sock}); running dry-run restart for '{agent_id_or_name}'")
         return {
             "success": True,
             "restarted": True,

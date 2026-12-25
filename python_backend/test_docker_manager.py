@@ -13,10 +13,16 @@ class DockerManagerWithoutDockerTests(unittest.TestCase):
         with patch.object(manager, "_validate_docker_client", return_value=False), \
              patch.object(manager, "_has_control_channel", return_value=False), \
              patch("docker_manager.subprocess.run") as run:
-            result = manager.restart_container("hermes-agent")
+            offline = manager.restart_container("hermes-agent")
+            result = manager.restart_container("hermes-agent", dry_run=True)
 
+        self.assertFalse(offline["success"])
+        self.assertEqual(offline["statusCode"], 503)
+        self.assertFalse(offline["containerRestarted"])
+        self.assertFalse(offline["dryRun"])
         self.assertTrue(result["success"])
         self.assertTrue(result["emulated"])
+        self.assertTrue(result["dryRun"])
         self.assertFalse(result["containerRestarted"])
         self.assertEqual(result["status"], "running")
         self.assertEqual(result["action"], "restarted")
