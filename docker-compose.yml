@@ -56,9 +56,7 @@ services:
       - ./data/sqlite:/data/sqlite
       - ./data/clawdock:/data/clawdock
       - ./workspace:/workspace
-      # Exact host path for Compose operations
       - /opt/bots/ClawDock-Agent-Orchestrator:/opt/bots/ClawDock-Agent-Orchestrator
-      # Mount unified /opt/bots/home plus mapped /home/* paths for config discovery
       - /opt/bots/home:/opt/bots/home
       - /opt/bots/home/hermes-agent:/home/hermes-agent
       - /opt/bots/home/zeroclaw:/home/zeroclaw
@@ -81,7 +79,7 @@ services:
       - CLAWDOCK_PICOCLAW_CLIENT_CIDRS=${CLAWDOCK_PICOCLAW_CLIENT_CIDRS:-}
       - CLAWDOCK_HERMES_CLIENT_CIDRS=192.168.1.0/24
       - EVEROS_CONFIG_PATH=/opt/bots/home/everos/everos.toml
-      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - EVEROS_MCP_URL=http://everos:8888/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -100,7 +98,6 @@ services:
       - "8888:8888"
     volumes:
       - /opt/bots/home/everos/data:/data/everos
-      # Create on host before first start: touch /opt/bots/home/everos/everos.toml
       - /opt/bots/home/everos/everos.toml:/data/everos/everos.toml
     environment:
       - EVEROS_PORT=8888
@@ -121,26 +118,11 @@ services:
       timeout: 5s
       retries: 3
 
-  everos-mcp:
-    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
-    container_name: everos-mcp
-    restart: unless-stopped
-    depends_on:
-      everos:
-        condition: service_started
-    command: ["uvx", "everos-mcp"]
-    ports:
-      - "8765:8765"
-    environment:
-      - EVEROS_BASE_URL=http://everos:8888
-      - EVEROS_MCP_TRANSPORT=http
-      - EVEROS_MCP_HOST=0.0.0.0
-      - EVEROS_MCP_PORT=8765
-    networks:
-      - claw-network
-
   hermes:
-    image: nousresearch/hermes-agent:latest
+    image: ghcr.io/silverraindog/clawdock-hermes:0.13.0
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.hermes
     container_name: hermes-agent
     command: gateway run
     restart: unless-stopped
@@ -157,7 +139,7 @@ services:
       - HERMES_HOME=/home/hermes-agent
       - HERMES_UID=${HERMES_UID:-1000}
       - HERMES_GID=${HERMES_GID:-1000}
-      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - EVEROS_BASE_URL=http://everos:8888
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
@@ -165,7 +147,10 @@ services:
     networks: [claw-network]
 
   zeroclaw:
-    image: ghcr.io/zeroclaw-labs/zeroclaw:debian
+    image: ghcr.io/silverraindog/clawdock-zeroclaw:0.13.0
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.zeroclaw
     container_name: zeroclaw
     user: "1000:1000"
     command: [daemon]
@@ -182,7 +167,7 @@ services:
       - ZEROCLAW_CONFIG_PATH=/home/zeroclaw/config.toml
       - SHELL=/bin/bash
       - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - EVEROS_BASE_URL=http://everos:8888
     networks: [claw-network]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -194,7 +179,10 @@ services:
       start_period: 10s
 
   openclaw:
-    image: ghcr.io/openclaw/openclaw:latest
+    image: ghcr.io/silverraindog/clawdock-openclaw:0.13.0
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.openclaw
     container_name: openclaw-gateway
     user: "1000:1000"
     restart: unless-stopped
@@ -218,11 +206,14 @@ services:
       - HOME=/home/openclaw
       - OPENCLAW_HOME=/home/openclaw
       - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - EVEROS_BASE_URL=http://everos:8888
     networks: [claw-network]
 
   picoclaw-launcher:
-    image: sipeed/picoclaw:v0.3.1
+    image: ghcr.io/silverraindog/clawdock-picoclaw:0.13.0
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.picoclaw
     container_name: picoclaw-launcher
     user: "1000:1000"
     restart: always
@@ -236,7 +227,7 @@ services:
       - /opt/bots/home/picoclaw:/home/picoclaw
     environment:
       - HOME=/home/picoclaw
-      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - EVEROS_BASE_URL=http://everos:8888
     networks: [claw-network]
 
 networks:

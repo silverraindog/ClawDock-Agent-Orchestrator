@@ -5,16 +5,23 @@ import type { EverOSSkillItem } from '../../types';
 export interface EverOSSkillsViewProps {
   skills: EverOSSkillItem[];
   isConsolidating: boolean;
+  isOfflineSample?: boolean;
   onTriggerConsolidation: () => void;
 }
 
 export const EverOSSkillsView: React.FC<EverOSSkillsViewProps> = ({
   skills,
   isConsolidating,
+  isOfflineSample = false,
   onTriggerConsolidation,
 }) => {
   return (
     <div className="space-y-6">
+      {isOfflineSample && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs">
+          <strong className="font-semibold">Offline Sample:</strong> EverOS daemon is unreachable. Displaying local sample skills until live sync resumes.
+        </div>
+      )}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>

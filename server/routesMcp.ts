@@ -180,6 +180,381 @@ export function validateMcpRunPayload(body: unknown, nowMs = Date.now()): Valida
   return { ok: true, containerName, dockerArgs };
 }
 
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  'metadata.google.internal',
+  'metadata.goog',
+]);
+
+const DEFAULT_EVEROS_MCP_URL = 'http://everos-mcp:8765/mcp';
+const SUPPORTED_EVEROS_AGENTS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
+
+export interface McpProbeToolInfo {
+  name: string;
+  description: string;
+}
+
+export interface McpProbeResult {
+  reachable: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  probedUrl: string;
+  transportDetected: 'http' | 'sse' | null;
+  message: string;
+  protocolVersion: string | null;
+  serverInfo: { name: string; version: string | null } | null;
+  tools: McpProbeToolInfo[];
+  toolsError: string | null;
+}
+
+function isBlockedMcpProbeHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return (
+    !lower ||
+    BLOCKED_METADATA_HOSTS.has(lower) ||
+    lower.startsWith('169.254.') ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('::ffff:169.254.')
+  );
+}
+
+export function validateMcpProbeUrl(rawUrl: string): { ok: true; parsed: URL } | { ok: false; error: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Missing MCP endpoint url.' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Invalid MCP endpoint URL.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: `Unsupported URL scheme: ${parsed.protocol}` };
+  }
+  if (parsed.username || parsed.password || isBlockedMcpProbeHost(parsed.hostname)) {
+    return { ok: false, error: 'Blocked host or embedded credentials in MCP endpoint URL.' };
+  }
+  return { ok: true, parsed };
+}
+
+export function buildMcpProbeCandidates(rawUrl: string): string[] {
+  const parsed = new URL(rawUrl.trim());
+  const trimmedPath = (parsed.pathname || '').replace(/\/+$/, '');
+  const candidates: string[] = [`${parsed.origin}${trimmedPath || ''}`];
+  if (trimmedPath.endsWith('/mcp')) {
+    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/sse`);
+  } else if (trimmedPath.endsWith('/sse')) {
+    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/mcp`);
+  } else {
+    candidates.push(`${parsed.origin}${trimmedPath}/mcp`);
+    candidates.push(`${parsed.origin}${trimmedPath}/sse`);
+  }
+  return Array.from(new Set(candidates));
+}
+
+function parseJsonRpcPayload(text: string): Record<string, any> | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isPlainRecord(parsed)) return parsed;
+    } catch {
+      // fall through to SSE parsing
+    }
+  }
+  // Parse SSE "data: {...}" lines (Streamable HTTP servers often reply with text/event-stream)
+  let lastValid: Record<string, any> | null = null;
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(dataStr);
+      if (isPlainRecord(parsed)) {
+        if ('result' in parsed || 'error' in parsed) return parsed;
+        lastValid = parsed;
+      }
+    } catch {
+      // ignore non-JSON SSE events
+    }
+  }
+  return lastValid;
+}
+
+function extractToolsList(payload: Record<string, any> | null): McpProbeToolInfo[] {
+  const rawTools = payload?.result?.tools;
+  if (!Array.isArray(rawTools)) return [];
+  const out: McpProbeToolInfo[] = [];
+  for (const entry of rawTools) {
+    if (!isPlainRecord(entry)) continue;
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!name) continue;
+    const description = typeof entry.description === 'string' ? entry.description.trim() : '';
+    out.push({ name: name.slice(0, 128), description: description.slice(0, 280) });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+async function readBoundedText(response: Response, maxBytes = 131072): Promise<string> {
+  if (!response.body) {
+    try {
+      return (await response.text()).slice(0, maxBytes);
+    } catch {
+      return '';
+    }
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let result = '';
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        result += decoder.decode(value, { stream: true });
+        if (result.includes('\n\n') && result.includes('"result"')) {
+          break;
+        }
+      }
+    }
+  } catch {
+    // ignore stream read error / abort
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel error
+    }
+  }
+  return result.slice(0, maxBytes);
+}
+
+async function fetchMcpToolsList(
+  endpointUrl: string,
+  sessionId: string | null,
+  timeoutMs = 2500
+): Promise<{ tools: McpProbeToolInfo[]; toolsError: string | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+  };
+
+  try {
+    // Best-effort initialized notification required by strict MCP Streamable HTTP servers
+    await fetch(endpointUrl, {
+      method: 'POST',
+      headers: baseHeaders,
+      redirect: 'manual',
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      signal: controller.signal,
+    }).then((r) => r.body?.cancel().catch(() => {})).catch(() => {});
+
+    const response = await fetch(endpointUrl, {
+      method: 'POST',
+      headers: baseHeaders,
+      redirect: 'manual',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      signal: controller.signal,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      await response.body?.cancel().catch(() => {});
+      return { tools: [], toolsError: `tools/list returned HTTP ${response.status}` };
+    }
+    const text = await readBoundedText(response);
+    const parsed = parseJsonRpcPayload(text);
+    if (!parsed) {
+      return { tools: [], toolsError: 'tools/list returned an unreadable payload.' };
+    }
+    if (isPlainRecord(parsed.error)) {
+      return { tools: [], toolsError: String(parsed.error.message || 'tools/list returned an RPC error.') };
+    }
+    return { tools: extractToolsList(parsed), toolsError: null };
+  } catch (err: any) {
+    const msg = err?.name === 'AbortError' ? 'tools/list timed out' : String(err?.message || 'tools/list failed');
+    return { tools: [], toolsError: msg.slice(0, 160) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function probeMcpHttpEndpoint(rawUrl: string): Promise<McpProbeResult> {
+  const startedAt = Date.now();
+  const candidates = buildMcpProbeCandidates(rawUrl);
+  let lastStatus: number | null = null;
+  let lastUrl = candidates[0] || rawUrl;
+  let lastError = '';
+
+  const initPayload = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'clawdock-probe', version: '1.0.0' },
+    },
+  });
+
+  for (const candidate of candidates) {
+    lastUrl = candidate;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const isSse = candidate.endsWith('/sse');
+    try {
+      const response = await fetch(candidate, {
+        method: isSse ? 'GET' : 'POST',
+        headers: isSse
+          ? { Accept: 'text/event-stream' }
+          : { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        redirect: 'manual',
+        ...(isSse ? {} : { body: initPayload }),
+        signal: controller.signal,
+      });
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      lastStatus = response.status;
+
+      if (response.status >= 200 && response.status < 300) {
+        let protocolVersion: string | null = null;
+        let serverInfo: { name: string; version: string | null } | null = null;
+        let tools: McpProbeToolInfo[] = [];
+        let toolsError: string | null = null;
+
+        if (isSse) {
+          await response.body?.cancel().catch(() => {});
+          toolsError = 'SSE endpoint reachable; switch to /mcp (Streamable HTTP) to list tools inline.';
+        } else {
+          const sessionId =
+            response.headers.get('mcp-session-id') || response.headers.get('Mcp-Session-Id');
+          const text = await readBoundedText(response);
+          const parsed = parseJsonRpcPayload(text);
+          const result = isPlainRecord(parsed?.result) ? parsed.result : null;
+          if (typeof result?.protocolVersion === 'string') {
+            protocolVersion = result.protocolVersion;
+          }
+          if (isPlainRecord(result?.serverInfo) && typeof result.serverInfo.name === 'string') {
+            serverInfo = {
+              name: result.serverInfo.name.slice(0, 128),
+              version:
+                typeof result.serverInfo.version === 'string'
+                  ? result.serverInfo.version.slice(0, 64)
+                  : null,
+            };
+          }
+          const toolsResp = await fetchMcpToolsList(candidate, sessionId);
+          tools = toolsResp.tools;
+          toolsError = toolsResp.toolsError;
+        }
+
+        const toolsSuffix = tools.length > 0 ? `, ${tools.length} tools` : '';
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint responded HTTP ${response.status} (${latencyMs}ms${toolsSuffix}) at ${candidate}.`,
+          protocolVersion,
+          serverInfo,
+          tools,
+          toolsError,
+        };
+      }
+
+      await response.body?.cancel().catch(() => {});
+      if ([400, 405, 406].includes(response.status)) {
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint listening (HTTP ${response.status}, ${latencyMs}ms) at ${candidate}.`,
+          protocolVersion: null,
+          serverInfo: null,
+          tools: [],
+          toolsError: `Endpoint returned HTTP ${response.status} to initialize; tools/list skipped.`,
+        };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return {
+          reachable: true,
+          httpStatus: response.status,
+          latencyMs,
+          probedUrl: candidate,
+          transportDetected: isSse ? 'sse' : 'http',
+          message: `MCP endpoint requires auth (HTTP ${response.status}) at ${candidate}.`,
+          protocolVersion: null,
+          serverInfo: null,
+          tools: [],
+          toolsError: 'Authentication required to inspect tools/list.',
+        };
+      }
+      if (response.status !== 404) {
+        lastError = `HTTP ${response.status} at ${candidate}`;
+      }
+    } catch (err: any) {
+      const code = err?.cause?.code || err?.code || '';
+      const rawMsg = err?.name === 'AbortError' ? 'timed out' : String(err?.message || 'connection failed');
+      lastError = code ? `${rawMsg} (${code})` : rawMsg;
+      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ECONNREFUSED') {
+        break;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    reachable: false,
+    httpStatus: lastStatus,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    probedUrl: lastUrl,
+    transportDetected: null,
+    message: lastError
+      ? `MCP endpoint unreachable at ${lastUrl}: ${lastError}. Start everos-mcp on port 8765 pointing EVEROS_BASE_URL=http://everos:8888.`
+      : `No MCP endpoint found (HTTP ${lastStatus ?? 'none'}) at ${lastUrl}.`,
+    protocolVersion: null,
+    serverInfo: null,
+    tools: [],
+    toolsError: null,
+  };
+}
+
+function buildEverosMcpEntry(url: string): Record<string, any> {
+  const isSse = url.replace(/\/+$/, '').endsWith('/sse');
+  return {
+    id: 'mcp-everos',
+    name: 'everos',
+    description: 'Shared EverOS persistent memory & hybrid mRAG tools over HTTP/SSE.',
+    transport: isSse ? 'sse' : 'http',
+    url,
+    enabled: true,
+    category: 'Memory & Knowledge',
+  };
+}
+
+function upsertEverosMcpServer(list: Record<string, any>[], entry: Record<string, any>): Record<string, any>[] {
+  const next = list.filter(
+    (item) =>
+      !(
+        isPlainRecord(item) &&
+        (item.id === 'mcp-everos' ||
+          item.name === 'everos' ||
+          item.name === 'everos-mcp')
+      )
+  );
+  next.push(entry);
+  return next;
+}
+
 export function createMcpRouter(deps: McpRouterDeps): Router {
   const router = express.Router();
 
@@ -250,170 +625,12 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
     }
   });
 
-const BLOCKED_METADATA_HOSTS = new Set([
-  '169.254.169.254',
-  'metadata.google.internal',
-  'metadata.goog',
-]);
-
-function isBlockedMcpProbeHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return (
-    !lower ||
-    BLOCKED_METADATA_HOSTS.has(lower) ||
-    lower.startsWith('169.254.') ||
-    lower.startsWith('fe80:') ||
-    lower.startsWith('::ffff:169.254.')
-  );
-}
-
-function buildMcpProbeCandidates(rawUrl: string): string[] {
-  const parsed = new URL(rawUrl.trim());
-  const trimmedPath = (parsed.pathname || '').replace(/\/+$/, '');
-  const candidates: string[] = [`${parsed.origin}${trimmedPath || ''}`];
-  if (trimmedPath.endsWith('/mcp')) {
-    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/sse`);
-  } else if (trimmedPath.endsWith('/sse')) {
-    candidates.push(`${parsed.origin}${trimmedPath.slice(0, -4)}/mcp`);
-  } else {
-    candidates.push(`${parsed.origin}${trimmedPath}/mcp`);
-    candidates.push(`${parsed.origin}${trimmedPath}/sse`);
-  }
-  return Array.from(new Set(candidates));
-}
-
-async function probeMcpHttpEndpoint(rawUrl: string): Promise<{
-  reachable: boolean;
-  httpStatus: number | null;
-  latencyMs: number;
-  probedUrl: string;
-  transportDetected: 'http' | 'sse' | null;
-  message: string;
-}> {
-  const startedAt = Date.now();
-  const candidates = buildMcpProbeCandidates(rawUrl);
-  let lastStatus: number | null = null;
-  let lastUrl = candidates[0] || rawUrl;
-  let lastError = '';
-
-  const initPayload = JSON.stringify({
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'initialize',
-    params: {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'clawdock-probe', version: '1.0.0' },
-    },
-  });
-
-  for (const candidate of candidates) {
-    lastUrl = candidate;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
-    const isSse = candidate.endsWith('/sse');
-    try {
-      const response = await fetch(candidate, {
-        method: isSse ? 'GET' : 'POST',
-        headers: isSse
-          ? { Accept: 'text/event-stream' }
-          : { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-        ...(isSse ? {} : { body: initPayload }),
-        signal: controller.signal,
-      });
-      const latencyMs = Math.max(1, Date.now() - startedAt);
-      lastStatus = response.status;
-      // Abort streaming SSE body immediately once headers arrive
-      if (response.body) {
-        try {
-          await response.body.cancel();
-        } catch {
-          // ignore stream cancel error
-        }
-      }
-      if (response.status >= 200 && response.status < 300) {
-        return {
-          reachable: true,
-          httpStatus: response.status,
-          latencyMs,
-          probedUrl: candidate,
-          transportDetected: isSse ? 'sse' : 'http',
-          message: `MCP endpoint responded HTTP ${response.status} (${latencyMs}ms) at ${candidate}.`,
-        };
-      }
-      // 400/405/406 means a live HTTP server is listening on this MCP path
-      if ([400, 405, 406].includes(response.status)) {
-        return {
-          reachable: true,
-          httpStatus: response.status,
-          latencyMs,
-          probedUrl: candidate,
-          transportDetected: isSse ? 'sse' : 'http',
-          message: `MCP endpoint listening (HTTP ${response.status}, ${latencyMs}ms) at ${candidate}.`,
-        };
-      }
-      if (response.status === 401 || response.status === 403) {
-        return {
-          reachable: true,
-          httpStatus: response.status,
-          latencyMs,
-          probedUrl: candidate,
-          transportDetected: isSse ? 'sse' : 'http',
-          message: `MCP endpoint requires auth (HTTP ${response.status}) at ${candidate}.`,
-        };
-      }
-      if (response.status !== 404) {
-        lastError = `HTTP ${response.status} at ${candidate}`;
-      }
-    } catch (err: any) {
-      const code = err?.cause?.code || err?.code || '';
-      const rawMsg = err?.name === 'AbortError' ? 'timed out' : String(err?.message || 'connection failed');
-      lastError = code ? `${rawMsg} (${code})` : rawMsg;
-      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ECONNREFUSED') {
-        break;
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  return {
-    reachable: false,
-    httpStatus: lastStatus,
-    latencyMs: Math.max(1, Date.now() - startedAt),
-    probedUrl: lastUrl,
-    transportDetected: null,
-    message: lastError
-      ? `MCP endpoint unreachable at ${lastUrl}: ${lastError}. Start everos-mcp on port 8765 pointing EVEROS_BASE_URL=http://everos:8888.`
-      : `No MCP endpoint found (HTTP ${lastStatus ?? 'none'}) at ${lastUrl}.`,
-  };
-}
-
   router.post('/api/mcp/probe', async (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
     const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
-    if (!rawUrl) {
-      return res.status(400).json({ success: false, reachable: false, error: 'Missing MCP endpoint url.' });
-    }
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      return res.status(400).json({ success: false, reachable: false, error: 'Invalid MCP endpoint URL.' });
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return res.status(400).json({
-        success: false,
-        reachable: false,
-        error: `Unsupported URL scheme: ${parsed.protocol}`,
-      });
-    }
-    if (parsed.username || parsed.password || isBlockedMcpProbeHost(parsed.hostname)) {
-      return res.status(400).json({
-        success: false,
-        reachable: false,
-        error: 'Blocked host or embedded credentials in MCP endpoint URL.',
-      });
+    const check = validateMcpProbeUrl(rawUrl);
+    if (!check.ok && 'error' in check) {
+      return res.status(400).json({ success: false, reachable: false, error: check.error });
     }
 
     const probe = await probeMcpHttpEndpoint(rawUrl);
@@ -422,6 +639,51 @@ async function probeMcpHttpEndpoint(rawUrl: string): Promise<{
       ...probe,
       checkedAt: new Date().toISOString(),
     });
+  });
+
+  router.post('/api/mcp/sync-everos', (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const rawUrl =
+      typeof body.url === 'string' && body.url.trim()
+        ? body.url.trim()
+        : (process.env.EVEROS_MCP_URL || DEFAULT_EVEROS_MCP_URL).trim();
+
+    const check = validateMcpProbeUrl(rawUrl);
+    if (!check.ok && 'error' in check) {
+      return res.status(400).json({ success: false, error: check.error });
+    }
+
+    try {
+      const persistence = deps.loadPersistence();
+      if (!isPlainRecord(persistence.configs)) {
+        persistence.configs = {};
+      }
+      const entry = buildEverosMcpEntry(rawUrl);
+      const updatedAgents: string[] = [];
+
+      for (const agentId of SUPPORTED_EVEROS_AGENTS) {
+        if (!isPlainRecord(persistence.configs[agentId])) {
+          persistence.configs[agentId] = { mcpServers: [] };
+        }
+        const existing = Array.isArray(persistence.configs[agentId].mcpServers)
+          ? (persistence.configs[agentId].mcpServers as Record<string, any>[])
+          : [];
+        persistence.configs[agentId].mcpServers = upsertEverosMcpServer(existing, { ...entry });
+        updatedAgents.push(agentId);
+      }
+
+      deps.savePersistence(persistence, 'mcp_sync_everos_all');
+      deps.log('INFO', 'mcp-orchestrator', `Synced everos-mcp (${rawUrl}) to ${updatedAgents.length} agents`);
+      return res.json({
+        success: true,
+        url: rawUrl,
+        transport: entry.transport,
+        updatedAgents,
+        message: `Synced everos-mcp (${rawUrl}) to ${updatedAgents.join(', ')}.`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to sync everos-mcp URL.' });
+    }
   });
 
   router.post('/api/mcp/install-to-agent', (req, res) => {

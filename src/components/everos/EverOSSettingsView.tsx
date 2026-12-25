@@ -3,6 +3,7 @@ import { Check, Copy, Database, Sliders } from 'lucide-react';
 import type { EverOSConfig, EverosVerificationReport } from '../../types';
 import { EverOSHealthVerificationWidget } from './EverOSHealthVerificationWidget';
 import { EverOSTomlConfigCard } from './EverOSTomlConfigCard';
+import { EverOSMcpInspectorCard } from './EverOSMcpInspectorCard';
 
 const EVEROS_COMPOSE_SNIPPET = `everos:
   image: ghcr.io/silverraindog/everos:0.11.0
@@ -179,6 +180,8 @@ export const EverOSSettingsView: React.FC<EverOSSettingsViewProps> = ({
         copiedId={copiedId}
         onCopyToClipboard={onCopyToClipboard}
       />
+
+      <EverOSMcpInspectorCard />
 
       {onRunVerification && onToggleAutoProbe && (
         <EverOSHealthVerificationWidget

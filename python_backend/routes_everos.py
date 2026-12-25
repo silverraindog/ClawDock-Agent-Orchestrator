@@ -10,13 +10,21 @@ import logging
 import os
 import re
 import time
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.responses import JSONResponse
+
+try:
+    from .docker_manager import get_docker_env, resolve_docker_socket_path
+    from .hermes_config import _check_access as _check_trusted_client_access
+except ImportError:
+    from docker_manager import get_docker_env, resolve_docker_socket_path
+    from hermes_config import _check_access as _check_trusted_client_access
 
 from everos_client import (
     call_everos_v2_api,
@@ -34,10 +42,12 @@ from everos_client import (
 from everos_toml import (
     EVEROS_TOML_CONTAINER_MOUNT,
     EVEROS_TOML_HOST_MOUNT,
+    compute_toml_line_diff,
     load_raw_everos_toml_config,
     normalize_and_validate_everos_toml_config,
     parse_raw_everos_toml,
     read_everos_toml_from_disk,
+    sanitize_everos_toml_for_client,
     write_everos_toml_to_disk,
 )
 
@@ -428,26 +438,28 @@ async def get_everos_status(request: Request) -> Dict[str, Any]:
         return default
 
     bot_sync = _config_store.get("botSync") if isinstance(_config_store.get("botSync"), dict) else {}
-    active_bots = sum(1 for v in bot_sync.values() if isinstance(v, dict) and v.get("enabled")) or 4
+    active_bots = sum(1 for v in bot_sync.values() if isinstance(v, dict) and v.get("enabled"))
+    reachable = bool(probe["reachable"])
 
     return {
-        "status": "healthy" if probe["reachable"] else "offline",
-        "live": probe["reachable"],
-        "daemonReachable": probe["reachable"],
-        "source": "everos-daemon" if probe["reachable"] else "local-cache",
+        "status": "healthy" if reachable else "offline",
+        "live": reachable,
+        "daemonReachable": reachable,
+        "sampleMode": not reachable,
+        "source": "everos-daemon" if reachable else "offline-sample",
         "probedUrl": probe["probedUrl"],
         "apiBase": probe["apiBase"],
         "daemonHttpStatus": probe["httpStatus"],
         "errorDetail": probe["error"],
-        "totalMemories": int(_num("total_memories", "totalMemories", float(len(_memories_store)))),
-        "totalCases": int(_num("total_cases", "totalCases", 47.0)),
-        "consolidatedSkills": int(_num("consolidated_skills", "consolidatedSkills", float(len(_skills_store)))),
-        "vectorEmbeddings": int(_num("vector_embeddings", "vectorEmbeddings", float(len(_memories_store) * 6 + 148))),
-        "markdownFiles": int(_num("markdown_files", "markdownFiles", float(len(_memories_store) + 30))),
-        "hybridSearchLatencyMs": probe["latencyMs"] if probe["latencyMs"] is not None else 312,
-        "diskUsageMb": _num("disk_usage_mb", "diskUsageMb", 42.8),
+        "totalMemories": int(_num("total_memories", "totalMemories", 0.0)) if reachable else 0,
+        "totalCases": int(_num("total_cases", "totalCases", 0.0)) if reachable else 0,
+        "consolidatedSkills": int(_num("consolidated_skills", "consolidatedSkills", 0.0)) if reachable else 0,
+        "vectorEmbeddings": int(_num("vector_embeddings", "vectorEmbeddings", 0.0)) if reachable else 0,
+        "markdownFiles": int(_num("markdown_files", "markdownFiles", 0.0)) if reachable else 0,
+        "hybridSearchLatencyMs": probe["latencyMs"] if reachable else None,
+        "diskUsageMb": _num("disk_usage_mb", "diskUsageMb", 0.0) if reachable else 0,
         "activeBots": active_bots,
-        "lastSyncTime": "Just now (Live Daemon)" if probe["reachable"] else "Local cache",
+        "lastSyncTime": "Just now (Live Daemon)" if reachable else "Offline (no daemon)",
         "storageEngine": str(payload_stats.get("storage_engine") or payload_stats.get("storageEngine") or "Markdown-Native + SQLite BM25 + LanceDB Vectors"),
         "serverUrl": server_url,
         "persisted": True,
@@ -483,14 +495,74 @@ async def update_everos_config(request: Request) -> Any:
     }
 
 
+def _guard_trusted_client(request: Request) -> Optional[JSONResponse]:
+    try:
+        _check_trusted_client_access(request)
+        return None
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"success": False, "error": str(exc.detail)})
+
+
+def _has_docker_control_channel() -> bool:
+    if os.environ.get("DOCKER_HOST", "").strip():
+        return True
+    sock = resolve_docker_socket_path()
+    return bool(sock and os.path.exists(sock))
+
+
 @router.get("/api/everos/toml-config")
-def get_everos_toml_config() -> Dict[str, Any]:
+def get_everos_toml_config(request: Request) -> Any:
+    denied = _guard_trusted_client(request)
+    if denied is not None:
+        return denied
     result = read_everos_toml_from_disk(_storage_root())
-    return {"success": True, **result}
+    return JSONResponse(
+        content={"success": True, **result},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/api/everos/toml-config/diff")
+async def diff_everos_toml_config(request: Request) -> Any:
+    denied = _guard_trusted_client(request)
+    if denied is not None:
+        return denied
+    body = await _read_json_dict(request)
+    storage_root = _storage_root()
+    current = read_everos_toml_from_disk(storage_root)
+    existing = load_raw_everos_toml_config(storage_root)
+    clear_api_keys = body.get("clearApiKeys") if isinstance(body.get("clearApiKeys"), dict) else None
+    mode = "raw" if body.get("mode") == "raw" else "structured"
+
+    if mode == "raw":
+        ok, result = parse_raw_everos_toml(str(body.get("rawToml") or ""), existing, clear_api_keys)
+    else:
+        payload = body.get("config") if isinstance(body.get("config"), dict) else body
+        ok, result = normalize_and_validate_everos_toml_config(payload, existing, clear_api_keys)
+
+    if not ok or not isinstance(result, dict):
+        return JSONResponse(status_code=400, content={"success": False, "error": str(result)})
+
+    proposed = sanitize_everos_toml_for_client(result)
+    diff = compute_toml_line_diff(str(current.get("rawToml") or ""), str(proposed.get("rawToml") or ""))
+    return JSONResponse(
+        content={
+            "success": True,
+            "path": current.get("path"),
+            "exists": bool(current.get("exists")),
+            "currentToml": current.get("rawToml", ""),
+            "proposedToml": proposed.get("rawToml", ""),
+            **diff,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/api/everos/toml-config")
 async def save_everos_toml_config(request: Request) -> Any:
+    denied = _guard_trusted_client(request)
+    if denied is not None:
+        return denied
     body = await _read_json_dict(request)
     storage_root = _storage_root()
     existing = load_raw_everos_toml_config(storage_root)
@@ -508,22 +580,76 @@ async def save_everos_toml_config(request: Request) -> Any:
 
     try:
         written = write_everos_toml_to_disk(storage_root, result)
-        return {
-            "success": True,
-            "path": written["path"],
-            "exists": True,
-            "isDirectoryError": False,
-            "updatedAt": written["updatedAt"],
-            "mountHostPath": EVEROS_TOML_HOST_MOUNT,
-            "mountContainerPath": EVEROS_TOML_CONTAINER_MOUNT,
-            "config": written["config"],
-            "apiKeyStatus": written["apiKeyStatus"],
-            "rawToml": written["rawToml"],
-            "warnings": [],
-            "message": f"Saved everos.toml to {written['path']}. Restart the everos container to apply changes if it uses a single-file bind mount.",
-        }
+        return JSONResponse(
+            content={
+                "success": True,
+                "path": written["path"],
+                "exists": True,
+                "isDirectoryError": False,
+                "updatedAt": written["updatedAt"],
+                "mountHostPath": EVEROS_TOML_HOST_MOUNT,
+                "mountContainerPath": EVEROS_TOML_CONTAINER_MOUNT,
+                "config": written["config"],
+                "apiKeyStatus": written["apiKeyStatus"],
+                "rawToml": written["rawToml"],
+                "warnings": [],
+                "message": f"Saved everos.toml to {written['path']}. Restart the everos container to apply changes.",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
     except Exception as exc:
         return JSONResponse(status_code=500, content={"success": False, "error": str(exc) or "Failed to write everos.toml"})
+
+
+@router.post("/api/everos/restart")
+async def restart_everos_container(request: Request) -> Any:
+    denied = _guard_trusted_client(request)
+    if denied is not None:
+        return denied
+    body = await _read_json_dict(request)
+    dry_run = body.get("dryRun") is True
+    container_name = "everos"
+
+    if dry_run:
+        return {
+            "success": True,
+            "dryRun": True,
+            "simulated": True,
+            "containerName": container_name,
+            "message": f"[dry-run] Would execute: docker restart {container_name}",
+        }
+
+    if not _has_docker_control_channel():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "success": False,
+                "error": 'Docker control channel is unavailable. Pass { "dryRun": true } for a preview or run "docker restart everos" on the host.',
+            },
+        )
+
+    try:
+        proc = subprocess.run(
+            ["docker", "restart", container_name],
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=get_docker_env(),
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or f"docker exited with code {proc.returncode}").strip()
+            return JSONResponse(status_code=500, content={"success": False, "error": detail})
+        return {
+            "success": True,
+            "dryRun": False,
+            "simulated": False,
+            "containerName": container_name,
+            "message": f'Restarted container "{container_name}".',
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc) or "Failed to restart everos container."})
 
 
 @router.post("/api/everos/verify-endpoints")

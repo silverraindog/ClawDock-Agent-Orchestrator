@@ -9,10 +9,11 @@ export interface EverOSMragBenchViewProps {
   setMragAlpha: (a: number) => void;
   isSearching: boolean;
   searchResults: EverOSMemoryItem[];
-  searchLatency: number;
+  searchLatency: number | null;
   selectedMemory: EverOSMemoryItem | null;
   setSelectedMemory: (m: EverOSMemoryItem | null) => void;
   copiedId: string | null;
+  isOfflineSample?: boolean;
   onSearch: (queryText?: string) => void;
   onCopyToClipboard: (text: string, id: string) => void;
 }
@@ -28,11 +29,17 @@ export const EverOSMragBenchView: React.FC<EverOSMragBenchViewProps> = ({
   selectedMemory,
   setSelectedMemory,
   copiedId,
+  isOfflineSample = false,
   onSearch,
   onCopyToClipboard,
 }) => {
   return (
     <div className="space-y-6">
+      {isOfflineSample && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs">
+          <strong className="font-semibold">Offline Sample:</strong> EverOS daemon is unreachable. Search results reflect local sample records only.
+        </div>
+      )}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -125,7 +132,9 @@ export const EverOSMragBenchView: React.FC<EverOSMragBenchViewProps> = ({
         <div className="lg:col-span-5 space-y-3">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400 px-1">
             <span>Top Ranked Memory Items ({searchResults.length})</span>
-            <span className="font-mono text-emerald-600 dark:text-emerald-400 text-[11px]">Returned in {searchLatency}ms</span>
+            <span className="font-mono text-emerald-600 dark:text-emerald-400 text-[11px]">
+              {searchLatency != null ? `Returned in ${searchLatency}ms` : 'Latency: —'}
+            </span>
           </div>
 
           {searchResults.length === 0 ? (

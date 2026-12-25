@@ -304,6 +304,109 @@ def _build_mcp_probe_candidates(raw_url: str) -> List[str]:
     return out
 
 
+_DEFAULT_EVEROS_MCP_URL = "http://everos-mcp:8765/mcp"
+_SUPPORTED_EVEROS_AGENTS = ("hermes-agent", "zeroclaw", "openclaw", "picoclaw")
+
+
+def _validate_mcp_probe_url(raw_url: str) -> Tuple[bool, Optional[str]]:
+    from urllib.parse import urlsplit
+
+    trimmed = (raw_url or "").strip()
+    if not trimmed:
+        return False, "Missing MCP endpoint url."
+    parsed = urlsplit(trimmed)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return False, "Invalid MCP endpoint URL."
+    if parsed.username or parsed.password or _is_blocked_mcp_probe_host(parsed.hostname or ""):
+        return False, "Blocked host or embedded credentials in MCP endpoint URL."
+    return True, None
+
+
+def _parse_json_rpc_payload(text: str) -> Optional[Dict[str, Any]]:
+    trimmed = (text or "").strip()
+    if not trimmed:
+        return None
+    if trimmed.startswith("{") or trimmed.startswith("["):
+        try:
+            parsed = json.loads(trimmed)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    last_valid: Optional[Dict[str, Any]] = None
+    for line in trimmed.splitlines():
+        if not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if not data_str or data_str == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(data_str)
+            if isinstance(parsed, dict):
+                if "result" in parsed or "error" in parsed:
+                    return parsed
+                last_valid = parsed
+        except Exception:
+            continue
+    return last_valid
+
+
+def _extract_tools_list(payload: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
+    if not isinstance(payload, dict):
+        return []
+    result = payload.get("result")
+    raw_tools = result.get("tools") if isinstance(result, dict) else None
+    if not isinstance(raw_tools, list):
+        return []
+    out: List[Dict[str, str]] = []
+    for entry in raw_tools:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name").strip() if isinstance(entry.get("name"), str) else ""
+        if not name:
+            continue
+        desc = entry.get("description").strip() if isinstance(entry.get("description"), str) else ""
+        out.append({"name": name[:128], "description": desc[:280]})
+        if len(out) >= 100:
+            break
+    return out
+
+
+async def _fetch_mcp_tools_list(
+    client: httpx.AsyncClient,
+    endpoint_url: str,
+    session_id: Optional[str],
+) -> Tuple[List[Dict[str, str]], Optional[str]]:
+    headers = {"Accept": "application/json, text/event-stream"}
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
+    try:
+        try:
+            await client.post(
+                endpoint_url,
+                json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                headers=headers,
+            )
+        except Exception:
+            pass
+        resp = await client.post(
+            endpoint_url,
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers=headers,
+        )
+        if not (200 <= resp.status_code < 300):
+            return [], f"tools/list returned HTTP {resp.status_code}"
+        parsed = _parse_json_rpc_payload(resp.text[:131072])
+        if not parsed:
+            return [], "tools/list returned an unreadable payload."
+        if isinstance(parsed.get("error"), dict):
+            return [], str(parsed["error"].get("message") or "tools/list returned an RPC error.")
+        return _extract_tools_list(parsed), None
+    except Exception as exc:
+        msg = str(exc).strip() or exc.__class__.__name__
+        return [], msg[:160]
+
+
 async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
     started_at = time.monotonic()
     candidates = _build_mcp_probe_candidates(raw_url)
@@ -330,6 +433,8 @@ async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
                 if is_sse:
                     async with client.stream("GET", candidate, headers={"Accept": "text/event-stream"}) as resp:
                         status = resp.status_code
+                        body_text = ""
+                        session_id = None
                 else:
                     resp = await client.post(
                         candidate,
@@ -337,16 +442,41 @@ async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
                         headers={"Accept": "application/json, text/event-stream"},
                     )
                     status = resp.status_code
+                    body_text = resp.text[:131072] if 200 <= status < 300 else ""
+                    session_id = resp.headers.get("mcp-session-id")
                 latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
                 last_status = status
                 if 200 <= status < 300:
+                    protocol_version: Optional[str] = None
+                    server_info: Optional[Dict[str, Optional[str]]] = None
+                    tools: List[Dict[str, str]] = []
+                    tools_error: Optional[str] = None
+                    if is_sse:
+                        tools_error = "SSE endpoint reachable; switch to /mcp (Streamable HTTP) to list tools inline."
+                    else:
+                        parsed = _parse_json_rpc_payload(body_text)
+                        result = parsed.get("result") if isinstance(parsed, dict) and isinstance(parsed.get("result"), dict) else None
+                        if result and isinstance(result.get("protocolVersion"), str):
+                            protocol_version = result["protocolVersion"]
+                        raw_info = result.get("serverInfo") if result else None
+                        if isinstance(raw_info, dict) and isinstance(raw_info.get("name"), str):
+                            server_info = {
+                                "name": raw_info["name"][:128],
+                                "version": raw_info["version"][:64] if isinstance(raw_info.get("version"), str) else None,
+                            }
+                        tools, tools_error = await _fetch_mcp_tools_list(client, candidate, session_id)
+                    tools_suffix = f", {len(tools)} tools" if tools else ""
                     return {
                         "reachable": True,
                         "httpStatus": status,
                         "latencyMs": latency_ms,
                         "probedUrl": candidate,
                         "transportDetected": "sse" if is_sse else "http",
-                        "message": f"MCP endpoint responded HTTP {status} ({latency_ms}ms) at {candidate}.",
+                        "message": f"MCP endpoint responded HTTP {status} ({latency_ms}ms{tools_suffix}) at {candidate}.",
+                        "protocolVersion": protocol_version,
+                        "serverInfo": server_info,
+                        "tools": tools,
+                        "toolsError": tools_error,
                     }
                 if status in (400, 405, 406):
                     return {
@@ -356,6 +486,10 @@ async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
                         "probedUrl": candidate,
                         "transportDetected": "sse" if is_sse else "http",
                         "message": f"MCP endpoint listening (HTTP {status}, {latency_ms}ms) at {candidate}.",
+                        "protocolVersion": None,
+                        "serverInfo": None,
+                        "tools": [],
+                        "toolsError": f"Endpoint returned HTTP {status} to initialize; tools/list skipped.",
                     }
                 if status in (401, 403):
                     return {
@@ -365,6 +499,10 @@ async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
                         "probedUrl": candidate,
                         "transportDetected": "sse" if is_sse else "http",
                         "message": f"MCP endpoint requires auth (HTTP {status}) at {candidate}.",
+                        "protocolVersion": None,
+                        "serverInfo": None,
+                        "tools": [],
+                        "toolsError": "Authentication required to inspect tools/list.",
                     }
                 if status != 404:
                     last_error = f"HTTP {status} at {candidate}"
@@ -387,13 +525,44 @@ async def _probe_mcp_http_endpoint(raw_url: str) -> Dict[str, Any]:
             if last_error
             else f"No MCP endpoint found (HTTP {last_status if last_status is not None else 'none'}) at {last_url}."
         ),
+        "protocolVersion": None,
+        "serverInfo": None,
+        "tools": [],
+        "toolsError": None,
     }
+
+
+def _build_everos_mcp_entry(url: str) -> Dict[str, Any]:
+    is_sse = url.rstrip("/").endswith("/sse")
+    return {
+        "id": "mcp-everos",
+        "name": "everos",
+        "description": "Shared EverOS persistent memory & hybrid mRAG tools over HTTP/SSE.",
+        "transport": "sse" if is_sse else "http",
+        "url": url,
+        "enabled": True,
+        "category": "Memory & Knowledge",
+    }
+
+
+def _upsert_everos_mcp_server(items: List[Any], entry: Dict[str, Any]) -> List[Any]:
+    filtered = [
+        item
+        for item in items
+        if not (
+            isinstance(item, dict)
+            and (
+                item.get("id") == "mcp-everos"
+                or item.get("name") in ("everos", "everos-mcp")
+            )
+        )
+    ]
+    filtered.append(entry)
+    return filtered
 
 
 @router.post("/api/mcp/probe")
 async def probe_mcp_endpoint(request: Request) -> Any:
-    from urllib.parse import urlsplit
-
     try:
         body = await request.json()
     except Exception:
@@ -402,13 +571,9 @@ async def probe_mcp_endpoint(request: Request) -> Any:
         body = {}
 
     raw_url = body.get("url").strip() if isinstance(body.get("url"), str) else ""
-    if not raw_url:
-        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Missing MCP endpoint url."})
-    parsed = urlsplit(raw_url)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Invalid MCP endpoint URL."})
-    if parsed.username or parsed.password or _is_blocked_mcp_probe_host(parsed.hostname or ""):
-        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": "Blocked host or embedded credentials in MCP endpoint URL."})
+    ok, error = _validate_mcp_probe_url(raw_url)
+    if not ok:
+        return JSONResponse(status_code=400, content={"success": False, "reachable": False, "error": error})
 
     probe = await _probe_mcp_http_endpoint(raw_url)
     return {
@@ -416,6 +581,45 @@ async def probe_mcp_endpoint(request: Request) -> Any:
         **probe,
         "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+
+
+@router.post("/api/mcp/sync-everos")
+async def sync_everos_mcp_to_all_agents(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    raw_url = body.get("url").strip() if isinstance(body.get("url"), str) and body.get("url").strip() else os.environ.get("EVEROS_MCP_URL", _DEFAULT_EVEROS_MCP_URL).strip()
+    ok, error = _validate_mcp_probe_url(raw_url)
+    if not ok:
+        return JSONResponse(status_code=400, content={"success": False, "error": error})
+
+    try:
+        persistence = _load_persistence(request)
+        if not isinstance(persistence.get("configs"), dict):
+            persistence["configs"] = {}
+        entry = _build_everos_mcp_entry(raw_url)
+        updated_agents: List[str] = []
+        for agent_id in _SUPPORTED_EVEROS_AGENTS:
+            if not isinstance(persistence["configs"].get(agent_id), dict):
+                persistence["configs"][agent_id] = {"mcpServers": []}
+            existing = persistence["configs"][agent_id].get("mcpServers")
+            existing_list = existing if isinstance(existing, list) else []
+            persistence["configs"][agent_id]["mcpServers"] = _upsert_everos_mcp_server(existing_list, dict(entry))
+            updated_agents.append(agent_id)
+        _save_persistence(request, persistence, "mcp_sync_everos_all")
+        return {
+            "success": True,
+            "url": raw_url,
+            "transport": entry["transport"],
+            "updatedAgents": updated_agents,
+            "message": f"Synced everos-mcp ({raw_url}) to {', '.join(updated_agents)}.",
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
 
 
 @router.post("/api/mcp/install-to-agent")

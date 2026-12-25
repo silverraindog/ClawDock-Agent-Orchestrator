@@ -515,6 +515,9 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
 
   const resolveRequiredPermissionForPath = (reqPath: string, method: string): Permission | null => {
     const upper = method.toUpperCase();
+    if (upper === 'GET' && reqPath === '/api/everos/toml-config') {
+      return 'config:write';
+    }
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(upper)) return null;
     if (
       reqPath === '/api/rbac/bootstrap' ||
@@ -538,6 +541,7 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     if (reqPath.startsWith('/api/compliance')) return 'compliance:export';
     if (
       reqPath.startsWith('/api/docker') ||
+      reqPath === '/api/everos/restart' ||
       /^\/api\/agents\/[^/]+\/(start|stop|restart|exec|install)$/.test(reqPath) ||
       reqPath === '/api/agents/restart-all'
     ) {
@@ -769,6 +773,7 @@ export function createRbacStore(customDir?: string, env: NodeJS.ProcessEnv = pro
     getVisibleAgentsForTenant,
     hasPermission,
     requirePermission,
+    resolveRequiredPermissionForPath,
     enforceApiMutationRbac,
     getOperatorActorLabel,
   };

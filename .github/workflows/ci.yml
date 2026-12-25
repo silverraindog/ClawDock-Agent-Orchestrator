@@ -136,7 +136,7 @@ jobs:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
   docker-pr-build:
-    name: Build Docker Container for PR
+    name: Build Docker Containers for PR
     needs: build-and-test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -152,7 +152,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build Docker Image
+      - name: Build Orchestrator Image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -161,7 +161,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build EverOS Docker Image for PR
+      - name: Build EverOS Image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -169,6 +169,43 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build Hermes Agent Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.hermes
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build ZeroClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.zeroclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build OpenClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.openclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build PicoClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.picoclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release-guard:
     name: Detect release metadata merge
     runs-on: ubuntu-latest
@@ -305,7 +342,14 @@ jobs:
             sed -i "s/LABEL version=\".*\"/LABEL version=\"$NEW_VERSION\"/" Dockerfile
           fi
 
-          IMAGE_PATTERNS=('ghcr[.]io/silverraindog/clawdock-agent-orchestrator' 'ghcr[.]io/silverraindog/everos')
+          IMAGE_PATTERNS=(
+            'ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
+            'ghcr[.]io/silverraindog/everos'
+            'ghcr[.]io/silverraindog/clawdock-hermes'
+            'ghcr[.]io/silverraindog/clawdock-zeroclaw'
+            'ghcr[.]io/silverraindog/clawdock-openclaw'
+            'ghcr[.]io/silverraindog/clawdock-picoclaw'
+          )
           for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
             if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
               echo "Expected exactly one image matching ${IMAGE_PATTERN} in docker-compose.yml" >&2
@@ -393,6 +437,55 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # --- Agent Images Build & Push ---
+      - name: Build and Push Hermes Agent Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.hermes
+          push: true
+          tags: |
+            ghcr.io/silverraindog/clawdock-hermes:${{ env.NEW_VERSION }}
+            ghcr.io/silverraindog/clawdock-hermes:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and Push ZeroClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.zeroclaw
+          push: true
+          tags: |
+            ghcr.io/silverraindog/clawdock-zeroclaw:${{ env.NEW_VERSION }}
+            ghcr.io/silverraindog/clawdock-zeroclaw:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and Push OpenClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.openclaw
+          push: true
+          tags: |
+            ghcr.io/silverraindog/clawdock-openclaw:${{ env.NEW_VERSION }}
+            ghcr.io/silverraindog/clawdock-openclaw:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and Push PicoClaw Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.picoclaw
+          push: true
+          tags: |
+            ghcr.io/silverraindog/clawdock-picoclaw:${{ env.NEW_VERSION }}
+            ghcr.io/silverraindog/clawdock-picoclaw:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
         uses: peter-evans/create-pull-request@v8
@@ -403,8 +496,13 @@ jobs:
           delete-branch: true
           title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
-            Updates the package version and Compose image tags for the published
-            `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}` and `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}` images.
+            Updates the package version and Compose image tags for published images:
+            - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-hermes:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-zeroclaw:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-openclaw:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-picoclaw:${{ env.NEW_VERSION }}`
             This pull request will be approved and merged after publication.
 
       - name: Push Release Git Tag
@@ -419,6 +517,18 @@ jobs:
           docker buildx imagetools create \
             --tag "ghcr.io/silverraindog/everos:latest" \
             "ghcr.io/silverraindog/everos:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-hermes:latest" \
+            "ghcr.io/silverraindog/clawdock-hermes:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-zeroclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-zeroclaw:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-openclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-openclaw:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-picoclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-picoclaw:$NEW_VERSION"
 
       - name: Approve and Merge Release Metadata Pull Request
         if: steps.release-pr.outputs.pull-request-number != ''

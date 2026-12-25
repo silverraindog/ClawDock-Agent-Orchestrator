@@ -288,7 +288,7 @@ describe('EverOS v2 live proxy HTTP integration & offline fallback', () => {
     await new Promise<void>((resolve) => stubDaemon.close(() => resolve()));
     const offlineStatus = await (await fetch(`${apiOrigin}/api/everos/status`)).json();
     expect(offlineStatus.live).toBe(false);
-    expect(offlineStatus.source).toBe('local-cache');
+    expect(offlineStatus.source).toBe('offline-sample');
   });
 
   it('verifies all EverOS endpoints with latency probes, records redacted request/response gateway logs, and streams SSE events', async () => {

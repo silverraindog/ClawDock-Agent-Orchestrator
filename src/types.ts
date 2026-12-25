@@ -531,6 +531,45 @@ export interface EverOSTomlConfigResponse {
   message?: string;
 }
 
+export interface EverOSTomlDiffLine {
+  type: 'context' | 'add' | 'remove';
+  line: string;
+  oldLineNo: number | null;
+  newLineNo: number | null;
+}
+
+export interface EverOSTomlDiffResponse {
+  success: boolean;
+  path: string;
+  exists: boolean;
+  currentToml: string;
+  proposedToml: string;
+  hasChanges: boolean;
+  addedCount: number;
+  removedCount: number;
+  lines: EverOSTomlDiffLine[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+}
+
+export interface McpProbeResponse {
+  success: boolean;
+  reachable: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  probedUrl: string;
+  transportDetected: 'http' | 'sse' | null;
+  message: string;
+  protocolVersion?: string | null;
+  serverInfo?: { name: string; version: string | null } | null;
+  tools?: McpToolInfo[];
+  toolsError?: string | null;
+  checkedAt?: string;
+}
+
 export interface EverOSStats {
   status: 'healthy' | 'syncing' | 'offline';
   totalMemories: number;
@@ -538,10 +577,12 @@ export interface EverOSStats {
   consolidatedSkills: number;
   vectorEmbeddings: number;
   markdownFiles: number;
-  hybridSearchLatencyMs: number;
+  hybridSearchLatencyMs: number | null;
   diskUsageMb: number;
   activeBots: number;
   lastSyncTime: string;
+  sampleMode?: boolean;
+  source?: string;
 }
 
 export interface EverosEndpointCheckResult {

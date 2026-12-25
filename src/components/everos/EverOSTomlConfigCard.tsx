@@ -6,16 +6,20 @@ import {
   Code2,
   Copy,
   Download,
+  Eye,
   FileCode2,
   HardDrive,
   RefreshCw,
+  RotateCw,
   Save,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   EverOSTomlApiKeyStatus,
   EverOSTomlConfig,
   EverOSTomlConfigResponse,
+  EverOSTomlDiffResponse,
   EverOSTomlLogLevel,
   EverOSTomlStorageEngine,
 } from '../../types';
@@ -117,7 +121,45 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDiffing, setIsDiffing] = useState(false);
+  const [isRestarting, setIsRestarting] = useState(false);
+  const [needsRestart, setNeedsRestart] = useState(false);
+  const [diffResult, setDiffResult] = useState<EverOSTomlDiffResponse | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const buildPayload = () => {
+    const parsedAllowDirs = allowDirsText
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return activeSection === 'raw'
+      ? { mode: 'raw', rawToml, clearApiKeys }
+      : {
+          mode: 'structured',
+          config: {
+            ...tomlConfig,
+            multimodal: {
+              ...tomlConfig.multimodal,
+              file_uri_allow_dirs: parsedAllowDirs,
+            },
+          },
+          clearApiKeys,
+        };
+  };
+
+  const formatGuardError = (status: number, serverError?: string): string => {
+    if (status === 403) {
+      return serverError
+        ? `${serverError} (Check CLAWDOCK_HERMES_CLIENT_CIDRS or your RBAC role.)`
+        : 'Access denied. Check CLAWDOCK_HERMES_CLIENT_CIDRS allowlist or RBAC role.';
+    }
+    if (status === 503) {
+      return serverError
+        ? `${serverError} (Configure CLAWDOCK_HERMES_CLIENT_CIDRS to enable remote access.)`
+        : 'Endpoint disabled until CLAWDOCK_HERMES_CLIENT_CIDRS is configured.';
+    }
+    return serverError || `Request failed (HTTP ${status}).`;
+  };
 
   const applyResponse = useCallback((data: EverOSTomlConfigResponse) => {
     setTomlConfig(data.config);
@@ -139,16 +181,17 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
   const loadTomlConfig = useCallback(async () => {
     setIsLoading(true);
     setNotice(null);
+    setDiffResult(null);
     try {
       const res = await fetch('/api/everos/toml-config');
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.config) {
-        setNotice({ ok: false, text: data?.error || `Failed to load everos.toml (HTTP ${res.status}).` });
+        setNotice({ ok: false, text: formatGuardError(res.status, data?.error || `Failed to load everos.toml (HTTP ${res.status}).`) });
         return;
       }
       applyResponse(data as EverOSTomlConfigResponse);
-    } catch (err: any) {
-      setNotice({ ok: false, text: err?.message || 'Network error loading everos.toml.' });
+    } catch (err: unknown) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'Network error loading everos.toml.' });
     } finally {
       setIsLoading(false);
     }
@@ -158,48 +201,93 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
     void loadTomlConfig();
   }, [loadTomlConfig]);
 
+  const handlePreviewDiff = async () => {
+    setIsDiffing(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/everos/toml-config/diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload()),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setDiffResult(null);
+        setNotice({ ok: false, text: formatGuardError(res.status, data?.error || `Failed to compute diff (HTTP ${res.status}).`) });
+        return;
+      }
+      setDiffResult(data as EverOSTomlDiffResponse);
+    } catch (err: unknown) {
+      setDiffResult(null);
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'Network error previewing diff.' });
+    } finally {
+      setIsDiffing(false);
+    }
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     setNotice(null);
     try {
-      const parsedAllowDirs = allowDirsText
-        .split(/[\n,]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const body =
-        activeSection === 'raw'
-          ? { mode: 'raw', rawToml, clearApiKeys }
-          : {
-              mode: 'structured',
-              config: {
-                ...tomlConfig,
-                multimodal: {
-                  ...tomlConfig.multimodal,
-                  file_uri_allow_dirs: parsedAllowDirs,
-                },
-              },
-              clearApiKeys,
-            };
-
       const res = await fetch('/api/everos/toml-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(buildPayload()),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
-        setNotice({ ok: false, text: data?.error || `Failed to save everos.toml (HTTP ${res.status}).` });
+        setNotice({ ok: false, text: formatGuardError(res.status, data?.error || `Failed to save everos.toml (HTTP ${res.status}).`) });
         return;
       }
       applyResponse(data as EverOSTomlConfigResponse);
+      setDiffResult(null);
+      setNeedsRestart(true);
       setNotice({
         ok: true,
         text: data.message || `Saved everos.toml to ${data.path}.`,
       });
-    } catch (err: any) {
-      setNotice({ ok: false, text: err?.message || 'Network error saving everos.toml.' });
+    } catch (err: unknown) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'Network error saving everos.toml.' });
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRestartEverOS = async (dryRun = false) => {
+    setIsRestarting(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/everos/restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        if (res.status === 503 && !dryRun) {
+          setNotice({
+            ok: false,
+            text: formatGuardError(res.status, data?.error || 'Docker control channel unavailable.'),
+          });
+          return;
+        }
+        setNotice({
+          ok: false,
+          text: formatGuardError(res.status, data?.error || `Failed to restart EverOS (HTTP ${res.status}).`),
+        });
+        return;
+      }
+      if (!dryRun) {
+        setNeedsRestart(false);
+      }
+      setNotice({
+        ok: true,
+        text: data.message || 'EverOS restart request completed.',
+      });
+    } catch (err: unknown) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : 'Network error restarting EverOS.' });
+    } finally {
+      setIsRestarting(false);
     }
   };
 
@@ -388,6 +476,16 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
           </button>
           <button
             type="button"
+            id="everos-toml-diff-btn"
+            onClick={() => void handlePreviewDiff()}
+            disabled={isDiffing || isSaving || isLoading}
+            className="px-3 py-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            {isDiffing ? 'Diffing...' : 'Preview Diff'}
+          </button>
+          <button
+            type="button"
             id="everos-toml-save-btn"
             onClick={() => void handleSave()}
             disabled={isSaving || isLoading}
@@ -395,6 +493,20 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
           >
             <Save className="w-3.5 h-3.5" />
             {isSaving ? 'Saving...' : 'Save everos.toml'}
+          </button>
+          <button
+            type="button"
+            id="everos-toml-restart-btn"
+            onClick={() => void handleRestartEverOS(false)}
+            disabled={isRestarting}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer ${
+              needsRestart
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20'
+                : 'border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            <RotateCw className={`w-3.5 h-3.5 ${isRestarting ? 'animate-spin' : ''}`} />
+            {isRestarting ? 'Restarting...' : 'Restart EverOS'}
           </button>
         </div>
       </div>
@@ -456,6 +568,51 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
           )}
           <span>{notice.text}</span>
+        </div>
+      )}
+
+      {diffResult && (
+        <div
+          id="everos-toml-diff-panel"
+          className="rounded-xl border border-indigo-500/30 bg-slate-50 dark:bg-slate-950 overflow-hidden"
+        >
+          <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-mono">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                Diff Preview
+              </span>
+              <span className="text-emerald-700 dark:text-emerald-400">+{diffResult.addedCount}</span>
+              <span className="text-rose-700 dark:text-rose-400">-{diffResult.removedCount}</span>
+              {!diffResult.hasChanges && (
+                <span className="text-slate-500">(no changes)</span>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-label="Close diff preview"
+              onClick={() => setDiffResult(null)}
+              className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <pre className="p-3 max-h-72 overflow-auto text-[11px] font-mono leading-relaxed">
+            {diffResult.lines.map((line, idx) => (
+              <div
+                key={idx}
+                className={
+                  line.type === 'add'
+                    ? 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 px-1'
+                    : line.type === 'remove'
+                      ? 'bg-rose-500/15 text-rose-900 dark:text-rose-200 px-1'
+                      : 'text-slate-600 dark:text-slate-400 px-1'
+                }
+              >
+                {line.type === 'add' ? '+ ' : line.type === 'remove' ? '- ' : '  '}
+                {line.line}
+              </div>
+            ))}
+          </pre>
         </div>
       )}
 

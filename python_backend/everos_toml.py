@@ -436,3 +436,53 @@ def parse_raw_everos_toml(
     except Exception as exc:
         return False, f"Invalid TOML syntax: {exc}"
     return normalize_and_validate_everos_toml_config(parsed, existing, clear_api_keys)
+
+
+def compute_toml_line_diff(current_text: str, proposed_text: str) -> Dict[str, Any]:
+    """Compute a simple LCS line-by-line diff between redacted TOML previews."""
+    old_lines = current_text.replace("\r\n", "\n").split("\n")
+    new_lines = proposed_text.replace("\r\n", "\n").split("\n")
+    if old_lines and old_lines[-1] == "":
+        old_lines.pop()
+    if new_lines and new_lines[-1] == "":
+        new_lines.pop()
+
+    m, n = len(old_lines), len(new_lines)
+    dp = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m - 1, -1, -1):
+        for j in range(n - 1, -1, -1):
+            if old_lines[i] == new_lines[j]:
+                dp[i][j] = dp[i + 1][j + 1] + 1
+            else:
+                dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+
+    lines: List[Dict[str, Any]] = []
+    i = j = added_count = removed_count = 0
+    while i < m and j < n:
+        if old_lines[i] == new_lines[j]:
+            lines.append({"type": "context", "line": old_lines[i], "oldLineNo": i + 1, "newLineNo": j + 1})
+            i += 1
+            j += 1
+        elif dp[i + 1][j] >= dp[i][j + 1]:
+            lines.append({"type": "remove", "line": old_lines[i], "oldLineNo": i + 1, "newLineNo": None})
+            removed_count += 1
+            i += 1
+        else:
+            lines.append({"type": "add", "line": new_lines[j], "oldLineNo": None, "newLineNo": j + 1})
+            added_count += 1
+            j += 1
+    while i < m:
+        lines.append({"type": "remove", "line": old_lines[i], "oldLineNo": i + 1, "newLineNo": None})
+        removed_count += 1
+        i += 1
+    while j < n:
+        lines.append({"type": "add", "line": new_lines[j], "oldLineNo": None, "newLineNo": j + 1})
+        added_count += 1
+        j += 1
+
+    return {
+        "hasChanges": added_count > 0 or removed_count > 0,
+        "addedCount": added_count,
+        "removedCount": removed_count,
+        "lines": lines,
+    }
