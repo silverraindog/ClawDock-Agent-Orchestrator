@@ -166,7 +166,7 @@ class ReleaseMetadataTests(unittest.TestCase):
                              "ghcr.io/silverraindog/clawdock-zeroclaw:1.2.3")
             self.assertEqual(updated["services"]["openclaw"]["image"],
                              "ghcr.io/silverraindog/clawdock-openclaw:1.2.3")
-            self.assertEqual(updated["services"]["picoclaw"]["image"],
+            self.assertEqual(updated["services"]["picoclaw-launcher"]["image"],
                              "ghcr.io/silverraindog/clawdock-picoclaw:1.2.3")
 
             for invalid in (
