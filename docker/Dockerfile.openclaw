@@ -1,18 +1,28 @@
 FROM ghcr.io/openclaw/openclaw:latest
 
 USER root
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
 RUN if command -v apk >/dev/null 2>&1; then \
-        apk update && apk add --no-cache python3 py3-pip curl ca-certificates; \
+        apk update && apk add --no-cache python3 py3-pip git curl ca-certificates bash; \
     elif command -v apt-get >/dev/null 2>&1; then \
         apt-get update && apt-get install -y --no-install-recommends \
             python3 \
             python3-pip \
+            git \
             curl \
             ca-certificates \
+            bash \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
-RUN (python3 -m pip install --no-cache-dir --break-system-packages everos-mcp uv || pip install --no-cache-dir --break-system-packages everos-mcp uv)
+WORKDIR /tmp/everos-mcp
+RUN git clone https://github.com/tt-a1i/everos-mcp.git . && uv sync --group dev
+
+RUN mkdir -p /usr/local/bin && \
+    echo '#!/bin/sh' > /usr/local/bin/everos-mcp && \
+    echo 'exec uv run --directory /tmp/everos-mcp evermemos-mcp "$@"' >> /usr/local/bin/everos-mcp && \
+    chmod +x /usr/local/bin/everos-mcp
 
 ENV EVEROS_BASE_URL=http://everos:8888 \
     EVEROS_MCP_TRANSPORT=http \
@@ -26,4 +36,3 @@ RUN chmod +x /usr/local/bin/openclaw-entrypoint.sh
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/openclaw-entrypoint.sh"]
 CMD ["openclaw", "gateway", "--allow-unconfigured"]
-

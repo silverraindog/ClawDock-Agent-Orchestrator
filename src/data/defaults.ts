@@ -1270,6 +1270,15 @@ allowed_directories = ["/var/zeroclaw/workspace"]
 [risk_profiles.default.delegation_policy]
 mode = "allow"
 
+[risk_profiles.supervised]
+level = "supervised"
+sandbox_enabled = true
+workspace_only = true
+allowed_directories = ["/var/zeroclaw/workspace"]
+
+[risk_profiles.supervised.delegation_policy]
+mode = "strict"
+
 [runtime_profiles.default]
 agentic = true
 max_context_tokens = 64000

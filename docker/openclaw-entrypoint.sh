@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+export OPENCLAW_GATEWAY_TOKEN="${OPENCLAW_GATEWAY_TOKEN:-clawdock-dev-token}"
+
 is_mcp_running() {
     if command -v pgrep >/dev/null 2>&1; then
         pgrep -f "everos-mcp|everos_mcp" >/dev/null 2>&1

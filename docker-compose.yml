@@ -221,6 +221,7 @@ services:
       - EVEROS_MCP_HOST=0.0.0.0
       - EVEROS_MCP_PORT=8765
       - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+      - OPENCLAW_GATEWAY_TOKEN=clawdock-dev-token
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [claw-network]
