@@ -124,7 +124,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.hermes
     container_name: hermes-agent
-    command: ["/bin/sh", "-c", "if ! ps -ef 2>/dev/null | grep -E 'everos-mcp|everos_mcp' | grep -v grep >/dev/null 2>&1; then (everos-mcp || python3 -m everos_mcp || true) >/tmp/everos-mcp.log 2>&1 & fi; exec gateway run"]
+    command: [gateway, run]
     restart: unless-stopped
     env_file:
       - path: .env.hermes
