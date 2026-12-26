@@ -98,7 +98,7 @@ services:
       - "8888:8888"
     volumes:
       - /opt/bots/home/everos/data:/data/everos
-      - /opt/bots/home/everos/everos.toml:/data/everos/everos.toml
+      - /opt/bots/home/everos/data/everos.toml:/data/everos/everos.toml
     environment:
       - EVEROS_PORT=8888
       - EVEROS_STORAGE_DIR=/data/everos
