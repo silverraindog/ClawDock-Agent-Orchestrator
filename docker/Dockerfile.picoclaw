@@ -17,6 +17,12 @@ RUN (python3 -m pip install --no-cache-dir --break-system-packages everos-mcp uv
 ENV EVEROS_BASE_URL=http://everos:8888 \
     EVEROS_MCP_TRANSPORT=http \
     EVEROS_MCP_HOST=0.0.0.0 \
-    EVEROS_MCP_PORT=8765
+    EVEROS_MCP_PORT=8765 \
+    EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+
+COPY docker/picoclaw-entrypoint.sh /usr/local/bin/picoclaw-entrypoint.sh
+RUN chmod +x /usr/local/bin/picoclaw-entrypoint.sh
 
 USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/picoclaw-entrypoint.sh"]
+

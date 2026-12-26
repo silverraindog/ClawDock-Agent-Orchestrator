@@ -15,15 +15,20 @@ ClawDock provides a unified control plane and configuration studio for multi-age
 
 ---
 
-## 2. Baked-in MCP & Agent Dockerfiles
+## 2. Baked-in MCP & Dual-Process Agent Runtimes
 
-To eliminate sidecar synchronization issues, `everos-mcp` and `uv` are baked directly into dedicated custom Dockerfiles located under `/docker/`:
-- **Hermes**: `/docker/Dockerfile.hermes`
-- **ZeroClaw**: `/docker/Dockerfile.zeroclaw`
-- **OpenClaw**: `/docker/Dockerfile.openclaw`
-- **PicoClaw**: `/docker/Dockerfile.picoclaw`
+To eliminate sidecar synchronization issues, `everos-mcp` and `uv` are baked directly into dedicated custom Dockerfiles and entrypoints located under `/docker/`:
+- **Hermes**: `/docker/Dockerfile.hermes` (s6-overlay init script at `/etc/cont-init.d/99-everos-mcp.sh` and `/docker/hermes-entrypoint.sh`)
+- **ZeroClaw**: `/docker/Dockerfile.zeroclaw` (`/docker/zeroclaw-entrypoint.sh` executing `zeroclaw daemon`)
+- **OpenClaw**: `/docker/Dockerfile.openclaw` (`/docker/openclaw-entrypoint.sh` executing `openclaw gateway`)
+- **PicoClaw**: `/docker/Dockerfile.picoclaw` (`/docker/picoclaw-entrypoint.sh` executing `/entrypoint.sh` or `picoclaw-launcher`)
 
-Each container initializes its local Python/uv environment and connects directly to the EverOS MCP bridge (`http://everos:8888/mcp`).
+### Dual-Process Orchestration Architecture:
+1. **Background MCP Server**: Each container automatically launches `everos-mcp` in the background listening on `0.0.0.0:8765` (`http://127.0.0.1:8765/mcp`), bridged to `EVEROS_BASE_URL=http://everos:8888`.
+2. **Foreground Bot Execution**: After spawning the MCP process (with idempotency guards to prevent duplicate instances), the container immediately execs the agent daemon/gateway as PID 1 (or under s6 supervision for Hermes).
+3. **Internal & Cross-Container Networking**:
+   - The agent inside each container accesses EverOS tools directly via `http://127.0.0.1:8765/mcp`.
+   - Other stack services on `claw-network` can probe or interact with the agent's MCP bridge over container DNS.
 
 ---
 

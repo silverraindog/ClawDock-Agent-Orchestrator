@@ -17,4 +17,12 @@ RUN (python3 -m pip install --no-cache-dir --break-system-packages everos-mcp uv
 ENV EVEROS_BASE_URL=http://everos:8888 \
     EVEROS_MCP_TRANSPORT=http \
     EVEROS_MCP_HOST=0.0.0.0 \
-    EVEROS_MCP_PORT=8765
+    EVEROS_MCP_PORT=8765 \
+    EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+
+COPY docker/hermes-entrypoint.sh /usr/local/bin/hermes-entrypoint.sh
+RUN chmod +x /usr/local/bin/hermes-entrypoint.sh && \
+    mkdir -p /etc/cont-init.d && \
+    printf '#!/bin/sh\nif ! ps -ef 2>/dev/null | grep -E "everos-mcp|everos_mcp" | grep -v grep >/dev/null 2>&1; then\n    (everos-mcp || python3 -m everos_mcp || true) >/tmp/everos-mcp.log 2>&1 &\nfi\nexit 0\n' > /etc/cont-init.d/99-everos-mcp.sh && \
+    chmod +x /etc/cont-init.d/99-everos-mcp.sh
+

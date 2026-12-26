@@ -124,7 +124,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.hermes
     container_name: hermes-agent
-    command: gateway run
+    command: ["/bin/sh", "-c", "if ! ps -ef 2>/dev/null | grep -E 'everos-mcp|everos_mcp' | grep -v grep >/dev/null 2>&1; then (everos-mcp || python3 -m everos_mcp || true) >/tmp/everos-mcp.log 2>&1 & fi; exec gateway run"]
     restart: unless-stopped
     env_file:
       - path: .env.hermes
@@ -140,6 +140,10 @@ services:
       - HERMES_UID=${HERMES_UID:-1000}
       - HERMES_GID=${HERMES_GID:-1000}
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_MCP_TRANSPORT=http
+      - EVEROS_MCP_HOST=0.0.0.0
+      - EVEROS_MCP_PORT=8765
+      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
@@ -168,6 +172,10 @@ services:
       - SHELL=/bin/bash
       - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_MCP_TRANSPORT=http
+      - EVEROS_MCP_HOST=0.0.0.0
+      - EVEROS_MCP_PORT=8765
+      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
     networks: [claw-network]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -208,6 +216,10 @@ services:
       - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_MCP_TRANSPORT=http
+      - EVEROS_MCP_HOST=0.0.0.0
+      - EVEROS_MCP_PORT=8765
+      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [claw-network]
@@ -231,6 +243,10 @@ services:
     environment:
       - HOME=/home/picoclaw
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_MCP_TRANSPORT=http
+      - EVEROS_MCP_HOST=0.0.0.0
+      - EVEROS_MCP_PORT=8765
+      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [claw-network]

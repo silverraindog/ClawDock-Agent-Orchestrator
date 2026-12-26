@@ -248,12 +248,12 @@ installation, or channel QR binding. Use the launcher for those operations.
 ClawDock connects all four agents to a shared EverOS memory daemon and HTTP/SSE MCP bridge on `claw-network`:
 
 - **Core daemon (`everos`):** Serves the EverOS v2 API at `http://everos:8888/api/v2/*` (health check at `http://everos:8888/health`).
-- **MCP bridge (`everos-mcp`):** Runs `uvx everos-mcp` on port `8765` with:
+- **MCP bridge (`everos-mcp`):** Baked directly into all 4 agent container images (`Dockerfile.hermes`, `Dockerfile.zeroclaw`, `Dockerfile.openclaw`, `Dockerfile.picoclaw`) and runs concurrently in the background alongside each bot process on port `8765` with:
   - `EVEROS_BASE_URL=http://everos:8888`
   - `EVEROS_MCP_TRANSPORT=http`
   - `EVEROS_MCP_HOST=0.0.0.0`
   - `EVEROS_MCP_PORT=8765`
-- **Agent wiring:** `docker-compose.yml` sets `EVEROS_MCP_URL=http://everos-mcp:8765/mcp` on `clawdock-orchestrator`, `hermes`, `zeroclaw`, `openclaw`, and `picoclaw-launcher`. Default native configs register the `everos` MCP server at `http://everos-mcp:8765/mcp`. Start the bridge with `docker compose up -d everos-mcp` and re-sync agent configs so running containers pick up the endpoint.
+- **Agent wiring:** Each agent container connects to its co-located MCP bridge via `EVEROS_MCP_URL=http://127.0.0.1:8765/mcp`, while `clawdock-orchestrator` reaches EverOS at `http://everos:8888/mcp` or any agent's exposed MCP port over `claw-network`. When an agent container starts, its entrypoint wrapper launches `everos-mcp` before executing the bot daemon/gateway.
 - **`everos.toml` mount point:** Mounted on `everos` at `/opt/bots/home/everos/everos.toml:/data/everos/everos.toml` with `EVEROS_CONFIG_PATH=/data/everos/everos.toml` (and `EVEROS_CONFIG_PATH=/opt/bots/home/everos/everos.toml` on `clawdock-orchestrator` through its `/opt/bots/home` mount). Before the first `docker compose up`, create the file on the host so Docker does not create a directory instead:
 
   ```bash
