@@ -31,7 +31,7 @@ RUN git clone https://github.com/tt-a1i/everos-mcp.git /tmp/everos-mcp
 
 WORKDIR /tmp/everos-mcp
 # Install 'uv' globally via pip (Native to the Python environment)
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir --break-system-packages uv
 
 # Ensure uv's user-level application binaries end up in the path for user 1001
 ENV PATH="/home/zeroclaw/.local/bin:${PATH}"

@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install the correct open-source EverOS library package
-RUN pip install --no-cache-dir --default-timeout=100 --retries 5 everos
+RUN pip install --no-cache-dir --break-system-packages --default-timeout=100 --retries 5 everos
 
 # Explicitly expose pip/python binary pathways to ensure the executable is globally mapable
 ENV PATH="/root/.local/bin:/usr/local/bin:${PATH}"

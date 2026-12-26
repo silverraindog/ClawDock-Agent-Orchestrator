@@ -73,8 +73,8 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.
 
 # Install Python requirements
 COPY python_backend/requirements.txt ./
-RUN pip install --upgrade pip --index-url https://pypi.tuna.tsinghua.edu.cn/simple
-RUN pip install --no-cache-dir -r requirements.txt --index-url https://pypi.tuna.tsinghua.edu.cn/simple --verbose
+RUN pip install --upgrade pip --break-system-packages --index-url https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt --index-url https://pypi.tuna.tsinghua.edu.cn/simple --verbose
 
 # Copy Python backend files
 COPY python_backend/ ./
