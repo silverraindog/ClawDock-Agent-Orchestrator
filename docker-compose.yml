@@ -78,7 +78,7 @@ services:
       - CLAWDOCK_PICOCLAW_LAUNCHER_URL=http://picoclaw-launcher:18800
       - CLAWDOCK_PICOCLAW_CLIENT_CIDRS=${CLAWDOCK_PICOCLAW_CLIENT_CIDRS:-}
       - CLAWDOCK_HERMES_CLIENT_CIDRS=192.168.1.0/24
-      - EVEROS_CONFIG_PATH=/opt/bots/home/everos/everos.toml
+      - EVEROS_CONFIG_PATH=/opt/bots/home/everos/data/everos.toml
       - EVEROS_MCP_URL=http://everos:8888/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -98,7 +98,7 @@ services:
       - "8888:8888"
     volumes:
       - /opt/bots/home/everos/data:/data/everos
-      - /opt/bots/home/everos/everos.toml:/data/everos/everos.toml
+      - /opt/bots/home/everos/data/everos.toml:/data/everos/everos.toml
     environment:
       - EVEROS_PORT=8888
       - EVEROS_STORAGE_DIR=/data/everos
