@@ -177,6 +177,107 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(standaloneHtml).toContain('Environment Files');
   });
 
+  it('renders structured ZeroClaw Risk Profiles and Runtime Profiles subtabs with descriptions and dropdowns', () => {
+    const sampleForm = {
+      revision: 'abcdef1234567890',
+      agent: 'amy',
+      provider: 'ollama.home',
+      activeRiskProfile: 'yolo',
+      activeRuntimeProfile: 'unbounded',
+      riskProfiles: [
+        { name: 'yolo', description: 'High-autonomy execution with relaxed safety gates for trusted workflows.' },
+        { name: 'supervised', description: 'Acts with workspace boundaries and requires approval for risky operations.' },
+      ],
+      runtimeProfiles: [
+        { name: 'unbounded', description: 'Extended timeouts, larger context windows, and high tool-iteration ceilings.' },
+      ],
+      profiles: {
+        'ollama.home': {
+          'model.model': { label: 'Model identifier', type: 'string' as const, value: 'gemma4-soul:latest' },
+        },
+      },
+      fields: {
+        'agent.risk_profile': {
+          label: 'Active Risk Profile',
+          type: 'select' as const,
+          value: 'yolo',
+          options: ['', 'yolo', 'supervised'],
+        },
+        'risk_profiles.yolo.level': {
+          label: 'Autonomy Level',
+          type: 'select' as const,
+          value: 'full',
+          options: ['readonly', 'supervised', 'full'],
+          description: 'Controls whether the agent can only observe, requires approval, or runs autonomously.',
+        },
+        'risk_profiles.yolo.delegation_policy.mode': {
+          label: 'Delegation Policy Mode',
+          type: 'select' as const,
+          value: 'allow',
+          options: ['forbidden', 'allow'],
+        },
+        'risk_profiles.yolo.sandbox_enabled': {
+          label: 'Sandbox Enabled',
+          type: 'nullable_boolean' as const,
+          value: false,
+        },
+        'risk_profiles.yolo.sandbox_backend': {
+          label: 'Sandbox Backend',
+          type: 'select' as const,
+          value: '',
+          options: ['', 'firejail', 'landlock', 'docker'],
+        },
+        'risk_profiles.supervised.level': {
+          label: 'Autonomy Level',
+          type: 'select' as const,
+          value: 'supervised',
+          options: ['readonly', 'supervised', 'full'],
+        },
+        'runtime_profiles.unbounded.agentic': {
+          label: 'Agentic Loop',
+          type: 'boolean' as const,
+          value: true,
+        },
+        'runtime_profiles.unbounded.max_tool_iterations': {
+          label: 'Max Tool Iterations',
+          type: 'integer' as const,
+          value: 100,
+        },
+      },
+    };
+
+    const riskHtml = renderToStaticMarkup(
+      <ZeroClawSettings
+        embedded
+        initialConfigSubTab="risk_profiles"
+        initialForm={sampleForm}
+        config={DEFAULT_CONFIGS.zeroclaw}
+      />
+    );
+    expect(riskHtml).toContain('Risk Profiles');
+    expect(riskHtml).toContain('[risk_profiles.yolo]');
+    expect(riskHtml).toContain('High-autonomy execution with relaxed safety gates');
+    expect(riskHtml).toContain('[risk_profiles.supervised]');
+    expect(riskHtml).toContain('Active on amy');
+    expect(riskHtml).toContain('Full autonomy (full)');
+    expect(riskHtml).toContain('Allow delegation (allow)');
+    expect(riskHtml).toContain('Inherit global default');
+    expect(riskHtml).toContain('Firejail (firejail)');
+
+    const runtimeHtml = renderToStaticMarkup(
+      <ZeroClawSettings
+        embedded
+        initialConfigSubTab="runtime_profiles"
+        initialForm={sampleForm}
+        config={DEFAULT_CONFIGS.zeroclaw}
+      />
+    );
+    expect(runtimeHtml).toContain('[runtime_profiles.unbounded]');
+    expect(runtimeHtml).toContain('Extended timeouts, larger context windows');
+    expect(runtimeHtml).toContain('Max Tool Iterations');
+    expect(runtimeHtml).toContain('value="100"');
+  });
+
   it('auto-builds safe ZeroClaw Discord env vars, displays synced strip, and serializes [channels.discord.main] TOML safely', () => {
     const discordState = {
       ...DEFAULT_CONFIGS.zeroclaw.channels.discord,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Save, Play } from 'lucide-react';
 import { AgentFullConfig, AgentId, AgentInfo, StorageConfig } from '../types';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
@@ -8,21 +8,39 @@ import { MemoryBackendTab } from './MemoryBackendTab';
 import { ZeroClawRepair } from './ZeroClawRepair';
 
 type FieldValue = string | number | boolean | string[] | null;
+type FieldType = 'string' | 'number' | 'integer' | 'boolean' | 'nullable_boolean' | 'select' | 'strings';
+type ConfigSubTab = 'runtime' | 'risk_profiles' | 'runtime_profiles';
+
+interface ProfileMeta {
+  name: string;
+  description: string;
+}
+
 interface Field {
   label: string;
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'strings';
+  type: FieldType;
   value: FieldValue;
+  options?: string[];
+  description?: string;
+  group?: string;
 }
-interface Form {
+
+export interface ZeroClawFormPayload {
   revision: string;
   agent: string;
   provider: string;
+  activeRiskProfile?: string | null;
+  activeRuntimeProfile?: string | null;
+  riskProfiles?: ProfileMeta[];
+  runtimeProfiles?: ProfileMeta[];
   fields: Record<string, Field>;
   profiles: Record<string, Record<string, Field>>;
 }
 
 export interface ZeroClawSettingsProps {
   initialNative?: boolean;
+  initialConfigSubTab?: ConfigSubTab;
+  initialForm?: ZeroClawFormPayload | null;
   embedded?: boolean;
   config?: AgentFullConfig;
   allAgents?: AgentInfo[];
@@ -32,8 +50,147 @@ export interface ZeroClawSettingsProps {
   onOpenMemoryBackendTab?: () => void;
 }
 
+const OPTION_LABELS: Record<string, Record<string, string>> = {
+  level: {
+    readonly: 'Read-only (readonly)',
+    supervised: 'Supervised (supervised)',
+    full: 'Full autonomy (full)',
+  },
+  mode: {
+    forbidden: 'Forbidden (forbidden)',
+    allow: 'Allow delegation (allow)',
+  },
+  sandbox_backend: {
+    '': 'Inherit global',
+    firejail: 'Firejail (firejail)',
+    landlock: 'Landlock (landlock)',
+    docker: 'Docker (docker)',
+  },
+  prompt_injection_mode: {
+    '': 'Inherit global',
+    full: 'Full inline instructions (full)',
+    compact: 'Compact metadata (compact)',
+  },
+};
+
+const RISK_POLICY_KEYS = ['level', 'delegation_policy.mode', 'sandbox_enabled', 'sandbox_backend', 'sandbox_image'];
+const RISK_GUARDRAIL_KEYS = ['workspace_only', 'block_high_risk_commands', 'require_approval_for_medium_risk', 'deny_all_tools'];
+const RISK_LIST_KEYS = [
+  'allowed_commands',
+  'auto_approve',
+  'always_ask',
+  'allowed_tools',
+  'excluded_tools',
+  'allowed_roots',
+  'allowed_directories',
+  'forbidden_paths',
+  'firejail_args',
+  'shell_env_passthrough',
+];
+
+const RUNTIME_EXECUTION_KEYS = [
+  'agentic',
+  'parallel_tools',
+  'single_tool_rounds',
+  'strict_tool_parsing',
+  'deferred_builtin_tools',
+  'prompt_injection_mode',
+  'tool_dispatcher',
+  'tool_call_dedup_exempt',
+];
+const RUNTIME_LIMIT_KEYS = [
+  'agentic_timeout_secs',
+  'shell_timeout_secs',
+  'max_tool_iterations',
+  'max_context_tokens',
+  'max_history_messages',
+  'compact_context',
+  'context_compact_ratio',
+  'max_actions_per_hour',
+  'max_cost_per_day_cents',
+  'max_delegation_depth',
+  'memory_recall_limit',
+  'keep_tool_context_turns',
+  'max_system_prompt_chars',
+  'max_tool_result_chars',
+];
+
 function displayValue(field: Field): string | boolean {
-  return field.type === 'boolean' ? Boolean(field.value) : Array.isArray(field.value) ? field.value.join(', ') : String(field.value ?? '');
+  if (field.type === 'boolean') return Boolean(field.value);
+  if (field.type === 'nullable_boolean') {
+    if (field.value === true) return 'true';
+    if (field.value === false) return 'false';
+    return 'inherit';
+  }
+  if (Array.isArray(field.value)) return field.value.join(', ');
+  return String(field.value ?? '');
+}
+
+function buildInitialDraft(data: ZeroClawFormPayload): Record<string, string | boolean> {
+  return Object.fromEntries(
+    Object.entries({ ...data.fields, ...(data.profiles[data.provider] || {}) }).map(([key, field]) => [
+      key,
+      displayValue(field),
+    ])
+  );
+}
+
+function formatProfileTitle(name: string): string {
+  if (!name) return '';
+  return name
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, letter => letter.toUpperCase());
+}
+
+function formatOptionLabel(key: string, opt: string): string {
+  const leaf = key.split('.').pop() || key;
+  const known = OPTION_LABELS[leaf]?.[opt];
+  if (known) return known;
+  if (opt === '') return 'None / inherit';
+  return opt;
+}
+
+function inferRiskProfiles(data: ZeroClawFormPayload): ProfileMeta[] {
+  if (data.riskProfiles && data.riskProfiles.length > 0) return data.riskProfiles;
+  const names = new Set<string>();
+  for (const key of Object.keys(data.fields)) {
+    const match = key.match(/^risk_profiles\.([^.]+)\./);
+    if (match) names.add(match[1]);
+  }
+  return Array.from(names).map(name => ({
+    name,
+    description: `Policy settings loaded from [risk_profiles.${name}].`,
+  }));
+}
+
+function inferRuntimeProfiles(data: ZeroClawFormPayload): ProfileMeta[] {
+  if (data.runtimeProfiles && data.runtimeProfiles.length > 0) return data.runtimeProfiles;
+  const names = new Set<string>();
+  for (const key of Object.keys(data.fields)) {
+    const match = key.match(/^runtime_profiles\.([^.]+)\./);
+    if (match) names.add(match[1]);
+  }
+  return Array.from(names).map(name => ({
+    name,
+    description: `Execution limits loaded from [runtime_profiles.${name}].`,
+  }));
+}
+
+function handleTabArrowKeys<T extends string>(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  ids: T[],
+  active: T,
+  onSelect: (next: T) => void
+) {
+  if (ids.length < 2) return;
+  const idx = ids.indexOf(active);
+  if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    onSelect(ids[(idx + 1) % ids.length]);
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    onSelect(ids[(idx - 1 + ids.length) % ids.length]);
+  }
 }
 
 async function request<T>(init?: RequestInit): Promise<T> {
@@ -45,6 +202,8 @@ async function request<T>(init?: RequestInit): Promise<T> {
 
 export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
   initialNative,
+  initialConfigSubTab = 'runtime',
+  initialForm = null,
   embedded = false,
   config,
   allAgents,
@@ -54,9 +213,14 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
   onOpenMemoryBackendTab,
 }) => {
   const [view, setView] = useState<'config' | 'native' | 'memory' | 'env'>(initialNative ? 'native' : 'config');
-  const [form, setForm] = useState<Form | null>(null);
-  const [provider, setProvider] = useState('');
-  const [draft, setDraft] = useState<Record<string, string | boolean>>({});
+  const [configSubTab, setConfigSubTab] = useState<ConfigSubTab>(initialConfigSubTab);
+  const [selectedRiskProfile, setSelectedRiskProfile] = useState<string>('all');
+  const [selectedRuntimeProfile, setSelectedRuntimeProfile] = useState<string>('all');
+  const [form, setForm] = useState<ZeroClawFormPayload | null>(initialForm);
+  const [provider, setProvider] = useState<string>(initialForm?.provider || '');
+  const [draft, setDraft] = useState<Record<string, string | boolean>>(
+    () => (initialForm ? buildInitialDraft(initialForm) : {})
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -69,10 +233,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     setBusy(true);
     setError('');
     try {
-      const next = await request<Form>();
+      const next = await request<ZeroClawFormPayload>();
       setForm(next);
       setProvider(next.provider);
-      setDraft(Object.fromEntries(Object.entries({ ...next.fields, ...next.profiles[next.provider] }).map(([key, field]) => [key, displayValue(field)])));
+      setDraft(buildInitialDraft(next));
     } catch (err) {
       setForm(null);
       setError(err instanceof Error ? err.message : 'Could not load configuration.');
@@ -81,7 +245,11 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     }
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (initialForm) return;
+    void load();
+  }, [initialForm]);
+
   useEffect(() => {
     if (config?.storage) {
       setStandaloneStorage(config.storage);
@@ -97,13 +265,26 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     return () => { active = false; };
   }, [config?.storage]);
 
+  const riskProfiles = useMemo(() => (form ? inferRiskProfiles(form) : []), [form]);
+  const runtimeProfiles = useMemo(() => (form ? inferRuntimeProfiles(form) : []), [form]);
+
+  const dirtyCount = useMemo(() => {
+    if (!form) return 0;
+    let count = provider !== form.provider ? 1 : 0;
+    const allFields = { ...(form.profiles[provider] || {}), ...form.fields };
+    for (const [key, field] of Object.entries<Field>(allFields)) {
+      if (draft[key] !== displayValue(field)) count += 1;
+    }
+    return count;
+  }, [draft, form, provider]);
+
   const selectProvider = (next: string) => {
     if (!form) return;
     setProvider(next);
     setConfirmRestartPending(false);
     setDraft(previous => ({
       ...previous,
-      ...Object.fromEntries(Object.entries<Field>(form.profiles[next]).map(([key, field]) => [key, displayValue(field)])),
+      ...Object.fromEntries(Object.entries<Field>(form.profiles[next] || {}).map(([key, field]) => [key, displayValue(field)])),
     }));
   };
 
@@ -119,13 +300,17 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     setMessage('');
     try {
       const changes: Record<string, FieldValue> = {};
-      for (const [key, field] of Object.entries<Field>({ ...form.profiles[provider], ...form.fields })) {
+      const allFields = { ...(form.profiles[provider] || {}), ...form.fields };
+      for (const [key, field] of Object.entries<Field>(allFields)) {
         const input = draft[key];
         const original = displayValue(field);
         if (input === original) continue;
         if (field.type === 'boolean') changes[key] = input === true;
-        else if (field.type === 'strings') changes[key] = String(input).split(',').map(item => item.trim()).filter(Boolean);
-        else if (field.type === 'number' || field.type === 'integer') {
+        else if (field.type === 'nullable_boolean') {
+          changes[key] = input === 'true' ? true : input === 'false' ? false : null;
+        } else if (field.type === 'strings') {
+          changes[key] = String(input).split(',').map(item => item.trim()).filter(Boolean);
+        } else if (field.type === 'number' || field.type === 'integer') {
           const text = String(input).trim();
           const number = Number(text);
           if (text && (!Number.isFinite(number) || (field.type === 'integer' && !Number.isInteger(number)))) {
@@ -182,7 +367,465 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     />
   );
 
+  const renderFieldControl = (key: string, field: Field, fullWidth = false) => {
+    const isModified = draft[key] !== displayValue(field);
+    const labelText = (
+      <span className="flex items-center justify-between gap-2">
+        <span className="font-medium text-slate-800 dark:text-slate-200">{field.label}</span>
+        {isModified && <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">Modified</span>}
+      </span>
+    );
+
+    if (field.type === 'boolean') {
+      return (
+        <label
+          key={key}
+          className={`flex items-start gap-2.5 py-1 text-xs cursor-pointer ${fullWidth ? 'sm:col-span-2' : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={draft[key] === true}
+            onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.checked }))}
+            disabled={busy}
+            className="mt-0.5 h-4 w-4 accent-indigo-600 shrink-0"
+          />
+          <span className="space-y-0.5 min-w-0">
+            {labelText}
+            {field.description && (
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                {field.description}
+              </span>
+            )}
+          </span>
+        </label>
+      );
+    }
+
+    if (field.type === 'nullable_boolean') {
+      return (
+        <label key={key} className={`block space-y-1.5 text-xs ${fullWidth ? 'sm:col-span-2' : ''}`}>
+          {labelText}
+          <select
+            value={String(draft[key] ?? 'inherit')}
+            disabled={busy}
+            onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
+            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+          >
+            <option value="inherit">Inherit global default</option>
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+          </select>
+          {field.description && (
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              {field.description}
+            </span>
+          )}
+        </label>
+      );
+    }
+
+    if (field.type === 'select') {
+      const options = field.options && field.options.length > 0 ? field.options : [String(draft[key] ?? '')];
+      return (
+        <label key={key} className={`block space-y-1.5 text-xs ${fullWidth ? 'sm:col-span-2' : ''}`}>
+          {labelText}
+          <select
+            value={String(draft[key] ?? '')}
+            disabled={busy}
+            onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
+            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+          >
+            {options.map(opt => (
+              <option key={opt || '__empty__'} value={opt}>
+                {formatOptionLabel(key, opt)}
+              </option>
+            ))}
+          </select>
+          {field.description && (
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              {field.description}
+            </span>
+          )}
+        </label>
+      );
+    }
+
+    return (
+      <label key={key} className={`block space-y-1.5 text-xs ${fullWidth ? 'sm:col-span-2' : ''}`}>
+        {labelText}
+        <input
+          type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
+          step={field.type === 'number' ? 'any' : undefined}
+          min={field.type === 'integer' && key.startsWith('runtime_profiles.') ? 0 : undefined}
+          value={String(draft[key] ?? '')}
+          onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
+          disabled={busy}
+          placeholder={field.type === 'strings' ? 'Comma-separated values' : field.type === 'integer' || field.type === 'number' ? 'Inherit default' : undefined}
+          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 tabular-nums"
+        />
+        {field.description ? (
+          <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+            {field.description}
+            {field.type === 'strings' ? ' Separate entries with commas.' : ''}
+          </span>
+        ) : field.type === 'strings' ? (
+          <span className="block text-[11px] text-slate-500 dark:text-slate-400">Comma-separated values</span>
+        ) : null}
+      </label>
+    );
+  };
+
+  const renderRuntimeSection = (data: ZeroClawFormPayload) => {
+    const modelEntries = Object.entries<Field>(data.profiles[provider] || {});
+    const agentEntries = Object.entries<Field>(data.fields).filter(([key]) => key.startsWith('agent.'));
+    const channelEntries = Object.entries<Field>(data.fields).filter(([key]) => key.startsWith('channel.'));
+    const legacyOtherEntries = Object.entries<Field>(data.fields).filter(
+      ([key]) =>
+        !key.startsWith('agent.') &&
+        !key.startsWith('channel.') &&
+        !key.startsWith('risk_profiles.') &&
+        !key.startsWith('runtime_profiles.')
+    );
+
+    return (
+      <div className="space-y-6">
+        <section className="space-y-4">
+          <div className="space-y-0.5">
+            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Model &amp; Provider Profile</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Select the active provider alias from <code className="font-mono text-slate-600 dark:text-slate-300">[providers.models.*]</code> and adjust inference settings.
+            </p>
+          </div>
+          <label className="block space-y-1.5 text-xs max-w-sm">
+            <span className="block font-medium text-slate-800 dark:text-slate-200">Provider Profile</span>
+            <select
+              value={provider}
+              disabled={busy}
+              onChange={event => selectProvider(event.target.value)}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+            >
+              {Object.keys(data.profiles).map(name => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {modelEntries.map(([key, field]) => renderFieldControl(key, field))}
+          </div>
+        </section>
+
+        {agentEntries.length > 0 && (
+          <section className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="space-y-0.5">
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Assigned Profiles</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Choose which risk and runtime profiles <code className="font-mono text-slate-600 dark:text-slate-300">[agents.{data.agent}]</code> uses.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {agentEntries.map(([key, field]) => renderFieldControl(key, field))}
+            </div>
+          </section>
+        )}
+
+        {(channelEntries.length > 0 || legacyOtherEntries.length > 0) && (
+          <section className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="space-y-0.5">
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Linked Channels</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Enable or constrain messaging channels linked to this agent in <code className="font-mono text-slate-600 dark:text-slate-300">config.toml</code>.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {channelEntries.map(([key, field]) => renderFieldControl(key, field))}
+              {legacyOtherEntries.map(([key, field]) => renderFieldControl(key, field))}
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  };
+
+  const renderRiskProfilesSection = (data: ZeroClawFormPayload) => {
+    if (riskProfiles.length === 0) {
+      return (
+        <div className="py-8 text-center space-y-2">
+          <h4 className="text-sm font-semibold text-slate-900 dark:text-white">No Risk Profiles Found</h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Add a <code className="font-mono text-slate-700 dark:text-slate-300">[risk_profiles.supervised]</code> or <code className="font-mono text-slate-700 dark:text-slate-300">[risk_profiles.yolo]</code> section in Native <code className="font-mono text-slate-700 dark:text-slate-300">config.toml</code>, then reload the live form.
+          </p>
+        </div>
+      );
+    }
+
+    const activeSelection = selectedRiskProfile !== 'all' && riskProfiles.some(p => p.name === selectedRiskProfile)
+      ? selectedRiskProfile
+      : 'all';
+    const visibleProfiles = activeSelection === 'all'
+      ? riskProfiles
+      : riskProfiles.filter(p => p.name === activeSelection);
+    const tabIds = ['all', ...riskProfiles.map(p => p.name)];
+    const activeAssigned = String(draft['agent.risk_profile'] ?? data.activeRiskProfile ?? '');
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Risk Profiles</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Autonomy levels, sandbox isolation, delegation rules, and command/tool guardrails per profile.
+            </p>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Risk profile sections"
+            onKeyDown={event => handleTabArrowKeys(event, tabIds, activeSelection, setSelectedRiskProfile)}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSelection === 'all'}
+              onClick={() => setSelectedRiskProfile('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSelection === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              All ({riskProfiles.length})
+            </button>
+            {riskProfiles.map(profile => {
+              const selected = activeSelection === profile.name;
+              return (
+                <button
+                  key={profile.name}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setSelectedRiskProfile(profile.name)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selected
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {formatProfileTitle(profile.name)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          {visibleProfiles.map((profile, idx) => {
+            const prefix = `risk_profiles.${profile.name}.`;
+            const policyEntries = RISK_POLICY_KEYS
+              .map(sub => [`${prefix}${sub}`, data.fields[`${prefix}${sub}`]] as const)
+              .filter((pair): pair is [string, Field] => Boolean(pair[1]));
+            const guardrailEntries = RISK_GUARDRAIL_KEYS
+              .map(sub => [`${prefix}${sub}`, data.fields[`${prefix}${sub}`]] as const)
+              .filter((pair): pair is [string, Field] => Boolean(pair[1]));
+            const listEntries = RISK_LIST_KEYS
+              .map(sub => [`${prefix}${sub}`, data.fields[`${prefix}${sub}`]] as const)
+              .filter((pair): pair is [string, Field] => Boolean(pair[1]));
+            const isAssigned = activeAssigned === profile.name;
+
+            return (
+              <section key={profile.name} className={idx === 0 ? 'space-y-5' : 'pt-6 space-y-5'}>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                    <h5 className="text-base font-semibold text-slate-900 dark:text-white tracking-tight">
+                      {formatProfileTitle(profile.name)}
+                    </h5>
+                    <code className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                      [risk_profiles.{profile.name}]
+                    </code>
+                    {isAssigned && (
+                      <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        · Active on {data.agent}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{profile.description}</p>
+                </div>
+
+                {policyEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Policy &amp; Sandbox
+                    </h6>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {policyEntries.map(([key, field]) => renderFieldControl(key, field))}
+                    </div>
+                  </div>
+                )}
+
+                {guardrailEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Guardrails
+                    </h6>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {guardrailEntries.map(([key, field]) => renderFieldControl(key, field))}
+                    </div>
+                  </div>
+                )}
+
+                {listEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Command, Tool &amp; Path Lists
+                    </h6>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {listEntries.map(([key, field]) => renderFieldControl(key, field))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderRuntimeProfilesSection = (data: ZeroClawFormPayload) => {
+    if (runtimeProfiles.length === 0) {
+      return (
+        <div className="py-8 text-center space-y-2">
+          <h4 className="text-sm font-semibold text-slate-900 dark:text-white">No Runtime Profiles Found</h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Add a <code className="font-mono text-slate-700 dark:text-slate-300">[runtime_profiles.default]</code> or <code className="font-mono text-slate-700 dark:text-slate-300">[runtime_profiles.unbounded]</code> section in Native <code className="font-mono text-slate-700 dark:text-slate-300">config.toml</code>, then reload the live form.
+          </p>
+        </div>
+      );
+    }
+
+    const activeSelection = selectedRuntimeProfile !== 'all' && runtimeProfiles.some(p => p.name === selectedRuntimeProfile)
+      ? selectedRuntimeProfile
+      : 'all';
+    const visibleProfiles = activeSelection === 'all'
+      ? runtimeProfiles
+      : runtimeProfiles.filter(p => p.name === activeSelection);
+    const tabIds = ['all', ...runtimeProfiles.map(p => p.name)];
+    const activeAssigned = String(draft['agent.runtime_profile'] ?? data.activeRuntimeProfile ?? '');
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">Runtime Profiles</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Agentic loop behavior, context limits, timeouts, and tool-iteration ceilings per profile.
+            </p>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Runtime profile sections"
+            onKeyDown={event => handleTabArrowKeys(event, tabIds, activeSelection, setSelectedRuntimeProfile)}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSelection === 'all'}
+              onClick={() => setSelectedRuntimeProfile('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSelection === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              All ({runtimeProfiles.length})
+            </button>
+            {runtimeProfiles.map(profile => {
+              const selected = activeSelection === profile.name;
+              return (
+                <button
+                  key={profile.name}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setSelectedRuntimeProfile(profile.name)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selected
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {formatProfileTitle(profile.name)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          {visibleProfiles.map((profile, idx) => {
+            const prefix = `runtime_profiles.${profile.name}.`;
+            const execEntries = RUNTIME_EXECUTION_KEYS
+              .map(sub => [`${prefix}${sub}`, data.fields[`${prefix}${sub}`]] as const)
+              .filter((pair): pair is [string, Field] => Boolean(pair[1]));
+            const limitEntries = RUNTIME_LIMIT_KEYS
+              .map(sub => [`${prefix}${sub}`, data.fields[`${prefix}${sub}`]] as const)
+              .filter((pair): pair is [string, Field] => Boolean(pair[1]));
+            const isAssigned = activeAssigned === profile.name;
+
+            return (
+              <section key={profile.name} className={idx === 0 ? 'space-y-5' : 'pt-6 space-y-5'}>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                    <h5 className="text-base font-semibold text-slate-900 dark:text-white tracking-tight">
+                      {formatProfileTitle(profile.name)}
+                    </h5>
+                    <code className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                      [runtime_profiles.{profile.name}]
+                    </code>
+                    {isAssigned && (
+                      <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        · Active on {data.agent}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{profile.description}</p>
+                </div>
+
+                {execEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Execution &amp; Tool Behavior
+                    </h6>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {execEntries.map(([key, field]) => renderFieldControl(key, field))}
+                    </div>
+                  </div>
+                )}
+
+                {limitEntries.length > 0 && (
+                  <div className="space-y-3">
+                    <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Limits, Context &amp; Budgets
+                    </h6>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {limitEntries.map(([key, field]) => renderFieldControl(key, field))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const activeView = embedded ? (view === 'memory' ? 'memory' : 'config') : view;
+  const configSubTabItems: Array<{ id: ConfigSubTab; label: string; count?: number }> = [
+    { id: 'runtime', label: 'Model & Channels' },
+    { id: 'risk_profiles', label: 'Risk Profiles', count: form ? riskProfiles.length : undefined },
+    { id: 'runtime_profiles', label: 'Runtime Profiles', count: form ? runtimeProfiles.length : undefined },
+  ];
 
   return (
     <div className="space-y-4">
@@ -217,10 +860,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
             </div>
           </div>
           <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-            <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'config' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Configuration</button>
-            <button type="button" onClick={() => setView('memory')} aria-pressed={view === 'memory'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'memory' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Memory Backend</button>
-            <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'native' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Native (config.toml)</button>
-            <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${view === 'env' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Environment Files</button>
+            <button type="button" onClick={() => setView('config')} aria-pressed={view === 'config'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${view === 'config' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Configuration</button>
+            <button type="button" onClick={() => setView('memory')} aria-pressed={view === 'memory'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${view === 'memory' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Memory Backend</button>
+            <button type="button" onClick={() => setView('native')} aria-pressed={view === 'native'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${view === 'native' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Native (config.toml)</button>
+            <button type="button" onClick={() => setView('env')} aria-pressed={view === 'env'} className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${view === 'env' ? 'bg-indigo-600 text-white' : 'bg-white/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'}`}>Environment Files</button>
           </div>
         </>
       )}
@@ -244,7 +887,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   type="button"
                   onClick={() => setView('config')}
                   aria-pressed={false}
-                  className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white cursor-pointer"
+                  className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Runtime Profile
                 </button>
@@ -253,7 +896,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   data-testid="zeroclaw-settings-memory-backend-btn"
                   onClick={() => setView('memory')}
                   aria-pressed={true}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs text-white cursor-pointer"
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Memory Backend ({resolvedStorage.memoryBackend})
                 </button>
@@ -261,7 +904,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   <button
                     type="button"
                     onClick={onOpenMemoryBackendTab}
-                    className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 cursor-pointer"
+                    className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Full Memory Tab
                   </button>
@@ -272,12 +915,12 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
           {renderEmbeddedMemoryBackend()}
         </div>
       ) : (
-        <div className="space-y-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-5">
+        <div className="space-y-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">ZeroClaw Runtime Profile Fields</h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                Inspect and save live ZeroClaw TOML profile settings; secrets and unshown sections remain untouched.
+                Inspect and save live ZeroClaw TOML sections; secrets and unshown tables remain untouched.
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -287,7 +930,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     type="button"
                     onClick={() => setView('config')}
                     aria-pressed={true}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs text-white cursor-pointer"
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs text-white whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Runtime Profile
                   </button>
@@ -296,7 +939,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     data-testid="zeroclaw-settings-memory-backend-btn"
                     onClick={() => setView('memory')}
                     aria-pressed={false}
-                    className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white cursor-pointer"
+                    className="rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Memory Backend ({resolvedStorage.memoryBackend})
                   </button>
@@ -304,7 +947,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     <button
                       type="button"
                       onClick={onOpenMemoryBackendTab}
-                      className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 cursor-pointer"
+                      className="rounded-lg border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Full Memory Tab
                     </button>
@@ -347,65 +990,93 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
 
           {confirmRestartPending && (
             <div className="rounded-xl border border-amber-500/35 bg-amber-50 dark:bg-amber-950/25 p-3 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-800 dark:text-amber-200">
-              <span>Click the restart button again to save these profile changes and restart ZeroClaw.</span>
+              <span>Click the restart button again to save these changes and restart ZeroClaw.</span>
               <button
                 type="button"
                 onClick={() => setConfirmRestartPending(false)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Cancel
               </button>
             </div>
           )}
 
-          {form && (
-            <>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
-                <span>Agent: <strong className="text-slate-800 dark:text-slate-200 font-mono">{form.agent}</strong></span>
-                <span aria-hidden="true">·</span>
-                <span>Revision: <code className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">{form.revision.slice(0, 12)}</code></span>
-              </div>
-              <label className="block space-y-1.5 text-xs text-slate-700 dark:text-slate-300 max-w-sm">
-                <span className="block font-semibold">Provider Profile</span>
-                <select
-                  value={provider}
-                  disabled={busy}
-                  onChange={event => selectProvider(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                >
-                  {Object.keys(form.profiles).map(name => <option key={name} value={name}>{name}</option>)}
-                </select>
-              </label>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {Object.entries<Field>({ ...form.profiles[provider], ...form.fields }).map(([key, field]) => (
-                  <label key={key} className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
-                    <span className="block font-medium">{field.label}</span>
-                    {field.type === 'boolean' ? (
-                      <span className="inline-flex items-center gap-2 pt-1">
-                        <input
-                          type="checkbox"
-                          checked={draft[key] === true}
-                          onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.checked }))}
-                          disabled={busy}
-                          className="h-4 w-4 accent-indigo-500"
-                        />
-                        <span className="text-slate-600 dark:text-slate-400">{draft[key] === true ? 'Enabled' : 'Disabled'}</span>
-                      </span>
-                    ) : (
-                      <input
-                        type={field.type === 'number' || field.type === 'integer' ? 'number' : 'text'}
-                        step={field.type === 'number' ? 'any' : undefined}
-                        value={String(draft[key] ?? '')}
-                        onChange={event => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
-                        disabled={busy}
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                      />
+          {/* TOML Section Subtabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
+            <div
+              role="tablist"
+              aria-label="ZeroClaw TOML sections"
+              onKeyDown={event =>
+                handleTabArrowKeys(
+                  event,
+                  configSubTabItems.map(item => item.id),
+                  configSubTab,
+                  setConfigSubTab
+                )
+              }
+              className="flex flex-wrap items-center gap-1 -mb-px"
+            >
+              {configSubTabItems.map(item => {
+                const active = configSubTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setConfigSubTab(item.id)}
+                    className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 dark:border-indigo-400'
+                        : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.count !== undefined && (
+                      <span className="ml-1.5 font-mono text-[11px] opacity-75 tabular-nums">{item.count}</span>
                     )}
-                    {field.type === 'strings' && <span className="block text-[11px] text-slate-500">Comma-separated IDs</span>}
-                  </label>
-                ))}
+                  </button>
+                );
+              })}
+            </div>
+            {form && (
+              <div className="flex flex-wrap items-center gap-3 pb-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  Agent: <strong className="text-slate-800 dark:text-slate-200 font-mono">{form.agent}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Revision: <code className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">{form.revision.slice(0, 12)}</code>
+                </span>
+                {dirtyCount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-amber-600 dark:text-amber-400 tabular-nums">
+                      {dirtyCount} unsaved {dirtyCount === 1 ? 'change' : 'changes'}
+                    </span>
+                  </>
+                )}
               </div>
-            </>
+            )}
+          </div>
+
+          {!form ? (
+            <div className="py-6 text-center space-y-1.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {busy ? 'Loading live ZeroClaw configuration…' : 'Live ZeroClaw form has not loaded yet.'}
+              </p>
+              {!busy && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Click Reload Live Form once ZeroClaw is running to edit Model, Channels, Risk Profiles, and Runtime Profiles.
+                </p>
+              )}
+            </div>
+          ) : configSubTab === 'risk_profiles' ? (
+            renderRiskProfilesSection(form)
+          ) : configSubTab === 'runtime_profiles' ? (
+            renderRuntimeProfilesSection(form)
+          ) : (
+            renderRuntimeSection(form)
           )}
         </div>
       )}
@@ -422,4 +1093,3 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     </div>
   );
 };
-

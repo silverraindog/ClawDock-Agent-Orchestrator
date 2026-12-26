@@ -264,6 +264,110 @@ _CHANNEL_FIELDS = {
     "discord": {"enabled": ("boolean", "Enabled"), "guild_ids": ("strings", "Guild IDs")},
     "slack": {"enabled": ("boolean", "Enabled")},
 }
+_RISK_PROFILE_FIELDS = {
+    "level": ("select", "Autonomy Level", ["readonly", "supervised", "full"], "Controls whether the agent can only observe, requires approval, or runs autonomously."),
+    "sandbox_enabled": ("nullable_boolean", "Sandbox Enabled", None, "Override global sandbox setting for this profile (Inherit uses global default)."),
+    "sandbox_backend": ("select", "Sandbox Backend", ["", "firejail", "landlock", "docker"], "Sandbox isolation driver. Blank inherits the global backend."),
+    "sandbox_image": ("string", "Sandbox Image", None, "Container image tag or digest when sandbox_backend is docker."),
+    "workspace_only": ("boolean", "Workspace Only", None, "Restrict filesystem access to workspace-relative paths."),
+    "block_high_risk_commands": ("boolean", "Block High-Risk Commands", None, "Block high-risk shell commands even when allowlisted."),
+    "require_approval_for_medium_risk": ("boolean", "Approve Medium-Risk Actions", None, "Require human approval before executing medium-risk operations."),
+    "deny_all_tools": ("boolean", "Deny All Tools", None, "Explicitly block every built-in, MCP, and skill tool under this profile."),
+    "delegation_policy.mode": ("select", "Delegation Policy Mode", ["forbidden", "allow"], "Whether agents using this profile may delegate work to other agents."),
+    "allowed_commands": ("strings", "Allowed Commands", None, "Executable allowlist for shell execution (* permits all)."),
+    "allowed_roots": ("strings", "Allowed Roots", None, "Extra directory roots the agent may access."),
+    "allowed_directories": ("strings", "Allowed Directories (Legacy)", None, "Legacy directory allowlist retained when already present in config.toml."),
+    "allowed_tools": ("strings", "Allowed Tools", None, "Closed tool allowlist (empty leaves built-ins unrestricted unless deny_all_tools is true)."),
+    "excluded_tools": ("strings", "Excluded Tools", None, "Tools blocked from non-CLI channels and delegated runs (including MCP tools)."),
+    "auto_approve": ("strings", "Auto-Approve Tools", None, "Tools that never prompt for approval (* approves all)."),
+    "always_ask": ("strings", "Always Ask Tools", None, "Tools that always prompt for approval under this profile."),
+    "forbidden_paths": ("strings", "Forbidden Paths", None, "Explicit filesystem path denylist."),
+    "firejail_args": ("strings", "Firejail Args", None, "Extra arguments passed to firejail when sandbox_backend is firejail."),
+    "shell_env_passthrough": ("strings", "Shell Env Passthrough", None, "Environment variable names forwarded to shell subprocesses."),
+}
+_RISK_PROFILE_LEGACY_ONLY = {"allowed_directories"}
+
+_RUNTIME_PROFILE_FIELDS = {
+    "agentic": ("boolean", "Agentic Loop", None, "Enable multi-step tool-calling agentic execution."),
+    "agentic_timeout_secs": ("integer", "Agentic Timeout (s)", None, "Maximum duration in seconds for an agentic run."),
+    "parallel_tools": ("nullable_boolean", "Parallel Tools", None, "Execute independent tool calls concurrently (Inherit uses global default)."),
+    "single_tool_rounds": ("nullable_boolean", "Single Tool Rounds", None, "Request one native tool call per provider turn when supported."),
+    "strict_tool_parsing": ("boolean", "Strict Tool Parsing", None, "Reject malformed tool-call payloads instead of recovering loosely."),
+    "deferred_builtin_tools": ("boolean", "Deferred Built-In Tools", None, "Register built-in tools lazily on demand."),
+    "compact_context": ("nullable_boolean", "Compact Context", None, "Use compact context formatting (Inherit uses global default)."),
+    "context_compact_ratio": ("number", "Context Compact Ratio", None, "Fraction of context capacity that triggers proactive trimming (0 to 1)."),
+    "max_context_tokens": ("integer", "Max Context Tokens", None, "Token cap before history trimming (0 disables proactive trimming)."),
+    "max_history_messages": ("integer", "Max History Messages", None, "Retained session history limit (blank inherits default of 50)."),
+    "max_tool_iterations": ("integer", "Max Tool Iterations", None, "Maximum tool-call iterations per run (0 inherits global default)."),
+    "max_actions_per_hour": ("integer", "Max Actions / Hour", None, "Per-sender hourly action budget."),
+    "max_cost_per_day_cents": ("integer", "Max Cost / Day (cents)", None, "Daily spend ceiling in cents (0 inherits global limit)."),
+    "max_delegation_depth": ("integer", "Max Delegation Depth", None, "Maximum recursion depth for delegated subagents (0 inherits default)."),
+    "shell_timeout_secs": ("integer", "Shell Timeout (s)", None, "Shell subprocess timeout in seconds (0 inherits global timeout)."),
+    "memory_recall_limit": ("integer", "Memory Recall Limit", None, "Max memory entries injected per turn (0 for unlimited)."),
+    "keep_tool_context_turns": ("integer", "Keep Tool Context Turns", None, "Prior completed turns retaining full tool-call rows."),
+    "max_system_prompt_chars": ("integer", "Max System Prompt Chars", None, "Character cap for assembled system prompts."),
+    "max_tool_result_chars": ("integer", "Max Tool Result Chars", None, "Character cap for individual tool outputs."),
+    "prompt_injection_mode": ("select", "Skills Prompt Mode", ["", "full", "compact"], "How skills are injected into the system prompt. Blank inherits global setting."),
+    "tool_dispatcher": ("string", "Tool Dispatcher", None, "Tool dispatch strategy (e.g. auto). Blank inherits global default."),
+    "tool_call_dedup_exempt": ("strings", "Tool Dedup Exempt", None, "Tools exempt from within-turn duplicate-call checks."),
+}
+
+_KNOWN_RISK_PROFILE_DESCRIPTIONS = {
+    "default": "Balanced safety-first guardrails for general everyday tasks.",
+    "supervised": "Acts with workspace boundaries and requires approval for risky operations.",
+    "yolo": "High-autonomy execution with relaxed safety gates for trusted workflows.",
+    "unbounded": "Unrestricted autonomy profile with minimal command or path constraints.",
+    "readonly": "Observation-only profile that prevents mutating or executing actions.",
+}
+
+_KNOWN_RUNTIME_PROFILE_DESCRIPTIONS = {
+    "default": "Standard execution budgets, history limits, and tool loop pacing.",
+    "unbounded": "Extended timeouts, larger context windows, and high tool-iteration ceilings.",
+    "compact": "Tighter history retention and smaller context budgets for fast responses.",
+}
+
+
+def _describe_risk_profile(name: str, table: dict) -> str:
+    preset = _KNOWN_RISK_PROFILE_DESCRIPTIONS.get(name.lower())
+    if preset:
+        return preset
+    level = table.get("level")
+    sandbox = table.get("sandbox_enabled")
+    parts = [f"Custom risk profile '{name}'"]
+    if isinstance(level, str) and level:
+        parts.append(f"autonomy: {level}")
+    if isinstance(sandbox, bool):
+        parts.append("sandboxed" if sandbox else "unsandboxed")
+    return " · ".join(parts)
+
+
+def _describe_runtime_profile(name: str, table: dict) -> str:
+    preset = _KNOWN_RUNTIME_PROFILE_DESCRIPTIONS.get(name.lower())
+    if preset:
+        return preset
+    parts = [f"Custom runtime profile '{name}'"]
+    if isinstance(table.get("agentic"), bool):
+        parts.append("agentic" if table["agentic"] else "single-turn")
+    if isinstance(table.get("max_tool_iterations"), int) and table["max_tool_iterations"] > 0:
+        parts.append(f"up to {table['max_tool_iterations']} tool iterations")
+    return " · ".join(parts)
+
+
+def _options_with_current(options: list | None, current: Any) -> list | None:
+    if options is None:
+        return None
+    result = list(options)
+    if isinstance(current, str) and current not in result:
+        result.append(current)
+    return result
+
+
+_RISK_PROFILE_BOOL_DEFAULTS = {
+    "workspace_only": True,
+    "block_high_risk_commands": True,
+    "require_approval_for_medium_risk": True,
+    "deny_all_tools": False,
+}
 
 
 def _form_document(content: bytes) -> tuple:
@@ -291,7 +395,7 @@ def _form_document(content: bytes) -> tuple:
     if not isinstance(profile, dict):
         raise RepairError("The agent's model provider profile is malformed; use repair preview.", 409)
 
-    fields = {}
+    fields: Dict[str, Dict[str, Any]] = {}
     for key, (kind, label) in _MODEL_FIELDS.items():
         fields[f"model.{key}"] = {"label": label, "type": kind, "value": profile.get(key)}
     channel_refs = agent.get("channels", [])
@@ -319,6 +423,95 @@ def _form_document(content: bytes) -> tuple:
                 "label": f"{channel_type.title()} {label}", "type": kind,
                 "value": channel.get(key, default),
             }
+
+    risk_profiles = document.get("risk_profiles", {})
+    risk_profile_names = []
+    if isinstance(risk_profiles, dict):
+        for rp_name, rp in risk_profiles.items():
+            if not isinstance(rp, dict) or "." in rp_name:
+                continue
+            risk_profile_names.append(rp_name)
+            for key, (kind, label, options, description) in _RISK_PROFILE_FIELDS.items():
+                if key in _RISK_PROFILE_LEGACY_ONLY and key not in rp:
+                    continue
+                if "." in key:
+                    sub, subkey = key.split(".")
+                    sub_dict = rp.get(sub, {})
+                    val = sub_dict.get(subkey) if isinstance(sub_dict, dict) else None
+                else:
+                    val = rp.get(key)
+                if kind == "strings":
+                    norm_val: Any = val if isinstance(val, list) else []
+                elif kind == "boolean":
+                    norm_val = bool(val) if val is not None else _RISK_PROFILE_BOOL_DEFAULTS.get(key, False)
+                elif kind == "nullable_boolean":
+                    norm_val = val if isinstance(val, bool) else None
+                else:
+                    norm_val = val if val is not None else ""
+                entry: Dict[str, Any] = {
+                    "label": label,
+                    "type": kind,
+                    "value": norm_val,
+                    "description": description,
+                    "group": f"risk_profiles.{rp_name}",
+                }
+                resolved_opts = _options_with_current(options, norm_val)
+                if resolved_opts is not None:
+                    entry["options"] = resolved_opts
+                fields[f"risk_profiles.{rp_name}.{key}"] = entry
+
+    runtime_profiles = document.get("runtime_profiles", {})
+    runtime_profile_names = []
+    if isinstance(runtime_profiles, dict):
+        for rt_name, rt in runtime_profiles.items():
+            if not isinstance(rt, dict) or "." in rt_name:
+                continue
+            runtime_profile_names.append(rt_name)
+            for key, (kind, label, options, description) in _RUNTIME_PROFILE_FIELDS.items():
+                val = rt.get(key)
+                if kind == "strings":
+                    norm_val = val if isinstance(val, list) else []
+                elif kind == "boolean":
+                    norm_val = bool(val) if val is not None else False
+                elif kind == "nullable_boolean":
+                    norm_val = val if isinstance(val, bool) else None
+                elif kind in ("integer", "number"):
+                    norm_val = val if val is not None else None
+                else:
+                    norm_val = val if val is not None else ""
+                entry = {
+                    "label": label,
+                    "type": kind,
+                    "value": norm_val,
+                    "description": description,
+                    "group": f"runtime_profiles.{rt_name}",
+                }
+                resolved_opts = _options_with_current(options, norm_val)
+                if resolved_opts is not None:
+                    entry["options"] = resolved_opts
+                fields[f"runtime_profiles.{rt_name}.{key}"] = entry
+
+    if risk_profile_names:
+        current_rp = agent.get("risk_profile") if isinstance(agent.get("risk_profile"), str) else ""
+        fields["agent.risk_profile"] = {
+            "label": "Active Risk Profile",
+            "type": "select",
+            "value": current_rp,
+            "options": _options_with_current([""] + risk_profile_names, current_rp),
+            "description": "Risk profile applied to this agent.",
+            "group": "agent",
+        }
+    if runtime_profile_names:
+        current_rt = agent.get("runtime_profile") if isinstance(agent.get("runtime_profile"), str) else ""
+        fields["agent.runtime_profile"] = {
+            "label": "Active Runtime Profile",
+            "type": "select",
+            "value": current_rt,
+            "options": _options_with_current([""] + runtime_profile_names, current_rt),
+            "description": "Runtime execution profile applied to this agent.",
+            "group": "agent",
+        }
+
     return document, agent_name, reference, fields
 
 
@@ -336,9 +529,33 @@ def form() -> Dict[str, Any]:
                 f"model.{key}": {"label": label, "type": kind, "value": profile.get(key)}
                 for key, (kind, label) in _MODEL_FIELDS.items()
             }
-    return {"revision": hashlib.sha256(content).hexdigest(), "agent": agent, "provider": provider,
-            "fields": {key: value for key, value in fields.items() if not key.startswith("model.")},
-            "profiles": profiles}
+
+    risk_meta = []
+    risk_profiles = document.get("risk_profiles", {})
+    if isinstance(risk_profiles, dict):
+        for rp_name, rp in risk_profiles.items():
+            if isinstance(rp, dict) and "." not in rp_name:
+                risk_meta.append({"name": rp_name, "description": _describe_risk_profile(rp_name, rp)})
+
+    runtime_meta = []
+    runtime_profiles = document.get("runtime_profiles", {})
+    if isinstance(runtime_profiles, dict):
+        for rt_name, rt in runtime_profiles.items():
+            if isinstance(rt, dict) and "." not in rt_name:
+                runtime_meta.append({"name": rt_name, "description": _describe_runtime_profile(rt_name, rt)})
+
+    agent_table = document["agents"][agent]
+    return {
+        "revision": hashlib.sha256(content).hexdigest(),
+        "agent": agent,
+        "provider": provider,
+        "activeRiskProfile": agent_table.get("risk_profile") if isinstance(agent_table, dict) else None,
+        "activeRuntimeProfile": agent_table.get("runtime_profile") if isinstance(agent_table, dict) else None,
+        "riskProfiles": risk_meta,
+        "runtimeProfiles": runtime_meta,
+        "fields": {key: value for key, value in fields.items() if not key.startswith("model.")},
+        "profiles": profiles,
+    }
 
 
 def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: str | None = None) -> Dict[str, str]:
@@ -363,23 +580,54 @@ def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: st
     for key, value in changes.items():
         if key not in fields:
             raise RepairError(f"Unsupported ZeroClaw field: {key}")
-        kind = fields[key]["type"]
+        meta = fields[key]
+        kind = meta["type"]
+        parts = key.split(".")
+        allow_zero_int = parts[0] == "runtime_profiles"
+        options = meta.get("options")
         valid = (
             (kind == "boolean" and isinstance(value, bool))
+            or (kind == "nullable_boolean" and (value is None or isinstance(value, bool)))
             or (kind == "string" and isinstance(value, str))
-            or (kind == "integer" and (value is None or (type(value) is int and value > 0)))
-            or (kind == "number" and (value is None or (type(value) in (int, float) and 0 <= value <= 2)))
+            or (kind == "select" and isinstance(value, str) and (options is None or value in options))
+            or (kind == "integer" and (value is None or (type(value) is int and (value >= 0 if allow_zero_int else value > 0))))
+            or (kind == "number" and (value is None or (type(value) in (int, float) and 0 <= value <= (1 if key.endswith(".context_compact_ratio") else 2))))
             or (kind == "strings" and isinstance(value, list) and all(isinstance(item, str) and item for item in value))
         )
         if not valid or (key == "model.model" and not value.strip()):
-            raise RepairError(f"Invalid value for {fields[key]['label']}.")
-        parts = key.split(".")
+            raise RepairError(f"Invalid value for {meta['label']}.")
         if parts[0] == "model":
             target = target_profile
+            field = parts[-1]
+        elif parts[0] == "agent":
+            target = document["agents"][agent]
+            field = parts[1]
+        elif parts[0] == "risk_profiles":
+            rp_name = parts[1]
+            if "risk_profiles" not in document or not isinstance(document["risk_profiles"], dict):
+                document["risk_profiles"] = tomlkit.table()
+            if rp_name not in document["risk_profiles"] or not isinstance(document["risk_profiles"][rp_name], dict):
+                document["risk_profiles"][rp_name] = tomlkit.table()
+            target = document["risk_profiles"][rp_name]
+            if len(parts) == 4 and parts[2] == "delegation_policy":
+                if "delegation_policy" not in target or not isinstance(target["delegation_policy"], dict):
+                    target["delegation_policy"] = tomlkit.table()
+                target = target["delegation_policy"]
+                field = parts[3]
+            else:
+                field = parts[2]
+        elif parts[0] == "runtime_profiles":
+            rt_name = parts[1]
+            if "runtime_profiles" not in document or not isinstance(document["runtime_profiles"], dict):
+                document["runtime_profiles"] = tomlkit.table()
+            if rt_name not in document["runtime_profiles"] or not isinstance(document["runtime_profiles"][rt_name], dict):
+                document["runtime_profiles"][rt_name] = tomlkit.table()
+            target = document["runtime_profiles"][rt_name]
+            field = parts[2]
         else:
             target = document["channels"][parts[1]][parts[2]]
-        field = parts[-1]
-        if value is None or (kind == "string" and value == "" and field != "model"):
+            field = parts[-1]
+        if value is None or (kind in ("string", "select") and value == "" and field != "model"):
             target.pop(field, None)
         else:
             target[field] = value
