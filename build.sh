@@ -8,7 +8,9 @@ echo "Stopping containers..."
 docker compose down
 echo "Building fresh images..."
 docker compose build --no-cache
-echo "Preparing host bind mounts..."
+echo "Preparing host bind mounts & data directories..."
+mkdir -p ./data/clawdock ./data/configs ./data/sqlite ./workspace
+chmod -R 0775 ./data ./workspace 2>/dev/null || true
 mkdir -p /opt/bots/home/everos/data
 if [ -d "/opt/bots/home/everos/everos.toml" ]; then
   echo "Fixing /opt/bots/home/everos/everos.toml (was a directory, converting to file)..."

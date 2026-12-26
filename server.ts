@@ -498,9 +498,21 @@ reconcileWithDocker().catch(() => {});
 // Run initial native configuration file creation
 ensureNativeConfigFiles();
 
-const migrationDbDir = fs.existsSync('/data/clawdock')
-  ? '/data/clawdock'
-  : path.join(process.cwd(), 'data', 'clawdock');
+let migrationDbDir = path.join(process.cwd(), 'data', 'clawdock');
+try {
+  if (fs.existsSync('/data/clawdock')) {
+    fs.accessSync('/data/clawdock', fs.constants.W_OK | fs.constants.R_OK);
+    migrationDbDir = '/data/clawdock';
+  } else {
+    fs.mkdirSync(migrationDbDir, { recursive: true });
+  }
+} catch {
+  migrationDbDir = path.join(process.cwd(), 'data', 'clawdock');
+  try {
+    fs.mkdirSync(migrationDbDir, { recursive: true });
+  } catch {}
+}
+
 const configMigrator = new SqliteSchemaMigrator(
   path.join(migrationDbDir, 'clawdock_migrations.db')
 );
