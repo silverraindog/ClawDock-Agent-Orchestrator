@@ -62,6 +62,9 @@ def _utc_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_utc_now_iso = _utc_iso
+
+
 def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
@@ -473,7 +476,7 @@ async def stream_api_health(request: Request) -> StreamingResponse:
             payload = json.dumps({
                 "status": "ok",
                 "uptime": round(max(0.0, time.time() - started_at), 2),
-                "timestamp": _utc_now_iso(),
+                "timestamp": _utc_iso(),
             })
             yield f"event: api-health\ndata: {payload}\n\n"
             await asyncio.sleep(10)
@@ -503,7 +506,7 @@ async def stream_agent_fleet(request: Request) -> StreamingResponse:
                     last_sig = sig
                     payload = json.dumps({
                         "agentStates": states,
-                        "timestamp": _utc_now_iso(),
+                        "timestamp": _utc_iso(),
                     }, default=str)
                     yield f"event: fleet\ndata: {payload}\n\n"
                 else:
