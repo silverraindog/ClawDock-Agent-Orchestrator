@@ -42,7 +42,7 @@ export type LLMProvider =
 
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'extended';
 
-export type SandboxMode = 'docker_isolated' | 'host_restricted' | 'read_only';
+export type SandboxMode = 'docker_isolated' | 'host_restricted' | 'read_only' | 'unrestricted';
 
 export type MemoryBackend = 'everos' | 'sqlite' | 'chroma' | 'redis' | 'markdown';
 

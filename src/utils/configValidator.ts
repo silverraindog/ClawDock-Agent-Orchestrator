@@ -75,7 +75,7 @@ export const VALID_PROVIDERS: LLMProvider[] = [
   'groq', 'mistral', 'ollama', 'openrouter', 'custom'
 ];
 
-export const VALID_SANDBOX_MODES: SandboxMode[] = ['docker_isolated', 'host_restricted', 'read_only'];
+export const VALID_SANDBOX_MODES: SandboxMode[] = ['docker_isolated', 'host_restricted', 'read_only', 'unrestricted'];
 export const VALID_MEMORY_BACKENDS: MemoryBackend[] = ['everos', 'sqlite', 'chroma', 'redis', 'markdown'];
 export const VALID_AGENT_IDS: AgentId[] = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
 
