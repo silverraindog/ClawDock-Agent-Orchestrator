@@ -114,6 +114,7 @@ export default function App() {
             />
           }
           onLogout={() => void c.logoutOperator()}
+          appVersion={c.appVersion}
         />
 
         <SimulationModeBanner

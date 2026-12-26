@@ -36,6 +36,9 @@ A unified Docker orchestration and configuration studio for **Hermes-Agent**, **
    - Live HTTP/SSE connectivity probes via `POST /api/mcp/probe` (with `/mcp` ↔ `/sse` fallback).
 5. **Interactive Agent Console**
    - Live prompt execution with step-by-step chain-of-thought traces and tool execution logs.
+6. **Application Version Badge & Technical Architecture (`SKILLS.md`)**
+   - Dynamic application version tag displayed in the top navbar (synced from `/api/app/version`, package.json, and git release tags).
+   - Dedicated technical architecture guide (`SKILLS.md`) for incoming agents and developers.
 
 ---
 

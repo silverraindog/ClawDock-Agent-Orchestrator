@@ -132,6 +132,19 @@ export function useClawDockController() {
   const selectedAgentIdRef = useRef(selectedAgentId);
   selectedAgentIdRef.current = selectedAgentId;
 
+  const [appVersion, setAppVersion] = useState<string>('v0.13.0');
+
+  useEffect(() => {
+    fetch('/api/app/version')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data && data.version) {
+          setAppVersion(data.version);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const [configs, setConfigs] = useState<Record<AgentId, AgentFullConfig>>(DEFAULT_CONFIGS);
   const configsRef = useRef(configs);
   configsRef.current = configs;
@@ -853,5 +866,6 @@ export function useClawDockController() {
     handleOpenDiscoveryModal,
     isPreSaveModalOpen,
     setIsPreSaveModalOpen,
+    appVersion,
   };
 }

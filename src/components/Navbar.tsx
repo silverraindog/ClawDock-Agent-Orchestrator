@@ -110,6 +110,7 @@ export interface NavbarProps {
   onOpenCommandPalette?: () => void;
   alertsNode?: React.ReactNode;
   onLogout?: () => void;
+  appVersion?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -135,6 +136,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenCommandPalette,
   alertsNode,
   onLogout,
+  appVersion,
 }) => {
   const currentAgent = agents.find(a => a.id === selectedAgentId) || agents[0];
   const isRunning = currentAgent?.status === 'running';
@@ -236,7 +238,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">ClawDock</span>
-          <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+          {appVersion && (
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30" title="Application Version Tag">
+              {appVersion}
+            </span>
+          )}
+          <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30">
             Docker Hub
           </span>
         </div>
