@@ -60,7 +60,7 @@ services:
       - /opt/bots/home:/opt/bots/home
       - /opt/bots/home/hermes-agent:/home/hermes-agent
       - /opt/bots/home/zeroclaw:/home/zeroclaw
-      - /opt/bots/home/openclaw/.openclaw:/home/openclaw
+      - /opt/bots/home/openclaw:/home/openclaw
       - /opt/bots/home/picoclaw:/home/picoclaw
       - /opt/bots:/opt/bots
     environment:
@@ -98,7 +98,7 @@ services:
       - "8888:8888"
     volumes:
       - /opt/bots/home/everos/data:/data/everos
-      - /opt/bots/home/everos/data/everos.toml:/data/everos/everos.toml
+      - /opt/bots/home/everos/everos.toml:/data/everos/everos.toml
     environment:
       - EVEROS_PORT=8888
       - EVEROS_STORAGE_DIR=/data/everos
@@ -206,7 +206,10 @@ services:
       - HOME=/home/openclaw
       - OPENCLAW_HOME=/home/openclaw
       - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      - OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json
       - EVEROS_BASE_URL=http://everos:8888
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks: [claw-network]
 
   picoclaw-launcher:
@@ -216,7 +219,7 @@ services:
       dockerfile: docker/Dockerfile.picoclaw
     container_name: picoclaw-launcher
     user: "1000:1000"
-    restart: always
+    restart: unless-stopped
     env_file:
       - path: .env.picoclaw
         format: raw
@@ -228,6 +231,8 @@ services:
     environment:
       - HOME=/home/picoclaw
       - EVEROS_BASE_URL=http://everos:8888
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks: [claw-network]
 
 networks:
