@@ -256,6 +256,15 @@ def get_config(agent_id: str):
                 saved = json.load(f)
                 if saved and isinstance(saved, dict) and "model" in saved:
                     saved = m._config_schema_to_ui(saved)
+                    live = docker_exec_config(agent_id)
+                    if isinstance(live, dict):
+                        return {
+                            **live,
+                            "success": True,
+                            "agentId": agent_id,
+                            "config": saved,
+                            "configSchema": saved,
+                        }
                     return {
                         "success": True,
                         "agentId": agent_id,

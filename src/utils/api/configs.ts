@@ -39,7 +39,8 @@ export async function fetchAgentLiveConfig(
   try {
     const query = formatVersion ? `?formatVersion=${encodeURIComponent(formatVersion)}` : '';
     const res = await fetch(`/api/agents/${agentId}/config${query}`, {
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
     });
     const data = await res.json();
     return data;

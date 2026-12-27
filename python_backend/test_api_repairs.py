@@ -237,3 +237,32 @@ api_key = "private"
         })
         self.assertEqual(response.status_code, 409)
         self.assertIn("repair preview", response.json()["detail"])
+
+    def test_hermes_get_config_includes_live_native_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_json = f"{directory}/hermes-agent_config.json"
+            with open(config_json, "w", encoding="utf-8") as f:
+                json.dump({"model": {"provider": "ollama", "model": "saved-model"}}, f)
+            live_yaml = (
+                "model:\n  provider: ollama\n  model: saved-model\n"
+                "mcp_servers:\n  everos:\n    transport: http\n    url: http://everos-mcp:8765/mcp\n"
+            )
+            fake_live = {
+                "success": True,
+                "agentId": "hermes-agent",
+                "nativeFileName": "config.yaml",
+                "nativeFormat": "yaml",
+                "nativeContent": live_yaml,
+                "filePath": "/home/hermes-agent/config.yaml",
+                "source": "runtime_home_file:/home/hermes-agent/config.yaml",
+                "configSchema": {},
+                "config": {},
+            }
+            with patch.object(main, "CONFIG_STORE_DIR", directory), \
+                 patch.object(main.routes_agents, "docker_exec_config", return_value=fake_live):
+                response = self.client.get("/api/agents/hermes-agent/config")
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["config"]["model"]["model"], "saved-model")
+            self.assertIn("mcp_servers:", payload["nativeContent"])
+            self.assertIn("everos:", payload["nativeContent"])
