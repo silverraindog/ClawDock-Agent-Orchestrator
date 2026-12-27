@@ -574,7 +574,9 @@ def form() -> Dict[str, Any]:
                 "url": str(item.get("url")) if item.get("url") else None,
                 "command": str(item.get("command")) if item.get("command") else None,
                 "args": [str(a) for a in item.get("args", [])] if isinstance(item.get("args"), list) else [],
-                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) else None,
+                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) and not isinstance(item.get("tool_timeout_secs"), bool) else None,
+                "hasSecretEnv": bool(isinstance(item.get("env"), dict) and len(item.get("env")) > 0),
+                "hasSecretHeaders": bool(isinstance(item.get("headers"), dict) and len(item.get("headers")) > 0),
                 "source": "mcp.servers",
             })
     legacy_mcp = document.get("mcp_servers", {})
@@ -588,7 +590,9 @@ def form() -> Dict[str, Any]:
                 "url": str(item.get("url")) if item.get("url") else None,
                 "command": str(item.get("command")) if item.get("command") else None,
                 "args": [str(a) for a in item.get("args", [])] if isinstance(item.get("args"), list) else [],
-                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) else None,
+                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) and not isinstance(item.get("tool_timeout_secs"), bool) else None,
+                "hasSecretEnv": bool(isinstance(item.get("env"), dict) and len(item.get("env")) > 0),
+                "hasSecretHeaders": bool(isinstance(item.get("headers"), dict) and len(item.get("headers")) > 0),
                 "source": f"mcp_servers.{name}",
             })
 
@@ -607,7 +611,127 @@ def form() -> Dict[str, Any]:
     }
 
 
-def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: str | None = None) -> Dict[str, str]:
+def _apply_mcp_servers(document: Any, submitted: list[Any]) -> None:
+    existing_by_name: Dict[str, Dict[str, Any]] = {}
+    mcp_table = document.get("mcp")
+    if isinstance(mcp_table, dict) and isinstance(mcp_table.get("servers"), list):
+        for item in mcp_table["servers"]:
+            if isinstance(item, dict) and item.get("name"):
+                existing_by_name[str(item["name"])] = dict(item)
+    legacy_table = document.get("mcp_servers")
+    legacy_by_name: Dict[str, Dict[str, Any]] = {}
+    if isinstance(legacy_table, dict):
+        for legacy_name, item in legacy_table.items():
+            if isinstance(item, dict):
+                legacy_by_name[str(legacy_name)] = dict(item)
+
+    seen_names: set[str] = set()
+    kept_legacy_names: set[str] = set()
+    aot = tomlkit.aot()
+
+    for idx, raw in enumerate(submitted):
+        if not isinstance(raw, dict):
+            raise RepairError(f"MCP server entry #{idx + 1} must be an object.")
+        name = raw.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise RepairError(f"MCP server entry #{idx + 1} requires a non-empty name.")
+        name = name.strip()
+        if name in seen_names:
+            raise RepairError(f"Duplicate MCP server name: {name}")
+        seen_names.add(name)
+
+        transport = raw.get("transport")
+        if transport not in ("stdio", "http", "sse"):
+            raise RepairError(f"Invalid transport for MCP server '{name}': expected stdio, http, or sse.")
+
+        previous_name = raw.get("previousName")
+        lookup = str(previous_name).strip() if isinstance(previous_name, str) and previous_name.strip() else name
+        source = raw.get("source")
+        is_legacy_entry = isinstance(source, str) and source.startswith("mcp_servers.")
+
+        if is_legacy_entry and lookup in legacy_by_name:
+            kept_legacy_names.add(lookup)
+            base_entry = legacy_by_name[lookup]
+        elif lookup in existing_by_name:
+            base_entry = existing_by_name[lookup]
+        elif lookup in legacy_by_name:
+            kept_legacy_names.add(lookup)
+            base_entry = legacy_by_name[lookup]
+        else:
+            base_entry = {}
+
+        if is_legacy_entry and lookup == name and raw.get("migrateToV4") is not True:
+            # Keep untouched legacy [mcp_servers.<name>] tables in place
+            continue
+
+        table = tomlkit.table()
+        # Preserve existing secret env/headers and untouched optional schema properties
+        for extra_key, extra_val in base_entry.items():
+            if extra_key in ("name", "transport", "url", "command", "args", "tool_timeout_secs"):
+                continue
+            table[extra_key] = extra_val
+
+        table["name"] = name
+        table["transport"] = transport
+
+        if transport == "stdio":
+            command = raw.get("command")
+            if not isinstance(command, str) or not command.strip():
+                raise RepairError(f"MCP server '{name}' requires a command for stdio transport.")
+            args = raw.get("args", [])
+            if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+                raise RepairError(f"MCP server '{name}' args must be a list of strings.")
+            table["command"] = command.strip()
+            if args:
+                table["args"] = [a for a in args if a]
+        else:
+            url = raw.get("url")
+            if not isinstance(url, str) or not url.strip():
+                raise RepairError(f"MCP server '{name}' requires a URL for {transport} transport.")
+            url = url.strip()
+            if not (url.startswith("http://") or url.startswith("https://")):
+                raise RepairError(f"MCP server '{name}' URL must start with http:// or https://.")
+            table["url"] = url
+
+        timeout = raw.get("toolTimeoutSecs")
+        if timeout is not None:
+            if type(timeout) is not int or timeout < 0:
+                raise RepairError(f"MCP server '{name}' tool_timeout_secs must be a non-negative integer.")
+            table["tool_timeout_secs"] = timeout
+
+        aot.append(table)
+
+    # Remove any legacy [mcp_servers.<name>] tables that were deleted or migrated to [[mcp.servers]]
+    if isinstance(legacy_table, dict):
+        migrated_or_removed = [
+            key for key in list(legacy_table.keys())
+            if str(key) not in kept_legacy_names or any(
+                isinstance(r, dict)
+                and str(r.get("source", "")) == f"mcp_servers.{key}"
+                and (r.get("migrateToV4") is True or str(r.get("name", "")).strip() != str(key))
+                for r in submitted
+            )
+        ]
+        for key in migrated_or_removed:
+            legacy_table.pop(key, None)
+        if len(legacy_table) == 0:
+            document.pop("mcp_servers", None)
+
+    if "mcp" not in document or not isinstance(document["mcp"], dict):
+        document["mcp"] = tomlkit.table()
+    if len(aot) > 0:
+        document["mcp"]["servers"] = aot
+    else:
+        document["mcp"].pop("servers", None)
+
+
+def save_form(
+    manager: Any,
+    revision: str,
+    changes: Dict[str, Any],
+    provider: str | None = None,
+    mcp_servers: list[Any] | None = None,
+) -> Dict[str, str]:
     content = _read_file(CONFIG_DIR / "config.toml")
     if hashlib.sha256(content).hexdigest() != revision:
         raise RepairError("The live configuration changed; reload it before saving.", 409)
@@ -622,7 +746,7 @@ def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: st
         raise RepairError("The selected model provider profile was not found.")
     if not isinstance(target_profile, dict):
         raise RepairError("The selected model provider profile is malformed.")
-    if not changes and provider == current_provider:
+    if not changes and provider == current_provider and mcp_servers is None:
         raise RepairError("No changes to save.")
     if provider != current_provider:
         document["agents"][agent]["model_provider"] = provider
@@ -685,6 +809,8 @@ def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: st
             target.pop(field, None)
         else:
             target[field] = value
+    if mcp_servers is not None:
+        _apply_mcp_servers(document, mcp_servers)
     edited = tomlkit.dumps(document)
     if edited.encode("utf-8") == content:
         raise RepairError("No changes to save.")

@@ -706,19 +706,33 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
       {/* 3b. SCHEMA-DEPENDENT MCP SERVERS */}
       {subTab === 'mcp-servers' && mcpSchemaSpec && (
-        <ConfigMcpServersSubTab
-          agentId={agentId}
-          spec={mcpSchemaSpec}
-          nativeContent={nativeContent}
-          fileName={nativeMeta?.fileName || 'config'}
-          isReadOnly={isReadOnly}
-          onUpdateNativeContent={(next) => {
-            hasManualNativeEditRef.current = true;
-            setNativeContent(next);
-          }}
-          onOpenZeroClawSafeForm={() => setSubTab('zeroclaw')}
-          onOpenNativeTab={() => setSubTab('native')}
-        />
+        agentId === 'zeroclaw' ? (
+          <ZeroClawSettings
+            key="zeroclaw-mcp"
+            embedded
+            initialConfigSubTab="mcp"
+            config={safeConfig}
+            allAgents={allAgents}
+            allConfigs={allConfigs}
+            onChangeConfig={onChangeConfig}
+            onUpdateAgentConfig={onUpdateAgentConfig}
+            onOpenMemoryBackendTab={() => setSubTab('memory-backend')}
+          />
+        ) : (
+          <ConfigMcpServersSubTab
+            agentId={agentId}
+            spec={mcpSchemaSpec}
+            nativeContent={nativeContent}
+            fileName={nativeMeta?.fileName || 'config'}
+            isReadOnly={isReadOnly}
+            onUpdateNativeContent={(next) => {
+              hasManualNativeEditRef.current = true;
+              setNativeContent(next);
+            }}
+            onOpenZeroClawSafeForm={() => setSubTab('zeroclaw')}
+            onOpenNativeTab={() => setSubTab('native')}
+          />
+        )
       )}
 
       {/* 4. SYSTEM, SECURITY, STORAGE & ENV */}

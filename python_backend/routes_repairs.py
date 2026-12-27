@@ -107,16 +107,18 @@ def zeroclaw_config_form_save(payload: Dict[str, Any] = Body(...)):
     revision = payload.get("revision")
     changes = payload.get("changes")
     provider = payload.get("provider")
+    mcp_servers = payload.get("mcpServers")
     restart = payload.get("restart", False)
     if (
         not isinstance(revision, str)
         or not isinstance(changes, dict)
         or not isinstance(restart, bool)
         or (provider is not None and not isinstance(provider, str))
+        or (mcp_servers is not None and not isinstance(mcp_servers, list))
     ):
         raise HTTPException(status_code=400, detail="A revision, changes object and boolean restart are required.")
     try:
-        result = m.zeroclaw_repair.save_form(m.docker_mgr, revision, changes, provider)
+        result = m.zeroclaw_repair.save_form(m.docker_mgr, revision, changes, provider, mcp_servers)
     except m.zeroclaw_repair.RepairError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     if restart:

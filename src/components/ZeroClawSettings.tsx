@@ -18,12 +18,69 @@ interface ProfileMeta {
 
 interface McpServerSummary {
   name: string;
+  previousName?: string;
   transport: string;
   url?: string | null;
   command?: string | null;
   args?: string[];
   toolTimeoutSecs?: number | null;
+  hasSecretEnv?: boolean;
+  hasSecretHeaders?: boolean;
   source?: string;
+  migrateToV4?: boolean;
+}
+
+interface McpServerFormDraft {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse';
+  url: string;
+  command: string;
+  argsText: string;
+  toolTimeoutSecs: string;
+}
+
+function parseMcpArgsText(raw: string): string[] {
+  const args: string[] = [];
+  const regex = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(raw)) !== null) {
+    if (match[1] !== undefined) args.push(match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
+    else if (match[2] !== undefined) args.push(match[2].replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
+    else if (match[3] !== undefined) args.push(match[3]);
+  }
+  return args;
+}
+
+function formatMcpArgs(args?: string[]): string {
+  return (args || [])
+    .map(arg => (/\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
+    .join(' ');
+}
+
+function createEmptyMcpDraft(): McpServerFormDraft {
+  return {
+    name: '',
+    transport: 'http',
+    url: '',
+    command: '',
+    argsText: '',
+    toolTimeoutSecs: '',
+  };
+}
+
+function normalizeMcpListForCompare(servers?: McpServerSummary[]): string {
+  return JSON.stringify(
+    (servers || []).map(server => ({
+      name: server.name.trim(),
+      transport: server.transport,
+      url: server.url || null,
+      command: server.command || null,
+      args: server.args || [],
+      toolTimeoutSecs: server.toolTimeoutSecs ?? null,
+      source: server.source || 'mcp.servers',
+      migrateToV4: Boolean(server.migrateToV4),
+    }))
+  );
 }
 
 interface Field {
@@ -232,6 +289,13 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
   const [draft, setDraft] = useState<Record<string, string | boolean>>(
     () => (initialForm ? buildInitialDraft(initialForm) : {})
   );
+  const [mcpDraft, setMcpDraft] = useState<McpServerSummary[]>(
+    () => (initialForm?.mcpServers ? initialForm.mcpServers.map(s => ({ ...s, previousName: s.name })) : [])
+  );
+  const [mcpFormOpen, setMcpFormOpen] = useState(false);
+  const [editingMcpIndex, setEditingMcpIndex] = useState<number | null>(null);
+  const [mcpEditor, setMcpEditor] = useState<McpServerFormDraft>(() => createEmptyMcpDraft());
+  const [mcpEditorError, setMcpEditorError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -239,6 +303,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
   const [standaloneStorage, setStandaloneStorage] = useState<StorageConfig>(
     () => config?.storage || DEFAULT_CONFIGS.zeroclaw.storage
   );
+
+  useEffect(() => {
+    setConfigSubTab(initialConfigSubTab);
+  }, [initialConfigSubTab]);
 
   const load = async () => {
     setBusy(true);
@@ -248,6 +316,10 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
       setForm(next);
       setProvider(next.provider);
       setDraft(buildInitialDraft(next));
+      setMcpDraft((next.mcpServers || []).map(s => ({ ...s, previousName: s.name })));
+      setMcpFormOpen(false);
+      setEditingMcpIndex(null);
+      setMcpEditorError('');
     } catch (err) {
       setForm(null);
       setError(err instanceof Error ? err.message : 'Could not load configuration.');
@@ -279,6 +351,11 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
   const riskProfiles = useMemo(() => (form ? inferRiskProfiles(form) : []), [form]);
   const runtimeProfiles = useMemo(() => (form ? inferRuntimeProfiles(form) : []), [form]);
 
+  const mcpDirty = useMemo(() => {
+    if (!form) return false;
+    return normalizeMcpListForCompare(mcpDraft) !== normalizeMcpListForCompare(form.mcpServers);
+  }, [form, mcpDraft]);
+
   const dirtyCount = useMemo(() => {
     if (!form) return 0;
     let count = provider !== form.provider ? 1 : 0;
@@ -286,8 +363,9 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     for (const [key, field] of Object.entries<Field>(allFields)) {
       if (draft[key] !== displayValue(field)) count += 1;
     }
+    if (mcpDirty) count += 1;
     return count;
-  }, [draft, form, provider]);
+  }, [draft, form, mcpDirty, provider]);
 
   const selectProvider = (next: string) => {
     if (!form) return;
@@ -330,11 +408,22 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
           changes[key] = text ? number : null;
         } else changes[key] = String(input);
       }
-      if (!Object.keys(changes).length && provider === form.provider) throw new Error('No changes to save.');
+      if (!Object.keys(changes).length && provider === form.provider && !mcpDirty) {
+        throw new Error('No changes to save.');
+      }
+      const payload: Record<string, unknown> = {
+        revision: form.revision,
+        changes,
+        provider,
+        restart,
+      };
+      if (mcpDirty) {
+        payload.mcpServers = mcpDraft;
+      }
       const result = await request<{ message: string; backup: string }>({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: form.revision, changes, provider, restart }),
+        body: JSON.stringify(payload),
       });
       setMessage(`${result.message} Backup: ${result.backup}`);
       await load();
@@ -832,9 +921,111 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     );
   };
 
+  const openAddMcpServer = () => {
+    setEditingMcpIndex(null);
+    setMcpEditor(createEmptyMcpDraft());
+    setMcpEditorError('');
+    setMcpFormOpen(true);
+  };
+
+  const openEditMcpServer = (idx: number, server: McpServerSummary) => {
+    const transport = server.transport === 'stdio' || server.transport === 'sse' ? server.transport : 'http';
+    setEditingMcpIndex(idx);
+    setMcpEditor({
+      name: server.name,
+      transport,
+      url: server.url || '',
+      command: server.command || '',
+      argsText: formatMcpArgs(server.args),
+      toolTimeoutSecs: server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined ? String(server.toolTimeoutSecs) : '',
+    });
+    setMcpEditorError('');
+    setMcpFormOpen(true);
+  };
+
+  const handleSaveMcpEditor = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmedName = mcpEditor.name.trim();
+    if (!trimmedName) {
+      setMcpEditorError('Server name is required.');
+      return;
+    }
+    const duplicate = mcpDraft.some((s, idx) => idx !== editingMcpIndex && s.name === trimmedName);
+    if (duplicate) {
+      setMcpEditorError(`A server named "${trimmedName}" already exists.`);
+      return;
+    }
+
+    let url: string | null = null;
+    let command: string | null = null;
+    let args: string[] = [];
+    if (mcpEditor.transport === 'stdio') {
+      command = mcpEditor.command.trim();
+      if (!command) {
+        setMcpEditorError('Command is required for stdio transport.');
+        return;
+      }
+      args = parseMcpArgsText(mcpEditor.argsText);
+    } else {
+      url = mcpEditor.url.trim();
+      if (!url) {
+        setMcpEditorError(`URL is required for ${mcpEditor.transport} transport.`);
+        return;
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        setMcpEditorError('URL must start with http:// or https://.');
+        return;
+      }
+    }
+
+    let toolTimeoutSecs: number | null = null;
+    if (mcpEditor.toolTimeoutSecs.trim() !== '') {
+      const parsedTimeout = Number(mcpEditor.toolTimeoutSecs.trim());
+      if (!Number.isInteger(parsedTimeout) || parsedTimeout < 0) {
+        setMcpEditorError('Tool timeout must be a non-negative integer.');
+        return;
+      }
+      toolTimeoutSecs = parsedTimeout;
+    }
+
+    setMcpDraft(prev => {
+      const existing = editingMcpIndex !== null ? prev[editingMcpIndex] : undefined;
+      const isLegacy = Boolean(existing?.source && existing.source.startsWith('mcp_servers.'));
+      const updatedEntry: McpServerSummary = {
+        name: trimmedName,
+        previousName: existing?.previousName || existing?.name,
+        transport: mcpEditor.transport,
+        url,
+        command,
+        args,
+        toolTimeoutSecs,
+        hasSecretEnv: existing?.hasSecretEnv,
+        hasSecretHeaders: existing?.hasSecretHeaders,
+        source: existing?.source || 'mcp.servers',
+        migrateToV4: isLegacy ? true : existing?.migrateToV4,
+      };
+      if (editingMcpIndex === null) return [...prev, updatedEntry];
+      return prev.map((item, idx) => (idx === editingMcpIndex ? updatedEntry : item));
+    });
+    setMcpFormOpen(false);
+    setEditingMcpIndex(null);
+    setMcpEditorError('');
+  };
+
+  const handleRemoveMcpServer = (idx: number) => {
+    setMcpDraft(prev => prev.filter((_, i) => i !== idx));
+    if (editingMcpIndex === idx) {
+      setMcpFormOpen(false);
+      setEditingMcpIndex(null);
+      setMcpEditorError('');
+    }
+  };
+
   const renderMcpSection = (data: ZeroClawFormPayload) => {
     const mcpEntries = Object.entries<Field>(data.fields).filter(([key]) => key.startsWith('mcp.'));
-    const servers = data.mcpServers || [];
+    const servers = mcpDraft;
+    const inputCls =
+      'w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500';
 
     return (
       <div className="space-y-6">
@@ -854,52 +1045,238 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
         </section>
 
         <section className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
-          <div className="space-y-0.5">
-            <h5 className="text-sm font-semibold text-slate-900 dark:text-white">Configured Servers</h5>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Non-secret overview of servers defined under <code className="font-mono text-slate-600 dark:text-slate-300">[[mcp.servers]]</code> or <code className="font-mono text-slate-600 dark:text-slate-300">[mcp_servers.*]</code>. Edit server entries, headers, or env maps in Native <code className="font-mono text-slate-600 dark:text-slate-300">config.toml</code>.
-            </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-0.5">
+              <h5 className="text-sm font-semibold text-slate-900 dark:text-white">MCP Servers</h5>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Add, edit, or remove <code className="font-mono text-slate-600 dark:text-slate-300">[[mcp.servers]]</code> entries directly. Saves run through ZeroClaw validation and preserve existing secret <code className="font-mono">env</code> and <code className="font-mono">headers</code> maps.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={openAddMcpServer}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Add Server</span>
+            </button>
           </div>
+
+          {mcpDirty && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              MCP server changes are staged. Click <span className="font-semibold">{embedded ? 'Save Runtime Form' : 'Save File'}</span> or <span className="font-semibold">{embedded ? 'Save Form & Restart' : 'Save & Apply to Agent'}</span> above to validate and write <code className="font-mono">config.toml</code>.
+            </p>
+          )}
+
+          {mcpFormOpen && (
+            <form onSubmit={handleSaveMcpEditor} className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h6 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {editingMcpIndex !== null ? `Edit Server: ${servers[editingMcpIndex]?.name || ''}` : 'Add MCP Server'}
+                </h6>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMcpFormOpen(false);
+                    setEditingMcpIndex(null);
+                    setMcpEditorError('');
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {mcpEditorError && (
+                <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">{mcpEditorError}</p>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label htmlFor="zeroclaw-mcp-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Server Name
+                  </label>
+                  <input
+                    id="zeroclaw-mcp-name"
+                    type="text"
+                    value={mcpEditor.name}
+                    onChange={e => setMcpEditor(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="everos"
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="zeroclaw-mcp-transport" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Transport
+                  </label>
+                  <select
+                    id="zeroclaw-mcp-transport"
+                    value={mcpEditor.transport}
+                    onChange={e => setMcpEditor(prev => ({ ...prev, transport: e.target.value as 'stdio' | 'http' | 'sse' }))}
+                    className={inputCls}
+                  >
+                    <option value="http">http</option>
+                    <option value="sse">sse</option>
+                    <option value="stdio">stdio</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="zeroclaw-mcp-timeout" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Tool Timeout (s)
+                  </label>
+                  <input
+                    id="zeroclaw-mcp-timeout"
+                    type="number"
+                    min={0}
+                    value={mcpEditor.toolTimeoutSecs}
+                    onChange={e => setMcpEditor(prev => ({ ...prev, toolTimeoutSecs: e.target.value }))}
+                    placeholder="Default"
+                    className={`${inputCls} tabular-nums`}
+                  />
+                </div>
+
+                {mcpEditor.transport === 'stdio' ? (
+                  <>
+                    <div>
+                      <label htmlFor="zeroclaw-mcp-command" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Command
+                      </label>
+                      <input
+                        id="zeroclaw-mcp-command"
+                        type="text"
+                        value={mcpEditor.command}
+                        onChange={e => setMcpEditor(prev => ({ ...prev, command: e.target.value }))}
+                        placeholder="npx"
+                        className={`${inputCls} font-mono`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="zeroclaw-mcp-args" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Arguments (space-separated)
+                      </label>
+                      <input
+                        id="zeroclaw-mcp-args"
+                        type="text"
+                        value={mcpEditor.argsText}
+                        onChange={e => setMcpEditor(prev => ({ ...prev, argsText: e.target.value }))}
+                        placeholder="-y @modelcontextprotocol/server-filesystem /data"
+                        className={`${inputCls} font-mono`}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label htmlFor="zeroclaw-mcp-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Endpoint URL
+                    </label>
+                    <input
+                      id="zeroclaw-mcp-url"
+                      type="url"
+                      value={mcpEditor.url}
+                      onChange={e => setMcpEditor(prev => ({ ...prev, url: e.target.value }))}
+                      placeholder="http://everos-mcp:8765/mcp"
+                      className={`${inputCls} font-mono`}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMcpFormOpen(false);
+                    setEditingMcpIndex(null);
+                    setMcpEditorError('');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {editingMcpIndex !== null ? 'Update Server' : 'Add to Draft'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {servers.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
-              No MCP servers are configured in <code className="font-mono text-slate-700 dark:text-slate-300">config.toml</code> yet.
+              No MCP servers are configured yet. Click <span className="font-semibold">Add Server</span> to add an entry to <code className="font-mono text-slate-700 dark:text-slate-300">[[mcp.servers]]</code>.
             </p>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {servers.map((server, idx) => (
-                <div key={`${server.source || 'mcp'}-${server.name || idx}`} className={idx === 0 ? 'pb-3 space-y-1' : 'py-3 space-y-1'}>
-                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-white font-mono">
-                      {server.name || `server-${idx + 1}`}
-                    </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      transport: <code className="font-mono text-slate-700 dark:text-slate-300">{server.transport}</code>
-                    </span>
-                    {server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-400">·</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          timeout: {server.toolTimeoutSecs}s
-                        </span>
-                      </>
+                <div
+                  key={`${server.source || 'mcp'}-${server.previousName || server.name || idx}`}
+                  className={`flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between ${idx === 0 ? 'pb-3' : 'py-3'}`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white font-mono">
+                        {server.name || `server-${idx + 1}`}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        transport: <code className="font-mono text-slate-700 dark:text-slate-300">{server.transport}</code>
+                      </span>
+                      {server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            timeout: {server.toolTimeoutSecs}s
+                          </span>
+                        </>
+                      )}
+                      {server.source && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <code className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {server.migrateToV4 ? 'mcp.servers (migrating)' : server.source}
+                          </code>
+                        </>
+                      )}
+                    </div>
+                    {server.url && (
+                      <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">{server.url}</p>
                     )}
-                    {server.source && (
-                      <>
-                        <span aria-hidden="true" className="text-slate-400">·</span>
-                        <code className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{server.source}</code>
-                      </>
+                    {server.command && (
+                      <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">
+                        {server.command}
+                        {server.args && server.args.length > 0 ? ` ${server.args.join(' ')}` : ''}
+                      </p>
+                    )}
+                    {(server.hasSecretEnv || server.hasSecretHeaders) && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {[
+                          server.hasSecretEnv ? 'env configured (values hidden)' : null,
+                          server.hasSecretHeaders ? 'headers configured (values hidden)' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
                     )}
                   </div>
-                  {server.url && (
-                    <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">{server.url}</p>
-                  )}
-                  {server.command && (
-                    <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">
-                      {server.command}
-                      {server.args && server.args.length > 0 ? ` ${server.args.join(' ')}` : ''}
-                    </p>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openEditMcpServer(idx, server)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleRemoveMcpServer(idx)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-300/80 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -914,7 +1291,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     { id: 'runtime', label: 'Model & Channels' },
     { id: 'risk_profiles', label: 'Risk Profiles', count: form ? riskProfiles.length : undefined },
     { id: 'runtime_profiles', label: 'Runtime Profiles', count: form ? runtimeProfiles.length : undefined },
-    { id: 'mcp', label: 'MCP', count: form?.mcpServers ? form.mcpServers.length : undefined },
+    { id: 'mcp', label: 'MCP', count: form ? mcpDraft.length : undefined },
   ];
 
   return (

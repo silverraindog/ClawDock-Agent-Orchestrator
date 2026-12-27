@@ -309,9 +309,13 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(mcpHtml).toContain('[mcp]');
     expect(mcpHtml).toContain('Enable MCP');
     expect(mcpHtml).toContain('Deferred Tool Loading');
+    expect(mcpHtml).toContain('Add Server');
+    expect(mcpHtml).toContain('Edit');
+    expect(mcpHtml).toContain('Remove');
     expect(mcpHtml).toContain('everos');
     expect(mcpHtml).toContain('http://everos-mcp:8765/mcp');
     expect(mcpHtml).toContain('timeout: 30s');
+    expect(mcpHtml).not.toContain('Edit server entries, headers, or env maps in Native');
   });
 
   it('auto-builds safe ZeroClaw Discord env vars, displays synced strip, and serializes [channels.discord.main] TOML safely', () => {
