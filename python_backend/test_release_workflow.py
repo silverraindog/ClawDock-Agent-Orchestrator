@@ -140,6 +140,8 @@ class ReleaseMetadataTests(unittest.TestCase):
                          f"ghcr.io/silverraindog/clawdock-agent-orchestrator:{version}")
         self.assertEqual(compose["services"]["everos"]["image"],
                          f"ghcr.io/silverraindog/everos:{version}")
+        self.assertEqual(compose["services"]["everos-mcp"]["image"],
+                         f"ghcr.io/silverraindog/everos-mcp:{version}")
 
         versioning = next(step for step in self.steps if step.get("id") == "versioning")["run"]
         script = versioning[versioning.index("IMAGE_PATTERNS="):versioning.index("git add package.json")]
@@ -160,14 +162,18 @@ class ReleaseMetadataTests(unittest.TestCase):
                              "ghcr.io/silverraindog/clawdock-agent-orchestrator:1.2.3")
             self.assertEqual(updated["services"]["everos"]["image"],
                              "ghcr.io/silverraindog/everos:1.2.3")
+            self.assertEqual(updated["services"]["everos-mcp"]["image"],
+                             "ghcr.io/silverraindog/everos-mcp:1.2.3")
             self.assertEqual(updated["services"]["hermes"]["image"],
-                             "ghcr.io/silverraindog/clawdock-hermes:1.2.3")
+                             "nousresearch/hermes-agent:latest")
             self.assertEqual(updated["services"]["zeroclaw"]["image"],
-                             "ghcr.io/silverraindog/clawdock-zeroclaw:1.2.3")
+                             "ghcr.io/zeroclaw-labs/zeroclaw:debian")
             self.assertEqual(updated["services"]["openclaw"]["image"],
-                             "ghcr.io/silverraindog/clawdock-openclaw:1.2.3")
+                             "ghcr.io/openclaw/openclaw:latest")
             self.assertEqual(updated["services"]["picoclaw-launcher"]["image"],
-                             "ghcr.io/silverraindog/clawdock-picoclaw:1.2.3")
+                             "sipeed/picoclaw:v0.3.1")
+            for agent in ("hermes", "zeroclaw", "openclaw", "picoclaw-launcher"):
+                self.assertNotIn("build", updated["services"][agent])
 
             for invalid in (
                 original.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),

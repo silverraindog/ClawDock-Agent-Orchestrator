@@ -41,7 +41,7 @@ services:
       - claw-socket
 
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.19.0
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.18.0
     container_name: clawdock-web
     user: "1000:1000"
     restart: unless-stopped
@@ -79,7 +79,7 @@ services:
       - CLAWDOCK_PICOCLAW_CLIENT_CIDRS=${CLAWDOCK_PICOCLAW_CLIENT_CIDRS:-}
       - CLAWDOCK_HERMES_CLIENT_CIDRS=192.168.1.0/24
       - EVEROS_CONFIG_PATH=/opt/bots/home/everos/data/everos.toml
-      - EVEROS_MCP_URL=http://everos:8888/mcp
+      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -91,7 +91,7 @@ services:
       retries: 3
 
   everos:
-    image: ghcr.io/silverraindog/everos:0.19.0
+    image: ghcr.io/silverraindog/everos:0.18.0
     container_name: everos
     restart: unless-stopped
     ports:
@@ -118,15 +118,40 @@ services:
       timeout: 5s
       retries: 3
 
-  hermes:
-    image: ghcr.io/silverraindog/clawdock-hermes:0.19.0
+  everos-mcp:
+    image: ghcr.io/silverraindog/everos-mcp:0.18.0
     build:
       context: .
-      dockerfile: docker/Dockerfile.hermes
+      dockerfile: docker/Dockerfile.everos-mcp
+    container_name: everos-mcp
+    restart: unless-stopped
+    depends_on:
+      everos:
+        condition: service_started
+    ports:
+      - "8765:8765"
+    environment:
+      - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_MCP_TRANSPORT=http
+      - EVEROS_MCP_HOST=0.0.0.0
+      - EVEROS_MCP_PORT=8765
+    networks:
+      - claw-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('EVEROS_MCP_PORT', '8765'))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  hermes:
+    image: nousresearch/hermes-agent:latest
     container_name: hermes-agent
     init: true
     command: gateway run
     restart: unless-stopped
+    depends_on:
+      everos-mcp:
+        condition: service_started
     env_file:
       - path: .env.hermes
         format: raw
@@ -141,10 +166,7 @@ services:
       - HERMES_UID=${HERMES_UID:-1000}
       - HERMES_GID=${HERMES_GID:-1000}
       - EVEROS_BASE_URL=http://everos:8888
-      - EVEROS_MCP_TRANSPORT=http
-      - EVEROS_MCP_HOST=0.0.0.0
-      - EVEROS_MCP_PORT=8765
-      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
     ports:
       - "0.0.0.0:8000:8642"
       - "0.0.0.0:9119:9119"
@@ -152,20 +174,19 @@ services:
     networks: [claw-network]
 
   zeroclaw:
-    image: ghcr.io/silverraindog/clawdock-zeroclaw:0.19.0
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.zeroclaw
+    image: ghcr.io/zeroclaw-labs/zeroclaw:debian
     container_name: zeroclaw
     user: "1000:1000"
     command: [daemon]
     restart: unless-stopped
+    depends_on:
+      everos-mcp:
+        condition: service_started
     env_file:
       - path: .env.zeroclaw
         format: raw
     volumes:
       - /opt/bots/home/zeroclaw:/home/zeroclaw
-      - /opt/bots/home/zeroclaw/.env-mcp:/tmp/everos-mcp/.env-mcp:ro
     environment:
       - HOME=/home/zeroclaw
       - ZEROCLAW_DATA_DIR=/home/zeroclaw
@@ -173,10 +194,7 @@ services:
       - SHELL=/bin/bash
       - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - EVEROS_BASE_URL=http://everos:8888
-      - EVEROS_MCP_TRANSPORT=http
-      - EVEROS_MCP_HOST=0.0.0.0
-      - EVEROS_MCP_PORT=8765
-      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
     networks: [claw-network]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -188,13 +206,13 @@ services:
       start_period: 10s
 
   openclaw:
-    image: ghcr.io/silverraindog/clawdock-openclaw:0.19.0
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.openclaw
+    image: ghcr.io/openclaw/openclaw:latest
     container_name: openclaw-gateway
     user: "1000:1000"
     restart: unless-stopped
+    depends_on:
+      everos-mcp:
+        condition: service_started
     env_file:
       - path: .env.openclaw
         format: raw
@@ -208,32 +226,27 @@ services:
       start_period: 30s
     volumes:
       - /opt/bots/home/openclaw:/home/openclaw
-      - /opt/bots/openclaw/.env-mcp:/tmp/everos-mcp/.env:ro
     environment:
       - DEBIAN_FRONTEND=noninteractive
-      - UV_CACHE_DIR=/tmp/everos-mcp/.uv_cache
       - HOME=/home/openclaw
       - OPENCLAW_HOME=/home/openclaw
       - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json
       - EVEROS_BASE_URL=http://everos:8888
-      - EVEROS_MCP_TRANSPORT=http
-      - EVEROS_MCP_HOST=0.0.0.0
-      - EVEROS_MCP_PORT=8765
-      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
       - OPENCLAW_GATEWAY_TOKEN=clawdock-dev-token
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [claw-network]
 
   picoclaw-launcher:
-    image: ghcr.io/silverraindog/clawdock-picoclaw:0.19.0
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.picoclaw
+    image: sipeed/picoclaw:v0.3.1
     container_name: picoclaw-launcher
     user: "1000:1000"
     restart: unless-stopped
+    depends_on:
+      everos-mcp:
+        condition: service_started
     env_file:
       - path: .env.picoclaw
         format: raw
@@ -245,10 +258,7 @@ services:
     environment:
       - HOME=/home/picoclaw
       - EVEROS_BASE_URL=http://everos:8888
-      - EVEROS_MCP_TRANSPORT=http
-      - EVEROS_MCP_HOST=0.0.0.0
-      - EVEROS_MCP_PORT=8765
-      - EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
+      - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [claw-network]
