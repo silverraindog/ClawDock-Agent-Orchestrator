@@ -220,6 +220,147 @@ function hasAuthorizationHeader(headers: unknown): boolean {
   );
 }
 
+export type McpAuthMode = 'none' | 'oauth' | 'bearer' | 'header' | 'custom';
+export type McpBearerSource = 'env' | 'token';
+
+export interface McpAuthDraftInput {
+  authMode: McpAuthMode;
+  bearerSource: McpBearerSource;
+  bearerEnvVar: string;
+  bearerToken: string;
+  authorizationHeader: string;
+  customAuth: string;
+}
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function normalizeEnvVarName(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^\$\{([^}]+)\}$/);
+  return (match ? match[1] : trimmed).trim();
+}
+
+export function deriveMcpAuthDraft(entry: {
+  auth?: string;
+  hasAuthHeader?: boolean;
+  authorizationHeader?: string;
+}, options: { supportsAuthMode?: boolean } = {}): McpAuthDraftInput {
+  const auth = (entry.auth || '').trim();
+  const rawHeader = (entry.authorizationHeader || '').trim();
+
+  if (options.supportsAuthMode && auth) {
+    if (auth.toLowerCase() === 'oauth') {
+      return {
+        authMode: 'oauth',
+        bearerSource: 'env',
+        bearerEnvVar: '',
+        bearerToken: '',
+        authorizationHeader: rawHeader,
+        customAuth: '',
+      };
+    }
+    return {
+      authMode: 'custom',
+      bearerSource: 'env',
+      bearerEnvVar: '',
+      bearerToken: '',
+      authorizationHeader: rawHeader,
+      customAuth: auth,
+    };
+  }
+
+  if (rawHeader) {
+    const bearerEnvMatch = rawHeader.match(/^Bearer\s+\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/i);
+    if (bearerEnvMatch) {
+      return {
+        authMode: 'bearer',
+        bearerSource: 'env',
+        bearerEnvVar: bearerEnvMatch[1],
+        bearerToken: '',
+        authorizationHeader: '',
+        customAuth: '',
+      };
+    }
+    const bearerTokenMatch = rawHeader.match(/^Bearer\s+(.+)$/i);
+    if (bearerTokenMatch) {
+      return {
+        authMode: 'bearer',
+        bearerSource: 'token',
+        bearerEnvVar: '',
+        bearerToken: bearerTokenMatch[1].trim(),
+        authorizationHeader: '',
+        customAuth: '',
+      };
+    }
+    return {
+      authMode: 'header',
+      bearerSource: 'env',
+      bearerEnvVar: '',
+      bearerToken: '',
+      authorizationHeader: rawHeader,
+      customAuth: '',
+    };
+  }
+
+  if (entry.hasAuthHeader) {
+    return {
+      authMode: 'bearer',
+      bearerSource: 'env',
+      bearerEnvVar: '',
+      bearerToken: '',
+      authorizationHeader: '',
+      customAuth: '',
+    };
+  }
+
+  return {
+    authMode: 'none',
+    bearerSource: 'env',
+    bearerEnvVar: '',
+    bearerToken: '',
+    authorizationHeader: '',
+    customAuth: '',
+  };
+}
+
+export function resolveMcpAuthInput(
+  input: McpAuthDraftInput,
+  options: { supportsAuthMode?: boolean } = {}
+): { auth?: string; authorizationHeader?: string; error?: string } {
+  if (input.authMode === 'none') {
+    return {};
+  }
+  if (input.authMode === 'oauth') {
+    return options.supportsAuthMode ? { auth: 'oauth' } : {};
+  }
+  if (input.authMode === 'custom') {
+    const custom = input.customAuth.trim();
+    return options.supportsAuthMode && custom ? { auth: custom } : {};
+  }
+  if (input.authMode === 'header') {
+    const header = input.authorizationHeader.trim();
+    return header ? { authorizationHeader: header } : {};
+  }
+
+  if (input.bearerSource === 'env') {
+    const rawEnv = input.bearerEnvVar.trim();
+    if (!rawEnv) return {};
+    const varName = normalizeEnvVarName(rawEnv);
+    if (!ENV_VAR_NAME_RE.test(varName)) {
+      return {
+        error: 'Environment variable name must use letters, numbers, and underscores only (e.g. EVEROS_API_KEY).',
+      };
+    }
+    return { authorizationHeader: `Bearer \${${varName}}` };
+  }
+
+  const rawToken = input.bearerToken.trim();
+  if (!rawToken) return {};
+  return {
+    authorizationHeader: /^Bearer\s+/i.test(rawToken) ? rawToken : `Bearer ${rawToken}`,
+  };
+}
+
 function applyAuthorizationHeader(
   next: Record<string, any>,
   existingHeaders: unknown,

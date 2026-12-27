@@ -6,6 +6,13 @@ import { fetchMemoryBackendState } from '../utils/apiBridge';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import { ZeroClawRepair } from './ZeroClawRepair';
+import {
+  type McpAuthMode,
+  type McpBearerSource,
+  deriveMcpAuthDraft,
+  normalizeEnvVarName,
+  resolveMcpAuthInput,
+} from '../utils/agentMcpSchema';
 
 type FieldValue = string | number | boolean | string[] | null;
 type FieldType = 'string' | 'number' | 'integer' | 'boolean' | 'nullable_boolean' | 'select' | 'strings';
@@ -36,7 +43,12 @@ interface McpServerFormDraft {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   url: string;
+  authMode: McpAuthMode;
+  bearerSource: McpBearerSource;
+  bearerEnvVar: string;
+  bearerToken: string;
   authorizationHeader: string;
+  customAuth: string;
   command: string;
   argsText: string;
   toolTimeoutSecs: string;
@@ -65,7 +77,12 @@ function createEmptyMcpDraft(): McpServerFormDraft {
     name: '',
     transport: 'http',
     url: '',
+    authMode: 'none',
+    bearerSource: 'env',
+    bearerEnvVar: '',
+    bearerToken: '',
     authorizationHeader: '',
+    customAuth: '',
     command: '',
     argsText: '',
     toolTimeoutSecs: '',
@@ -935,12 +952,13 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
 
   const openEditMcpServer = (idx: number, server: McpServerSummary) => {
     const transport = server.transport === 'stdio' || server.transport === 'sse' ? server.transport : 'http';
+    const authDraft = deriveMcpAuthDraft(server, { supportsAuthMode: false });
     setEditingMcpIndex(idx);
     setMcpEditor({
       name: server.name,
       transport,
       url: server.url || '',
-      authorizationHeader: server.authorizationHeader || '',
+      ...authDraft,
       command: server.command || '',
       argsText: formatMcpArgs(server.args),
       toolTimeoutSecs: server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined ? String(server.toolTimeoutSecs) : '',
@@ -994,10 +1012,19 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
       toolTimeoutSecs = parsedTimeout;
     }
 
+    const resolvedAuth =
+      mcpEditor.transport === 'stdio'
+        ? {}
+        : resolveMcpAuthInput(mcpEditor, { supportsAuthMode: false });
+    if (resolvedAuth.error) {
+      setMcpEditorError(resolvedAuth.error);
+      return;
+    }
+
     setMcpDraft(prev => {
       const existing = editingMcpIndex !== null ? prev[editingMcpIndex] : undefined;
       const isLegacy = Boolean(existing?.source && existing.source.startsWith('mcp_servers.'));
-      const trimmedAuth = mcpEditor.transport !== 'stdio' ? mcpEditor.authorizationHeader.trim() : '';
+      const trimmedAuth = resolvedAuth.authorizationHeader || '';
       const updatedEntry: McpServerSummary = {
         name: trimmedName,
         previousName: existing?.previousName || existing?.name,
@@ -1175,7 +1202,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="sm:col-span-2 lg:col-span-3">
+                    <div className="sm:col-span-2">
                       <label htmlFor="zeroclaw-mcp-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         Endpoint URL
                       </label>
@@ -1188,27 +1215,115 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                         className={`${inputCls} font-mono`}
                       />
                     </div>
-                    <div className="sm:col-span-2 lg:col-span-3">
-                      <label htmlFor="zeroclaw-mcp-auth-header" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        Authorization Header (optional — <span className="font-mono">headers.Authorization</span>)
+                    <div>
+                      <label htmlFor="zeroclaw-mcp-auth-mode" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Auth Mode
                       </label>
-                      <input
-                        id="zeroclaw-mcp-auth-header"
-                        type="password"
-                        autoComplete="off"
-                        value={mcpEditor.authorizationHeader}
-                        onChange={e => setMcpEditor(prev => ({ ...prev, authorizationHeader: e.target.value }))}
-                        placeholder={
-                          editingMcpIndex !== null && servers[editingMcpIndex]?.hasAuthHeader
-                            ? 'Configured (value hidden) — leave blank to keep'
-                            : 'Bearer ${MCP_TOKEN}'
-                        }
-                        className={`${inputCls} font-mono`}
-                      />
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                        Supports <span className="font-mono">{'${ENV_VAR}'}</span> references (e.g. <span className="font-mono">{'Bearer ${MCP_TOKEN}'}</span>). Leave blank to omit or keep an existing value.
-                      </p>
+                      <select
+                        id="zeroclaw-mcp-auth-mode"
+                        value={mcpEditor.authMode}
+                        onChange={e => setMcpEditor(prev => ({ ...prev, authMode: e.target.value as McpAuthMode }))}
+                        className={inputCls}
+                      >
+                        <option value="none">None</option>
+                        <option value="bearer">Bearer token (headers.Authorization)</option>
+                        <option value="header">Custom Authorization header</option>
+                      </select>
                     </div>
+                    {mcpEditor.authMode === 'bearer' && (
+                      <>
+                        <div>
+                          <label htmlFor="zeroclaw-mcp-bearer-source" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                            Token Source
+                          </label>
+                          <select
+                            id="zeroclaw-mcp-bearer-source"
+                            value={mcpEditor.bearerSource}
+                            onChange={e => setMcpEditor(prev => ({ ...prev, bearerSource: e.target.value as McpBearerSource }))}
+                            className={inputCls}
+                          >
+                            <option value="env">Environment variable (recommended)</option>
+                            <option value="token">Enter token directly</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          {mcpEditor.bearerSource === 'env' ? (
+                            <>
+                              <label htmlFor="zeroclaw-mcp-bearer-env" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                                Environment Variable Name
+                              </label>
+                              <input
+                                id="zeroclaw-mcp-bearer-env"
+                                type="text"
+                                autoComplete="off"
+                                value={mcpEditor.bearerEnvVar}
+                                onChange={e => setMcpEditor(prev => ({ ...prev, bearerEnvVar: e.target.value }))}
+                                placeholder={
+                                  editingMcpIndex !== null && servers[editingMcpIndex]?.hasAuthHeader
+                                    ? 'Configured (hidden) — leave blank to keep'
+                                    : 'EVEROS_API_KEY'
+                                }
+                                className={`${inputCls} font-mono`}
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <label htmlFor="zeroclaw-mcp-bearer-token" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                                Bearer Token
+                              </label>
+                              <input
+                                id="zeroclaw-mcp-bearer-token"
+                                type="password"
+                                autoComplete="off"
+                                value={mcpEditor.bearerToken}
+                                onChange={e => setMcpEditor(prev => ({ ...prev, bearerToken: e.target.value }))}
+                                placeholder={
+                                  editingMcpIndex !== null && servers[editingMcpIndex]?.hasAuthHeader
+                                    ? 'Configured (value hidden) — leave blank to keep'
+                                    : 'Enter bearer token'
+                                }
+                                className={`${inputCls} font-mono`}
+                              />
+                            </>
+                          )}
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-3 -mt-1.5">
+                          {mcpEditor.bearerSource === 'env' ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Writes{' '}
+                              <span className="font-mono">
+                                {`headers.Authorization = "Bearer \${${normalizeEnvVarName(mcpEditor.bearerEnvVar) || 'EVEROS_API_KEY'}}"`}
+                              </span>
+                              . Define that variable in ZeroClaw&apos;s <span className="font-mono">.env</span> file.
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                              Prefixes <span className="font-mono">Bearer </span> automatically and writes <span className="font-mono">headers.Authorization</span>. Prefer an environment variable so raw keys are not stored in <span className="font-mono">config.toml</span>.
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                    {mcpEditor.authMode === 'header' && (
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <label htmlFor="zeroclaw-mcp-auth-header" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Authorization Header (<span className="font-mono">headers.Authorization</span>)
+                        </label>
+                        <input
+                          id="zeroclaw-mcp-auth-header"
+                          type="password"
+                          autoComplete="off"
+                          value={mcpEditor.authorizationHeader}
+                          onChange={e => setMcpEditor(prev => ({ ...prev, authorizationHeader: e.target.value }))}
+                          placeholder={
+                            editingMcpIndex !== null && servers[editingMcpIndex]?.hasAuthHeader
+                              ? 'Configured (value hidden) — leave blank to keep'
+                              : 'Bearer ${EVEROS_API_KEY} or Basic ...'
+                          }
+                          className={`${inputCls} font-mono`}
+                        />
+                      </div>
+                    )}
                   </>
                 )}
               </div>

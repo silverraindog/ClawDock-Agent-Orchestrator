@@ -11,9 +11,11 @@ import { parse as parseYaml } from 'yaml';
 import {
   deleteAgentMcpServer,
   deleteJsonMcpServer,
+  deriveMcpAuthDraft,
   detectMcpSchemaSupport,
   getAgentMcpSchemaSpec,
   parseAgentMcpFromNative,
+  resolveMcpAuthInput,
   updateOpenClawMcpSettingsInJson,
   updatePicoClawMcpEnabledInJson,
   upsertAgentMcpServer,
@@ -273,6 +275,89 @@ mcp_servers:
     });
     expect(parseAgentMcpFromNative(openclawSpec, ocAdded).servers[0].hasAuthHeader).toBe(true);
     expect(parseAgentMcpFromNative(openclawSpec, ocAdded).servers[0].authorizationHeader).toBeUndefined();
+  });
+
+  it('resolves Auth Mode dropdown values for OAuth, Bearer env var, Bearer token, and custom headers', () => {
+    const emptyBase = {
+      authMode: 'none' as const,
+      bearerSource: 'env' as const,
+      bearerEnvVar: '',
+      bearerToken: '',
+      authorizationHeader: '',
+      customAuth: '',
+    };
+
+    expect(resolveMcpAuthInput(emptyBase, { supportsAuthMode: true })).toEqual({});
+    expect(
+      resolveMcpAuthInput({ ...emptyBase, authMode: 'oauth' }, { supportsAuthMode: true })
+    ).toEqual({ auth: 'oauth' });
+    expect(
+      resolveMcpAuthInput({ ...emptyBase, authMode: 'oauth' }, { supportsAuthMode: false })
+    ).toEqual({});
+
+    // Bearer via env var (raw name or wrapped ${VAR})
+    const fromEnv = resolveMcpAuthInput(
+      { ...emptyBase, authMode: 'bearer', bearerSource: 'env', bearerEnvVar: 'EVEROS_API_KEY' },
+      { supportsAuthMode: true }
+    );
+    expect(fromEnv).toEqual({ authorizationHeader: 'Bearer ${EVEROS_API_KEY}' });
+    expect(
+      resolveMcpAuthInput(
+        { ...emptyBase, authMode: 'bearer', bearerSource: 'env', bearerEnvVar: '${EVEROS_API_KEY}' },
+        { supportsAuthMode: true }
+      )
+    ).toEqual({ authorizationHeader: 'Bearer ${EVEROS_API_KEY}' });
+    expect(
+      resolveMcpAuthInput(
+        { ...emptyBase, authMode: 'bearer', bearerSource: 'env', bearerEnvVar: 'bad-name!' },
+        { supportsAuthMode: true }
+      ).error
+    ).toMatch(/Environment variable name/i);
+
+    // Bearer via direct token auto-prefixes Bearer once
+    expect(
+      resolveMcpAuthInput(
+        { ...emptyBase, authMode: 'bearer', bearerSource: 'token', bearerToken: 'tok_abc123' },
+        { supportsAuthMode: true }
+      )
+    ).toEqual({ authorizationHeader: 'Bearer tok_abc123' });
+    expect(
+      resolveMcpAuthInput(
+        { ...emptyBase, authMode: 'bearer', bearerSource: 'token', bearerToken: 'Bearer tok_abc123' },
+        { supportsAuthMode: true }
+      )
+    ).toEqual({ authorizationHeader: 'Bearer tok_abc123' });
+
+    // Derive draft back from existing entries without disclosing hidden saved headers
+    expect(
+      deriveMcpAuthDraft({ hasAuthHeader: true }, { supportsAuthMode: true })
+    ).toMatchObject({ authMode: 'bearer', bearerSource: 'env', bearerEnvVar: '', bearerToken: '' });
+    expect(
+      deriveMcpAuthDraft({ authorizationHeader: 'Bearer ${EVEROS_API_KEY}' }, { supportsAuthMode: false })
+    ).toMatchObject({ authMode: 'bearer', bearerSource: 'env', bearerEnvVar: 'EVEROS_API_KEY' });
+    expect(
+      deriveMcpAuthDraft({ auth: 'oauth' }, { supportsAuthMode: true })
+    ).toMatchObject({ authMode: 'oauth' });
+    expect(
+      deriveMcpAuthDraft({ authorizationHeader: 'Basic abc123' }, { supportsAuthMode: false })
+    ).toMatchObject({ authMode: 'header', authorizationHeader: 'Basic abc123' });
+
+    // Hermes YAML writes headers.Authorization: "Bearer ${EVEROS_API_KEY}" with no auth: bearer key
+    const hermesSpec = getAgentMcpSchemaSpec('hermes-agent')!;
+    const yamlOut = upsertAgentMcpServer(hermesSpec, '', {
+      name: 'everos',
+      enabled: true,
+      transport: 'http',
+      url: 'http://everos-mcp:8765/mcp',
+      args: [],
+      auth: fromEnv.auth,
+      authorizationHeader: fromEnv.authorizationHeader,
+    });
+    const parsedOut = parseYaml(yamlOut) as Record<string, any>;
+    expect(parsedOut.mcp_servers.everos.auth).toBeUndefined();
+    expect(parsedOut.mcp_servers.everos.headers).toEqual({
+      Authorization: 'Bearer ${EVEROS_API_KEY}',
+    });
   });
 
   it('round-trips OpenClaw mcp settings and servers while preserving secrets and schema strictness', () => {

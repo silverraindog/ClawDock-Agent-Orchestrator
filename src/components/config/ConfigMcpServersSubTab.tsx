@@ -12,9 +12,14 @@ import type { AgentId } from '../../types';
 import {
   type AgentMcpSchemaSpec,
   type AgentMcpServerEntry,
+  type McpAuthMode,
+  type McpBearerSource,
   type McpTransportOption,
   deleteAgentMcpServer,
+  deriveMcpAuthDraft,
+  normalizeEnvVarName,
   parseAgentMcpFromNative,
+  resolveMcpAuthInput,
   updateOpenClawMcpSettingsInJson,
   updatePicoClawMcpEnabledInJson,
   upsertAgentMcpServer,
@@ -35,7 +40,12 @@ interface ServerDraft {
   name: string;
   transport: McpTransportOption;
   url: string;
+  authMode: McpAuthMode;
+  bearerSource: McpBearerSource;
+  bearerEnvVar: string;
+  bearerToken: string;
   authorizationHeader: string;
+  customAuth: string;
   command: string;
   argsText: string;
   enabled: boolean;
@@ -44,7 +54,6 @@ interface ServerDraft {
   timeoutSecs: string;
   connectionTimeoutMs: string;
   requestTimeoutMs: string;
-  auth: string;
   toolsIncludeText: string;
   toolsExcludeText: string;
   sslVerify: 'default' | 'true' | 'false';
@@ -56,7 +65,12 @@ function createEmptyDraft(spec: AgentMcpSchemaSpec): ServerDraft {
     name: '',
     transport: spec.transports[0],
     url: '',
+    authMode: 'none',
+    bearerSource: 'env',
+    bearerEnvVar: '',
+    bearerToken: '',
     authorizationHeader: '',
+    customAuth: '',
     command: '',
     argsText: '',
     enabled: true,
@@ -65,7 +79,6 @@ function createEmptyDraft(spec: AgentMcpSchemaSpec): ServerDraft {
     timeoutSecs: '',
     connectionTimeoutMs: '',
     requestTimeoutMs: '',
-    auth: '',
     toolsIncludeText: '',
     toolsExcludeText: '',
     sslVerify: 'default',
@@ -73,12 +86,13 @@ function createEmptyDraft(spec: AgentMcpSchemaSpec): ServerDraft {
   };
 }
 
-function draftFromEntry(entry: AgentMcpServerEntry): ServerDraft {
+function draftFromEntry(spec: AgentMcpSchemaSpec, entry: AgentMcpServerEntry): ServerDraft {
+  const authDraft = deriveMcpAuthDraft(entry, { supportsAuthMode: spec.supportsAuthMode });
   return {
     name: entry.name,
     transport: entry.transport,
     url: entry.url || '',
-    authorizationHeader: '',
+    ...authDraft,
     command: entry.command || '',
     argsText: entry.args
       .map((arg) => (/\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
@@ -93,7 +107,6 @@ function draftFromEntry(entry: AgentMcpServerEntry): ServerDraft {
       typeof entry.connectionTimeoutMs === 'number' ? String(entry.connectionTimeoutMs) : '',
     requestTimeoutMs:
       typeof entry.requestTimeoutMs === 'number' ? String(entry.requestTimeoutMs) : '',
-    auth: entry.auth || '',
     toolsIncludeText: (entry.toolsInclude || []).join(', '),
     toolsExcludeText: (entry.toolsExclude || []).join(', '),
     sslVerify:
@@ -176,7 +189,7 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
 
   const handleOpenEdit = (entry: AgentMcpServerEntry) => {
     setEditingName(entry.name);
-    setDraft(draftFromEntry(entry));
+    setDraft(draftFromEntry(spec, entry));
     setFormError(null);
     setFormOpen(true);
   };
@@ -238,14 +251,20 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
       }
     }
 
+    const resolvedAuth =
+      draft.transport === 'stdio'
+        ? {}
+        : resolveMcpAuthInput(draft, { supportsAuthMode: spec.supportsAuthMode });
+    if (resolvedAuth.error) {
+      setFormError(resolvedAuth.error);
+      return;
+    }
+
     const entry: AgentMcpServerEntry = {
       name: trimmedName,
       transport: draft.transport,
       url: draft.transport === 'stdio' ? undefined : draft.url.trim(),
-      authorizationHeader:
-        draft.transport !== 'stdio' && draft.authorizationHeader.trim()
-          ? draft.authorizationHeader.trim()
-          : undefined,
+      authorizationHeader: resolvedAuth.authorizationHeader,
       command: draft.transport === 'stdio' ? draft.command.trim() : undefined,
       args: draft.transport === 'stdio' ? parseArgsText(draft.argsText) : [],
       enabled: spec.supportsServerEnabled ? draft.enabled : undefined,
@@ -262,7 +281,7 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
       requestTimeoutMs: spec.supportsConnectRequestTimeouts
         ? parseOptionalPositiveInt(draft.requestTimeoutMs)
         : undefined,
-      auth: spec.supportsAuthMode && draft.auth.trim() ? draft.auth.trim() : undefined,
+      auth: spec.supportsAuthMode ? resolvedAuth.auth : undefined,
       toolsInclude: spec.supportsToolsFilter ? parseCommaList(draft.toolsIncludeText) : undefined,
       toolsExclude: spec.supportsToolsFilter ? parseCommaList(draft.toolsExcludeText) : undefined,
       sslVerify:
@@ -644,29 +663,157 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
                     className={`${inputClass} font-mono`}
                   />
                 </div>
-                <div className="md:col-span-2 lg:col-span-3">
-                  <label htmlFor={`${formIdPrefix}-auth-header`} className={labelClass}>
-                    Authorization Header (optional — <span className="font-mono">headers.Authorization</span>)
+                <div>
+                  <label htmlFor={`${formIdPrefix}-auth-mode`} className={labelClass}>
+                    Auth Mode
                   </label>
-                  <input
-                    id={`${formIdPrefix}-auth-header`}
-                    type="password"
-                    autoComplete="off"
-                    value={draft.authorizationHeader}
+                  <select
+                    id={`${formIdPrefix}-auth-mode`}
+                    value={draft.authMode}
                     onChange={(e) =>
-                      setDraft((d) => ({ ...d, authorizationHeader: e.target.value }))
+                      setDraft((d) => ({ ...d, authMode: e.target.value as McpAuthMode }))
                     }
-                    placeholder={
-                      editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
-                        ? 'Configured (value hidden) — leave blank to keep'
-                        : 'Bearer ${MCP_TOKEN}'
-                    }
-                    className={`${inputClass} font-mono`}
-                  />
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Supports <span className="font-mono">{'${ENV_VAR}'}</span> references (e.g. <span className="font-mono">{'Bearer ${MCP_TOKEN}'}</span>). Leave blank to omit or keep an existing value.
-                  </p>
+                    className={inputClass}
+                  >
+                    <option value="none">None</option>
+                    {spec.supportsAuthMode && <option value="oauth">OAuth (auth: oauth)</option>}
+                    <option value="bearer">Bearer token (headers.Authorization)</option>
+                    <option value="header">Custom Authorization header</option>
+                    {spec.supportsAuthMode && draft.authMode === 'custom' && (
+                      <option value="custom">Custom auth mode</option>
+                    )}
+                  </select>
                 </div>
+                {draft.authMode === 'oauth' && spec.supportsAuthMode && (
+                  <div className="md:col-span-2 flex items-end pb-1">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Writes <span className="font-mono">auth: oauth</span> on this server entry.
+                      {editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
+                        ? ' Existing Authorization header is kept unless edited in the Native tab.'
+                        : ''}
+                    </p>
+                  </div>
+                )}
+                {draft.authMode === 'custom' && spec.supportsAuthMode && (
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${formIdPrefix}-custom-auth`} className={labelClass}>
+                      Custom Auth Value (<span className="font-mono">auth</span>)
+                    </label>
+                    <input
+                      id={`${formIdPrefix}-custom-auth`}
+                      type="text"
+                      value={draft.customAuth}
+                      onChange={(e) => setDraft((d) => ({ ...d, customAuth: e.target.value }))}
+                      placeholder="oauth"
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                )}
+                {draft.authMode === 'bearer' && (
+                  <>
+                    <div>
+                      <label htmlFor={`${formIdPrefix}-bearer-source`} className={labelClass}>
+                        Token Source
+                      </label>
+                      <select
+                        id={`${formIdPrefix}-bearer-source`}
+                        value={draft.bearerSource}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            bearerSource: e.target.value as McpBearerSource,
+                          }))
+                        }
+                        className={inputClass}
+                      >
+                        <option value="env">Environment variable (recommended)</option>
+                        <option value="token">Enter token directly</option>
+                      </select>
+                    </div>
+                    <div>
+                      {draft.bearerSource === 'env' ? (
+                        <>
+                          <label htmlFor={`${formIdPrefix}-bearer-env`} className={labelClass}>
+                            Environment Variable Name
+                          </label>
+                          <input
+                            id={`${formIdPrefix}-bearer-env`}
+                            type="text"
+                            autoComplete="off"
+                            value={draft.bearerEnvVar}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, bearerEnvVar: e.target.value }))
+                            }
+                            placeholder={
+                              editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
+                                ? 'Configured (hidden) — leave blank to keep'
+                                : 'EVEROS_API_KEY'
+                            }
+                            className={`${inputClass} font-mono`}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <label htmlFor={`${formIdPrefix}-bearer-token`} className={labelClass}>
+                            Bearer Token
+                          </label>
+                          <input
+                            id={`${formIdPrefix}-bearer-token`}
+                            type="password"
+                            autoComplete="off"
+                            value={draft.bearerToken}
+                            onChange={(e) =>
+                              setDraft((d) => ({ ...d, bearerToken: e.target.value }))
+                            }
+                            placeholder={
+                              editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
+                                ? 'Configured (value hidden) — leave blank to keep'
+                                : 'Enter bearer token'
+                            }
+                            className={`${inputClass} font-mono`}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <div className="md:col-span-2 lg:col-span-3 -mt-2">
+                      {draft.bearerSource === 'env' ? (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Writes{' '}
+                          <span className="font-mono">
+                            {`headers.Authorization: "Bearer \${${normalizeEnvVarName(draft.bearerEnvVar) || 'EVEROS_API_KEY'}}"`}
+                          </span>
+                          . Define that variable in the agent&apos;s <span className="font-mono">.env</span> file.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                          Prefixes <span className="font-mono">Bearer </span> automatically and writes <span className="font-mono">headers.Authorization</span>. Prefer an environment variable so raw keys are not stored in <span className="font-mono">{fileName}</span>.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
+                {draft.authMode === 'header' && (
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${formIdPrefix}-auth-header`} className={labelClass}>
+                      Authorization Header (<span className="font-mono">headers.Authorization</span>)
+                    </label>
+                    <input
+                      id={`${formIdPrefix}-auth-header`}
+                      type="password"
+                      autoComplete="off"
+                      value={draft.authorizationHeader}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, authorizationHeader: e.target.value }))
+                      }
+                      placeholder={
+                        editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
+                          ? 'Configured (value hidden) — leave blank to keep'
+                          : 'Bearer ${EVEROS_API_KEY} or Basic ...'
+                      }
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -761,25 +908,7 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
               </div>
             )}
 
-            {spec.supportsAuthMode && (
-              <div>
-                <label htmlFor={`${formIdPrefix}-auth`} className={labelClass}>
-                  Auth Mode (optional)
-                </label>
-                <input
-                  id={`${formIdPrefix}-auth`}
-                  type="text"
-                  list={`${formIdPrefix}-auth-options`}
-                  value={draft.auth}
-                  onChange={(e) => setDraft((d) => ({ ...d, auth: e.target.value }))}
-                  placeholder="oauth"
-                  className={`${inputClass} font-mono`}
-                />
-                <datalist id={`${formIdPrefix}-auth-options`}>
-                  <option value="oauth" />
-                </datalist>
-              </div>
-            )}
+
 
             {spec.supportsToolsFilter && (
               <>
