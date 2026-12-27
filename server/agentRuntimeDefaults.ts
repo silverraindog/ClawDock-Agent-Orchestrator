@@ -224,4 +224,63 @@ export function ensureNativeConfigFiles(): void {
   }
 }
 
+export interface HermesConfigPaths {
+  primaryPath: string;
+  explicitOverride: string | null;
+  readCandidates: string[];
+  writeTargets: string[];
+}
+
+function isSafeYamlConfigPath(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith('/')) return null;
+  if (trimmed.includes('\0') || trimmed.split('/').includes('..')) return null;
+  if (!/\.ya?ml$/i.test(trimmed)) return null;
+  return path.posix.normalize(trimmed);
+}
+
+function isSafeAbsDir(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith('/')) return null;
+  if (trimmed.includes('\0') || trimmed.split('/').includes('..')) return null;
+  return path.posix.normalize(trimmed).replace(/\/+$/, '') || '/';
+}
+
+/**
+ * Resolves Hermes config.yaml paths honoring HERMES_CONFIG_PATH (if set and valid),
+ * then HERMES_HOME/config.yaml (default: /home/hermes-agent/config.yaml), keeping
+ * legacy .hermes/config.yaml entries strictly opt-in if they already exist.
+ */
+export function resolveHermesConfigPaths(env: NodeJS.ProcessEnv = process.env): HermesConfigPaths {
+  const explicitOverride = isSafeYamlConfigPath(env.HERMES_CONFIG_PATH);
+  const hermesHome = isSafeAbsDir(env.HERMES_HOME) || '/home/hermes-agent';
+  const defaultPrimary = `${hermesHome}/config.yaml`;
+  const primaryPath = explicitOverride || defaultPrimary;
+
+  const dedupe = (paths: string[]) => Array.from(new Set(paths.filter(Boolean)));
+  const legacyPaths = [
+    '/home/hermes-agent/.hermes/config.yaml',
+    '/opt/bots/home/hermes-agent/.hermes/config.yaml',
+  ];
+
+  const readCandidates = dedupe([
+    ...(explicitOverride ? [explicitOverride] : []),
+    defaultPrimary,
+    '/opt/bots/home/hermes-agent/config.yaml',
+    ...legacyPaths,
+  ]);
+
+  const writeTargets = dedupe([
+    primaryPath,
+    ...(explicitOverride ? [] : ['/opt/bots/home/hermes-agent/config.yaml']),
+    ...legacyPaths,
+    '/home/sargus/.hermes/config.yaml',
+    '/home/sargus/.hermes-data/config.yaml',
+  ]);
+
+  return { primaryPath, explicitOverride, readCandidates, writeTargets };
+}
+
 export type { express };

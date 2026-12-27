@@ -17,7 +17,7 @@ import {
   sanitizeRawConfigContentPreSave,
 } from '../src/utils/backendConfigMigration';
 import { mergeZeroClawTomlConfig } from '../src/utils/configParser';
-import type { AgentConfigRuntimeDeps } from './agentRuntimeDefaults';
+import { resolveHermesConfigPaths, type AgentConfigRuntimeDeps } from './agentRuntimeDefaults';
 import { DEFAULT_NATIVE_FILES } from './defaultNativeFiles';
 import { AGENT_CONTAINER_MAPPING, getDockerExecEnv, hasDockerControlChannel } from './dockerControl';
 import { isSafeContainerPath, isSafeContainerRef, runDockerFileSync } from './dockerExec';
@@ -259,16 +259,10 @@ export function createAgentConfigSaveHandler(
       let runtimeZeroClawContent = nativeContent;
       let runtimePicoContent = nativeContent;
       let runtimeOpenClawContent = nativeContent;
+      const hermesPaths = agentId === 'hermes-agent' ? resolveHermesConfigPaths() : null;
       try {
         const homeTargets: Record<string, string[]> = {
-          'hermes-agent': [
-            '/home/hermes-agent/.hermes/config.yaml',
-            '/home/hermes-agent/config.yaml',
-            '/opt/bots/home/hermes-agent/.hermes/config.yaml',
-            '/opt/bots/home/hermes-agent/config.yaml',
-            '/home/sargus/.hermes/config.yaml',
-            '/home/sargus/.hermes-data/config.yaml',
-          ],
+          'hermes-agent': hermesPaths ? hermesPaths.writeTargets : ['/home/hermes-agent/config.yaml'],
           zeroclaw: ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml', '/home/zeroclaw/.zeroclaw/config.toml'],
           openclaw: [
             '/home/openclaw/.openclaw/openclaw.json',
@@ -311,11 +305,25 @@ export function createAgentConfigSaveHandler(
           if (agentId === 'zeroclaw' && targetFile.endsWith('/.zeroclaw/config.toml') && !fs.existsSync(targetFile)) {
             continue;
           }
+          if (
+            agentId === 'hermes-agent' &&
+            hermesPaths &&
+            targetFile !== hermesPaths.explicitOverride &&
+            (targetFile.includes('/.hermes/') || targetFile.startsWith('/home/sargus/')) &&
+            !fs.existsSync(targetFile)
+          ) {
+            continue;
+          }
+          const isExplicitHermesTarget = Boolean(hermesPaths?.explicitOverride && targetFile === hermesPaths.explicitOverride);
           const isPersistStoreTarget = agentId === 'openclaw' && targetFile.startsWith('/data/configs/');
           const parentUserDir = targetFile.startsWith('/opt/bots/home/')
             ? targetFile.split('/').slice(0, 5).join('/')
             : targetFile.split('/').slice(0, 3).join('/');
-          if (fs.existsSync(parentUserDir) || (parentUserDir === homeRoot && fs.existsSync(homeRoot))) {
+          if (
+            (isExplicitHermesTarget && fs.existsSync(path.dirname(targetFile))) ||
+            fs.existsSync(parentUserDir) ||
+            (parentUserDir === homeRoot && fs.existsSync(homeRoot))
+          ) {
             try {
               fs.mkdirSync(path.dirname(targetFile), { recursive: true });
               let contentToWrite = isPersistStoreTarget ? nativeContent : containerNativeContent;
@@ -452,6 +460,10 @@ export function createAgentConfigSaveHandler(
               execLogs.push(`Found active running container ${matchedContainerName}`);
               if (!isSafeContainerRef(matchedContainerName)) continue;
               if (agentId === 'hermes-agent') {
+                const hermesExecTarget =
+                  hermesPaths && isSafeContainerPath(hermesPaths.primaryPath)
+                    ? hermesPaths.primaryPath
+                    : '/home/hermes-agent/config.yaml';
                 try {
                   runDockerFileSync(
                     [
@@ -460,7 +472,9 @@ export function createAgentConfigSaveHandler(
                       matchedContainerName,
                       'sh',
                       '-c',
-                      'mkdir -p /root/.hermes /opt/hermes /etc/hermes /home/hermes-agent/.hermes /home/sargus/.hermes /home/sargus/.hermes-data && cat > /root/.hermes/config.yaml && cp /root/.hermes/config.yaml /opt/hermes/config.yaml && cp /root/.hermes/config.yaml /etc/hermes/config.yaml && cp /root/.hermes/config.yaml /home/hermes-agent/.hermes/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes-data/config.yaml && cp /root/.hermes/config.yaml /home/sargus/.hermes/config.yaml',
+                      'target="$1"; mkdir -p "$(dirname "$target")" && cat > "$target" && for extra in /home/hermes-agent/.hermes/config.yaml /root/.hermes/config.yaml /opt/hermes/config.yaml /etc/hermes/config.yaml /home/sargus/.hermes-data/config.yaml /home/sargus/.hermes/config.yaml; do if [ "$extra" != "$target" ] && [ -f "$extra" ]; then cp "$target" "$extra"; fi; done',
+                      '_',
+                      hermesExecTarget,
                     ],
                     {
                       input: nativeContent,
@@ -469,7 +483,7 @@ export function createAgentConfigSaveHandler(
                       env: getDockerExecEnv(),
                     }
                   );
-                  execLogs.push(`Wrote config.yaml configuration to container ${matchedContainerName}`);
+                  execLogs.push(`Wrote ${hermesExecTarget} configuration to container ${matchedContainerName}`);
                 } catch (e: unknown) {
                   execLogs.push(`Failed to write config into container: ${e instanceof Error ? e.message : String(e)}`);
                 }

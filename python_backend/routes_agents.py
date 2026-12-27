@@ -6,7 +6,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.responses import JSONResponse, StreamingResponse
@@ -268,6 +268,48 @@ def get_config(agent_id: str):
     return docker_exec_config(agent_id)
 
 
+def _resolve_hermes_config_paths() -> Tuple[str, Optional[str], List[str], List[str]]:
+    raw_override = (os.environ.get("HERMES_CONFIG_PATH") or "").strip()
+    explicit_override: Optional[str] = None
+    if (
+        raw_override
+        and raw_override.startswith("/")
+        and "\x00" not in raw_override
+        and ".." not in raw_override.split("/")
+        and raw_override.lower().endswith((".yaml", ".yml"))
+    ):
+        explicit_override = os.path.normpath(raw_override)
+
+    raw_home = (os.environ.get("HERMES_HOME") or "").strip()
+    if raw_home and raw_home.startswith("/") and "\x00" not in raw_home and ".." not in raw_home.split("/"):
+        hermes_home = os.path.normpath(raw_home).rstrip("/") or "/"
+    else:
+        hermes_home = "/home/hermes-agent"
+
+    default_primary = f"{hermes_home}/config.yaml"
+    primary = explicit_override or default_primary
+    legacy = [
+        "/home/hermes-agent/.hermes/config.yaml",
+        "/opt/bots/home/hermes-agent/.hermes/config.yaml",
+    ]
+
+    def _dedupe(items: List[str]) -> List[str]:
+        return list(dict.fromkeys(items))
+
+    read_candidates = _dedupe([
+        *([explicit_override] if explicit_override else []),
+        default_primary,
+        "/opt/bots/home/hermes-agent/config.yaml",
+        *legacy,
+    ])
+    write_targets = _dedupe([
+        primary,
+        *([] if explicit_override else ["/opt/bots/home/hermes-agent/config.yaml"]),
+        *legacy,
+    ])
+    return primary, explicit_override, read_candidates, write_targets
+
+
 @router.api_route("/api/agents/{agent_id}/docker-exec-config", methods=["GET", "POST"])
 def docker_exec_config(agent_id: str):
     m = _m()
@@ -282,6 +324,9 @@ def docker_exec_config(agent_id: str):
         "picoclaw": ("picoclaw.json", "json"),
     }
     fname, ffmt = file_map.get(agent_id, (f"{agent_id}.json", "json"))
+    _hermes_primary, hermes_explicit_override, hermes_read_candidates, hermes_write_targets = (
+        _resolve_hermes_config_paths() if agent_id == "hermes-agent" else ("", None, [], [])
+    )
     candidate_paths = (
         [
             "/home/zeroclaw/config.toml",
@@ -304,10 +349,7 @@ def docker_exec_config(agent_id: str):
             if agent_id == "openclaw"
             else (
                 [
-                    "/home/hermes-agent/.hermes/config.yaml",
-                    "/home/hermes-agent/config.yaml",
-                    "/opt/bots/home/hermes-agent/.hermes/config.yaml",
-                    "/opt/bots/home/hermes-agent/config.yaml",
+                    *hermes_read_candidates,
                     f"/data/clawdock/{fname}",
                     os.path.join("data", "clawdock", fname),
                     os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
@@ -334,9 +376,9 @@ def docker_exec_config(agent_id: str):
                     if len(content.strip()) > 10:
                         native_content = content
                         file_path = p
-                        source = (
-                            f"runtime_home_file:{p}"
-                            if p.startswith((
+                        is_runtime = (
+                            (hermes_explicit_override is not None and p == hermes_explicit_override)
+                            or p.startswith((
                                 "/home/zeroclaw",
                                 "/opt/bots/home/zeroclaw",
                                 "/home/openclaw",
@@ -344,8 +386,9 @@ def docker_exec_config(agent_id: str):
                                 "/home/hermes-agent",
                                 "/opt/bots/home/hermes-agent",
                             ))
-                            else f"file_mount:{p}"
+                            or (agent_id == "hermes-agent" and p in hermes_read_candidates)
                         )
+                        source = f"runtime_home_file:{p}" if is_runtime else f"file_mount:{p}"
                         break
             except Exception:
                 pass
@@ -649,13 +692,11 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             m.logger.error("Failed to save native config for %s: %s", agent_id, last_error)
             raise HTTPException(status_code=500, detail="Failed to save native config.") from last_error
 
+        _hp, hermes_explicit_save, _hr, hermes_write_targets = (
+            _resolve_hermes_config_paths() if agent_id == "hermes-agent" else ("", None, [], [])
+        )
         home_targets = {
-            "hermes-agent": [
-                "/home/hermes-agent/.hermes/config.yaml",
-                "/home/hermes-agent/config.yaml",
-                "/opt/bots/home/hermes-agent/.hermes/config.yaml",
-                "/opt/bots/home/hermes-agent/config.yaml",
-            ],
+            "hermes-agent": hermes_write_targets,
             "zeroclaw": [
                 "/home/zeroclaw/config.toml",
                 "/opt/bots/home/zeroclaw/config.toml",
@@ -690,9 +731,19 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         for target_path in home_targets:
             if agent_id == "zeroclaw" and target_path.endswith("/.zeroclaw/config.toml") and not os.path.isfile(target_path):
                 continue
+            if (
+                agent_id == "hermes-agent"
+                and target_path != hermes_explicit_save
+                and "/.hermes/" in target_path
+                and not os.path.isfile(target_path)
+            ):
+                continue
             parent_dir = os.path.dirname(target_path)
+            is_explicit_hermes_target = agent_id == "hermes-agent" and hermes_explicit_save is not None and target_path == hermes_explicit_save
             is_persist_store_target = agent_id == "openclaw" and target_path.startswith(m.CONFIG_STORE_DIR)
-            if target_path.startswith("/opt/bots/home/"):
+            if is_explicit_hermes_target:
+                root_exists = os.path.isdir(parent_dir)
+            elif target_path.startswith("/opt/bots/home/"):
                 root_exists = os.path.isdir("/opt/bots/home/" + agent_id)
             elif target_path.startswith(m.CONFIG_STORE_DIR):
                 root_exists = os.path.isdir(m.CONFIG_STORE_DIR)

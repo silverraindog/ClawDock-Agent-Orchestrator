@@ -80,6 +80,7 @@ services:
       - CLAWDOCK_HERMES_CLIENT_CIDRS=192.168.1.0/24
       - EVEROS_CONFIG_PATH=/opt/bots/home/everos/data/everos.toml
       - EVEROS_MCP_URL=http://everos-mcp:8765/mcp
+      - HERMES_CONFIG_PATH=${HERMES_CONFIG_PATH:-/home/hermes-agent/config.yaml}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

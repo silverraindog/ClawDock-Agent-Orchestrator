@@ -17,6 +17,7 @@ import {
   ServerAgentRuntimeState,
   createDefaultInitialAgentStates,
   ensureNativeConfigFiles,
+  resolveHermesConfigPaths,
 } from './agentRuntimeDefaults';
 import { DEFAULT_NATIVE_FILES } from './defaultNativeFiles';
 import { getDockerExecEnv, hasDockerControlChannel } from './dockerControl';
@@ -64,16 +65,12 @@ export function createAgentConfigRuntime(deps: AgentConfigRuntimeDeps): {
     const hasDockerSocket = hasDockerControlChannel();
 
     let foundLocalOrRuntime = false;
+    const hermesPaths = agentId === 'hermes-agent' ? resolveHermesConfigPaths() : null;
     const runtimeHomeCandidates =
       agentId === 'zeroclaw'
         ? ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']
-        : agentId === 'hermes-agent'
-          ? [
-              '/home/hermes-agent/.hermes/config.yaml',
-              '/home/hermes-agent/config.yaml',
-              '/opt/bots/home/hermes-agent/.hermes/config.yaml',
-              '/opt/bots/home/hermes-agent/config.yaml',
-            ]
+        : hermesPaths
+          ? hermesPaths.readCandidates
           : [];
     for (const rtPath of runtimeHomeCandidates) {
       try {
