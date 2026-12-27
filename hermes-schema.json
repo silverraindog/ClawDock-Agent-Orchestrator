@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hermes Agent Configuration (MCP Subset)",
+  "description": "Schema subset derived from https://github.com/NousResearch/hermes-agent/blob/main/cli-config.yaml.example covering mcp_servers configuration.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "mcp_servers": {
+      "type": "object",
+      "description": "Map of MCP server names to stdio or remote HTTP/SSE server configurations.",
+      "additionalProperties": {
+        "$ref": "#/$defs/HermesMcpServerConfig"
+      }
+    }
+  },
+  "$defs": {
+    "HermesMcpServerConfig": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether Hermes connects to this MCP server and loads its tools."
+        },
+        "transport": {
+          "type": "string",
+          "enum": ["stdio", "http", "sse"],
+          "description": "Transport protocol used to reach the MCP server."
+        },
+        "url": {
+          "type": "string",
+          "description": "Remote endpoint URL for HTTP/SSE MCP servers."
+        },
+        "command": {
+          "type": "string",
+          "description": "Executable command for local stdio MCP servers (e.g., npx, uvx, python)."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Command-line arguments passed to the stdio MCP server executable."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-secret": true,
+          "description": "Environment variables passed to the stdio MCP subprocess. Supports ${VAR} expansion."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-secret": true,
+          "description": "HTTP headers sent with remote MCP requests. Supports ${VAR} expansion."
+        },
+        "connect_timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 60,
+          "description": "Maximum seconds to wait for initial connection and tool discovery."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120,
+          "description": "Maximum seconds to wait for each MCP tool execution call."
+        },
+        "auth": {
+          "type": "string",
+          "description": "Authentication mode for remote servers (e.g., oauth)."
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "include": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Allowlist of tool names exposed from this MCP server."
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Blocklist of tool names hidden from this MCP server."
+            }
+          }
+        },
+        "sampling": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "max_tool_rounds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum tool rounds permitted during server-initiated sampling."
+            },
+            "expose_client_tools": {
+              "type": "boolean",
+              "description": "Whether client tools are advertised for server-initiated sampling requests."
+            }
+          }
+        }
+      }
+    }
+  }
+}

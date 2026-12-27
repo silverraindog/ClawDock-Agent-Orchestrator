@@ -24,7 +24,8 @@ import {
   BookmarkCheck,
   History,
   Upload,
-  Play
+  Play,
+  Server
 } from 'lucide-react';
 import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 import {
@@ -96,6 +97,8 @@ import { ConfigCheckpointsSubTab } from './config/ConfigCheckpointsSubTab';
 import { ConfigModelProvidersSubTab } from './config/ConfigModelProvidersSubTab';
 import { ConfigSystemStorageSubTab } from './config/ConfigSystemStorageSubTab';
 import { ConfigDiffRollbackBar } from './config/ConfigDiffRollbackBar';
+import { ConfigMcpServersSubTab } from './config/ConfigMcpServersSubTab';
+import { getAgentMcpSchemaSpec } from '../utils/agentMcpSchema';
 
 export {
   suggestModelCombinations,
@@ -184,7 +187,7 @@ export interface ConfigTabProps {
   isReadOnly?: boolean;
 }
 
-type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'memory-backend' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
+type ConfigSubTab = 'model' | 'moa' | 'channels' | 'discord' | 'mcp-servers' | 'memory-backend' | 'system' | 'native' | 'checkpoints' | 'hermes' | 'zeroclaw' | 'picoclaw' | 'env';
 
 const GenericConfigTab: React.FC<ConfigTabProps> = ({
   agentId,
@@ -294,7 +297,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   useEffect(() => {
     if (lastUiSyncKeyRef.current === uiSyncKey) return;
     lastUiSyncKeyRef.current = uiSyncKey;
-    if (subTab === 'native' && hasManualNativeEditRef.current) return;
+    if ((subTab === 'native' || subTab === 'mcp-servers') && hasManualNativeEditRef.current) return;
     setNativeContent(prev => buildNativeText(safeConfig, prev));
   }, [uiSyncKey, subTab, safeConfig]);
 
@@ -375,6 +378,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
   const testConnFn = onTestConnection || handleTestConnection;
 
+  const mcpSchemaSpec = useMemo(() => getAgentMcpSchemaSpec(agentId), [agentId]);
+
   const subTabs: { id: ConfigSubTab; label: string; icon: React.ComponentType<any>; badge?: number }[] = [
     ...(agentId === 'hermes-agent'
       ? [
@@ -396,6 +401,11 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     { id: 'model', label: 'Model & Providers', icon: Zap },
     { id: 'moa', label: 'MoA & Failover', icon: Layers },
     { id: 'channels', label: 'Channels', icon: Radio },
+    ...(mcpSchemaSpec
+      ? [
+          { id: 'mcp-servers' as const, label: 'MCP Servers', icon: Server },
+        ]
+      : []),
     { id: 'memory-backend', label: 'Memory Backend', icon: Database },
     { id: 'system', label: 'System & Security', icon: Shield },
     {
@@ -421,7 +431,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         fileName={nativeMeta?.fileName || 'config.yaml'}
         isSaving={isSaving}
         isReadOnly={isReadOnly}
-        saveDisabled={isReadOnly || isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && subTab === 'native')}
+        saveDisabled={isReadOnly || isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && (subTab === 'native' || subTab === 'mcp-servers'))}
         canUndo={canUndo}
         canRedo={canRedo}
         undoCount={undoCount}
@@ -434,8 +444,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         onInjectConfig={onInjectConfig}
         onSaveLastKnownGoodCheckpoint={onSaveLastKnownGoodCheckpoint}
         onResetDefaults={onResetDefaults}
-        onSaveFile={() => onSaveConfig(false, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-        onSaveAndApply={() => onSaveConfig(true, subTab === 'native' && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+        onSaveFile={() => onSaveConfig(false, (subTab === 'native' || subTab === 'mcp-servers') && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+        onSaveAndApply={() => onSaveConfig(true, (subTab === 'native' || subTab === 'mcp-servers') && agentId !== 'zeroclaw' ? nativeContent : undefined)}
       />
 
       {/* Pre-apply diff preview & one-click rollback */}
@@ -691,6 +701,23 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           safeConfig={safeConfig}
           onChangeConfig={onChangeConfig}
           onSaveConfig={(restart) => onSaveConfig(restart)}
+        />
+      )}
+
+      {/* 3b. SCHEMA-DEPENDENT MCP SERVERS */}
+      {subTab === 'mcp-servers' && mcpSchemaSpec && (
+        <ConfigMcpServersSubTab
+          agentId={agentId}
+          spec={mcpSchemaSpec}
+          nativeContent={nativeContent}
+          fileName={nativeMeta?.fileName || 'config'}
+          isReadOnly={isReadOnly}
+          onUpdateNativeContent={(next) => {
+            hasManualNativeEditRef.current = true;
+            setNativeContent(next);
+          }}
+          onOpenZeroClawSafeForm={() => setSubTab('zeroclaw')}
+          onOpenNativeTab={() => setSubTab('native')}
         />
       )}
 

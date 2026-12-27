@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import type {
   AgentFullConfig,
   AgentId,
@@ -20,6 +20,7 @@ import type { ConfigHistoryStackInfo } from '../hooks/useConfigHistory';
 import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
 import type { ToastKind } from '../hooks/useToastQueue';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from '../data/defaults';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { DashboardTab } from './DashboardTab';
 import { TabLoadingFallback } from './TabLoadingFallback';
 import { TabErrorBoundary } from './TabErrorBoundary';
@@ -28,36 +29,36 @@ import { ConfigInjectionAlert, type InjectionStatusInfo } from './ConfigInjectio
 import type { VerboseLogData } from './VerboseLogInspector';
 import type { GatewaySetupOptions } from '../hooks/useGatewayStatus';
 
-const FleetOverviewTab = lazy(() =>
+const FleetOverviewTab = lazyWithRetry(() =>
   import('./FleetOverviewTab').then((m) => ({ default: m.FleetOverviewTab }))
 );
-const ConfigTab = lazy(() => import('./ConfigTab').then((m) => ({ default: m.ConfigTab })));
-const PresetsTab = lazy(() => import('./PresetsTab').then((m) => ({ default: m.PresetsTab })));
-const MemoryHubTab = lazy(() => import('./MemoryHubTab').then((m) => ({ default: m.MemoryHubTab })));
-const SkillsHubTab = lazy(() => import('./SkillsHubTab').then((m) => ({ default: m.SkillsHubTab })));
-const MCPTab = lazy(() => import('./MCPTab').then((m) => ({ default: m.MCPTab })));
-const DockerHubTab = lazy(() => import('./DockerHubTab').then((m) => ({ default: m.DockerHubTab })));
-const ConsoleAndLogsHubTab = lazy(() =>
+const ConfigTab = lazyWithRetry(() => import('./ConfigTab').then((m) => ({ default: m.ConfigTab })));
+const PresetsTab = lazyWithRetry(() => import('./PresetsTab').then((m) => ({ default: m.PresetsTab })));
+const MemoryHubTab = lazyWithRetry(() => import('./MemoryHubTab').then((m) => ({ default: m.MemoryHubTab })));
+const SkillsHubTab = lazyWithRetry(() => import('./SkillsHubTab').then((m) => ({ default: m.SkillsHubTab })));
+const MCPTab = lazyWithRetry(() => import('./MCPTab').then((m) => ({ default: m.MCPTab })));
+const DockerHubTab = lazyWithRetry(() => import('./DockerHubTab').then((m) => ({ default: m.DockerHubTab })));
+const ConsoleAndLogsHubTab = lazyWithRetry(() =>
   import('./ConsoleAndLogsHubTab').then((m) => ({ default: m.ConsoleAndLogsHubTab }))
 );
-const ExportTab = lazy(() => import('./ExportTab').then((m) => ({ default: m.ExportTab })));
-const VerifiedUpdatesTab = lazy(() =>
+const ExportTab = lazyWithRetry(() => import('./ExportTab').then((m) => ({ default: m.ExportTab })));
+const VerifiedUpdatesTab = lazyWithRetry(() =>
   import('./VerifiedUpdatesTab').then((m) => ({ default: m.VerifiedUpdatesTab }))
 );
-const DiagnosticsTab = lazy(() =>
+const DiagnosticsTab = lazyWithRetry(() =>
   import('./DiagnosticsTab').then((m) => ({ default: m.DiagnosticsTab }))
 );
-const GatewayTab = lazy(() => import('./GatewayTab').then((m) => ({ default: m.GatewayTab })));
-const OperationsTab = lazy(() =>
+const GatewayTab = lazyWithRetry(() => import('./GatewayTab').then((m) => ({ default: m.GatewayTab })));
+const OperationsTab = lazyWithRetry(() =>
   import('./OperationsTab').then((m) => ({ default: m.OperationsTab }))
 );
-const PipelineBuilderTab = lazy(() =>
+const PipelineBuilderTab = lazyWithRetry(() =>
   import('./PipelineBuilderTab').then((m) => ({ default: m.PipelineBuilderTab }))
 );
-const SecurityVaultTab = lazy(() =>
+const SecurityVaultTab = lazyWithRetry(() =>
   import('./SecurityVaultTab').then((m) => ({ default: m.SecurityVaultTab }))
 );
-const CustomDashboardBuilder = lazy(() =>
+const CustomDashboardBuilder = lazyWithRetry(() =>
   import('./dashboard/CustomDashboardBuilder').then((m) => ({ default: m.CustomDashboardBuilder }))
 );
 

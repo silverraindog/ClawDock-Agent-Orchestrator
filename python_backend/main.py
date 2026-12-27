@@ -1756,10 +1756,30 @@ if os.path.exists("dist"):
     async def serve_spa(full_path: str):
         if full_path.startswith("api"):
             raise HTTPException(status_code=404, detail="Not found")
-        file_path = os.path.join("dist", full_path)
-        if os.path.exists(file_path) and os.path.isfile(file_path):
+        dist_root = os.path.realpath("dist")
+        file_path = os.path.realpath(os.path.join(dist_root, full_path))
+        if (
+            full_path
+            and os.path.commonpath([dist_root, file_path]) == dist_root
+            and os.path.isfile(file_path)
+        ):
+            if os.path.basename(file_path) == "index.html":
+                return FileResponse(
+                    file_path,
+                    headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+                )
+            if full_path.startswith("assets/"):
+                return FileResponse(
+                    file_path,
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                )
             return FileResponse(file_path)
-        return FileResponse("dist/index.html")
+        if full_path.startswith("assets/"):
+            raise HTTPException(status_code=404, detail="Asset not found")
+        return FileResponse(
+            "dist/index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+        )
 else:
     from starlette.responses import HTMLResponse
     @app.get("/")

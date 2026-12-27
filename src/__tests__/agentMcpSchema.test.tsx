@@ -1,0 +1,378 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { ConfigTab } from '../components/ConfigTab';
+import { ConfigMcpServersSubTab } from '../components/config/ConfigMcpServersSubTab';
+import { DEFAULT_CONFIGS } from '../data/defaults';
+import { parse as parseYaml } from 'yaml';
+import {
+  deleteAgentMcpServer,
+  deleteJsonMcpServer,
+  detectMcpSchemaSupport,
+  getAgentMcpSchemaSpec,
+  parseAgentMcpFromNative,
+  updateOpenClawMcpSettingsInJson,
+  updatePicoClawMcpEnabledInJson,
+  upsertAgentMcpServer,
+  upsertJsonMcpServer,
+} from '../utils/agentMcpSchema';
+
+function readRootJson(fileName: string): Record<string, any> {
+  const fullPath = path.resolve(process.cwd(), fileName);
+  return JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+}
+
+describe('schema-dependent MCP configuration', () => {
+  it('matches actual schema files on disk for all 4 agents and omits when MCP is removed', () => {
+    const hermesSchema = readRootJson('hermes-schema.json');
+    const openclawSchema = readRootJson('openclaw-schema.json');
+    const picoclawSchema = readRootJson('picoclaw-schema.json');
+    const zeroclawSchema = readRootJson('zeroclaw-schema.json');
+
+    expect(detectMcpSchemaSupport('hermes-agent', hermesSchema)).toEqual(
+      getAgentMcpSchemaSpec('hermes-agent')
+    );
+    // Also matches a raw cli-config.yaml.example shape
+    expect(detectMcpSchemaSupport('hermes-agent', { mcp_servers: {} })).toEqual(
+      getAgentMcpSchemaSpec('hermes-agent')
+    );
+    expect(detectMcpSchemaSupport('openclaw', openclawSchema)).toEqual(
+      getAgentMcpSchemaSpec('openclaw')
+    );
+    expect(detectMcpSchemaSupport('picoclaw', picoclawSchema)).toEqual(
+      getAgentMcpSchemaSpec('picoclaw')
+    );
+    expect(detectMcpSchemaSupport('zeroclaw', zeroclawSchema)).toEqual(
+      getAgentMcpSchemaSpec('zeroclaw')
+    );
+
+    // Stripping MCP from a schema disables support
+    const hermesWithoutMcp = {
+      ...hermesSchema,
+      properties: { ...hermesSchema.properties },
+    };
+    delete hermesWithoutMcp.properties.mcp_servers;
+    expect(detectMcpSchemaSupport('hermes-agent', hermesWithoutMcp)).toBeNull();
+
+    const openclawWithoutMcp = {
+      ...openclawSchema,
+      properties: { ...openclawSchema.properties },
+    };
+    delete openclawWithoutMcp.properties.mcp;
+    expect(detectMcpSchemaSupport('openclaw', openclawWithoutMcp)).toBeNull();
+
+    const picoclawWithoutMcp = {
+      ...picoclawSchema,
+      tools: { ...picoclawSchema.tools },
+    };
+    delete picoclawWithoutMcp.tools.mcp;
+    expect(detectMcpSchemaSupport('picoclaw', picoclawWithoutMcp)).toBeNull();
+
+    const zeroclawWithoutMcp = {
+      ...zeroclawSchema,
+      properties: { ...zeroclawSchema.properties },
+    };
+    delete zeroclawWithoutMcp.properties.mcp;
+    expect(detectMcpSchemaSupport('zeroclaw', zeroclawWithoutMcp)).toBeNull();
+  });
+
+  it('round-trips Hermes YAML mcp_servers preserving comments, unrelated sections, and secrets', () => {
+    const spec = getAgentMcpSchemaSpec('hermes-agent')!;
+    const initialYaml = `# Hermes main configuration
+model:
+  default: gemma4-soul:latest
+mcp_servers:
+  github:
+    command: npx
+    args:
+      - "-y"
+      - "@modelcontextprotocol/server-github"
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_hermes_secret"
+    tools:
+      include:
+        - list_issues
+    sampling:
+      max_tool_rounds: 3
+  notion:
+    url: https://mcp.notion.com/mcp
+    headers:
+      Authorization: "Bearer notion_hermes_secret"
+    auth: oauth
+    connect_timeout: 45
+    timeout: 180
+`;
+
+    const updatedYaml = upsertAgentMcpServer(
+      spec,
+      initialYaml,
+      {
+        name: 'notion',
+        enabled: true,
+        transport: 'http',
+        url: 'https://mcp.notion.com/v2/mcp',
+        args: [],
+        auth: 'oauth',
+        connectTimeoutSecs: 30,
+        timeoutSecs: 240,
+        toolsInclude: ['search', 'fetch'],
+        toolsExclude: ['delete_page'],
+      },
+      'notion'
+    );
+
+    const addedYaml = upsertAgentMcpServer(spec, updatedYaml, {
+      name: 'time',
+      enabled: true,
+      transport: 'stdio',
+      command: 'uvx',
+      args: ['mcp-server-time'],
+    });
+
+    expect(addedYaml).toContain('# Hermes main configuration');
+    const parsedDoc = parseYaml(addedYaml) as Record<string, any>;
+    expect(parsedDoc.model.default).toBe('gemma4-soul:latest');
+    expect(parsedDoc.mcp_servers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN).toBe('ghp_hermes_secret');
+    expect(parsedDoc.mcp_servers.github.sampling.max_tool_rounds).toBe(3);
+    expect(parsedDoc.mcp_servers.notion.headers.Authorization).toBe('Bearer notion_hermes_secret');
+    expect(parsedDoc.mcp_servers.notion.url).toBe('https://mcp.notion.com/v2/mcp');
+    expect(parsedDoc.mcp_servers.notion.connect_timeout).toBe(30);
+    expect(parsedDoc.mcp_servers.notion.timeout).toBe(240);
+    expect(parsedDoc.mcp_servers.notion.tools).toEqual({
+      include: ['search', 'fetch'],
+      exclude: ['delete_page'],
+    });
+    expect(parsedDoc.mcp_servers.time).toEqual({
+      transport: 'stdio',
+      enabled: true,
+      command: 'uvx',
+      args: ['mcp-server-time'],
+    });
+
+    const parsedState = parseAgentMcpFromNative(spec, addedYaml);
+    expect(parsedState.parseError).toBeUndefined();
+    const notion = parsedState.servers.find((s) => s.name === 'notion');
+    expect(notion?.hasSecretHeaders).toBe(true);
+    expect(notion?.auth).toBe('oauth');
+    expect(notion?.toolsInclude).toEqual(['search', 'fetch']);
+    expect(notion?.toolsExclude).toEqual(['delete_page']);
+
+    const html = renderToStaticMarkup(
+      <ConfigMcpServersSubTab
+        agentId="hermes-agent"
+        spec={spec}
+        nativeContent={addedYaml}
+        fileName="config.yaml"
+        onUpdateNativeContent={vi.fn()}
+      />
+    );
+    expect(html).toContain('Add Server');
+    expect(html).toContain('/reload-mcp');
+    expect(html).toContain('auth oauth');
+    expect(html).toContain('headers configured (values hidden)');
+    expect(html).toContain('env configured (values hidden)');
+    expect(html).not.toContain('ghp_hermes_secret');
+    expect(html).not.toContain('notion_hermes_secret');
+
+    const afterDelete = deleteAgentMcpServer(spec, addedYaml, 'time');
+    const docAfterDelete = parseYaml(afterDelete) as Record<string, any>;
+    expect(docAfterDelete.mcp_servers.time).toBeUndefined();
+    expect(docAfterDelete.mcp_servers.notion).toBeDefined();
+  });
+
+  it('round-trips OpenClaw mcp settings and servers while preserving secrets and schema strictness', () => {
+    const spec = getAgentMcpSchemaSpec('openclaw')!;
+    const initial = JSON.stringify({
+      models: { default: 'test-model' },
+      mcp: {
+        servers: {
+          github: {
+            transport: 'streamable-http',
+            url: 'https://mcp.example.com/github',
+            headers: { Authorization: 'Bearer super-secret-token' },
+            env: { GITHUB_TOKEN: 'ghp_secret_value' },
+            toolFilter: { allow: ['list_issues'] },
+          },
+        },
+      },
+    });
+
+    const withSettings = updateOpenClawMcpSettingsInJson(initial, {
+      sessionIdleTtlMs: 300000,
+      appsEnabled: true,
+      appsSandboxOrigin: 'https://sandbox.example.local',
+      appsSandboxPort: 4173,
+    });
+
+    const updated = upsertJsonMcpServer(
+      spec,
+      withSettings,
+      {
+        name: 'github',
+        enabled: true,
+        transport: 'streamable-http',
+        url: 'https://mcp.example.com/github-v2',
+        args: [],
+        connectionTimeoutMs: 5000,
+        requestTimeoutMs: 15000,
+        sslVerify: true,
+        supportsParallelToolCalls: false,
+      },
+      'github'
+    );
+
+    const added = upsertJsonMcpServer(spec, updated, {
+      name: 'filesystem',
+      enabled: true,
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-filesystem', '/data'],
+      cwd: '/workspace',
+    });
+
+    const root = JSON.parse(added);
+    // OpenClaw mcp schema has additionalProperties: false
+    expect(Object.keys(root.mcp).sort()).toEqual(['apps', 'servers', 'sessionIdleTtlMs']);
+    expect(root.models).toEqual({ default: 'test-model' });
+    expect(root.mcp.apps).toEqual({
+      enabled: true,
+      sandboxOrigin: 'https://sandbox.example.local',
+      sandboxPort: 4173,
+    });
+    expect(root.mcp.servers.github.headers).toEqual({ Authorization: 'Bearer super-secret-token' });
+    expect(root.mcp.servers.github.env).toEqual({ GITHUB_TOKEN: 'ghp_secret_value' });
+    expect(root.mcp.servers.github.toolFilter).toEqual({ allow: ['list_issues'] });
+    expect(root.mcp.servers.github.url).toBe('https://mcp.example.com/github-v2');
+    expect(root.mcp.servers.filesystem.command).toBe('npx');
+    expect(root.mcp.servers.filesystem.cwd).toBe('/workspace');
+
+    const parsed = parseAgentMcpFromNative(spec, added);
+    expect(parsed.servers.find((s) => s.name === 'github')?.hasSecretHeaders).toBe(true);
+    expect(parsed.servers.find((s) => s.name === 'github')?.hasSecretEnv).toBe(true);
+
+    const afterDelete = deleteJsonMcpServer(spec, added, 'filesystem');
+    expect(JSON.parse(afterDelete).mcp.servers.filesystem).toBeUndefined();
+    expect(JSON.parse(afterDelete).mcp.servers.github).toBeDefined();
+  });
+
+  it('round-trips PicoClaw tools.mcp while preserving unrelated tools and secrets', () => {
+    const spec = getAgentMcpSchemaSpec('picoclaw')!;
+    const initial = JSON.stringify({
+      tools: {
+        web: { enabled: true },
+        mcp: {
+          enabled: false,
+          servers: {
+            search: {
+              transport: 'http',
+              url: 'http://localhost:9000/mcp',
+              headers: { 'X-Api-Key': 'pico-secret-key' },
+            },
+          },
+        },
+      },
+    });
+
+    const toggled = updatePicoClawMcpEnabledInJson(initial, true);
+    const updated = upsertJsonMcpServer(
+      spec,
+      toggled,
+      {
+        name: 'search',
+        transport: 'http',
+        url: 'http://localhost:9001/mcp',
+        args: [],
+      },
+      'search'
+    );
+
+    const root = JSON.parse(updated);
+    expect(root.tools.web).toEqual({ enabled: true });
+    expect(root.tools.mcp.enabled).toBe(true);
+    expect(root.tools.mcp.servers.search.url).toBe('http://localhost:9001/mcp');
+    expect(root.tools.mcp.servers.search.headers).toEqual({ 'X-Api-Key': 'pico-secret-key' });
+
+    const deleted = deleteJsonMcpServer(spec, updated, 'search');
+    expect(JSON.parse(deleted).tools.mcp.servers).toEqual({});
+    expect(JSON.parse(deleted).tools.mcp.enabled).toBe(true);
+  });
+
+  it('parses ZeroClaw TOML [mcp], [[mcp.servers]], and legacy [mcp_servers.*] without exposing secret values', () => {
+    const spec = getAgentMcpSchemaSpec('zeroclaw')!;
+    const toml = `
+[mcp]
+enabled = true
+deferred_loading = true
+
+[[mcp.servers]]
+name = "docs"
+transport = "http"
+url = "http://localhost:8080/mcp"
+tool_timeout_secs = 45
+headers = { Authorization = "Bearer zc-secret-header" }
+
+[mcp_servers.localfs]
+transport = "stdio"
+command = "npx"
+args = ["-y", "fs-server"]
+env = { FS_TOKEN = "zc-secret-env" }
+`;
+
+    const parsed = parseAgentMcpFromNative(spec, toml);
+    expect(parsed.parseError).toBeUndefined();
+    expect(parsed.enabled).toBe(true);
+    expect(parsed.deferredLoading).toBe(true);
+    expect(parsed.servers).toHaveLength(2);
+    expect(parsed.servers[0]).toMatchObject({
+      name: 'docs',
+      transport: 'http',
+      toolTimeoutSecs: 45,
+      hasSecretHeaders: true,
+      source: 'mcp.servers',
+    });
+    expect(parsed.servers[1]).toMatchObject({
+      name: 'localfs',
+      transport: 'stdio',
+      hasSecretEnv: true,
+      source: 'mcp_servers.localfs',
+    });
+
+    const html = renderToStaticMarkup(
+      <ConfigMcpServersSubTab
+        agentId="zeroclaw"
+        spec={spec}
+        nativeContent={toml}
+        fileName="config.toml"
+        onUpdateNativeContent={vi.fn()}
+        onOpenZeroClawSafeForm={vi.fn()}
+        onOpenNativeTab={vi.fn()}
+      />
+    );
+    expect(html).toContain('Edit [mcp] in Runtime Profile');
+    expect(html).toContain('Preview &amp; Edit in Native');
+    expect(html).toContain('headers configured (values hidden)');
+    expect(html).toContain('env configured (values hidden)');
+    expect(html).not.toContain('zc-secret-header');
+    expect(html).not.toContain('zc-secret-env');
+  });
+
+  it('shows MCP Servers tab for all 4 agents backed by schemas', () => {
+    const renderTab = (agentId: 'zeroclaw' | 'openclaw' | 'picoclaw' | 'hermes-agent') =>
+      renderToStaticMarkup(
+        <ConfigTab
+          agentId={agentId}
+          config={DEFAULT_CONFIGS[agentId]}
+          onChangeConfig={vi.fn()}
+          onSaveConfig={vi.fn()}
+          onResetDefaults={vi.fn()}
+        />
+      );
+
+    expect(renderTab('zeroclaw')).toContain('MCP Servers');
+    expect(renderTab('openclaw')).toContain('MCP Servers');
+    expect(renderTab('picoclaw')).toContain('MCP Servers');
+    expect(renderTab('hermes-agent')).toContain('MCP Servers');
+  });
+});

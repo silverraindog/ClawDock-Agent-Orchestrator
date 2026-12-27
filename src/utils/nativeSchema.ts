@@ -4,6 +4,7 @@ import Ajv2020 from 'ajv/dist/2020';
 export type Schema = Record<string, unknown>;
 
 export const schemaUrls = {
+  hermes: new URL('../../hermes-schema.json', import.meta.url).href,
   picoclaw: new URL('../../picoclaw-schema.json', import.meta.url).href,
   openclaw: new URL('../../openclaw-schema.json', import.meta.url).href,
   zeroclaw: new URL('../../zeroclaw-schema.json', import.meta.url).href,
