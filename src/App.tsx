@@ -392,6 +392,7 @@ export default function App() {
             containerLogs={c.containerLogs}
             versionErrors={c.versionErrors}
             dirtyEntriesByAgent={c.dirtyEntriesByAgent}
+            stagedNativeDrafts={c.stagedNativeDrafts}
             isCurrentAgentDirty={c.isCurrentAgentDirty}
             currentDirtyEntries={c.currentDirtyEntries}
             currentHistoryInfo={c.currentHistoryInfo}
@@ -446,6 +447,7 @@ export default function App() {
             onSetupGateway={c.handleSetupGateway}
             onRefreshGatewayCheck={() => c.checkGatewayOnboarding(false)}
             onUpdateAgentConfigWithHistory={c.updateAgentConfigWithHistory}
+            onChangeStagedNativeDraft={c.setStagedNativeDraft}
             onSaveConfig={c.handleSaveConfig}
             onResetDefaults={c.handleResetDefaults}
             onExecuteAgentCommand={c.handleExecuteAgentCommand}
@@ -607,6 +609,7 @@ export default function App() {
             JSON.stringify(c.savedConfigs[c.selectedAgentId] || DEFAULT_CONFIGS[c.selectedAgentId])
           );
           c.updateAgentConfigWithHistory(c.selectedAgentId, reverted);
+          c.setStagedNativeDraft(c.selectedAgentId, null);
           c.setPendingAgentSwitch(null);
           c.setSelectedAgentId(targetAgentId);
           if (targetTab) c.setCurrentTab(targetTab);

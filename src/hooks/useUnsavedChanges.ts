@@ -13,6 +13,7 @@ export interface PendingAgentSwitch {
 export interface UseUnsavedChangesOptions {
   configs: Record<AgentId, AgentFullConfig>;
   savedConfigs: Record<AgentId, AgentFullConfig>;
+  stagedNativeDrafts?: Partial<Record<AgentId, string>>;
   selectedAgentId: AgentId;
   setSelectedAgentId: React.Dispatch<React.SetStateAction<AgentId>>;
   setCurrentTab: React.Dispatch<React.SetStateAction<MainTab>>;
@@ -21,6 +22,7 @@ export interface UseUnsavedChangesOptions {
 export function useUnsavedChanges({
   configs,
   savedConfigs,
+  stagedNativeDrafts,
   selectedAgentId,
   setSelectedAgentId,
   setCurrentTab,
@@ -31,13 +33,24 @@ export function useUnsavedChanges({
     const result = {} as Record<AgentId, ConfigDiffEntry[]>;
     const ids = Object.keys(DEFAULT_CONFIGS) as AgentId[];
     for (const id of ids) {
-      result[id] = computeConfigDiff(
+      const entries = computeConfigDiff(
         savedConfigs[id] || DEFAULT_CONFIGS[id],
         configs[id] || DEFAULT_CONFIGS[id]
       );
+      const stagedNative = stagedNativeDrafts?.[id];
+      if (typeof stagedNative === 'string' && stagedNative.trim().length > 0) {
+        entries.push({
+          path: 'nativeConfig (raw)',
+          kind: 'changed',
+          before: 'Saved config file',
+          after: `${stagedNative.length} chars staged`,
+          sensitive: false,
+        });
+      }
+      result[id] = entries;
     }
     return result;
-  }, [configs, savedConfigs]);
+  }, [configs, savedConfigs, stagedNativeDrafts]);
 
   const dirtyAgentIds = useMemo(
     () => (Object.keys(dirtyEntriesByAgent) as AgentId[]).filter((id) => dirtyEntriesByAgent[id].length > 0),

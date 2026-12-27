@@ -81,6 +81,7 @@ export interface AppTabContentProps {
   containerLogs: string[];
   versionErrors: Partial<Record<AgentId, string>>;
   dirtyEntriesByAgent: Record<AgentId, ConfigDiffEntry[]>;
+  stagedNativeDrafts?: Partial<Record<AgentId, string>>;
   isCurrentAgentDirty: boolean;
   currentDirtyEntries: ConfigDiffEntry[];
   currentHistoryInfo: ConfigHistoryStackInfo;
@@ -135,7 +136,8 @@ export interface AppTabContentProps {
   onSetupGateway: (opts: GatewaySetupOptions) => Promise<void>;
   onRefreshGatewayCheck: () => Promise<void>;
   onUpdateAgentConfigWithHistory: (agentId: AgentId, cfg: AgentFullConfig) => void;
-  onSaveConfig: (restart: boolean) => Promise<void>;
+  onChangeStagedNativeDraft?: (agentId: AgentId, content: string | null) => void;
+  onSaveConfig: (restart?: boolean, manualNativeContent?: string, skipConfirm?: boolean) => Promise<void>;
   onResetDefaults: () => void;
   onExecuteAgentCommand: (
     agentId: AgentId,
@@ -188,6 +190,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
   containerLogs,
   versionErrors,
   dirtyEntriesByAgent,
+  stagedNativeDrafts,
   isCurrentAgentDirty,
   currentDirtyEntries,
   currentHistoryInfo,
@@ -242,6 +245,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
   onSetupGateway,
   onRefreshGatewayCheck,
   onUpdateAgentConfigWithHistory,
+  onChangeStagedNativeDraft,
   onSaveConfig,
   onResetDefaults,
   onExecuteAgentCommand,
@@ -400,7 +404,9 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
               initialNative={openDoctorInConfig}
               config={currentConfig}
               onChangeConfig={(newCfg) => onUpdateAgentConfigWithHistory(selectedAgentId, newCfg)}
-              onSaveConfig={(restart) => void onSaveConfig(restart)}
+              onSaveConfig={onSaveConfig}
+              stagedNativeContent={stagedNativeDrafts?.[selectedAgentId]}
+              onChangeNativeDraft={(content) => onChangeStagedNativeDraft?.(selectedAgentId, content)}
               onResetDefaults={onResetDefaults}
               isSaving={isSavingConfig}
               onInjectConfig={onFetchAndInjectConfig}

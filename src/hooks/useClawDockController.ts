@@ -244,6 +244,23 @@ export function useClawDockController() {
     '[Hermes Core] Ready for autonomous tasks on port 8080',
   ]);
 
+  const [stagedNativeDrafts, setStagedNativeDrafts] = useState<Partial<Record<AgentId, string>>>({});
+  const stagedNativeDraftsRef = useRef<Partial<Record<AgentId, string>>>({});
+
+  const setStagedNativeDraft = useCallback((agentId: AgentId, content: string | null) => {
+    if (content === null) {
+      if (!(agentId in stagedNativeDraftsRef.current)) return;
+      const next = { ...stagedNativeDraftsRef.current };
+      delete next[agentId];
+      stagedNativeDraftsRef.current = next;
+      setStagedNativeDrafts(next);
+    } else {
+      const next = { ...stagedNativeDraftsRef.current, [agentId]: content };
+      stagedNativeDraftsRef.current = next;
+      setStagedNativeDrafts(next);
+    }
+  }, []);
+
   const {
     dirtyEntriesByAgent,
     dirtyAgentIds,
@@ -256,6 +273,7 @@ export function useClawDockController() {
   } = useUnsavedChanges({
     configs,
     savedConfigs,
+    stagedNativeDrafts,
     selectedAgentId,
     setSelectedAgentId,
     setCurrentTab,
@@ -294,11 +312,12 @@ export function useClawDockController() {
   const handleResetConfigToSaved = useCallback(
     (agentId: AgentId = selectedAgentIdRef.current) => {
       const saved = savedConfigsRef.current[agentId] || DEFAULT_CONFIGS[agentId];
+      setStagedNativeDraft(agentId, null);
       updateAgentConfigWithHistory(agentId, JSON.parse(JSON.stringify(saved)));
       const label = agentsRef.current.find((a) => a.id === agentId)?.name || agentId;
       addToast('info', 'Reset to Saved', `Reverted ${label} editor to last saved config (undoable).`);
     },
-    [updateAgentConfigWithHistory, addToast]
+    [setStagedNativeDraft, updateAgentConfigWithHistory, addToast]
   );
 
   const handleDiscardAllUnsaved = useCallback(() => {
@@ -306,10 +325,11 @@ export function useClawDockController() {
     const count = dirtyAgentIds.length;
     dirtyAgentIds.forEach((id) => {
       const saved = savedConfigsRef.current[id] || DEFAULT_CONFIGS[id];
+      setStagedNativeDraft(id, null);
       updateAgentConfigWithHistory(id, JSON.parse(JSON.stringify(saved)));
     });
     addToast('info', 'Unsaved Drafts Discarded', `Reverted unsaved edits across ${count} agent(s).`);
-  }, [dirtyAgentIds, updateAgentConfigWithHistory, addToast]);
+  }, [dirtyAgentIds, setStagedNativeDraft, updateAgentConfigWithHistory, addToast]);
 
   const {
     gatewayStatus,
@@ -476,6 +496,8 @@ export function useClawDockController() {
     updateAgentConfigWithHistory,
     logPersistenceStateForGatewayWrite,
     addToast,
+    stagedNativeDraftsRef,
+    onClearStagedNativeDraft: (agentId) => setStagedNativeDraft(agentId, null),
   });
 
   const {
@@ -766,6 +788,8 @@ export function useClawDockController() {
     handleRedoConfig,
     handleResetConfigToSaved,
     handleDiscardAllUnsaved,
+    stagedNativeDrafts,
+    setStagedNativeDraft,
     isSavingConfig,
     connectionStatus,
     saveConfirmationState,

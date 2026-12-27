@@ -500,6 +500,106 @@ def docker_exec_config(agent_id: str):
     }
 
 
+def _sync_native_config_into_container(
+    m: Any,
+    agent_id: str,
+    content_to_write: str,
+    hermes_primary: str = "/home/hermes-agent/config.yaml",
+) -> Tuple[bool, str, List[str]]:
+    logs: List[str] = []
+    socket_path = resolve_docker_socket_path()
+    has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+    if not has_socket:
+        return False, "", logs
+
+    resolved = m.docker_mgr.resolve_container_target(agent_id)
+    if not resolved.get("isRealDocker"):
+        return False, "", logs
+
+    container_ref = (resolved.get("target") or resolved.get("containerName") or "").strip()
+    container_name = (resolved.get("containerName") or container_ref).strip("/")
+    if not container_ref or not SAFE_CONTAINER_REF_RE.match(container_ref):
+        return False, container_name, logs
+
+    try:
+        inspect_res = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.Running}}", container_ref],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env=get_docker_env(),
+        )
+        if inspect_res.returncode != 0 or inspect_res.stdout.strip().lower() != "true":
+            return False, container_name, logs
+    except Exception as exc:
+        logs.append(f"Container inspect warning for {container_name}: {exc}")
+        return False, container_name, logs
+
+    script_by_agent = {
+        "hermes-agent": (
+            'target="$1"; mkdir -p "$(dirname "$target")" && cat > "$target" && '
+            'for extra in /home/hermes-agent/config.yaml /home/hermes-agent/.hermes/config.yaml '
+            '/root/.hermes/config.yaml /opt/hermes/config.yaml /etc/hermes/config.yaml; do '
+            'if [ "$extra" != "$target" ] && [ -f "$extra" ]; then cp "$target" "$extra"; fi; done'
+        ),
+        "openclaw": (
+            'target="$1"; mkdir -p "$(dirname "$target")" && cat > "$target" && '
+            'for extra in /home/openclaw/.openclaw/config.json /home/openclaw/openclaw.json '
+            '/root/.openclaw/openclaw.json /root/.openclaw/config.json /etc/openclaw/config.json; do '
+            'if [ "$extra" != "$target" ] && ([ -f "$extra" ] || [ -d "$(dirname "$extra")" ]); then cp "$target" "$extra" 2>/dev/null || true; fi; done'
+        ),
+        "picoclaw": (
+            'target="$1"; mkdir -p "$(dirname "$target")" && cat > "$target" && '
+            'for extra in /home/picoclaw/config.json /home/sipeed/.picoclaw/config.json '
+            '/root/.picoclaw/config.json /etc/picoclaw/config.json; do '
+            'if [ "$extra" != "$target" ] && ([ -f "$extra" ] || [ -d "$(dirname "$extra")" ]); then cp "$target" "$extra" 2>/dev/null || true; fi; done'
+        ),
+        "zeroclaw": (
+            'target="$1"; mkdir -p "$(dirname "$target")" && cat > "$target" && '
+            'for extra in /home/zeroclaw/.zeroclaw/config.toml /root/.zeroclaw/config.toml /etc/zeroclaw/config.toml; do '
+            'if [ "$extra" != "$target" ] && [ -f "$extra" ]; then cp "$target" "$extra" 2>/dev/null || true; fi; done'
+        ),
+    }
+    target_by_agent = {
+        "hermes-agent": hermes_primary if (hermes_primary and hermes_primary.startswith("/")) else "/home/hermes-agent/config.yaml",
+        "openclaw": "/home/openclaw/.openclaw/openclaw.json",
+        "picoclaw": "/home/picoclaw/.picoclaw/config.json",
+        "zeroclaw": "/home/zeroclaw/config.toml",
+    }
+    script = script_by_agent.get(agent_id)
+    primary_target = target_by_agent.get(agent_id)
+    if not script or not primary_target:
+        return False, container_name, logs
+
+    def _run_exec(as_root: bool = False) -> subprocess.CompletedProcess:
+        cmd = ["docker", "exec", "-i"]
+        if as_root:
+            cmd.extend(["-u", "0"])
+        cmd.extend([container_ref, "sh", "-c", script, "_", primary_target])
+        return subprocess.run(
+            cmd,
+            input=content_to_write,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=get_docker_env(),
+        )
+
+    try:
+        res = _run_exec(as_root=False)
+        if res.returncode != 0 and "permission denied" in (res.stderr or "").lower():
+            res = _run_exec(as_root=True)
+        if res.returncode == 0:
+            logs.append(f"Synced {primary_target} inside running container {container_name}.")
+            return True, container_name, logs
+        err_msg = (res.stderr or res.stdout or f"exit code {res.returncode}").strip()
+        logs.append(f"Container config sync warning for {container_name} ({primary_target}): {err_msg}")
+        return False, container_name, logs
+    except Exception as exc:
+        logs.append(f"Container config sync warning for {container_name} ({primary_target}): {exc}")
+        return False, container_name, logs
+
+
 @router.api_route("/api/agents/{agent_id}/config", methods=["POST", "PUT"])
 def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     m = _m()
@@ -635,6 +735,11 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         native_content = zeroclaw_v4.merge_zeroclaw_toml_config(base_zeroclaw, cfg, preserve_secrets=True)
         has_native_content = True
 
+    sync_logs: List[str] = []
+    synced_paths: List[str] = []
+    failed_targets: List[Tuple[str, str]] = []
+    container_synced = False
+
     if has_native_content:
         if agent_id == "openclaw":
             try:
@@ -687,13 +792,19 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
 
         saved = False
         last_error = None
+        seen_real_paths = set()
         for dir_path in ["/data/clawdock", os.path.join("data", "clawdock")]:
+            target_store_path = os.path.join(dir_path, fname)
+            real_store_path = os.path.realpath(target_store_path)
+            if real_store_path in seen_real_paths:
+                continue
+            seen_real_paths.add(real_store_path)
             try:
                 os.makedirs(dir_path, exist_ok=True)
-                with open(os.path.join(dir_path, fname), "w", encoding="utf-8") as f:
+                with open(target_store_path, "w", encoding="utf-8") as f:
                     f.write(native_content)
                 saved = True
-                break
+                synced_paths.append(target_store_path)
             except OSError as exc:
                 last_error = exc
                 m.logger.warning("Could not save native config to %s: %s", dir_path, exc)
@@ -701,7 +812,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             m.logger.error("Failed to save native config for %s: %s", agent_id, last_error)
             raise HTTPException(status_code=500, detail="Failed to save native config.") from last_error
 
-        _hp, hermes_explicit_save, _hr, hermes_write_targets = (
+        hermes_primary, hermes_explicit_save, hermes_read_candidates, hermes_write_targets = (
             _resolve_hermes_config_paths() if agent_id == "hermes-agent" else ("", None, [], [])
         )
         home_targets = {
@@ -775,8 +886,50 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                         f.write(content_to_write)
                     if agent_id in ("picoclaw", "zeroclaw") or (agent_id == "openclaw" and not is_persist_store_target):
                         os.chmod(target_path, 0o600)
+                    synced_paths.append(target_path)
+                    sync_logs.append(f"Synced native config to {target_path}")
                 except OSError as exc:
-                    m.logger.warning("Optional home config sync skipped for %s: %s", target_path, exc)
+                    m.logger.warning("Home config sync failed for %s: %s", target_path, exc)
+                    failed_targets.append((target_path, str(exc)))
+                    sync_logs.append(f"Warning: could not write {target_path}: {exc}")
+
+        container_synced, _synced_cname, container_exec_logs = _sync_native_config_into_container(
+            m,
+            agent_id,
+            container_native_content,
+            hermes_primary=hermes_primary or "/home/hermes-agent/config.yaml",
+        )
+        sync_logs.extend(container_exec_logs)
+
+        active_read_candidates = (
+            hermes_read_candidates
+            if agent_id == "hermes-agent"
+            else [
+                "/home/openclaw/.openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+                "/home/openclaw/openclaw.json",
+                "/opt/bots/home/openclaw/openclaw.json",
+            ]
+            if agent_id == "openclaw"
+            else [
+                "/home/zeroclaw/config.toml",
+                "/opt/bots/home/zeroclaw/config.toml",
+            ]
+            if agent_id == "zeroclaw"
+            else []
+        )
+        blocked_active_targets = [
+            (p, err) for (p, err) in failed_targets if os.path.isfile(p) and p in active_read_candidates
+        ]
+        if blocked_active_targets and not container_synced:
+            failed_list = ", ".join(f"{p} ({err})" for p, err in blocked_active_targets)
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"Saved backup copy to /data/clawdock/{fname}, but could not update active runtime config "
+                    f"at {failed_list}. Fix file ownership/permissions or ensure the container is running."
+                ),
+            )
 
         if agent_id == "zeroclaw" and isinstance(raw_discord_input, dict):
             zeroclaw_discord_logs = m._sync_zeroclaw_discord_toml_files_py(raw_discord_input, runtime_secret_overrides)
@@ -806,7 +959,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     should_restart = True if raw_restart is None else bool(raw_restart)
 
     restart_result: Dict[str, Any] = {}
-    exec_logs: List[str] = [f"Saved configuration for {agent_id}.", *zeroclaw_discord_logs]
+    exec_logs: List[str] = [f"Saved configuration for {agent_id}.", *sync_logs, *zeroclaw_discord_logs]
     container_restarted = False
 
     if should_restart:
@@ -858,6 +1011,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
         "agentId": agent_id,
         "restarted": should_restart and container_restarted,
         "containerRestarted": container_restarted,
+        "containerSynced": container_synced,
+        "syncedPaths": synced_paths,
         "containerId": restart_result.get("containerId"),
         "containerName": restart_result.get("containerName"),
         "status": restart_result.get("status"),

@@ -184,6 +184,8 @@ export interface ConfigTabProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onResetToSaved?: () => void;
+  stagedNativeContent?: string;
+  onChangeNativeDraft?: (content: string | null) => void;
   isReadOnly?: boolean;
 }
 
@@ -223,6 +225,8 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   onUndo,
   onRedo,
   onResetToSaved,
+  stagedNativeContent,
+  onChangeNativeDraft,
   isReadOnly = false,
 }) => {
   const safeConfig: AgentFullConfig = config || DEFAULT_CONFIGS[agentId] || DEFAULT_CONFIGS['hermes-agent'];
@@ -270,9 +274,26 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     }
   };
 
-  const [nativeContent, setNativeContent] = useState<string>(() => buildNativeText(safeConfig));
-  const [isNativeDraftDirty, setIsNativeDraftDirty] = useState(false);
-  const hasManualNativeEditRef = useRef(false);
+  const hasInitialStagedNative =
+    typeof stagedNativeContent === 'string' && stagedNativeContent.trim().length > 0;
+  const liveNativeBaselineRef = useRef<string | null>(
+    lastKnownGoodSnapshot?.nativeContent && lastKnownGoodSnapshot.nativeContent.trim().length > 0
+      ? lastKnownGoodSnapshot.nativeContent
+      : null
+  );
+  const prevSnapshotIdRef = useRef<string | undefined>(lastKnownGoodSnapshot?.id);
+  const prevStagedNativeRef = useRef<string | undefined>(stagedNativeContent);
+  const [savedAckRevision, setSavedAckRevision] = useState(0);
+
+  const [nativeContent, setNativeContent] = useState<string>(() => {
+    if (hasInitialStagedNative) return stagedNativeContent as string;
+    if (lastKnownGoodSnapshot?.nativeContent && lastKnownGoodSnapshot.nativeContent.trim().length > 0) {
+      return lastKnownGoodSnapshot.nativeContent;
+    }
+    return buildNativeText(safeConfig);
+  });
+  const [isNativeDraftDirty, setIsNativeDraftDirty] = useState(hasInitialStagedNative);
+  const hasManualNativeEditRef = useRef(hasInitialStagedNative);
   const uiSyncKey = JSON.stringify([
     agentId,
     safeConfig.model?.model,
@@ -284,13 +305,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   const lastUiSyncKeyRef = useRef(uiSyncKey);
 
   useEffect(() => {
-    hasManualNativeEditRef.current = false;
-    setIsNativeDraftDirty(false);
     if (typeof window === 'undefined') return;
     let active = true;
     void fetchAgentLiveConfig(agentId).then(live => {
-      if (active && !hasManualNativeEditRef.current && live?.success && typeof live.nativeContent === 'string' && live.nativeContent.trim()) {
-        setNativeContent(live.nativeContent);
+      if (active && live?.success && typeof live.nativeContent === 'string' && live.nativeContent.trim()) {
+        liveNativeBaselineRef.current = live.nativeContent;
+        if (!hasManualNativeEditRef.current) {
+          setNativeContent(isDirty ? buildNativeText(safeConfig, live.nativeContent) : live.nativeContent);
+        }
       }
     }).catch(() => {});
     return () => { active = false; };
@@ -300,8 +322,46 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     if (lastUiSyncKeyRef.current === uiSyncKey) return;
     lastUiSyncKeyRef.current = uiSyncKey;
     if (hasManualNativeEditRef.current) return;
+    if (!isDirty && liveNativeBaselineRef.current) {
+      setNativeContent(liveNativeBaselineRef.current);
+      return;
+    }
     setNativeContent(prev => buildNativeText(safeConfig, prev));
-  }, [uiSyncKey, safeConfig]);
+  }, [uiSyncKey, safeConfig, isDirty]);
+
+  useEffect(() => {
+    const nextId = lastKnownGoodSnapshot?.id;
+    if (nextId && nextId !== prevSnapshotIdRef.current) {
+      prevSnapshotIdRef.current = nextId;
+      if (lastKnownGoodSnapshot?.nativeContent && lastKnownGoodSnapshot.nativeContent.trim()) {
+        liveNativeBaselineRef.current = lastKnownGoodSnapshot.nativeContent;
+        setNativeContent(lastKnownGoodSnapshot.nativeContent);
+      }
+      hasManualNativeEditRef.current = false;
+      setIsNativeDraftDirty(false);
+      setSavedAckRevision(v => v + 1);
+    } else {
+      prevSnapshotIdRef.current = nextId;
+    }
+  }, [lastKnownGoodSnapshot?.id, lastKnownGoodSnapshot?.nativeContent]);
+
+  useEffect(() => {
+    const prev = prevStagedNativeRef.current;
+    prevStagedNativeRef.current = stagedNativeContent;
+    if (typeof prev === 'string' && stagedNativeContent === undefined) {
+      hasManualNativeEditRef.current = false;
+      setIsNativeDraftDirty(false);
+      if (lastKnownGoodSnapshot?.nativeContent && lastKnownGoodSnapshot.nativeContent.trim()) {
+        liveNativeBaselineRef.current = lastKnownGoodSnapshot.nativeContent;
+        setNativeContent(lastKnownGoodSnapshot.nativeContent);
+      } else if (liveNativeBaselineRef.current) {
+        setNativeContent(liveNativeBaselineRef.current);
+      } else {
+        setNativeContent(buildNativeText(safeConfig));
+      }
+      setSavedAckRevision(v => v + 1);
+    }
+  }, [stagedNativeContent, lastKnownGoodSnapshot?.nativeContent]);
 
   const diagnostics = useMemo(() => {
     return validateDeepLinkSchema(nativeContent, safeConfig, nativeFormat, agentId);
@@ -372,11 +432,29 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     if (live.success && live.nativeContent) {
       hasManualNativeEditRef.current = false;
       setIsNativeDraftDirty(false);
+      onChangeNativeDraft?.(null);
+      liveNativeBaselineRef.current = live.nativeContent;
       setNativeContent(live.nativeContent);
+      setSavedAckRevision(v => v + 1);
     }
     if (live.success && live.configSchema) {
       onChangeConfig(live.configSchema);
     }
+  };
+
+  const handleResetToSaved = () => {
+    hasManualNativeEditRef.current = false;
+    setIsNativeDraftDirty(false);
+    onChangeNativeDraft?.(null);
+    const baseline =
+      (lastKnownGoodSnapshot?.nativeContent && lastKnownGoodSnapshot.nativeContent.trim()
+        ? lastKnownGoodSnapshot.nativeContent
+        : null) ||
+      liveNativeBaselineRef.current ||
+      buildNativeText(safeConfig);
+    setNativeContent(baseline);
+    setSavedAckRevision(v => v + 1);
+    onResetToSaved?.();
   };
 
   const testConnFn = onTestConnection || handleTestConnection;
@@ -434,7 +512,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         fileName={nativeMeta?.fileName || 'config.yaml'}
         isSaving={isSaving}
         isReadOnly={isReadOnly}
-        saveDisabled={isReadOnly || isSaving || subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env' || (agentId === 'zeroclaw' && (subTab === 'native' || subTab === 'mcp-servers'))}
+        saveDisabled={
+          isReadOnly ||
+          isSaving ||
+          ((subTab === 'hermes' || subTab === 'zeroclaw' || subTab === 'picoclaw' || subTab === 'env') &&
+            !isDirty &&
+            !isNativeDraftDirty) ||
+          (agentId === 'zeroclaw' && (subTab === 'native' || subTab === 'mcp-servers'))
+        }
         canUndo={canUndo}
         canRedo={canRedo}
         undoCount={undoCount}
@@ -443,7 +528,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         dirtyCount={isNativeDraftDirty ? Math.max(1, dirtyCount) : dirtyCount}
         onUndo={onUndo}
         onRedo={onRedo}
-        onResetToSaved={onResetToSaved}
+        onResetToSaved={onResetToSaved ? handleResetToSaved : undefined}
         onInjectConfig={onInjectConfig}
         onSaveLastKnownGoodCheckpoint={onSaveLastKnownGoodCheckpoint}
         onResetDefaults={onResetDefaults}
@@ -456,9 +541,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         agentId={agentId}
         currentConfig={safeConfig}
         lastKnownGoodSnapshot={lastKnownGoodSnapshot}
-        isDirty={isDirty}
+        isDirty={isDirty || isNativeDraftDirty}
         isReadOnly={isReadOnly}
-        onResetToSaved={onResetToSaved}
+        onResetToSaved={onResetToSaved ? handleResetToSaved : undefined}
         onRestoreConfig={(snapshotCfg) => onChangeConfig(snapshotCfg)}
       />
 
@@ -728,10 +813,12 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             nativeContent={nativeContent}
             fileName={nativeMeta?.fileName || 'config'}
             isReadOnly={isReadOnly}
+            savedRevision={savedAckRevision}
             onUpdateNativeContent={(next) => {
               hasManualNativeEditRef.current = true;
               setIsNativeDraftDirty(true);
               setNativeContent(next);
+              onChangeNativeDraft?.(next);
             }}
             onOpenZeroClawSafeForm={() => setSubTab('zeroclaw')}
             onOpenNativeTab={() => setSubTab('native')}
@@ -767,13 +854,16 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             hasManualNativeEditRef.current = true;
             setIsNativeDraftDirty(true);
             setNativeContent(val);
+            onChangeNativeDraft?.(val);
           }}
           onSyncFromLiveFile={handleSyncFromLiveFile}
           onRefreshTomlPreview={() => setNativeContent(buildNativeText(safeConfig))}
           onRegenerateFromUi={() => {
             hasManualNativeEditRef.current = false;
             setIsNativeDraftDirty(false);
+            onChangeNativeDraft?.(null);
             setNativeContent((prev) => buildNativeText(safeConfig, prev));
+            setSavedAckRevision(v => v + 1);
           }}
           onChangeConfig={onChangeConfig}
           onRestoreLastKnownGood={onRestoreLastKnownGood}

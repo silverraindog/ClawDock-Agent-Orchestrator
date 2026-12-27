@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -31,6 +31,7 @@ export interface ConfigMcpServersSubTabProps {
   nativeContent: string;
   fileName: string;
   isReadOnly?: boolean;
+  savedRevision?: number;
   onUpdateNativeContent: (next: string) => void;
   onOpenZeroClawSafeForm?: () => void;
   onOpenNativeTab?: () => void;
@@ -162,6 +163,7 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
   nativeContent,
   fileName,
   isReadOnly = false,
+  savedRevision = 0,
   onUpdateNativeContent,
   onOpenZeroClawSafeForm,
   onOpenNativeTab,
@@ -179,6 +181,10 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [localDirtyNote, setLocalDirtyNote] = useState(false);
+
+  useEffect(() => {
+    setLocalDirtyNote(false);
+  }, [savedRevision]);
 
   const handleOpenAdd = () => {
     setEditingName(null);

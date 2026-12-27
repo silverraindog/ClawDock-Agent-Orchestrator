@@ -66,6 +66,8 @@ export interface UseConfigPersistenceDeps {
   updateAgentConfigWithHistory: (agentId: AgentId, nextCfg: AgentFullConfig) => void;
   logPersistenceStateForGatewayWrite: (contextLabel: string, expectedGateway?: unknown) => Promise<void>;
   addToast: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+  stagedNativeDraftsRef?: React.MutableRefObject<Partial<Record<AgentId, string>>>;
+  onClearStagedNativeDraft?: (agentId: AgentId) => void;
 }
 
 export function useConfigPersistence({
@@ -89,6 +91,8 @@ export function useConfigPersistence({
   updateAgentConfigWithHistory,
   logPersistenceStateForGatewayWrite,
   addToast,
+  stagedNativeDraftsRef,
+  onClearStagedNativeDraft,
 }: UseConfigPersistenceDeps) {
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [saveConfirmationState, setSaveConfirmationState] =
@@ -171,6 +175,13 @@ export function useConfigPersistence({
       getLatestConfigSnapshot(selectedAgentId)?.config ||
       DEFAULT_CONFIGS[selectedAgentId];
 
+    const stagedManualNative =
+      selectedAgentId !== 'zeroclaw' ? stagedNativeDraftsRef?.current?.[selectedAgentId] : undefined;
+    const effectiveManualNative =
+      manualNativeContent !== undefined ? manualNativeContent : stagedManualNative;
+    const baselineNativeContent =
+      savedLkgc?.nativeContent ?? getLocalPersistence()?.nativeFiles?.[selectedAgentId];
+
     if (!skipConfirm) {
       let isRunning = currentAgent.status === 'running';
       let containerId = currentAgent.containerId;
@@ -193,8 +204,8 @@ export function useConfigPersistence({
         agentId: selectedAgentId,
         nextConfig: currentConfig,
         baselineConfig,
-        manualNativeContent,
-        baselineNativeContent: savedLkgc?.nativeContent,
+        manualNativeContent: effectiveManualNative,
+        baselineNativeContent,
         isContainerRunning: isRunning,
         restartContainer,
       });
@@ -205,7 +216,7 @@ export function useConfigPersistence({
           restartContainer,
           isContainerRunning: isRunning,
           reviewReason: review.reason,
-          manualNativeContent,
+          manualNativeContent: effectiveManualNative,
           agentId: selectedAgentId,
           agentName: currentAgent.name,
           model: currentConfig.model?.model || 'default',
@@ -248,16 +259,17 @@ export function useConfigPersistence({
       return result;
     };
 
-    currentConfig.model.baseUrl = sanitize(currentConfig.model.baseUrl, currentConfig.model.provider);
-    if (currentConfig.fallback) {
-      currentConfig.fallback.baseUrl = sanitize(
-        currentConfig.fallback.baseUrl,
-        currentConfig.fallback.provider
+    const workingConfig: AgentFullConfig = JSON.parse(JSON.stringify(currentConfig));
+    workingConfig.model.baseUrl = sanitize(workingConfig.model.baseUrl, workingConfig.model.provider);
+    if (workingConfig.fallback) {
+      workingConfig.fallback.baseUrl = sanitize(
+        workingConfig.fallback.baseUrl,
+        workingConfig.fallback.provider
       );
     }
 
     try {
-      if (!currentConfig.model || !currentConfig.model.model || currentConfig.model.model.trim() === '') {
+      if (!workingConfig.model || !workingConfig.model.model || workingConfig.model.model.trim() === '') {
         addToast(
           'error',
           'Invalid Model Configuration',
@@ -273,9 +285,9 @@ export function useConfigPersistence({
         );
         const modelValidation = await Promise.race([
           validateModelAgainstCatalog(
-            currentConfig.model.model,
-            currentConfig.model.baseUrl,
-            currentConfig.model.provider
+            workingConfig.model.model,
+            workingConfig.model.baseUrl,
+            workingConfig.model.provider
           ),
           timeoutPromise,
         ]);
@@ -331,19 +343,19 @@ export function useConfigPersistence({
       }
 
       const isLocalOrCustom =
-        currentConfig.model.provider === 'ollama' || currentConfig.model.provider === 'custom';
-      const existingWebhook = currentConfig.channels?.webhook || {
+        workingConfig.model.provider === 'ollama' || workingConfig.model.provider === 'custom';
+      const existingWebhook = workingConfig.channels?.webhook || {
         enabled: true,
         port: 8080,
         authToken: '',
         corsOrigin: '*',
       };
       let normalizedConfig = {
-        ...currentConfig,
+        ...workingConfig,
         ...(typeof webhookNotificationsOverride === 'boolean'
           ? {
               channels: {
-                ...currentConfig.channels,
+                ...workingConfig.channels,
                 webhook: {
                   ...existingWebhook,
                   enabled: webhookNotificationsOverride,
@@ -352,24 +364,24 @@ export function useConfigPersistence({
             }
           : {}),
         model: {
-          ...currentConfig.model,
-          baseUrl: currentConfig.model.baseUrl || (isLocalOrCustom ? STATIC_OLLAMA_ENDPOINT : ''),
+          ...workingConfig.model,
+          baseUrl: workingConfig.model.baseUrl || (isLocalOrCustom ? STATIC_OLLAMA_ENDPOINT : ''),
         },
-        fallback: currentConfig.fallback || {
+        fallback: workingConfig.fallback || {
           enabled: false,
           strategy: 'on_offline',
         },
         moa: {
-          enabled: Boolean(currentConfig.moa?.enabled),
-          proposerModels: currentConfig.moa?.proposerModels || [],
-          aggregatorModel: currentConfig.moa?.aggregatorModel || '',
-          rounds: currentConfig.moa?.rounds ?? 1,
-          temperatureSpread: currentConfig.moa?.temperatureSpread ?? 0.2,
-          consensusThreshold: currentConfig.moa?.consensusThreshold ?? 0.7,
-          ...currentConfig.moa,
-          proposerEndpoints: { ...(currentConfig.moa?.proposerEndpoints || {}) },
-          providerEndpoints: { ...(currentConfig.moa?.providerEndpoints || {}) },
-          providerMapping: { ...(currentConfig.moa?.providerMapping || {}) },
+          enabled: Boolean(workingConfig.moa?.enabled),
+          proposerModels: workingConfig.moa?.proposerModels || [],
+          aggregatorModel: workingConfig.moa?.aggregatorModel || '',
+          rounds: workingConfig.moa?.rounds ?? 1,
+          temperatureSpread: workingConfig.moa?.temperatureSpread ?? 0.2,
+          consensusThreshold: workingConfig.moa?.consensusThreshold ?? 0.7,
+          ...workingConfig.moa,
+          proposerEndpoints: { ...(workingConfig.moa?.proposerEndpoints || {}) },
+          providerEndpoints: { ...(workingConfig.moa?.providerEndpoints || {}) },
+          providerMapping: { ...(workingConfig.moa?.providerMapping || {}) },
         },
       };
 
@@ -478,7 +490,7 @@ export function useConfigPersistence({
       sanitizedConfigJson = sanitizeJsonEndpoints(sanitizedConfigJson);
       normalizedConfig = JSON.parse(sanitizedConfigJson);
 
-      let nativeContent = manualNativeContent;
+      let nativeContent = effectiveManualNative;
       if (!nativeContent) {
         const nativeInfo = DEFAULT_NATIVE_FILES[selectedAgentId] || DEFAULT_NATIVE_FILES['hermes-agent'];
         try {
@@ -632,7 +644,7 @@ export function useConfigPersistence({
 
       const payloadObject = {
         config: normalizedConfig,
-        ...(selectedAgentId === 'zeroclaw' && !manualNativeContent ? {} : { nativeContent }),
+        ...(selectedAgentId === 'zeroclaw' && !effectiveManualNative ? {} : { nativeContent }),
         restartContainer,
       };
 
@@ -689,7 +701,7 @@ export function useConfigPersistence({
           normalizedConfig,
           {
             restartContainer,
-            manualNativeContent: !!manualNativeContent,
+            manualNativeContent: !!effectiveManualNative,
             model: normalizedConfig.model?.model,
             provider: normalizedConfig.model?.provider,
             filePath: DEFAULT_NATIVE_FILES[selectedAgentId]?.fileName || 'config.yaml',
@@ -867,6 +879,7 @@ export function useConfigPersistence({
         saveLocalLastKnownGoodConfig(lkgcSnapshot);
         return next;
       });
+      onClearStagedNativeDraft?.(selectedAgentId);
 
       if (switchAfterSaveRef.current) {
         const pending = switchAfterSaveRef.current;
