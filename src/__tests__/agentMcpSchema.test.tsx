@@ -220,6 +220,61 @@ mcp_servers:
     expect(deleteAgentMcpServer(spec, 'mcp_servers: null\n', 'everos')).toBe('mcp_servers: null\n');
   });
 
+  it('merges write-only headers.Authorization without exposing or clobbering existing headers', () => {
+    const hermesSpec = getAgentMcpSchemaSpec('hermes-agent')!;
+    const hermesYaml = `mcp_servers:\n  api:\n    transport: http\n    url: https://mcp.example.com/mcp\n    headers:\n      X-Custom: keep-me\n      Authorization: "Bearer original_secret"\n`;
+    const parsedInitial = parseAgentMcpFromNative(hermesSpec, hermesYaml);
+    expect(parsedInitial.servers[0].hasAuthHeader).toBe(true);
+    expect(parsedInitial.servers[0].authorizationHeader).toBeUndefined();
+
+    // Leaving authorizationHeader blank preserves existing headers.Authorization and X-Custom
+    const kept = upsertAgentMcpServer(
+      hermesSpec,
+      hermesYaml,
+      { name: 'api', enabled: true, transport: 'http', url: 'https://mcp.example.com/v2/mcp', args: [] },
+      'api'
+    );
+    expect((parseYaml(kept) as Record<string, any>).mcp_servers.api.headers).toEqual({
+      'X-Custom': 'keep-me',
+      Authorization: 'Bearer original_secret',
+    });
+
+    // Providing authorizationHeader updates only Authorization while preserving X-Custom
+    const updated = upsertAgentMcpServer(
+      hermesSpec,
+      kept,
+      {
+        name: 'api',
+        enabled: true,
+        transport: 'http',
+        url: 'https://mcp.example.com/v2/mcp',
+        authorizationHeader: 'Bearer ${MCP_API_TOKEN}',
+        args: [],
+      },
+      'api'
+    );
+    expect((parseYaml(updated) as Record<string, any>).mcp_servers.api.headers).toEqual({
+      'X-Custom': 'keep-me',
+      Authorization: 'Bearer ${MCP_API_TOKEN}',
+    });
+
+    // JSON agent path (OpenClaw) merges headers.Authorization cleanly too
+    const openclawSpec = getAgentMcpSchemaSpec('openclaw')!;
+    const ocAdded = upsertJsonMcpServer(openclawSpec, '{}', {
+      name: 'remote',
+      enabled: true,
+      transport: 'streamable-http',
+      url: 'https://mcp.example.com/oc',
+      authorizationHeader: 'Bearer ${OC_MCP_TOKEN}',
+      args: [],
+    });
+    expect(JSON.parse(ocAdded).mcp.servers.remote.headers).toEqual({
+      Authorization: 'Bearer ${OC_MCP_TOKEN}',
+    });
+    expect(parseAgentMcpFromNative(openclawSpec, ocAdded).servers[0].hasAuthHeader).toBe(true);
+    expect(parseAgentMcpFromNative(openclawSpec, ocAdded).servers[0].authorizationHeader).toBeUndefined();
+  });
+
   it('round-trips OpenClaw mcp settings and servers while preserving secrets and schema strictness', () => {
     const spec = getAgentMcpSchemaSpec('openclaw')!;
     const initial = JSON.stringify({

@@ -51,6 +51,8 @@ export interface AgentMcpServerEntry {
   toolsExclude?: string[];
   hasSecretEnv?: boolean;
   hasSecretHeaders?: boolean;
+  hasAuthHeader?: boolean;
+  authorizationHeader?: string;
   source?: string;
 }
 
@@ -211,6 +213,26 @@ function hasKeys(obj: unknown): boolean {
   return isRecord(obj) && Object.keys(obj).length > 0;
 }
 
+function hasAuthorizationHeader(headers: unknown): boolean {
+  if (!isRecord(headers)) return false;
+  return Object.entries(headers).some(
+    ([key, val]) => key.toLowerCase() === 'authorization' && typeof val === 'string' && val.trim().length > 0
+  );
+}
+
+function applyAuthorizationHeader(
+  next: Record<string, any>,
+  existingHeaders: unknown,
+  authorizationHeader: string | undefined,
+  transport: McpTransportOption
+): void {
+  const trimmed = typeof authorizationHeader === 'string' ? authorizationHeader.trim() : '';
+  if (!trimmed || transport === 'stdio') return;
+  const mergedHeaders: Record<string, any> = isRecord(existingHeaders) ? { ...existingHeaders } : {};
+  mergedHeaders.Authorization = trimmed;
+  next.headers = mergedHeaders;
+}
+
 export function parseAgentMcpFromNative(
   spec: AgentMcpSchemaSpec,
   nativeContent: string
@@ -264,6 +286,7 @@ export function parseAgentMcpFromNative(
             toolsExclude: tools && Array.isArray(tools.exclude) ? tools.exclude.map(String) : undefined,
             hasSecretEnv: hasKeys(rec.env),
             hasSecretHeaders: hasKeys(rec.headers),
+            hasAuthHeader: hasAuthorizationHeader(rec.headers),
             source: `mcp_servers.${name}`,
           };
         });
@@ -286,6 +309,7 @@ export function parseAgentMcpFromNative(
             toolTimeoutSecs: typeof item.tool_timeout_secs === 'number' ? item.tool_timeout_secs : undefined,
             hasSecretEnv: hasKeys(item.env),
             hasSecretHeaders: hasKeys(item.headers),
+            hasAuthHeader: hasAuthorizationHeader(item.headers),
             source: 'mcp.servers',
           });
         });
@@ -303,6 +327,7 @@ export function parseAgentMcpFromNative(
             toolTimeoutSecs: typeof item.tool_timeout_secs === 'number' ? item.tool_timeout_secs : undefined,
             hasSecretEnv: hasKeys(item.env),
             hasSecretHeaders: hasKeys(item.headers),
+            hasAuthHeader: hasAuthorizationHeader(item.headers),
             source: `mcp_servers.${name}`,
           });
         }
@@ -337,6 +362,7 @@ export function parseAgentMcpFromNative(
             supportsParallelToolCalls: typeof rec.supportsParallelToolCalls === 'boolean' ? rec.supportsParallelToolCalls : undefined,
             hasSecretEnv: hasKeys(rec.env),
             hasSecretHeaders: hasKeys(rec.headers),
+            hasAuthHeader: hasAuthorizationHeader(rec.headers),
             source: `mcp.servers.${name}`,
           };
         });
@@ -367,6 +393,7 @@ export function parseAgentMcpFromNative(
           args: Array.isArray(rec.args) ? rec.args.map(String) : [],
           hasSecretEnv: hasKeys(rec.env),
           hasSecretHeaders: hasKeys(rec.headers),
+          hasAuthHeader: hasAuthorizationHeader(rec.headers),
           source: `tools.mcp.servers.${name}`,
         };
       });
@@ -506,6 +533,8 @@ export function upsertJsonMcpServer(
     else delete next.supportsParallelToolCalls;
   }
 
+  applyAuthorizationHeader(next, existing.headers, entry.authorizationHeader, entry.transport);
+
   servers[trimmedName] = next;
   mcp.servers = servers;
 
@@ -624,6 +653,8 @@ export function upsertYamlMcpServer(
     if (Object.keys(prevTools).length > 0) next.tools = prevTools;
     else delete next.tools;
   }
+
+  applyAuthorizationHeader(next, existing.headers, entry.authorizationHeader, entry.transport);
 
   const mcpServersNode = doc.get('mcp_servers', true);
   if (!isMap(mcpServersNode)) {

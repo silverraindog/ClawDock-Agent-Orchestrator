@@ -577,6 +577,13 @@ def form() -> Dict[str, Any]:
                 "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) and not isinstance(item.get("tool_timeout_secs"), bool) else None,
                 "hasSecretEnv": bool(isinstance(item.get("env"), dict) and len(item.get("env")) > 0),
                 "hasSecretHeaders": bool(isinstance(item.get("headers"), dict) and len(item.get("headers")) > 0),
+                "hasAuthHeader": bool(
+                    isinstance(item.get("headers"), dict)
+                    and any(
+                        str(k).lower() == "authorization" and isinstance(v, str) and bool(v.strip())
+                        for k, v in item.get("headers", {}).items()
+                    )
+                ),
                 "source": "mcp.servers",
             })
     legacy_mcp = document.get("mcp_servers", {})
@@ -593,6 +600,13 @@ def form() -> Dict[str, Any]:
                 "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) and not isinstance(item.get("tool_timeout_secs"), bool) else None,
                 "hasSecretEnv": bool(isinstance(item.get("env"), dict) and len(item.get("env")) > 0),
                 "hasSecretHeaders": bool(isinstance(item.get("headers"), dict) and len(item.get("headers")) > 0),
+                "hasAuthHeader": bool(
+                    isinstance(item.get("headers"), dict)
+                    and any(
+                        str(k).lower() == "authorization" and isinstance(v, str) and bool(v.strip())
+                        for k, v in item.get("headers", {}).items()
+                    )
+                ),
                 "source": f"mcp_servers.{name}",
             })
 
@@ -692,6 +706,18 @@ def _apply_mcp_servers(document: Any, submitted: list[Any]) -> None:
             if not (url.startswith("http://") or url.startswith("https://")):
                 raise RepairError(f"MCP server '{name}' URL must start with http:// or https://.")
             table["url"] = url
+            auth_header = raw.get("authorizationHeader")
+            if auth_header is not None:
+                if not isinstance(auth_header, str):
+                    raise RepairError(f"MCP server '{name}' Authorization header must be a string.")
+                if auth_header.strip():
+                    existing_headers = table.get("headers")
+                    headers_table = tomlkit.table()
+                    if isinstance(existing_headers, dict):
+                        for hk, hv in existing_headers.items():
+                            headers_table[hk] = hv
+                    headers_table["Authorization"] = auth_header.strip()
+                    table["headers"] = headers_table
 
         timeout = raw.get("toolTimeoutSecs")
         if timeout is not None:

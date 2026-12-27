@@ -26,6 +26,8 @@ interface McpServerSummary {
   toolTimeoutSecs?: number | null;
   hasSecretEnv?: boolean;
   hasSecretHeaders?: boolean;
+  hasAuthHeader?: boolean;
+  authorizationHeader?: string;
   source?: string;
   migrateToV4?: boolean;
 }
@@ -34,6 +36,7 @@ interface McpServerFormDraft {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   url: string;
+  authorizationHeader: string;
   command: string;
   argsText: string;
   toolTimeoutSecs: string;
@@ -62,6 +65,7 @@ function createEmptyMcpDraft(): McpServerFormDraft {
     name: '',
     transport: 'http',
     url: '',
+    authorizationHeader: '',
     command: '',
     argsText: '',
     toolTimeoutSecs: '',
@@ -74,6 +78,7 @@ function normalizeMcpListForCompare(servers?: McpServerSummary[]): string {
       name: server.name.trim(),
       transport: server.transport,
       url: server.url || null,
+      authorizationHeader: server.authorizationHeader || '',
       command: server.command || null,
       args: server.args || [],
       toolTimeoutSecs: server.toolTimeoutSecs ?? null,
@@ -935,6 +940,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
       name: server.name,
       transport,
       url: server.url || '',
+      authorizationHeader: server.authorizationHeader || '',
       command: server.command || '',
       argsText: formatMcpArgs(server.args),
       toolTimeoutSecs: server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined ? String(server.toolTimeoutSecs) : '',
@@ -991,6 +997,7 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     setMcpDraft(prev => {
       const existing = editingMcpIndex !== null ? prev[editingMcpIndex] : undefined;
       const isLegacy = Boolean(existing?.source && existing.source.startsWith('mcp_servers.'));
+      const trimmedAuth = mcpEditor.transport !== 'stdio' ? mcpEditor.authorizationHeader.trim() : '';
       const updatedEntry: McpServerSummary = {
         name: trimmedName,
         previousName: existing?.previousName || existing?.name,
@@ -1000,7 +1007,9 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
         args,
         toolTimeoutSecs,
         hasSecretEnv: existing?.hasSecretEnv,
-        hasSecretHeaders: existing?.hasSecretHeaders,
+        hasSecretHeaders: Boolean(existing?.hasSecretHeaders || trimmedAuth),
+        hasAuthHeader: Boolean(existing?.hasAuthHeader || trimmedAuth),
+        ...(trimmedAuth ? { authorizationHeader: trimmedAuth } : {}),
         source: existing?.source || 'mcp.servers',
         migrateToV4: isLegacy ? true : existing?.migrateToV4,
       };
@@ -1165,19 +1174,42 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
                     </div>
                   </>
                 ) : (
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <label htmlFor="zeroclaw-mcp-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Endpoint URL
-                    </label>
-                    <input
-                      id="zeroclaw-mcp-url"
-                      type="url"
-                      value={mcpEditor.url}
-                      onChange={e => setMcpEditor(prev => ({ ...prev, url: e.target.value }))}
-                      placeholder="http://everos-mcp:8765/mcp"
-                      className={`${inputCls} font-mono`}
-                    />
-                  </div>
+                  <>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label htmlFor="zeroclaw-mcp-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Endpoint URL
+                      </label>
+                      <input
+                        id="zeroclaw-mcp-url"
+                        type="url"
+                        value={mcpEditor.url}
+                        onChange={e => setMcpEditor(prev => ({ ...prev, url: e.target.value }))}
+                        placeholder="http://everos-mcp:8765/mcp"
+                        className={`${inputCls} font-mono`}
+                      />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label htmlFor="zeroclaw-mcp-auth-header" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Authorization Header (optional — <span className="font-mono">headers.Authorization</span>)
+                      </label>
+                      <input
+                        id="zeroclaw-mcp-auth-header"
+                        type="password"
+                        autoComplete="off"
+                        value={mcpEditor.authorizationHeader}
+                        onChange={e => setMcpEditor(prev => ({ ...prev, authorizationHeader: e.target.value }))}
+                        placeholder={
+                          editingMcpIndex !== null && servers[editingMcpIndex]?.hasAuthHeader
+                            ? 'Configured (value hidden) — leave blank to keep'
+                            : 'Bearer ${MCP_TOKEN}'
+                        }
+                        className={`${inputCls} font-mono`}
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        Supports <span className="font-mono">{'${ENV_VAR}'}</span> references (e.g. <span className="font-mono">{'Bearer ${MCP_TOKEN}'}</span>). Leave blank to omit or keep an existing value.
+                      </p>
+                    </div>
+                  </>
                 )}
               </div>
 

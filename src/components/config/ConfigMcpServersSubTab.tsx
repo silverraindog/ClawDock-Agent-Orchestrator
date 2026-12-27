@@ -35,6 +35,7 @@ interface ServerDraft {
   name: string;
   transport: McpTransportOption;
   url: string;
+  authorizationHeader: string;
   command: string;
   argsText: string;
   enabled: boolean;
@@ -55,6 +56,7 @@ function createEmptyDraft(spec: AgentMcpSchemaSpec): ServerDraft {
     name: '',
     transport: spec.transports[0],
     url: '',
+    authorizationHeader: '',
     command: '',
     argsText: '',
     enabled: true,
@@ -76,6 +78,7 @@ function draftFromEntry(entry: AgentMcpServerEntry): ServerDraft {
     name: entry.name,
     transport: entry.transport,
     url: entry.url || '',
+    authorizationHeader: '',
     command: entry.command || '',
     argsText: entry.args
       .map((arg) => (/\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
@@ -239,6 +242,10 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
       name: trimmedName,
       transport: draft.transport,
       url: draft.transport === 'stdio' ? undefined : draft.url.trim(),
+      authorizationHeader:
+        draft.transport !== 'stdio' && draft.authorizationHeader.trim()
+          ? draft.authorizationHeader.trim()
+          : undefined,
       command: draft.transport === 'stdio' ? draft.command.trim() : undefined,
       args: draft.transport === 'stdio' ? parseArgsText(draft.argsText) : [],
       enabled: spec.supportsServerEnabled ? draft.enabled : undefined,
@@ -623,19 +630,44 @@ export const ConfigMcpServersSubTab: React.FC<ConfigMcpServersSubTabProps> = ({
                 </div>
               </>
             ) : (
-              <div className="md:col-span-2">
-                <label htmlFor={`${formIdPrefix}-url`} className={labelClass}>
-                  Endpoint URL
-                </label>
-                <input
-                  id={`${formIdPrefix}-url`}
-                  type="url"
-                  value={draft.url}
-                  onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
-                  placeholder="http://localhost:8080/mcp"
-                  className={`${inputClass} font-mono`}
-                />
-              </div>
+              <>
+                <div className="md:col-span-2">
+                  <label htmlFor={`${formIdPrefix}-url`} className={labelClass}>
+                    Endpoint URL
+                  </label>
+                  <input
+                    id={`${formIdPrefix}-url`}
+                    type="url"
+                    value={draft.url}
+                    onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
+                    placeholder="http://localhost:8080/mcp"
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+                <div className="md:col-span-2 lg:col-span-3">
+                  <label htmlFor={`${formIdPrefix}-auth-header`} className={labelClass}>
+                    Authorization Header (optional — <span className="font-mono">headers.Authorization</span>)
+                  </label>
+                  <input
+                    id={`${formIdPrefix}-auth-header`}
+                    type="password"
+                    autoComplete="off"
+                    value={draft.authorizationHeader}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, authorizationHeader: e.target.value }))
+                    }
+                    placeholder={
+                      editingName && parsed.servers.find((s) => s.name === editingName)?.hasAuthHeader
+                        ? 'Configured (value hidden) — leave blank to keep'
+                        : 'Bearer ${MCP_TOKEN}'
+                    }
+                    className={`${inputClass} font-mono`}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Supports <span className="font-mono">{'${ENV_VAR}'}</span> references (e.g. <span className="font-mono">{'Bearer ${MCP_TOKEN}'}</span>). Leave blank to omit or keep an existing value.
+                  </p>
+                </div>
+              </>
             )}
 
             {spec.supportsCwd && (
