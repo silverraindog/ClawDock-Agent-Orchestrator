@@ -264,6 +264,8 @@ export function createAgentConfigSaveHandler(
           'hermes-agent': [
             '/home/hermes-agent/.hermes/config.yaml',
             '/home/hermes-agent/config.yaml',
+            '/opt/bots/home/hermes-agent/.hermes/config.yaml',
+            '/opt/bots/home/hermes-agent/config.yaml',
             '/home/sargus/.hermes/config.yaml',
             '/home/sargus/.hermes-data/config.yaml',
           ],

@@ -834,7 +834,7 @@ export function enhanceConfigWithNative(
   return enhanced;
 }
 
-export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any): string {
+export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any, existingYaml?: string): string {
   const m = cfg?.model || {};
   const sys = cfg?.system || {};
   const moa = cfg?.moa || {};
@@ -890,6 +890,28 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any): string 
   auto_thread: ${discord.autoThread !== false}
   ignore_no_mention: ${discord.ignoreNoMention !== false}${discord.allowAllUsers ? `\n  allow_all_users: true` : ''}${discord.homeChannel ? `\n  home_channel: "${String(discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${discord.commandSyncPolicy ? `\n  command_sync_policy: "${String(discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}${discord.webhookUrl ? `\n  webhook_url: "${String(discord.webhookUrl).trim().replace(/"/g, '\\"')}"` : ''}
 ${formatYamlList('allowed_users', splitIds(discord.allowedUsers))}${formatYamlList('allowed_channels', splitIds(discord.allowedChannels))}${formatYamlList('allowed_roles', splitIds(discord.allowedRoles))}${formatYamlList('free_response_channels', splitIds(discord.freeResponseChannels))}`.trimEnd();
+
+  let preservedMcpBlock = '';
+  if (existingYaml && existingYaml.trim()) {
+    try {
+      const existingDoc = YAML.load(existingYaml);
+      if (
+        existingDoc &&
+        typeof existingDoc === 'object' &&
+        !Array.isArray(existingDoc) &&
+        (existingDoc as Record<string, unknown>).mcp_servers &&
+        typeof (existingDoc as Record<string, unknown>).mcp_servers === 'object' &&
+        !Array.isArray((existingDoc as Record<string, unknown>).mcp_servers)
+      ) {
+        const mcpServers = (existingDoc as Record<string, unknown>).mcp_servers as Record<string, unknown>;
+        if (Object.keys(mcpServers).length > 0) {
+          preservedMcpBlock = `\n${YAML.dump({ mcp_servers: mcpServers }, { lineWidth: -1, noRefs: true }).trimEnd()}\n`;
+        }
+      }
+    } catch {
+      // Ignore unparseable existing YAML when regenerating from structured state
+    }
+  }
 
   return `version: "${cfg?.version || '1.0.0'}"
 agent_id: "${cfg?.agentId || 'hermes-agent'}"
@@ -947,7 +969,7 @@ moa:
     model: "${aggModel}"
   reference_models:
 ${refModelsYaml}
-
+${preservedMcpBlock}
 env:
 ${envLines || '  HERMES_LOG_LEVEL: "INFO"'}
 `;

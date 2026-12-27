@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfigTab } from '../components/ConfigTab';
 import { ConfigMcpServersSubTab } from '../components/config/ConfigMcpServersSubTab';
 import { DEFAULT_CONFIGS } from '../data/defaults';
+import { generateHermesYaml } from '../utils/configParser';
 import { parse as parseYaml } from 'yaml';
 import {
   deleteAgentMcpServer,
@@ -180,6 +181,43 @@ mcp_servers:
     const docAfterDelete = parseYaml(afterDelete) as Record<string, any>;
     expect(docAfterDelete.mcp_servers.time).toBeUndefined();
     expect(docAfterDelete.mcp_servers.notion).toBeDefined();
+  });
+
+  it('adds Hermes MCP servers when mcp_servers is empty, null, or comment-only and preserves them in generateHermesYaml', () => {
+    const spec = getAgentMcpSchemaSpec('hermes-agent')!;
+    const samples = [
+      'model:\n  provider: ollama\nmcp_servers:\n',
+      'model:\n  provider: ollama\nmcp_servers: null\n',
+      'model:\n  provider: ollama\nmcp_servers:\n  # commented example\n',
+    ];
+
+    for (const sample of samples) {
+      const updated = upsertAgentMcpServer(spec, sample, {
+        name: 'everos',
+        enabled: true,
+        transport: 'http',
+        url: 'http://everos-mcp:8765/mcp',
+        args: [],
+      });
+      const parsed = parseAgentMcpFromNative(spec, updated);
+      expect(parsed.parseError).toBeUndefined();
+      expect(parsed.servers).toHaveLength(1);
+      expect(parsed.servers[0]).toMatchObject({
+        name: 'everos',
+        transport: 'http',
+        url: 'http://everos-mcp:8765/mcp',
+        enabled: true,
+      });
+
+      const regenerated = generateHermesYaml(DEFAULT_CONFIGS['hermes-agent'], updated);
+      const regenParsed = parseAgentMcpFromNative(spec, regenerated);
+      expect(regenParsed.parseError).toBeUndefined();
+      expect(regenParsed.servers).toHaveLength(1);
+      expect(regenParsed.servers[0].name).toBe('everos');
+    }
+
+    // Deleting against null mcp_servers is a safe no-op
+    expect(deleteAgentMcpServer(spec, 'mcp_servers: null\n', 'everos')).toBe('mcp_servers: null\n');
   });
 
   it('round-trips OpenClaw mcp settings and servers while preserving secrets and schema strictness', () => {

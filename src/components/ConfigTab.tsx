@@ -242,7 +242,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
   const buildNativeText = (cfg: AgentFullConfig, existingNative?: string): string => {
     try {
-      if (agentId === 'hermes-agent') return generateHermesYaml(cfg);
+      if (agentId === 'hermes-agent') return generateHermesYaml(cfg, existingNative);
       if (agentId === 'zeroclaw') return generateZeroClawToml(cfg, existingNative);
       if (agentId === 'openclaw') return generateOpenClawJson(cfg, existingNative);
       if (agentId === 'picoclaw') return generatePicoClawJson(cfg, existingNative);
@@ -271,6 +271,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   };
 
   const [nativeContent, setNativeContent] = useState<string>(() => buildNativeText(safeConfig));
+  const [isNativeDraftDirty, setIsNativeDraftDirty] = useState(false);
   const hasManualNativeEditRef = useRef(false);
   const uiSyncKey = JSON.stringify([
     agentId,
@@ -284,6 +285,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
 
   useEffect(() => {
     hasManualNativeEditRef.current = false;
+    setIsNativeDraftDirty(false);
     if (typeof window === 'undefined') return;
     let active = true;
     void fetchAgentLiveConfig(agentId).then(live => {
@@ -297,9 +299,9 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
   useEffect(() => {
     if (lastUiSyncKeyRef.current === uiSyncKey) return;
     lastUiSyncKeyRef.current = uiSyncKey;
-    if ((subTab === 'native' || subTab === 'mcp-servers') && hasManualNativeEditRef.current) return;
+    if (hasManualNativeEditRef.current) return;
     setNativeContent(prev => buildNativeText(safeConfig, prev));
-  }, [uiSyncKey, subTab, safeConfig]);
+  }, [uiSyncKey, safeConfig]);
 
   const diagnostics = useMemo(() => {
     return validateDeepLinkSchema(nativeContent, safeConfig, nativeFormat, agentId);
@@ -369,6 +371,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
     const live = await fetchAgentLiveConfig(agentId);
     if (live.success && live.nativeContent) {
       hasManualNativeEditRef.current = false;
+      setIsNativeDraftDirty(false);
       setNativeContent(live.nativeContent);
     }
     if (live.success && live.configSchema) {
@@ -436,16 +439,16 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
         canRedo={canRedo}
         undoCount={undoCount}
         redoCount={redoCount}
-        isDirty={isDirty}
-        dirtyCount={dirtyCount}
+        isDirty={isDirty || isNativeDraftDirty}
+        dirtyCount={isNativeDraftDirty ? Math.max(1, dirtyCount) : dirtyCount}
         onUndo={onUndo}
         onRedo={onRedo}
         onResetToSaved={onResetToSaved}
         onInjectConfig={onInjectConfig}
         onSaveLastKnownGoodCheckpoint={onSaveLastKnownGoodCheckpoint}
         onResetDefaults={onResetDefaults}
-        onSaveFile={() => onSaveConfig(false, (subTab === 'native' || subTab === 'mcp-servers') && agentId !== 'zeroclaw' ? nativeContent : undefined)}
-        onSaveAndApply={() => onSaveConfig(true, (subTab === 'native' || subTab === 'mcp-servers') && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+        onSaveFile={() => onSaveConfig(false, (subTab === 'native' || subTab === 'mcp-servers' || isNativeDraftDirty) && agentId !== 'zeroclaw' ? nativeContent : undefined)}
+        onSaveAndApply={() => onSaveConfig(true, (subTab === 'native' || subTab === 'mcp-servers' || isNativeDraftDirty) && agentId !== 'zeroclaw' ? nativeContent : undefined)}
       />
 
       {/* Pre-apply diff preview & one-click rollback */}
@@ -727,6 +730,7 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
             isReadOnly={isReadOnly}
             onUpdateNativeContent={(next) => {
               hasManualNativeEditRef.current = true;
+              setIsNativeDraftDirty(true);
               setNativeContent(next);
             }}
             onOpenZeroClawSafeForm={() => setSubTab('zeroclaw')}
@@ -761,12 +765,14 @@ const GenericConfigTab: React.FC<ConfigTabProps> = ({
           lastKnownGoodSnapshot={lastKnownGoodSnapshot}
           onManualContentChange={(val) => {
             hasManualNativeEditRef.current = true;
+            setIsNativeDraftDirty(true);
             setNativeContent(val);
           }}
           onSyncFromLiveFile={handleSyncFromLiveFile}
           onRefreshTomlPreview={() => setNativeContent(buildNativeText(safeConfig))}
           onRegenerateFromUi={() => {
             hasManualNativeEditRef.current = false;
+            setIsNativeDraftDirty(false);
             setNativeContent((prev) => buildNativeText(safeConfig, prev));
           }}
           onChangeConfig={onChangeConfig}

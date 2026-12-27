@@ -302,11 +302,23 @@ def docker_exec_config(agent_id: str):
                 os.path.join(m.CONFIG_STORE_DIR, "openclaw.json"),
             ]
             if agent_id == "openclaw"
-            else [
-                f"/data/clawdock/{fname}",
-                os.path.join("data", "clawdock", fname),
-                os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
-            ]
+            else (
+                [
+                    "/home/hermes-agent/.hermes/config.yaml",
+                    "/home/hermes-agent/config.yaml",
+                    "/opt/bots/home/hermes-agent/.hermes/config.yaml",
+                    "/opt/bots/home/hermes-agent/config.yaml",
+                    f"/data/clawdock/{fname}",
+                    os.path.join("data", "clawdock", fname),
+                    os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+                ]
+                if agent_id == "hermes-agent"
+                else [
+                    f"/data/clawdock/{fname}",
+                    os.path.join("data", "clawdock", fname),
+                    os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json"),
+                ]
+            )
         )
     )
 
@@ -324,7 +336,14 @@ def docker_exec_config(agent_id: str):
                         file_path = p
                         source = (
                             f"runtime_home_file:{p}"
-                            if p.startswith(("/home/zeroclaw", "/opt/bots/home/zeroclaw", "/home/openclaw", "/opt/bots/home/openclaw"))
+                            if p.startswith((
+                                "/home/zeroclaw",
+                                "/opt/bots/home/zeroclaw",
+                                "/home/openclaw",
+                                "/opt/bots/home/openclaw",
+                                "/home/hermes-agent",
+                                "/opt/bots/home/hermes-agent",
+                            ))
                             else f"file_mount:{p}"
                         )
                         break
@@ -631,7 +650,12 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             raise HTTPException(status_code=500, detail="Failed to save native config.") from last_error
 
         home_targets = {
-            "hermes-agent": ["/home/hermes-agent/.hermes/config.yaml", "/home/hermes-agent/config.yaml"],
+            "hermes-agent": [
+                "/home/hermes-agent/.hermes/config.yaml",
+                "/home/hermes-agent/config.yaml",
+                "/opt/bots/home/hermes-agent/.hermes/config.yaml",
+                "/opt/bots/home/hermes-agent/config.yaml",
+            ],
             "zeroclaw": [
                 "/home/zeroclaw/config.toml",
                 "/opt/bots/home/zeroclaw/config.toml",

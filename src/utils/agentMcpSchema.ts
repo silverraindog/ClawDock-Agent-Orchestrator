@@ -625,6 +625,10 @@ export function upsertYamlMcpServer(
     else delete next.tools;
   }
 
+  const mcpServersNode = doc.get('mcp_servers', true);
+  if (!isMap(mcpServersNode)) {
+    doc.set('mcp_servers', doc.createNode({}));
+  }
   doc.setIn(['mcp_servers', trimmedName], next);
   return doc.toString();
 }
@@ -639,6 +643,7 @@ export function deleteYamlMcpServer(
   if (doc.errors.length > 0) {
     throw new Error(doc.errors[0].message);
   }
+  if (!isMap(doc.get('mcp_servers', true))) return nativeContent;
   if (!doc.hasIn(['mcp_servers', serverName])) return nativeContent;
   doc.deleteIn(['mcp_servers', serverName]);
   return doc.toString();

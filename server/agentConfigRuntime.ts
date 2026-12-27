@@ -64,9 +64,18 @@ export function createAgentConfigRuntime(deps: AgentConfigRuntimeDeps): {
     const hasDockerSocket = hasDockerControlChannel();
 
     let foundLocalOrRuntime = false;
-    const zeroClawRuntimeCandidates =
-      agentId === 'zeroclaw' ? ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml'] : [];
-    for (const rtPath of zeroClawRuntimeCandidates) {
+    const runtimeHomeCandidates =
+      agentId === 'zeroclaw'
+        ? ['/home/zeroclaw/config.toml', '/opt/bots/home/zeroclaw/config.toml']
+        : agentId === 'hermes-agent'
+          ? [
+              '/home/hermes-agent/.hermes/config.yaml',
+              '/home/hermes-agent/config.yaml',
+              '/opt/bots/home/hermes-agent/.hermes/config.yaml',
+              '/opt/bots/home/hermes-agent/config.yaml',
+            ]
+          : [];
+    for (const rtPath of runtimeHomeCandidates) {
       try {
         if (fs.existsSync(rtPath) && fs.statSync(rtPath).size > 10) {
           nativeContent = fs.readFileSync(rtPath, 'utf8');

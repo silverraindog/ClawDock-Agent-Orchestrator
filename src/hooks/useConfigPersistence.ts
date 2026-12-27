@@ -484,7 +484,8 @@ export function useConfigPersistence({
         try {
           if (nativeInfo.format === 'yaml') {
             if (selectedAgentId === 'hermes-agent') {
-              nativeContent = generateHermesYaml(normalizedConfig);
+              const existingLocalNative = getLocalPersistence()?.nativeFiles?.['hermes-agent'];
+              nativeContent = generateHermesYaml(normalizedConfig, existingLocalNative);
             } else {
               nativeContent = YAML.dump(normalizedConfig);
             }
