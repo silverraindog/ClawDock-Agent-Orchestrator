@@ -132,7 +132,9 @@ export function useClawDockController() {
   const selectedAgentIdRef = useRef(selectedAgentId);
   selectedAgentIdRef.current = selectedAgentId;
 
-  const [appVersion, setAppVersion] = useState<string>('v0.13.0');
+  const [appVersion, setAppVersion] = useState<string>(() =>
+    typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : 'dev'
+  );
 
   useEffect(() => {
     fetch('/api/app/version')

@@ -936,6 +936,16 @@ async function startServer() {
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
+    const envVersion = (process.env.APP_VERSION || '').trim();
+    let appVersion = envVersion && envVersion.toLowerCase() !== 'dev' ? envVersion : '';
+    if (!appVersion) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+        if (typeof pkg?.version === 'string' && pkg.version.trim()) appVersion = pkg.version.trim();
+      } catch {}
+    }
+    appVersion = appVersion || envVersion || 'dev';
+    console.log(`Running version: ${appVersion}`);
     console.log(`ClawDock Agent Orchestrator running on http://0.0.0.0:${PORT} (WebSocket /ws/terminal active)`);
   });
 }

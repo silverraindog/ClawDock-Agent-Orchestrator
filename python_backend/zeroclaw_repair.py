@@ -312,6 +312,11 @@ _RUNTIME_PROFILE_FIELDS = {
     "tool_call_dedup_exempt": ("strings", "Tool Dedup Exempt", None, "Tools exempt from within-turn duplicate-call checks."),
 }
 
+_MCP_FIELDS = {
+    "enabled": ("boolean", "Enable MCP", True, "Enable external MCP tool loading."),
+    "deferred_loading": ("boolean", "Deferred Tool Loading", False, "Load MCP tool schemas on demand via tool_search instead of eagerly including them in context."),
+}
+
 _KNOWN_RISK_PROFILE_DESCRIPTIONS = {
     "default": "Balanced safety-first guardrails for general everyday tasks.",
     "supervised": "Acts with workspace boundaries and requires approval for risky operations.",
@@ -512,6 +517,19 @@ def _form_document(content: bytes) -> tuple:
             "group": "agent",
         }
 
+    mcp_table = document.get("mcp", {})
+    if not isinstance(mcp_table, dict):
+        mcp_table = {}
+    for key, (kind, label, default_val, description) in _MCP_FIELDS.items():
+        val = mcp_table.get(key)
+        fields[f"mcp.{key}"] = {
+            "label": label,
+            "type": kind,
+            "value": bool(val) if isinstance(val, bool) else default_val,
+            "description": description,
+            "group": "mcp",
+        }
+
     return document, agent_name, reference, fields
 
 
@@ -544,6 +562,36 @@ def form() -> Dict[str, Any]:
             if isinstance(rt, dict) and "." not in rt_name:
                 runtime_meta.append({"name": rt_name, "description": _describe_runtime_profile(rt_name, rt)})
 
+    mcp_servers = []
+    mcp_table = document.get("mcp", {})
+    if isinstance(mcp_table, dict) and isinstance(mcp_table.get("servers"), list):
+        for item in mcp_table["servers"]:
+            if not isinstance(item, dict):
+                continue
+            mcp_servers.append({
+                "name": str(item.get("name", "")),
+                "transport": str(item.get("transport", "stdio")),
+                "url": str(item.get("url")) if item.get("url") else None,
+                "command": str(item.get("command")) if item.get("command") else None,
+                "args": [str(a) for a in item.get("args", [])] if isinstance(item.get("args"), list) else [],
+                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) else None,
+                "source": "mcp.servers",
+            })
+    legacy_mcp = document.get("mcp_servers", {})
+    if isinstance(legacy_mcp, dict):
+        for name, item in legacy_mcp.items():
+            if not isinstance(item, dict):
+                continue
+            mcp_servers.append({
+                "name": str(name),
+                "transport": str(item.get("transport", "http" if item.get("url") else "stdio")),
+                "url": str(item.get("url")) if item.get("url") else None,
+                "command": str(item.get("command")) if item.get("command") else None,
+                "args": [str(a) for a in item.get("args", [])] if isinstance(item.get("args"), list) else [],
+                "toolTimeoutSecs": item.get("tool_timeout_secs") if isinstance(item.get("tool_timeout_secs"), int) else None,
+                "source": f"mcp_servers.{name}",
+            })
+
     agent_table = document["agents"][agent]
     return {
         "revision": hashlib.sha256(content).hexdigest(),
@@ -553,6 +601,7 @@ def form() -> Dict[str, Any]:
         "activeRuntimeProfile": agent_table.get("runtime_profile") if isinstance(agent_table, dict) else None,
         "riskProfiles": risk_meta,
         "runtimeProfiles": runtime_meta,
+        "mcpServers": mcp_servers,
         "fields": {key: value for key, value in fields.items() if not key.startswith("model.")},
         "profiles": profiles,
     }
@@ -624,6 +673,11 @@ def save_form(manager: Any, revision: str, changes: Dict[str, Any], provider: st
                 document["runtime_profiles"][rt_name] = tomlkit.table()
             target = document["runtime_profiles"][rt_name]
             field = parts[2]
+        elif parts[0] == "mcp":
+            if "mcp" not in document or not isinstance(document["mcp"], dict):
+                document["mcp"] = tomlkit.table()
+            target = document["mcp"]
+            field = parts[1]
         else:
             target = document["channels"][parts[1]][parts[2]]
             field = parts[-1]

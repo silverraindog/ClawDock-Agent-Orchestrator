@@ -1,11 +1,41 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 
+function resolveBuildAppVersion(): string {
+  const envVersion = (process.env.APP_VERSION || '').trim();
+  if (envVersion && envVersion !== 'dev') {
+    return envVersion;
+  }
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
+    if (typeof pkg?.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fallback to dev if package.json is unavailable
+  }
+  return envVersion || 'dev';
+}
+
+function formatDisplayVersion(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'dev';
+  if (/^\d+\.\d+\.\d+/.test(trimmed)) return `v${trimmed}`;
+  return trimmed;
+}
+
 export default defineConfig(() => {
+  const rawAppVersion = resolveBuildAppVersion();
+  const displayAppVersion = formatDisplayVersion(rawAppVersion);
+
   return {
     plugins: [react(), tailwindcss()],
+    define: {
+      __APP_VERSION__: JSON.stringify(displayAppVersion),
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

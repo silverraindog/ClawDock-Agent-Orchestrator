@@ -34,6 +34,10 @@ COPY src/ ./src/
 RUN mkdir -p public
 COPY public/ ./public/
 
+# Declare the build argument passed from GitHub Actions and expose it to Vite
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 # Compile production SPA into /app/dist
 RUN npx vite build
 
@@ -46,6 +50,9 @@ LABEL maintainer="ClawDock Maintainers <support@clawdock.io>"
 LABEL description="Python Web Orchestrator for Hermes-Agent, ZeroClaw, OpenClaw & PicoClaw in Docker"
 LABEL version="0.17.0"
 LABEL org.opencontainers.image.source="https://github.com/angus/clawdock"
+
+# 1. Declare the build argument passed from GitHub Actions
+ARG APP_VERSION=dev
 
 WORKDIR /app
 
@@ -76,6 +83,9 @@ COPY python_backend/requirements.txt ./
 RUN pip install --upgrade pip --break-system-packages --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 RUN pip install --no-cache-dir --break-system-packages -r requirements.txt --index-url https://pypi.tuna.tsinghua.edu.cn/simple --verbose
 
+# Copy package manifest as fallback version metadata when APP_VERSION is not provided
+COPY package.json ./
+
 # Copy Python backend files
 COPY python_backend/ ./
 
@@ -83,7 +93,9 @@ COPY python_backend/ ./
 COPY --from=frontend-builder /app/dist /app/dist
 
 # Set up runtime configuration and data directories
+# 2. Persist APP_VERSION as a runtime environment variable
 ENV PORT=3000 \
+    APP_VERSION=$APP_VERSION \
     PYTHONUNBUFFERED=1 \
     CONFIG_STORE_DIR=/data/configs \
     DOCKER_SOCKET_PATH=/tmp/clawdock.sock \

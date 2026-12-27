@@ -43,13 +43,17 @@ export interface DiagnosticsRouterDeps {
 }
 
 function readPackageVersion(): string {
+  const envVersion = (process.env.APP_VERSION || '').trim();
+  if (envVersion && envVersion.toLowerCase() !== 'dev') {
+    return envVersion;
+  }
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version.trim()) {
       return pkg.version.trim();
     }
   } catch {}
-  return '0.0.0';
+  return envVersion || 'dev';
 }
 
 export function createDiagnosticsRouter(deps: DiagnosticsRouterDeps): Router {

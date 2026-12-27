@@ -243,7 +243,28 @@ describe('ZeroClaw unified configuration interface', () => {
           type: 'integer' as const,
           value: 100,
         },
+        'mcp.enabled': {
+          label: 'Enable MCP',
+          type: 'boolean' as const,
+          value: true,
+          description: 'Enable external MCP tool loading.',
+        },
+        'mcp.deferred_loading': {
+          label: 'Deferred Tool Loading',
+          type: 'boolean' as const,
+          value: false,
+          description: 'Load MCP tool schemas on demand via tool_search instead of eagerly including them in context.',
+        },
       },
+      mcpServers: [
+        {
+          name: 'everos',
+          transport: 'http',
+          url: 'http://everos-mcp:8765/mcp',
+          toolTimeoutSecs: 30,
+          source: 'mcp.servers',
+        },
+      ],
     };
 
     const riskHtml = renderToStaticMarkup(
@@ -276,6 +297,21 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(runtimeHtml).toContain('Extended timeouts, larger context windows');
     expect(runtimeHtml).toContain('Max Tool Iterations');
     expect(runtimeHtml).toContain('value="100"');
+
+    const mcpHtml = renderToStaticMarkup(
+      <ZeroClawSettings
+        embedded
+        initialConfigSubTab="mcp"
+        initialForm={sampleForm}
+        config={DEFAULT_CONFIGS.zeroclaw}
+      />
+    );
+    expect(mcpHtml).toContain('[mcp]');
+    expect(mcpHtml).toContain('Enable MCP');
+    expect(mcpHtml).toContain('Deferred Tool Loading');
+    expect(mcpHtml).toContain('everos');
+    expect(mcpHtml).toContain('http://everos-mcp:8765/mcp');
+    expect(mcpHtml).toContain('timeout: 30s');
   });
 
   it('auto-builds safe ZeroClaw Discord env vars, displays synced strip, and serializes [channels.discord.main] TOML safely', () => {

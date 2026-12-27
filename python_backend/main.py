@@ -81,8 +81,12 @@ from sqlite_migration import (
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clawdock_api")
 
+_STARTUP_APP_VERSION = routes_docker.resolve_app_version_info()["appVersion"]
+
+
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
+    logger.info("Running version: %s", _STARTUP_APP_VERSION)
     _bootstrap_everos_for_agents_py()
     _auto_heal_openclaw_configs_on_startup()
     yield
@@ -91,7 +95,7 @@ async def _app_lifespan(_app: FastAPI):
 app = FastAPI(
     title="ClawDock Agent Orchestrator",
     description="Docker orchestrator and full schema manager for Hermes Agent, ZeroClaw, OpenClaw, and PicoClaw",
-    version="1.0.0",
+    version=_STARTUP_APP_VERSION,
     lifespan=_app_lifespan,
 )
 app.include_router(picoclaw_launcher.router)

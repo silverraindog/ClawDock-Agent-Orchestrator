@@ -9,11 +9,21 @@ import { ZeroClawRepair } from './ZeroClawRepair';
 
 type FieldValue = string | number | boolean | string[] | null;
 type FieldType = 'string' | 'number' | 'integer' | 'boolean' | 'nullable_boolean' | 'select' | 'strings';
-type ConfigSubTab = 'runtime' | 'risk_profiles' | 'runtime_profiles';
+type ConfigSubTab = 'runtime' | 'risk_profiles' | 'runtime_profiles' | 'mcp';
 
 interface ProfileMeta {
   name: string;
   description: string;
+}
+
+interface McpServerSummary {
+  name: string;
+  transport: string;
+  url?: string | null;
+  command?: string | null;
+  args?: string[];
+  toolTimeoutSecs?: number | null;
+  source?: string;
 }
 
 interface Field {
@@ -33,6 +43,7 @@ export interface ZeroClawFormPayload {
   activeRuntimeProfile?: string | null;
   riskProfiles?: ProfileMeta[];
   runtimeProfiles?: ProfileMeta[];
+  mcpServers?: McpServerSummary[];
   fields: Record<string, Field>;
   profiles: Record<string, Record<string, Field>>;
 }
@@ -484,7 +495,8 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
         !key.startsWith('agent.') &&
         !key.startsWith('channel.') &&
         !key.startsWith('risk_profiles.') &&
-        !key.startsWith('runtime_profiles.')
+        !key.startsWith('runtime_profiles.') &&
+        !key.startsWith('mcp.')
     );
 
     return (
@@ -820,11 +832,89 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
     );
   };
 
+  const renderMcpSection = (data: ZeroClawFormPayload) => {
+    const mcpEntries = Object.entries<Field>(data.fields).filter(([key]) => key.startsWith('mcp.'));
+    const servers = data.mcpServers || [];
+
+    return (
+      <div className="space-y-6">
+        <section className="space-y-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h4 className="text-base font-semibold text-slate-900 dark:text-white tracking-tight">MCP Client</h4>
+              <code className="text-xs font-mono text-slate-500 dark:text-slate-400">[mcp]</code>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Control external Model Context Protocol tool loading. Changes write cleanly to <code className="font-mono text-slate-600 dark:text-slate-300">[mcp]</code> without modifying secret headers or env vars.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {mcpEntries.map(([key, field]) => renderFieldControl(key, field))}
+          </div>
+        </section>
+
+        <section className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="space-y-0.5">
+            <h5 className="text-sm font-semibold text-slate-900 dark:text-white">Configured Servers</h5>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Non-secret overview of servers defined under <code className="font-mono text-slate-600 dark:text-slate-300">[[mcp.servers]]</code> or <code className="font-mono text-slate-600 dark:text-slate-300">[mcp_servers.*]</code>. Edit server entries, headers, or env maps in Native <code className="font-mono text-slate-600 dark:text-slate-300">config.toml</code>.
+            </p>
+          </div>
+
+          {servers.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
+              No MCP servers are configured in <code className="font-mono text-slate-700 dark:text-slate-300">config.toml</code> yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {servers.map((server, idx) => (
+                <div key={`${server.source || 'mcp'}-${server.name || idx}`} className={idx === 0 ? 'pb-3 space-y-1' : 'py-3 space-y-1'}>
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white font-mono">
+                      {server.name || `server-${idx + 1}`}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      transport: <code className="font-mono text-slate-700 dark:text-slate-300">{server.transport}</code>
+                    </span>
+                    {server.toolTimeoutSecs !== null && server.toolTimeoutSecs !== undefined && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          timeout: {server.toolTimeoutSecs}s
+                        </span>
+                      </>
+                    )}
+                    {server.source && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <code className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{server.source}</code>
+                      </>
+                    )}
+                  </div>
+                  {server.url && (
+                    <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">{server.url}</p>
+                  )}
+                  {server.command && (
+                    <p className="text-xs font-mono text-slate-600 dark:text-slate-300 break-all">
+                      {server.command}
+                      {server.args && server.args.length > 0 ? ` ${server.args.join(' ')}` : ''}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  };
+
   const activeView = embedded ? (view === 'memory' ? 'memory' : 'config') : view;
   const configSubTabItems: Array<{ id: ConfigSubTab; label: string; count?: number }> = [
     { id: 'runtime', label: 'Model & Channels' },
     { id: 'risk_profiles', label: 'Risk Profiles', count: form ? riskProfiles.length : undefined },
     { id: 'runtime_profiles', label: 'Runtime Profiles', count: form ? runtimeProfiles.length : undefined },
+    { id: 'mcp', label: 'MCP', count: form?.mcpServers ? form.mcpServers.length : undefined },
   ];
 
   return (
@@ -1075,6 +1165,8 @@ export const ZeroClawSettings: React.FC<ZeroClawSettingsProps> = ({
             renderRiskProfilesSection(form)
           ) : configSubTab === 'runtime_profiles' ? (
             renderRuntimeProfilesSection(form)
+          ) : configSubTab === 'mcp' ? (
+            renderMcpSection(form)
           ) : (
             renderRuntimeSection(form)
           )}

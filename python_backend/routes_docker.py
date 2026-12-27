@@ -327,9 +327,9 @@ async def get_system_resources():
     }
 
 
-@router.get("/api/app/version")
-def get_app_version():
+def resolve_app_version_info() -> Dict[str, Any]:
     root_dir = Path(__file__).resolve().parent.parent
+    env_version = os.environ.get("APP_VERSION", "").strip()
     git_tag = ""
     build_hash = ""
     build_timestamp = "Unknown"
@@ -355,7 +355,7 @@ def get_app_version():
     except Exception:
         pass
 
-    package_version = "0.1.0"
+    package_version = ""
     for candidate in (root_dir / "package.json", Path.cwd() / "package.json"):
         try:
             if candidate.exists():
@@ -366,25 +366,51 @@ def get_app_version():
         except Exception:
             pass
 
+    parsed_env = semver_utils.parse_semver(env_version, allow_leading_v=True) if env_version else None
     parsed_git = semver_utils.parse_semver(git_tag, allow_leading_v=True)
-    parsed_pkg = semver_utils.parse_semver(package_version, allow_leading_v=True)
-    if parsed_git:
+    parsed_pkg = semver_utils.parse_semver(package_version, allow_leading_v=True) if package_version else None
+
+    if env_version and env_version.lower() != "dev":
+        source = "env"
+        raw_version = parsed_env.version if parsed_env else env_version
+        final_tag = f"v{parsed_env.version}" if parsed_env else env_version
+    elif parsed_git:
+        source = "git"
+        raw_version = parsed_git.version
         final_tag = f"v{parsed_git.version}"
     elif git_tag and "fatal" not in git_tag and len(git_tag) < 25:
+        source = "git"
+        raw_version = git_tag.lstrip("v")
         final_tag = git_tag
+    elif package_version:
+        source = "package"
+        raw_version = parsed_pkg.version if parsed_pkg else package_version
+        final_tag = f"v{raw_version}"
     else:
-        final_tag = f"v{parsed_pkg.version if parsed_pkg else package_version}"
+        source = "env" if env_version else "default"
+        raw_version = env_version or "dev"
+        final_tag = raw_version
 
+    fallback_pkg = parsed_pkg.version if parsed_pkg else (package_version or "0.0.0")
     semver_meta = semver_utils.to_semver_metadata(
-        parsed_git.version if parsed_git else package_version,
-        fallback=package_version,
+        parsed_env.version if (source == "env" and parsed_env) else (
+            parsed_git.version if (source == "git" and parsed_git) else fallback_pkg
+        ),
+        fallback=fallback_pkg,
     )
     return {
         "success": True,
         "version": final_tag,
+        "appVersion": raw_version,
+        "source": source,
         "rawGitTag": git_tag,
-        "packageVersion": parsed_pkg.version if parsed_pkg else package_version,
+        "packageVersion": fallback_pkg,
         "semver": semver_meta,
         "buildHash": build_hash,
         "buildTimestamp": build_timestamp,
     }
+
+
+@router.get("/api/app/version")
+def get_app_version():
+    return resolve_app_version_info()

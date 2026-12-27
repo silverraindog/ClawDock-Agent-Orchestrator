@@ -592,12 +592,13 @@ router.post('/api/chat', (req, res) => {
   }, 400);
 });
 
-// App Version Endpoint (fetching git tag or package version)
+// App Version Endpoint (preferring APP_VERSION env var, falling back to git tag or package version)
 router.get('/api/app/version', (req, res) => {
+  const envVersion = (process.env.APP_VERSION || '').trim();
   let gitTag = '';
   let buildHash = '';
   let buildTimestamp = '';
-  
+
   try {
     gitTag = runGitFileSync(['describe', '--tags', '--abbrev=0'], { timeout: 1000 }).trim();
   } catch (err) {
@@ -611,29 +612,61 @@ router.get('/api/app/version', (req, res) => {
     buildTimestamp = runGitFileSync(['log', '-1', '--format=%ct'], { timeout: 1000 }).trim();
   } catch (e) {}
 
-  let packageVersion = '0.1.0';
+  let packageVersion = '';
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
-    if (pkg && pkg.version) {
-      packageVersion = pkg.version;
+    if (typeof pkg?.version === 'string' && pkg.version.trim()) {
+      packageVersion = pkg.version.trim();
     }
   } catch (err) {}
 
+  const parsedEnvSemver = envVersion ? parseSemver(envVersion, { allowLeadingV: true }) : null;
   const parsedGitSemver = parseSemver(gitTag, { allowLeadingV: true });
-  const parsedPkgSemver = parseSemver(packageVersion, { allowLeadingV: true });
-  // Prefer valid SemVer git tag, otherwise canonical vMAJOR.MINOR.PATCH from package.json
-  const finalTag = parsedGitSemver
-    ? `v${parsedGitSemver.version}`
-    : gitTag && !gitTag.includes('fatal') && gitTag.length < 25
-      ? gitTag
-      : `v${parsedPkgSemver ? parsedPkgSemver.version : packageVersion}`;
-  const semver = toSemverMetadata(parsedGitSemver ? parsedGitSemver.version : packageVersion, packageVersion);
+  const parsedPkgSemver = packageVersion ? parseSemver(packageVersion, { allowLeadingV: true }) : null;
+
+  let source: 'env' | 'git' | 'package' | 'default' = 'default';
+  let rawVersion = 'dev';
+  let finalTag = 'dev';
+
+  if (envVersion && envVersion.toLowerCase() !== 'dev') {
+    source = 'env';
+    rawVersion = parsedEnvSemver ? parsedEnvSemver.version : envVersion;
+    finalTag = parsedEnvSemver ? `v${parsedEnvSemver.version}` : envVersion;
+  } else if (parsedGitSemver) {
+    source = 'git';
+    rawVersion = parsedGitSemver.version;
+    finalTag = `v${parsedGitSemver.version}`;
+  } else if (gitTag && !gitTag.includes('fatal') && gitTag.length < 25) {
+    source = 'git';
+    rawVersion = gitTag.replace(/^v/i, '');
+    finalTag = gitTag;
+  } else if (packageVersion) {
+    source = 'package';
+    rawVersion = parsedPkgSemver ? parsedPkgSemver.version : packageVersion;
+    finalTag = `v${rawVersion}`;
+  } else if (envVersion) {
+    source = 'env';
+    rawVersion = envVersion;
+    finalTag = envVersion;
+  }
+
+  const fallbackPkg = parsedPkgSemver ? parsedPkgSemver.version : (packageVersion || '0.0.0');
+  const semver = toSemverMetadata(
+    source === 'env' && parsedEnvSemver
+      ? parsedEnvSemver.version
+      : source === 'git' && parsedGitSemver
+        ? parsedGitSemver.version
+        : fallbackPkg,
+    fallbackPkg
+  );
 
   res.json({
     success: true,
     version: finalTag,
+    appVersion: rawVersion,
+    source,
     rawGitTag: gitTag,
-    packageVersion: parsedPkgSemver ? parsedPkgSemver.version : packageVersion,
+    packageVersion: fallbackPkg,
     semver,
     buildHash,
     buildTimestamp: buildTimestamp ? new Date(parseInt(buildTimestamp) * 1000).toISOString() : 'Unknown'
