@@ -72,6 +72,26 @@ describe('APP_VERSION propagation', () => {
     expect(data.version).toBe(`v${pkg.version}`);
   });
 
+  it('ignores non-SemVer git commit hashes when package.json is present', async () => {
+    const dockerExec = await import('../../server/dockerExec');
+    const spy = (await import('vitest')).vi
+      .spyOn(dockerExec, 'runGitFileSync')
+      .mockImplementation((args: string[]) => {
+        if (args.includes('--abbrev=0')) throw new Error('No names found');
+        if (args.includes('--always')) return '84e9c3e\n';
+        return '';
+      });
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+      delete process.env.APP_VERSION;
+      const data = await fetchVersion(createTestServer());
+      expect(data.source).toBe('package');
+      expect(data.version).toBe(`v${pkg.version}`);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('wires APP_VERSION in Dockerfile and GitHub Actions workflow', () => {
     const dockerfile = fs.readFileSync(path.join(process.cwd(), 'Dockerfile'), 'utf8');
     expect(dockerfile).toContain('ARG APP_VERSION=dev');

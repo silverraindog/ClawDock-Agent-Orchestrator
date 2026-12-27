@@ -378,14 +378,14 @@ def resolve_app_version_info() -> Dict[str, Any]:
         source = "git"
         raw_version = parsed_git.version
         final_tag = f"v{parsed_git.version}"
-    elif git_tag and "fatal" not in git_tag and len(git_tag) < 25:
-        source = "git"
-        raw_version = git_tag.lstrip("v")
-        final_tag = git_tag
     elif package_version:
         source = "package"
         raw_version = parsed_pkg.version if parsed_pkg else package_version
         final_tag = f"v{raw_version}"
+    elif git_tag and "fatal" not in git_tag and len(git_tag) < 25:
+        source = "git"
+        raw_version = git_tag.lstrip("v")
+        final_tag = git_tag
     else:
         source = "env" if env_version else "default"
         raw_version = env_version or "dev"

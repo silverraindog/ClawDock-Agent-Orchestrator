@@ -636,14 +636,14 @@ router.get('/api/app/version', (req, res) => {
     source = 'git';
     rawVersion = parsedGitSemver.version;
     finalTag = `v${parsedGitSemver.version}`;
-  } else if (gitTag && !gitTag.includes('fatal') && gitTag.length < 25) {
-    source = 'git';
-    rawVersion = gitTag.replace(/^v/i, '');
-    finalTag = gitTag;
   } else if (packageVersion) {
     source = 'package';
     rawVersion = parsedPkgSemver ? parsedPkgSemver.version : packageVersion;
     finalTag = `v${rawVersion}`;
+  } else if (gitTag && !gitTag.includes('fatal') && gitTag.length < 25) {
+    source = 'git';
+    rawVersion = gitTag.replace(/^v/i, '');
+    finalTag = gitTag;
   } else if (envVersion) {
     source = 'env';
     rawVersion = envVersion;
