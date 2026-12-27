@@ -58,6 +58,7 @@ jobs:
       github.event_name == 'push' &&
       github.ref != 'refs/heads/main' &&
       github.ref != 'refs/heads/master' &&
+      github.ref != 'refs/heads/ai-studio-sync' &&
       !startsWith(github.ref, 'refs/heads/automation/release-version-')
     steps:
       - name: Checkout Repository
@@ -100,7 +101,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci --include=optional --legacy-peer-deps || npm install --include=optional --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --include=optional --legacy-peer-deps
 
       - name: Run Type Check & Linter
         run: npm run lint
@@ -121,7 +122,6 @@ jobs:
 
       - name: Build Application
         run: npm run build
-
   sonarqube:
     name: Build and Analyze (SonarQube)
     runs-on: ubuntu-latest
@@ -242,7 +242,6 @@ jobs:
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
           fi
-
   release:
     name: Build, Tag & Publish to GHCR
     runs-on: ubuntu-latest
@@ -275,7 +274,7 @@ jobs:
       - name: Set up Git Configuration
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@://github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
 
       - name: Determine Version & Sync Package Manifest
         id: versioning
@@ -302,7 +301,7 @@ jobs:
             echo "Release tag v$NEW_VERSION already exists" >&2
             exit 1
           fi
-          npm version "$NEW_VERSION" --no-git-tag-version
+          npm version "$NEW_VERSION" --no-git-tag-version --legacy-peer-deps
 
           echo "Target Release Version: $NEW_VERSION (SemVer 2.0.0 bump: $RELEASE_BUMP, prerelease: $IS_PRERELEASE)"
           {
@@ -364,6 +363,7 @@ jobs:
             type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
             type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=${{ github.event.repository.name || 'clawdock' }}
@@ -444,7 +444,6 @@ jobs:
           labels: ${{ steps.everos-mcp-meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
         uses: peter-evans/create-pull-request@v8
@@ -456,9 +455,8 @@ jobs:
           title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
             Updates the package version and Compose image tags for published images:
-            - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/everos-mcp:${{ env.NEW_VERSION }}`
+            - `ghcr.io/\({{ env.REPO_LOWER }}:\){{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/everos:\({{ env.NEW_VERSION }}` - `ghcr.io/silverraindog/everos-mcp:\){{ env.NEW_VERSION }}`
             Agent services pull their official upstream images directly.
             This pull request will be approved and merged after publication.
 
