@@ -11,14 +11,21 @@ FROM node:22-bookworm-slim AS frontend-builder
 
 WORKDIR /app
 
+# Install build tools and python3 for optional native modules (Rollup linux-x64-gnu, etc.)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    make \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy package manifests first for clean dependency layer caching
 COPY package.json package-lock.json* ./
 
 # Install frontend build dependencies reproducibly and clear npm cache
 RUN if [ -f package-lock.json ]; then \
-        npm ci --omit=optional --legacy-peer-deps; \
+        npm ci --include=optional --legacy-peer-deps; \
     else \
-        npm install --omit=optional --legacy-peer-deps; \
+        npm install --include=optional --legacy-peer-deps; \
     fi \
     && npm cache clean --force
 
