@@ -235,8 +235,10 @@ describe('scripts/semver.mjs CLI & CI release workflow', () => {
     }
   }, 15000);
 
-  it('wires valid CI YAML using scripts/semver.mjs and protects :latest from pre-releases', () => {
+  it('wires valid CI YAML using scripts/semver.mjs, tags all 7 service images, and keeps mounts clean', () => {
     const workflow = parseYaml(fs.readFileSync(CI_PATH, 'utf8'));
+    const compose = parseYaml(fs.readFileSync(path.resolve(process.cwd(), 'docker-compose.yml'), 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
     const steps: Array<Record<string, any>> = workflow.jobs.release.steps;
     const versioning = steps.find((step) => step.id === 'versioning');
     const promote = steps.find((step) => step.name === 'Promote Published Images to Latest');
@@ -244,5 +246,37 @@ describe('scripts/semver.mjs CLI & CI release workflow', () => {
     expect(versioning?.run).toContain('IMAGE_PATTERNS=');
     expect(versioning?.run).toContain('git add package.json');
     expect(promote?.if).toContain("env.IS_PRERELEASE != 'true'");
+
+    const expectedServices: Array<[string, string, string, string]> = [
+      ['clawdock-orchestrator', 'ghcr.io/silverraindog/clawdock-agent-orchestrator', './Dockerfile', 'meta'],
+      ['everos', 'ghcr.io/silverraindog/everos', './Dockerfile.evermind', 'everos-meta'],
+      ['everos-mcp', 'ghcr.io/silverraindog/everos-mcp', './docker/Dockerfile.everos-mcp', 'everos-mcp-meta'],
+      ['hermes', 'ghcr.io/silverraindog/clawdock-hermes-agent', './docker/Dockerfile.hermes', 'hermes-meta'],
+      ['zeroclaw', 'ghcr.io/silverraindog/clawdock-zeroclaw', './docker/Dockerfile.zeroclaw', 'zeroclaw-meta'],
+      ['openclaw', 'ghcr.io/silverraindog/clawdock-openclaw', './docker/Dockerfile.openclaw', 'openclaw-meta'],
+      ['picoclaw-launcher', 'ghcr.io/silverraindog/clawdock-picoclaw', './docker/Dockerfile.picoclaw', 'picoclaw-meta'],
+    ];
+
+    for (const [serviceName, repo, dfFile, metaId] of expectedServices) {
+      expect(compose.services[serviceName].image).toBe(`${repo}:${pkg.version}`);
+      expect(compose.services[serviceName].build.dockerfile).toBe(dfFile.replace(/^\.\//, ''));
+      const metaStep = steps.find((step) => step.id === metaId);
+      expect(metaStep?.with?.tags).toContain('type=raw,value=${{ env.NEW_VERSION }}');
+      expect(metaStep?.with?.tags).toContain("type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}");
+      const pushStep = steps.find(
+        (step) => step.uses === 'docker/build-push-action@v6' && step.with?.file === dfFile,
+      );
+      expect(pushStep?.with?.push).toBe(true);
+      expect(pushStep?.with?.['cache-from']).toContain('scope=');
+    }
+
+    expect(compose.services.everos.volumes).toEqual(['/opt/bots/home/everos/data:/data/everos']);
+    expect(compose.services.hermes.volumes).toEqual([
+      '/opt/bots/home/hermes-agent:/home/hermes-agent',
+      '/opt/bots/home/hermes-agent:/opt/data',
+    ]);
+    expect(compose.services['clawdock-orchestrator'].depends_on['clawdock-socket-relay'].condition).toBe(
+      'service_healthy',
+    );
   });
 });

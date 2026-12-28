@@ -1,22 +1,47 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+
+# Install native compilation dependencies for SQLite/LanceDB wheels in builder stage only
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    build-essential \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/everos \
+    && /opt/everos/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/everos/bin/pip install --no-cache-dir --default-timeout=100 --retries 5 everos
+
+FROM python:3.12-slim AS runtime
+
+LABEL org.opencontainers.image.title="EverOS Memory Hub" \
+      org.opencontainers.image.description="EverOS Memory & Hybrid MRAG Engine for ClawDock" \
+      org.opencontainers.image.source="https://github.com/silverraindog/ClawDock-Agent-Orchestrator"
 
 WORKDIR /app
 
-# Install native compilation dependencies for SQLite/LanceDB hooks
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    git \
-    build-essential \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install the correct open-source EverOS library package
-RUN pip install --no-cache-dir --break-system-packages --default-timeout=100 --retries 5 everos
+COPY --from=builder /opt/everos /opt/everos
+RUN ln -sf /opt/everos/bin/everos /usr/local/bin/everos \
+    && mkdir -p /data/everos \
+    && chmod 0775 /data/everos
 
-# Explicitly expose pip/python binary pathways to ensure the executable is globally mapable
-ENV PATH="/root/.local/bin:/usr/local/bin:${PATH}"
+ENV PATH="/opt/everos/bin:/root/.local/bin:/usr/local/bin:${PATH}" \
+    EVEROS_STORAGE_DIR=/data/everos \
+    EVEROS_ROOT=/data/everos \
+    EVEROS_CONFIG_PATH=/data/everos/everos.toml \
+    PYTHONUNBUFFERED=1
 
-# Expose EverOS server port
+VOLUME ["/data/everos"]
+
 EXPOSE 8888
 
-# Invoke the global EverOS engine executable directly instead of using python -m
+HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -f http://127.0.0.1:8888/health || exit 1
+
 CMD ["everos", "server", "start", "--host", "0.0.0.0", "--port", "8888"]

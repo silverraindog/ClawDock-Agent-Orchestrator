@@ -1,8 +1,17 @@
-/data/app_persistent_state.json
+/data/
+/workspace/
 node_modules/
 dist/
 build/
 coverage/
+test-results/
+tests/
+suites/
+agent-qa-knowledge/
+.ai-memory/
+.trace-mcp/
+.chisel/
+.openqodex/
 .DS_Store
 *.log
 .env*
@@ -22,3 +31,4 @@ venv.bak/
 .github/
 tmp/
 .vscode/
+docker-compose.yml.hermes-backup-*

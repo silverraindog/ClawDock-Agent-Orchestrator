@@ -23,6 +23,7 @@ export interface CommandPaletteExtraActionsParams {
   onRestartAgent?: (agentId: AgentId) => void;
   onDryRunDiagnostic?: (agentId: AgentId) => void;
   onOpenDoctor?: () => void;
+  onOpenSetupWizard?: () => void;
   onToggleTheme: () => void;
   onToggleCompactMode: () => void;
   onToggleMenuLayout: () => void;
@@ -53,6 +54,7 @@ export function buildCommandPaletteExtraActions(
     onRestartAgent,
     onDryRunDiagnostic,
     onOpenDoctor,
+    onOpenSetupWizard,
     onToggleTheme,
     onToggleCompactMode,
     onToggleMenuLayout,
@@ -108,6 +110,18 @@ export function buildCommandPaletteExtraActions(
             group: 'Actions' as const,
             keywords: `dry-run dryrun exec cli diagnostic preview ${selectedAgentId}`,
             onSelect: () => onDryRunDiagnostic(selectedAgentId),
+          },
+        ]
+      : []),
+    ...(onOpenSetupWizard
+      ? [
+          {
+            id: 'action-open-host-setup-wizard',
+            label: 'Open First-Run Host Setup Wizard',
+            subtitle: 'Check /opt/bots/home mounts, everos.toml, env secrets & stdio probes',
+            group: 'Actions' as const,
+            keywords: 'setup wizard host mounts everos.toml stdio readiness checklist',
+            onSelect: onOpenSetupWizard,
           },
         ]
       : []),

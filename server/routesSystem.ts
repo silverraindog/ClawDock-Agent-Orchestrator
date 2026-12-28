@@ -1,6 +1,7 @@
 import express, { Express, Router } from 'express';
 import type { AgentId } from '../src/types';
 import { isSupportedAgentId, runConfigPreflight } from '../src/utils/configPreflight';
+import { inspectHostReadiness } from './hostReadiness';
 
 export const SUPPORTED_PARITY_AGENTS: AgentId[] = [
   'hermes-agent',
@@ -78,6 +79,10 @@ export function createSystemRouter(app: Express): Router {
 
   router.get('/api/agents', (_req, res) => {
     return res.json(AGENT_CATALOG);
+  });
+
+  router.get('/api/setup/host-status', (_req, res) => {
+    return res.json(inspectHostReadiness());
   });
 
   router.post('/api/agents/:agentId/config/preflight', (req, res) => {

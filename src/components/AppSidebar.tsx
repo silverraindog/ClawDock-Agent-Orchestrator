@@ -3,7 +3,13 @@ import { Building2, LogOut, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from
 import type { OperatorSessionInfo, TenantWorkspace } from '../hooks/useOperatorSession';
 import type { AgentId, AgentInfo, DockerSystemInfo } from '../types';
 import { useModalEscape } from '../utils/useModalEscape';
-import { MainTab, isNavItemActive } from '../config/navigation';
+import { Wrench } from 'lucide-react';
+import {
+  MainTab,
+  isNavItemActive,
+  isSubTabActive,
+  type WorkspaceSubTabSpec,
+} from '../config/navigation';
 import {
   ContainerHealthBadge,
   ContainerHealthDot,
@@ -14,9 +20,11 @@ import {
 
 export interface SidebarNavItem {
   id: string;
+  hubId?: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  subTabs?: WorkspaceSubTabSpec[];
 }
 
 export interface AppSidebarProps {
@@ -41,6 +49,7 @@ export interface AppSidebarProps {
   tenants?: TenantWorkspace[];
   onSwitchTenant?: (tenantId: string) => void;
   onOpenProfile?: () => void;
+  onOpenSetupWizard?: () => void;
   onLogout?: () => void;
 }
 
@@ -66,6 +75,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   tenants = [],
   onSwitchTenant,
   onOpenProfile,
+  onOpenSetupWizard,
   onLogout,
 }) => {
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
@@ -202,88 +212,87 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-6">
+            <div className="flex-1 overflow-y-auto px-3 py-2 flex flex-col gap-4">
               <div>
                 <div className="px-2 py-1 text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Workspace &amp; Intelligence
+                  Workspace Hubs
                 </div>
-                <div className="flex flex-col gap-1">
-                  {topNavItems.map((item) => {
+                <div className="flex flex-col gap-1.5">
+                  {navItems.map((item) => {
                     const Icon = item.icon;
                     const isActive = isNavItemActive(currentTab, item.id);
+                    const subTabs = item.subTabs || [];
                     return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTab(item.id as MainTab);
-                          onCloseMobileMenu();
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                              isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
+                      <div key={item.id} className="flex flex-col gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTab(item.id as MainTab);
+                            if (subTabs.length <= 1) onCloseMobileMenu();
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
+                            isActive
+                              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
+                              : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <Icon className="w-4 h-4" />
+                            <span>{item.label}</span>
+                          </div>
+                          {item.badge !== undefined && item.badge > 0 && (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold tabular-nums ${
+                                isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                        {isActive && subTabs.length > 1 && (
+                          <div className="pl-6 pr-1 flex flex-col gap-1">
+                            {subTabs.map((sub) => {
+                              const subActive = isSubTabActive(currentTab, sub);
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectTab(sub.id);
+                                    onCloseMobileMenu();
+                                  }}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                                    subActive
+                                      ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30'
+                                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+                                  }`}
+                                >
+                                  {sub.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               </div>
 
-              <div>
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  System Engine &amp; Diagnostics
-                </div>
-                <div className="flex flex-col gap-1">
-                  {bottomNavItems.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = isNavItemActive(currentTab, item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTab(item.id as MainTab);
-                          onCloseMobileMenu();
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                            : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${
-                              isActive ? 'bg-white/20 text-slate-900 dark:text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {onOpenSetupWizard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMobileMenu();
+                    onOpenSetupWizard();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 text-xs font-medium"
+                >
+                  <Wrench className="w-3.5 h-3.5 text-indigo-500" />
+                  Host Setup Checklist
+                </button>
+              )}
             </div>
 
             {operatorSession && (

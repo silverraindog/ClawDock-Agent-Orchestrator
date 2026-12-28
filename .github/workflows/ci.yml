@@ -164,8 +164,8 @@ jobs:
           push: false
           build-args: |
             APP_VERSION=${{ steps.get-version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=orchestrator
+          cache-to: type=gha,scope=orchestrator,mode=max
 
       - name: Build EverOS Image
         uses: docker/build-push-action@v6
@@ -173,8 +173,8 @@ jobs:
           context: .
           file: ./Dockerfile.evermind
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=everos
+          cache-to: type=gha,scope=everos,mode=max
 
       - name: Build EverOS MCP Image
         uses: docker/build-push-action@v6
@@ -182,8 +182,8 @@ jobs:
           context: .
           file: ./docker/Dockerfile.everos-mcp
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=everos-mcp
+          cache-to: type=gha,scope=everos-mcp,mode=max
 
       - name: Build Hermes Bot Image
         uses: docker/build-push-action@v6
@@ -191,8 +191,8 @@ jobs:
           context: .
           file: ./docker/Dockerfile.hermes
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=hermes
+          cache-to: type=gha,scope=hermes,mode=max
 
       - name: Build ZeroClaw Bot Image
         uses: docker/build-push-action@v6
@@ -200,8 +200,8 @@ jobs:
           context: .
           file: ./docker/Dockerfile.zeroclaw
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=zeroclaw
+          cache-to: type=gha,scope=zeroclaw,mode=max
 
       - name: Build OpenClaw Bot Image
         uses: docker/build-push-action@v6
@@ -209,8 +209,8 @@ jobs:
           context: .
           file: ./docker/Dockerfile.openclaw
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=openclaw
+          cache-to: type=gha,scope=openclaw,mode=max
 
       - name: Build PicoClaw Bot Image
         uses: docker/build-push-action@v6
@@ -218,8 +218,8 @@ jobs:
           context: .
           file: ./docker/Dockerfile.picoclaw
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=picoclaw
+          cache-to: type=gha,scope=picoclaw,mode=max
 
   release-guard:
     name: Detect release metadata merge
@@ -422,8 +422,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_VERSION=${{ env.NEW_VERSION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=orchestrator
+          cache-to: type=gha,scope=orchestrator,mode=max
 
       - name: Extract EverOS Docker Metadata & OCI Labels
         id: everos-meta
@@ -439,6 +439,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=EverOS Memory Hub
             org.opencontainers.image.description=EverOS Memory & Hybrid MRAG Engine for ClawDock
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -452,8 +453,8 @@ jobs:
           push: true
           tags: ${{ steps.everos-meta.outputs.tags }}
           labels: ${{ steps.everos-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=everos
+          cache-to: type=gha,scope=everos,mode=max
 
       - name: Extract EverOS MCP Docker Metadata & OCI Labels
         id: everos-mcp-meta
@@ -469,6 +470,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=EverOS MCP Server
             org.opencontainers.image.description=Standalone EverMind-AI/EverOS plugins/mcp server for ClawDock agents
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -482,8 +484,8 @@ jobs:
           push: true
           tags: ${{ steps.everos-mcp-meta.outputs.tags }}
           labels: ${{ steps.everos-mcp-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=everos-mcp
+          cache-to: type=gha,scope=everos-mcp,mode=max
 
       - name: Extract Hermes Docker Metadata & OCI Labels
         id: hermes-meta
@@ -499,6 +501,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=ClawDock Hermes Agent
             org.opencontainers.image.description=Hermes Agent with bundled everos-mcp (stdio) for ClawDock
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -512,8 +515,8 @@ jobs:
           push: true
           tags: ${{ steps.hermes-meta.outputs.tags }}
           labels: ${{ steps.hermes-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=hermes
+          cache-to: type=gha,scope=hermes,mode=max
 
       - name: Extract ZeroClaw Docker Metadata & OCI Labels
         id: zeroclaw-meta
@@ -529,6 +532,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=ClawDock ZeroClaw
             org.opencontainers.image.description=ZeroClaw with bundled everos-mcp (stdio) for ClawDock
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -542,8 +546,8 @@ jobs:
           push: true
           tags: ${{ steps.zeroclaw-meta.outputs.tags }}
           labels: ${{ steps.zeroclaw-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=zeroclaw
+          cache-to: type=gha,scope=zeroclaw,mode=max
 
       - name: Extract OpenClaw Docker Metadata & OCI Labels
         id: openclaw-meta
@@ -559,6 +563,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=ClawDock OpenClaw Gateway
             org.opencontainers.image.description=OpenClaw Gateway with bundled everos-mcp (stdio) for ClawDock
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -572,8 +577,8 @@ jobs:
           push: true
           tags: ${{ steps.openclaw-meta.outputs.tags }}
           labels: ${{ steps.openclaw-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=openclaw
+          cache-to: type=gha,scope=openclaw,mode=max
 
       - name: Extract PicoClaw Docker Metadata & OCI Labels
         id: picoclaw-meta
@@ -589,6 +594,7 @@ jobs:
             type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=ClawDock PicoClaw Launcher
             org.opencontainers.image.description=PicoClaw Launcher with bundled everos-mcp (stdio) for ClawDock
             org.opencontainers.image.version=${{ env.NEW_VERSION }}
@@ -602,8 +608,8 @@ jobs:
           push: true
           tags: ${{ steps.picoclaw-meta.outputs.tags }}
           labels: ${{ steps.picoclaw-meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=picoclaw
+          cache-to: type=gha,scope=picoclaw,mode=max
 
       - name: Create or Update Release Metadata Pull Request
         id: release-pr

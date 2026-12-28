@@ -1,6 +1,7 @@
 #!/bin/sh
 set -e
 
+mkdir -p "${HOME:-/home/openclaw}/.openclaw" 2>/dev/null || true
 export OPENCLAW_GATEWAY_TOKEN="${OPENCLAW_GATEWAY_TOKEN:-clawdock-dev-token}"
 
 if [ $# -gt 0 ]; then

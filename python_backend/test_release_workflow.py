@@ -136,28 +136,33 @@ class ReleaseMetadataTests(unittest.TestCase):
     def test_compose_image_tags_follow_release_version(self):
         compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        self.assertEqual(compose["services"]["clawdock-orchestrator"]["image"],
-                         f"ghcr.io/silverraindog/clawdock-agent-orchestrator:{version}")
-        self.assertEqual(compose["services"]["everos"]["image"],
-                         f"ghcr.io/silverraindog/everos:{version}")
-        self.assertEqual(compose["services"]["everos-mcp"]["image"],
-                         f"ghcr.io/silverraindog/everos-mcp:{version}")
-
-        expected_agents = {
-            "hermes": ("ghcr.io/silverraindog/clawdock-hermes-agent", "docker/Dockerfile.hermes"),
-            "zeroclaw": ("ghcr.io/silverraindog/clawdock-zeroclaw", "docker/Dockerfile.zeroclaw"),
-            "openclaw": ("ghcr.io/silverraindog/clawdock-openclaw", "docker/Dockerfile.openclaw"),
-            "picoclaw-launcher": ("ghcr.io/silverraindog/clawdock-picoclaw", "docker/Dockerfile.picoclaw"),
+        services = {
+            "clawdock-orchestrator": ("ghcr.io/silverraindog/clawdock-agent-orchestrator", "Dockerfile", "meta"),
+            "everos": ("ghcr.io/silverraindog/everos", "Dockerfile.evermind", "everos-meta"),
+            "everos-mcp": ("ghcr.io/silverraindog/everos-mcp", "docker/Dockerfile.everos-mcp", "everos-mcp-meta"),
+            "hermes": ("ghcr.io/silverraindog/clawdock-hermes-agent", "docker/Dockerfile.hermes", "hermes-meta"),
+            "zeroclaw": ("ghcr.io/silverraindog/clawdock-zeroclaw", "docker/Dockerfile.zeroclaw", "zeroclaw-meta"),
+            "openclaw": ("ghcr.io/silverraindog/clawdock-openclaw", "docker/Dockerfile.openclaw", "openclaw-meta"),
+            "picoclaw-launcher": ("ghcr.io/silverraindog/clawdock-picoclaw", "docker/Dockerfile.picoclaw", "picoclaw-meta"),
         }
-        for agent, (image_repo, _) in expected_agents.items():
-            self.assertEqual(compose["services"][agent]["image"], f"{image_repo}:{version}")
+        for service_name, (image_repo, dockerfile, _) in services.items():
+            svc = compose["services"][service_name]
+            self.assertEqual(svc["image"], f"{image_repo}:{version}")
+            self.assertEqual(svc["build"]["dockerfile"], dockerfile)
+
+        for agent in ("hermes", "zeroclaw", "openclaw", "picoclaw-launcher"):
+            self.assertIn("EVEROS_MCP_TRANSPORT=stdio", compose["services"][agent]["environment"])
+            self.assertIn("EVEROS_BASE_URL=http://everos:8888", compose["services"][agent]["environment"])
 
         versioning = next(step for step in self.steps if step.get("id") == "versioning")["run"]
-        script = versioning[versioning.index("IMAGE_PATTERNS="):versioning.index("git add package.json")]
-        original = (ROOT / "docker-compose.yml").read_text()
+        script = versioning[versioning.index("if grep -q \"LABEL version=\""):versioning.index("git add package.json")]
+        original_compose = (ROOT / "docker-compose.yml").read_text()
+        original_dockerfile = (ROOT / "Dockerfile").read_text()
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "docker-compose.yml"
-            path.write_text(original)
+            compose_path = Path(directory) / "docker-compose.yml"
+            dockerfile_path = Path(directory) / "Dockerfile"
+            compose_path.write_text(original_compose)
+            dockerfile_path.write_text(original_dockerfile)
             command = ["bash", "-eo", "pipefail", "-c", script]
             env = {**os.environ, "NEW_VERSION": "1.2.3"}
             if sys.platform == "darwin":
@@ -166,26 +171,100 @@ class ReleaseMetadataTests(unittest.TestCase):
                 sed.chmod(0o700)
                 env["PATH"] = f"{directory}:{env['PATH']}"
             subprocess.run(command, cwd=directory, env=env, check=True, capture_output=True)
-            updated = yaml.safe_load(path.read_text())
-            self.assertEqual(updated["services"]["clawdock-orchestrator"]["image"],
-                             "ghcr.io/silverraindog/clawdock-agent-orchestrator:1.2.3")
-            self.assertEqual(updated["services"]["everos"]["image"],
-                             "ghcr.io/silverraindog/everos:1.2.3")
-            self.assertEqual(updated["services"]["everos-mcp"]["image"],
-                             "ghcr.io/silverraindog/everos-mcp:1.2.3")
-            for agent, (image_repo, dockerfile) in expected_agents.items():
-                self.assertEqual(updated["services"][agent]["image"], f"{image_repo}:1.2.3")
-                self.assertEqual(updated["services"][agent]["build"]["dockerfile"], dockerfile)
-                self.assertIn("EVEROS_MCP_TRANSPORT=stdio", updated["services"][agent]["environment"])
+            updated = yaml.safe_load(compose_path.read_text())
+            self.assertIn('LABEL version="1.2.3"', dockerfile_path.read_text())
+            for service_name, (image_repo, dockerfile, _) in services.items():
+                self.assertEqual(updated["services"][service_name]["image"], f"{image_repo}:1.2.3")
+                self.assertEqual(updated["services"][service_name]["build"]["dockerfile"], dockerfile)
 
             for invalid in (
-                original.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),
-                original + "\n  image: ghcr.io/silverraindog/everos:latest\n",
+                original_compose.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),
+                original_compose.replace("ghcr.io/silverraindog/clawdock-picoclaw:", "ghcr.io/silverraindog/missing:"),
+                original_compose + "\n  image: ghcr.io/silverraindog/everos:latest\n",
             ):
-                path.write_text(invalid)
+                compose_path.write_text(invalid)
                 result = subprocess.run(command, cwd=directory, env=env, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(path.read_text(), invalid)
+                self.assertEqual(compose_path.read_text(), invalid)
+
+    def test_release_and_pr_workflows_tag_and_cache_all_services(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        pr_steps = workflow["jobs"]["docker-pr-build"]["steps"]
+        promote = next(step for step in self.steps if step["name"] == "Promote Published Images to Latest")
+        release_pr_body = self.create["with"]["body"]
+        promote_index = self.steps.index(promote)
+        pr_index = self.steps.index(self.create)
+
+        expected = [
+            ("meta", "ghcr.io/${{ env.REPO_LOWER }}", "./Dockerfile", "ghcr.io/$REPO_LOWER", "ghcr.io/${{ env.REPO_LOWER }}"),
+            ("everos-meta", "ghcr.io/silverraindog/everos", "./Dockerfile.evermind", "ghcr.io/silverraindog/everos", "ghcr.io/silverraindog/everos"),
+            ("everos-mcp-meta", "ghcr.io/silverraindog/everos-mcp", "./docker/Dockerfile.everos-mcp", "ghcr.io/silverraindog/everos-mcp", "ghcr.io/silverraindog/everos-mcp"),
+            ("hermes-meta", "ghcr.io/silverraindog/clawdock-hermes-agent", "./docker/Dockerfile.hermes", "ghcr.io/silverraindog/clawdock-hermes-agent", "ghcr.io/silverraindog/clawdock-hermes-agent"),
+            ("zeroclaw-meta", "ghcr.io/silverraindog/clawdock-zeroclaw", "./docker/Dockerfile.zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw"),
+            ("openclaw-meta", "ghcr.io/silverraindog/clawdock-openclaw", "./docker/Dockerfile.openclaw", "ghcr.io/silverraindog/clawdock-openclaw", "ghcr.io/silverraindog/clawdock-openclaw"),
+            ("picoclaw-meta", "ghcr.io/silverraindog/clawdock-picoclaw", "./docker/Dockerfile.picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw"),
+        ]
+        release_scopes = set()
+        pr_scopes = set()
+
+        for meta_id, image_ref, df_path, promote_ref, pr_body_ref in expected:
+            meta_step = next(s for s in self.steps if s.get("id") == meta_id)
+            self.assertEqual(meta_step["uses"], "docker/metadata-action@v6")
+            self.assertEqual(meta_step["with"]["images"], image_ref)
+            self.assertIn("type=raw,value=${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
+            self.assertIn("type=raw,value=v${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
+            self.assertIn("type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}", meta_step["with"]["tags"])
+            self.assertIn("org.opencontainers.image.url=", meta_step["with"]["labels"])
+            self.assertIn("org.opencontainers.image.version=${{ env.NEW_VERSION }}", meta_step["with"]["labels"])
+
+            push_step = next(
+                s for s in self.steps
+                if s.get("uses") == "docker/build-push-action@v6" and s.get("with", {}).get("file") == df_path
+            )
+            self.assertIs(push_step["with"]["push"], True)
+            self.assertEqual(push_step["with"]["tags"], f"${{{{ steps.{meta_id}.outputs.tags }}}}")
+            self.assertLess(self.steps.index(push_step), pr_index)
+            self.assertLess(self.steps.index(push_step), promote_index)
+            release_scopes.add(push_step["with"]["cache-from"])
+
+            pr_step = next(
+                s for s in pr_steps
+                if s.get("uses") == "docker/build-push-action@v6" and s.get("with", {}).get("file") == df_path
+            )
+            self.assertIs(pr_step["with"]["push"], False)
+            pr_scopes.add(pr_step["with"]["cache-from"])
+
+            self.assertIn(f"{promote_ref}:latest", promote["run"])
+            self.assertIn(f"{promote_ref}:$NEW_VERSION", promote["run"])
+            self.assertIn(f"{pr_body_ref}:${{{{ env.NEW_VERSION }}}}", release_pr_body)
+
+        self.assertEqual(len(release_scopes), len(expected))
+        self.assertEqual(len(pr_scopes), len(expected))
+
+    def test_compose_mounts_and_initialization_have_no_overlaps(self):
+        compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+        services = compose["services"]
+
+        self.assertEqual(
+            services["clawdock-orchestrator"]["depends_on"]["clawdock-socket-relay"]["condition"],
+            "service_healthy",
+        )
+        self.assertIn("healthcheck", services["clawdock-socket-relay"])
+
+        orch_targets = [v.split(":")[1] for v in services["clawdock-orchestrator"]["volumes"]]
+        self.assertEqual(len(orch_targets), len(set(orch_targets)))
+        for legacy_nested in ("/opt/bots/ClawDock-Agent-Orchestrator", "/opt/bots/home"):
+            self.assertNotIn(legacy_nested, orch_targets)
+        self.assertIn("/opt/bots", orch_targets)
+        self.assertIn("EVEROS_CONFIG_PATH=/opt/bots/home/everos/data/everos.toml", services["clawdock-orchestrator"]["environment"])
+
+        self.assertEqual(services["everos"]["volumes"], ["/opt/bots/home/everos/data:/data/everos"])
+        self.assertIn("http://127.0.0.1:8888/health", " ".join(services["everos"]["healthcheck"]["test"]))
+
+        self.assertEqual(
+            services["hermes"]["volumes"],
+            ["/opt/bots/home/hermes-agent:/home/hermes-agent", "/opt/bots/home/hermes-agent:/opt/data"],
+        )
 
 
 if __name__ == "__main__":

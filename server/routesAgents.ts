@@ -6,6 +6,13 @@
 import { execFileSync, spawn } from 'node:child_process';
 import express, { type Router } from 'express';
 import { isSafeContainerRef, runDockerFileSync } from './dockerExec';
+import {
+  computeUnifiedLineDiff,
+  extractPersistenceFactsFromNative,
+  type PersistenceFactsSummary,
+} from './lineDiff';
+import { resolveHermesConfigPaths } from './agentRuntimeDefaults';
+import { isSupportedAgentId } from '../src/utils/configPreflight';
 
 export interface AgentsRouterDeps {
   AGENT_CONTAINER_MAPPING: Record<string, string[]>;
@@ -116,6 +123,228 @@ router.all(['/api/agents/:id/docker-exec-config', '/api/agents/:id/docker-exec-c
   } catch (e: any) {
     res.status(500).json({ success: false, error: e.message });
   }
+});
+
+router.post('/api/agents/:id/native-diff', (req, res) => {
+  const agentId = req.params.id;
+  if (!isSupportedAgentId(agentId)) {
+    return res.status(400).json({ success: false, error: `Unsupported agentId '${agentId}'.` });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const proposedNativeContent =
+    typeof body.proposedNativeContent === 'string' ? body.proposedNativeContent : '';
+  if (!proposedNativeContent.trim()) {
+    return res.status(400).json({
+      success: false,
+      error: 'proposedNativeContent must be a non-empty string.',
+    });
+  }
+
+  let currentNativeContent =
+    typeof body.currentNativeContent === 'string' ? body.currentNativeContent : '';
+  let fileName =
+    agentId === 'hermes-agent'
+      ? 'config.yaml'
+      : agentId === 'zeroclaw'
+        ? 'config.toml'
+        : agentId === 'openclaw'
+          ? 'openclaw.json'
+          : 'config.json';
+  let filePath = '';
+  let source = 'request_snapshot';
+
+  if (!currentNativeContent) {
+    try {
+      const currentData = getAgentConfigData(
+        agentId,
+        typeof body.formatVersion === 'string' ? body.formatVersion : undefined
+      );
+      currentNativeContent = String(currentData?.nativeContent || '');
+      if (currentData?.nativeFileName) fileName = currentData.nativeFileName;
+      if (currentData?.filePath) filePath = currentData.filePath;
+      if (currentData?.source) source = currentData.source;
+    } catch {
+      currentNativeContent = '';
+    }
+  }
+
+  const diff = computeUnifiedLineDiff(currentNativeContent, proposedNativeContent);
+  return res.json({
+    success: true,
+    agentId,
+    fileName,
+    filePath,
+    source,
+    ...diff,
+    checkedAt: new Date().toISOString(),
+  });
+});
+
+function getContainerConfigReadTargets(agentId: string): string[] {
+  if (agentId === 'hermes-agent') {
+    const hermes = resolveHermesConfigPaths();
+    return Array.from(
+      new Set([hermes.primaryPath, '/home/hermes-agent/config.yaml', '/home/hermes-agent/.hermes/config.yaml'])
+    );
+  }
+  if (agentId === 'zeroclaw') {
+    return ['/home/zeroclaw/config.toml', '/root/.zeroclaw/config.toml', '/home/zeroclaw/.zeroclaw/config.toml'];
+  }
+  if (agentId === 'openclaw') {
+    return ['/home/openclaw/.openclaw/openclaw.json', '/home/openclaw/openclaw.json', '/root/.openclaw/openclaw.json'];
+  }
+  return ['/home/picoclaw/.picoclaw/config.json', '/root/.picoclaw/config.json', '/home/sipeed/.picoclaw/config.json'];
+}
+
+function modelMatchesExpected(persisted: string | null, expected: string): boolean {
+  if (!persisted || !expected) return false;
+  const p = persisted.trim().toLowerCase();
+  const e = expected.trim().toLowerCase();
+  if (p === e) return true;
+  if (p.endsWith(`/${e}`) || e.endsWith(`/${p}`)) return true;
+  return false;
+}
+
+router.post('/api/agents/:id/verify-persistence', (req, res) => {
+  const agentId = req.params.id;
+  if (!isSupportedAgentId(agentId)) {
+    return res.status(400).json({ success: false, error: `Unsupported agentId '${agentId}'.` });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const expectedModel = typeof body.expectedModel === 'string' ? body.expectedModel.trim() : '';
+  const expectedProvider = typeof body.expectedProvider === 'string' ? body.expectedProvider.trim() : '';
+  const expectEveros = body.expectEveros === true;
+  const expectedMcpNames: string[] = Array.isArray(body.expectedMcpNames)
+    ? body.expectedMcpNames.filter((n: unknown): n is string => typeof n === 'string' && n.trim().length > 0)
+    : [];
+
+  let hostFacts: PersistenceFactsSummary = {
+    parsedOk: false,
+    persistedModel: null,
+    persistedProvider: null,
+    mcpServersFound: [],
+    everosConfigured: false,
+    everosTransport: null,
+  };
+  let hostFilePath = '';
+  try {
+    const hostData = getAgentConfigData(agentId);
+    hostFilePath = String(hostData?.filePath || '');
+    hostFacts = extractPersistenceFactsFromNative(agentId, String(hostData?.nativeContent || ''));
+  } catch (err: any) {
+    hostFacts = { ...hostFacts, parseError: err?.message || 'Unable to read host config' };
+  }
+
+  let containerRunning = false;
+  let containerVerified = false;
+  let containerName: string | null = null;
+  let containerPath: string | null = null;
+  let containerFacts: PersistenceFactsSummary | null = null;
+
+  if (hasDockerControlChannel()) {
+    const candidates = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
+    for (const cName of candidates) {
+      if (!isSafeContainerRef(cName)) continue;
+      try {
+        const running = runDockerFileSync(['inspect', '-f', '{{.State.Running}}', cName], {
+          timeout: 1200,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv(),
+        })
+          .trim()
+          .toLowerCase();
+        if (running === 'true') {
+          containerRunning = true;
+          containerName = cName;
+          break;
+        } else if (running === 'false' && !containerName) {
+          containerName = cName;
+        }
+      } catch {
+        // continue checking candidate container names
+      }
+    }
+
+    if (containerRunning && containerName && isSafeContainerRef(containerName)) {
+      for (const targetPath of getContainerConfigReadTargets(agentId)) {
+        try {
+          const content = runDockerFileSync(['exec', containerName, 'cat', targetPath], {
+            timeout: 2500,
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: getDockerExecEnv(),
+          });
+          if (content && content.trim().length > 5) {
+            containerPath = targetPath;
+            containerFacts = extractPersistenceFactsFromNative(agentId, content);
+            containerVerified = containerFacts.parsedOk;
+            break;
+          }
+        } catch {
+          // try next path candidate
+        }
+      }
+    }
+  }
+
+  const activeFacts = containerFacts?.parsedOk ? containerFacts : hostFacts;
+  const mismatchDetails: string[] = [];
+
+  if (!activeFacts.parsedOk) {
+    mismatchDetails.push(activeFacts.parseError || 'Native configuration could not be parsed.');
+  } else {
+    if (expectedModel && !modelMatchesExpected(activeFacts.persistedModel, expectedModel)) {
+      mismatchDetails.push(
+        `Expected model '${expectedModel}', found '${activeFacts.persistedModel || 'none'}'.`
+      );
+    }
+    if (
+      expectedProvider &&
+      (activeFacts.persistedProvider || '').toLowerCase() !== expectedProvider.toLowerCase()
+    ) {
+      mismatchDetails.push(
+        `Expected provider '${expectedProvider}', found '${activeFacts.persistedProvider || 'none'}'.`
+      );
+    }
+    if (expectEveros && !activeFacts.everosConfigured) {
+      mismatchDetails.push('Expected EverOS MCP configuration, but none found in persisted file.');
+    }
+    const foundLower = new Set(activeFacts.mcpServersFound.map((s) => s.toLowerCase()));
+    for (const expectedMcp of expectedMcpNames) {
+      if (!foundLower.has(expectedMcp.toLowerCase())) {
+        mismatchDetails.push(`Expected MCP server '${expectedMcp}' missing from persisted file.`);
+      }
+    }
+  }
+
+  if (containerRunning && !containerVerified) {
+    mismatchDetails.push(
+      `Container ${containerName} is running, but could not read back a valid persisted config file.`
+    );
+  }
+
+  const hostVerified = hostFacts.parsedOk;
+  const verified = containerRunning
+    ? containerVerified && mismatchDetails.length === 0
+    : hostVerified && mismatchDetails.length === 0;
+
+  return res.json({
+    success: true,
+    agentId,
+    verified,
+    hostVerified,
+    hostFilePath,
+    containerRunning,
+    containerVerified,
+    containerName,
+    containerPath,
+    persistedModel: activeFacts.persistedModel,
+    persistedProvider: activeFacts.persistedProvider,
+    mcpServersFound: activeFacts.mcpServersFound,
+    everosConfigured: activeFacts.everosConfigured,
+    everosTransport: activeFacts.everosTransport,
+    mismatchDetails,
+    checkedAt: new Date().toISOString(),
+  });
 });
 
 router.get('/api/agents/:id/detect', (req, res) => {

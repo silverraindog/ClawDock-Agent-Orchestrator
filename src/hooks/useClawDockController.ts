@@ -3,22 +3,9 @@ import {
   LayoutDashboard,
   Sliders,
   Boxes,
-  Server,
   Container,
   Terminal,
-  Code2,
-  Activity,
-  Layers,
-  ArrowUpCircle,
-  BookmarkCheck,
-  History,
-  FolderTree,
-  Network,
   Database,
-  LayoutGrid,
-  Radar,
-  Workflow,
-  ShieldCheck,
 } from 'lucide-react';
 import type {
   AgentId,
@@ -35,7 +22,7 @@ import {
   getLocalLastKnownGoodConfigs,
   getLocalCheckpointHistory,
 } from '../utils/apiBridge';
-import type { MainTab } from '../config/navigation';
+import { WORKSPACE_HUBS, type MainTab } from '../config/navigation';
 import { getLatestConfigSnapshot, unwrapConfigSnapshot } from '../utils/configDiff';
 import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from '../utils/diagnosticBundle';
 import { useToastQueue } from './useToastQueue';
@@ -88,6 +75,7 @@ export function useClawDockController() {
   const [isConfigBundleOpen, setIsConfigBundleOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
   const {
     theme,
     density,
@@ -580,6 +568,7 @@ export function useClawDockController() {
     isShortcutsOpen ||
     isDiscoveryOpen ||
     isBulkUpdateSummaryOpen ||
+    isSetupWizardOpen ||
     Boolean(saveConfirmationState?.isOpen) ||
     Boolean(restartConfirmationState?.isOpen) ||
     Boolean(pendingAgentSwitch);
@@ -633,41 +622,40 @@ export function useClawDockController() {
   const currentAgentInstalledSkills = agentSkillsMap[selectedAgentId] || [];
   const currentHistoryInfo = getConfigHistoryInfo(selectedAgentId);
 
-  const topNavItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'fleet', label: 'Fleet Matrix', icon: LayoutGrid, badge: dirtyAgentIds.length > 0 ? dirtyAgentIds.length : undefined },
-    { id: 'gateway', label: 'Gateway', icon: Network },
-    { id: 'config', label: 'Configuration', icon: Sliders },
-    { id: 'presets', label: 'Presets', icon: BookmarkCheck, badge: presets.length },
-    { id: 'memory-backend', label: 'Memory', icon: Database },
-    {
-      id: 'skills',
-      label: 'Skills',
-      icon: Boxes,
-      badge: currentAgentInstalledSkills.length + skills.filter((s) => s.installed).length,
-    },
-    {
-      id: 'mcp',
-      label: 'MCP Servers',
-      icon: Server,
-      badge: mcpServers.filter((m) => m.enabled).length,
-    },
-    { id: 'docker-paths', label: 'Docker Paths', icon: FolderTree },
-    { id: 'operations', label: 'Operations', icon: Radar },
-    { id: 'pipelines', label: 'Pipelines', icon: Workflow },
-  ];
+  const hubIconMap = {
+    overview: LayoutDashboard,
+    agents: Sliders,
+    capabilities: Boxes,
+    memory: Database,
+    infrastructure: Container,
+    telemetry: Terminal,
+  } as const;
 
-  const bottomNavItems = [
-    { id: 'docker', label: 'Docker Engine', icon: Container },
-    { id: 'console', label: 'Console', icon: Terminal },
-    { id: 'agent-logs', label: 'Agent Logs', icon: Layers },
-    { id: 'updates', label: 'Updates', icon: ArrowUpCircle, badge: 0 },
-    { id: 'export', label: 'Codebase', icon: Code2 },
-    { id: 'diagnostics', label: 'API Diagnostics', icon: Activity },
-    { id: 'security', label: 'Vault & RBAC', icon: ShieldCheck },
-  ];
+  const topNavItems = WORKSPACE_HUBS.map((hub) => {
+    let badge: number | undefined;
+    if (hub.hubId === 'overview' && dirtyAgentIds.length > 0) {
+      badge = dirtyAgentIds.length;
+    } else if (hub.hubId === 'agents' && dirtyAgentIds.length > 0) {
+      badge = dirtyAgentIds.length;
+    } else if (hub.hubId === 'capabilities') {
+      badge =
+        currentAgentInstalledSkills.length +
+        skills.filter((s) => s.installed).length +
+        mcpServers.filter((m) => m.enabled).length;
+    }
+    return {
+      id: hub.defaultTab,
+      hubId: hub.hubId,
+      label: hub.label,
+      icon: hubIconMap[hub.hubId],
+      badge,
+      subTabs: hub.subTabs,
+    };
+  });
 
-  const navItems = [...topNavItems, ...bottomNavItems];
+  const bottomNavItems: typeof topNavItems = [];
+
+  const navItems = [...topNavItems];
 
   const fleetAlerts = deriveFleetHealthAlerts({
     agents: agents.length > 0 ? agents : INITIAL_AGENTS,
@@ -697,6 +685,7 @@ export function useClawDockController() {
     onRestartAgent: (id) => handleRestartAgent(id),
     onDryRunDiagnostic: handleDryRunActiveDiagnostic,
     onOpenDoctor: handleFixOpenClaw,
+    onOpenSetupWizard: () => setIsSetupWizardOpen(true),
     onToggleTheme: toggleTheme,
     onToggleCompactMode: toggleDensity,
     onToggleMenuLayout: handleToggleMenuLayout,
@@ -885,6 +874,8 @@ export function useClawDockController() {
     setIsShortcutsOpen,
     isProfileOpen,
     setIsProfileOpen,
+    isSetupWizardOpen,
+    setIsSetupWizardOpen,
     isMobileMenuOpen,
     setIsMobileMenuOpen,
     isDiscoveryOpen,

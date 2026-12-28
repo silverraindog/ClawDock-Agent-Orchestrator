@@ -9,10 +9,18 @@ from fastapi import APIRouter, HTTPException, Request
 
 try:
     from .config_preflight import VALID_AGENTS, is_supported_agent_id, run_config_preflight
+    from .host_readiness import inspect_host_readiness
 except ImportError:
     from config_preflight import VALID_AGENTS, is_supported_agent_id, run_config_preflight
+    from host_readiness import inspect_host_readiness
 
 router = APIRouter(tags=["preflight", "parity"])
+
+
+@router.get("/api/setup/host-status")
+async def api_setup_host_status() -> Dict[str, Any]:
+    """Inspect Docker socket, /opt/bots/home bind dirs, everos.toml file status, and env secret presence."""
+    return inspect_host_readiness()
 
 
 @router.post("/api/agents/{agent_id}/config/preflight")

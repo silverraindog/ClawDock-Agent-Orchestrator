@@ -1,7 +1,14 @@
 import express, { Router } from 'express';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { OFFICIAL_MCP_CATEGORIES, OFFICIAL_MCP_REGISTRY } from '../src/data/officialMcpServers';
 import { isSupportedAgentId } from '../src/utils/configPreflight';
+import {
+  AGENT_CONTAINER_MAPPING,
+  getDockerExecEnv,
+  hasDockerControlChannel,
+  resolveDockerSocketPath,
+} from './dockerControl';
+import { isSafeContainerRef } from './dockerExec';
 
 export interface McpRouterDeps {
   loadPersistence: () => Record<string, any>;
@@ -573,6 +580,281 @@ function upsertEverosMcpServer(list: Record<string, any>[], entry: Record<string
   return next;
 }
 
+export interface McpStdioProbeAgentResult {
+  agentId: string;
+  containerName: string | null;
+  containerRunning: boolean;
+  reachable: boolean;
+  latencyMs: number;
+  protocolVersion: string | null;
+  serverInfo: { name: string; version: string | null } | null;
+  tools: McpProbeToolInfo[];
+  toolsError: string | null;
+  message: string;
+  error: string | null;
+}
+
+export type ValidatedStdioProbePayload =
+  | {
+      ok: true;
+      agentId: string;
+      command: string;
+      args: string[];
+      timeoutMs: number;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export function validateMcpStdioProbePayload(body: unknown): ValidatedStdioProbePayload {
+  if (!isPlainRecord(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const rawAgent = typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : 'all';
+  if (rawAgent !== 'all' && !isSupportedAgentId(rawAgent)) {
+    return { ok: false, error: "Unsupported agentId. Use one of the 4 agents or 'all'." };
+  }
+
+  const rawCommand =
+    typeof body.command === 'string' && body.command.trim() ? body.command.trim() : 'everos-mcp';
+  if (!/^[a-zA-Z0-9._:/-]+$/.test(rawCommand) || rawCommand.includes('..') || rawCommand.startsWith('-')) {
+    return { ok: false, error: 'Invalid stdio command.' };
+  }
+
+  const args: string[] = [];
+  if (body.args !== undefined && body.args !== null) {
+    if (!Array.isArray(body.args) || body.args.length > MAX_ARGS) {
+      return { ok: false, error: 'args must be an array of strings.' };
+    }
+    for (const item of body.args) {
+      if (typeof item !== 'string' || item.length > MAX_ARG_LEN || SHELL_META_RE.test(item)) {
+        return { ok: false, error: 'Invalid stdio argument.' };
+      }
+      args.push(item);
+    }
+  }
+
+  const parsedTimeout = Number(body.timeoutMs ?? 4000);
+  const timeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.max(1000, Math.min(10000, Math.round(parsedTimeout)))
+    : 4000;
+
+  return { ok: true, agentId: rawAgent, command: rawCommand, args, timeoutMs };
+}
+
+export function buildStdioMcpProbeStdin(): string {
+  const messages = [
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'clawdock-stdio-probe', version: '1.0.0' },
+      },
+    },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+  ];
+  return `${messages.map((m) => JSON.stringify(m)).join('\n')}\n`;
+}
+
+export function parseStdioMcpProbeStdout(rawStdout: string): {
+  reachable: boolean;
+  protocolVersion: string | null;
+  serverInfo: { name: string; version: string | null } | null;
+  tools: McpProbeToolInfo[];
+  toolsError: string | null;
+} {
+  let reachable = false;
+  let protocolVersion: string | null = null;
+  let serverInfo: { name: string; version: string | null } | null = null;
+  let tools: McpProbeToolInfo[] = [];
+  let toolsError: string | null = null;
+
+  for (const rawLine of (rawStdout || '').split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || !trimmed.startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(trimmed);
+      if (!isPlainRecord(msg)) continue;
+      if (msg.id === 1) {
+        if (isPlainRecord(msg.result)) {
+          reachable = true;
+          if (typeof msg.result.protocolVersion === 'string') {
+            protocolVersion = msg.result.protocolVersion.slice(0, 64);
+          }
+          if (isPlainRecord(msg.result.serverInfo) && typeof msg.result.serverInfo.name === 'string') {
+            serverInfo = {
+              name: msg.result.serverInfo.name.slice(0, 128),
+              version:
+                typeof msg.result.serverInfo.version === 'string'
+                  ? msg.result.serverInfo.version.slice(0, 64)
+                  : null,
+            };
+          }
+        }
+      } else if (msg.id === 2) {
+        if (isPlainRecord(msg.error)) {
+          toolsError = String(msg.error.message || 'tools/list returned an RPC error.').slice(0, 200);
+        } else {
+          tools = extractToolsList(msg);
+        }
+      }
+    } catch {
+      // skip non-JSON stdout noise before MCP server starts
+    }
+  }
+
+  return { reachable, protocolVersion, serverInfo, tools, toolsError };
+}
+
+export function probeMcpStdioInContainer(
+  agentId: string,
+  command = 'everos-mcp',
+  args: string[] = [],
+  timeoutMs = 4000,
+  dockerEnv?: NodeJS.ProcessEnv
+): McpStdioProbeAgentResult {
+  const startedAt = Date.now();
+  const socketPath = resolveDockerSocketPath();
+  if (!hasDockerControlChannel()) {
+    return {
+      agentId,
+      containerName: null,
+      containerRunning: false,
+      reachable: false,
+      latencyMs: 1,
+      protocolVersion: null,
+      serverInfo: null,
+      tools: [],
+      toolsError: null,
+      message: `Docker control channel unavailable at ${socketPath}; cannot exec '${command}' inside ${agentId}.`,
+      error: 'Docker daemon unreachable',
+    };
+  }
+
+  const effectiveEnv = dockerEnv || getDockerExecEnv();
+  const candidates = AGENT_CONTAINER_MAPPING[agentId] || [agentId];
+  let targetContainer: string | null = null;
+  let containerRunning = false;
+
+  for (const cand of candidates) {
+    if (!isSafeContainerRef(cand)) continue;
+    try {
+      const insp = spawnSync('docker', ['inspect', '-f', '{{.State.Running}},{{.Name}}', cand], {
+        encoding: 'utf8',
+        timeout: 1500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: effectiveEnv,
+      });
+      if (insp.status === 0 && insp.stdout && insp.stdout.trim()) {
+        const [runningFlag = '', rawName = ''] = insp.stdout.trim().split(',');
+        const cleanName = rawName.trim().replace(/^\//, '') || cand;
+        targetContainer = cleanName;
+        containerRunning = runningFlag.trim().toLowerCase() === 'true';
+        if (containerRunning) break;
+      }
+    } catch {
+      // continue checking remaining container candidates
+    }
+  }
+
+  if (!targetContainer || !containerRunning || !isSafeContainerRef(targetContainer)) {
+    return {
+      agentId,
+      containerName: targetContainer,
+      containerRunning: false,
+      reachable: false,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      protocolVersion: null,
+      serverInfo: null,
+      tools: [],
+      toolsError: null,
+      message: `Container for '${agentId}' is not running; start it before probing '${command}' over stdio.`,
+      error: 'Container offline',
+    };
+  }
+
+  const stdinPayload = buildStdioMcpProbeStdin();
+  try {
+    const execRes = spawnSync('docker', ['exec', '-i', targetContainer, command, ...args], {
+      input: stdinPayload,
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: effectiveEnv,
+    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+
+    if ((execRes.error as any)?.code === 'ETIMEDOUT') {
+      return {
+        agentId,
+        containerName: targetContainer,
+        containerRunning: true,
+        reachable: false,
+        latencyMs,
+        protocolVersion: null,
+        serverInfo: null,
+        tools: [],
+        toolsError: 'Stdio probe timed out awaiting JSON-RPC response.',
+        message: `Timed out running '${command}' inside ${targetContainer} after ${timeoutMs}ms.`,
+        error: 'Timed out',
+      };
+    }
+
+    const parsed = parseStdioMcpProbeStdout(execRes.stdout || '');
+    if (parsed.reachable) {
+      const suffix = parsed.tools.length > 0 ? `, ${parsed.tools.length} tools` : '';
+      return {
+        agentId,
+        containerName: targetContainer,
+        containerRunning: true,
+        reachable: true,
+        latencyMs,
+        protocolVersion: parsed.protocolVersion,
+        serverInfo: parsed.serverInfo,
+        tools: parsed.tools,
+        toolsError: parsed.toolsError,
+        message: `Stdio handshake succeeded inside ${targetContainer} (${latencyMs}ms${suffix}).`,
+        error: null,
+      };
+    }
+
+    const errText = ((execRes.stderr || execRes.stdout || `Process exited with code ${execRes.status ?? 1}`).trim()).slice(0, 240);
+    return {
+      agentId,
+      containerName: targetContainer,
+      containerRunning: true,
+      reachable: false,
+      latencyMs,
+      protocolVersion: parsed.protocolVersion,
+      serverInfo: parsed.serverInfo,
+      tools: parsed.tools,
+      toolsError: parsed.toolsError,
+      message: `Command '${command}' inside ${targetContainer} did not complete MCP initialize handshake.`,
+      error: errText,
+    };
+  } catch (err: any) {
+    return {
+      agentId,
+      containerName: targetContainer,
+      containerRunning: true,
+      reachable: false,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      protocolVersion: null,
+      serverInfo: null,
+      tools: [],
+      toolsError: null,
+      message: `Failed to probe '${command}' inside ${targetContainer}.`,
+      error: String(err?.message || err || 'Unknown error').slice(0, 200),
+    };
+  }
+}
+
 export function createMcpRouter(deps: McpRouterDeps): Router {
   const router = express.Router();
 
@@ -655,6 +937,28 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
     return res.json({
       success: true,
       ...probe,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  router.post('/api/mcp/probe-stdio', (req, res) => {
+    const check = validateMcpStdioProbePayload(req.body);
+    if (!check.ok && 'error' in check) {
+      return res.status(400).json({ success: false, error: check.error });
+    }
+    const targets =
+      check.agentId === 'all' ? [...SUPPORTED_EVEROS_AGENTS] : [check.agentId];
+    const dockerEnv = deps.getDockerEnv ? deps.getDockerEnv() : process.env;
+    const results = targets.map((agentId) =>
+      probeMcpStdioInContainer(agentId, check.command, check.args, check.timeoutMs, dockerEnv)
+    );
+    const anyReachable = results.some((item) => item.reachable);
+    return res.json({
+      success: true,
+      command: check.command,
+      args: check.args,
+      anyReachable,
+      results,
       checkedAt: new Date().toISOString(),
     });
   });

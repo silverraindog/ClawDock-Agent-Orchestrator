@@ -28,20 +28,25 @@ RUN if command -v apk >/dev/null 2>&1; then \
             bash \
         && rm -rf /var/lib/apt/lists/*; \
     fi \
-    && mkdir -p /opt/everos-mcp \
-    && (UV_PYTHON_INSTALL_DIR=/opt/everos-mcp/python uv venv --python 3.12 --managed-python /opt/everos-mcp/.venv || uv venv /opt/everos-mcp/.venv) \
+    && mkdir -p /opt/everos-mcp /home/zeroclaw/.zeroclaw \
+    && UV_CACHE_DIR=/tmp/uv-cache \
+       bash -c '(UV_PYTHON_INSTALL_DIR=/opt/everos-mcp/python uv venv --python 3.12 --managed-python /opt/everos-mcp/.venv || uv venv /opt/everos-mcp/.venv)' \
     && if [ -f /opt/everos-mcp-src/uv.lock ]; then \
-        uv export --directory /opt/everos-mcp-src --frozen --no-dev --no-emit-project -o /tmp/everos-requirements.txt \
-        && uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache -r /tmp/everos-requirements.txt /opt/everos-mcp-src \
+        UV_CACHE_DIR=/tmp/uv-cache uv export --directory /opt/everos-mcp-src --frozen --no-dev --no-emit-project -o /tmp/everos-requirements.txt \
+        && UV_CACHE_DIR=/tmp/uv-cache uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache -r /tmp/everos-requirements.txt /opt/everos-mcp-src \
         && rm -f /tmp/everos-requirements.txt; \
     else \
-        uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache /opt/everos-mcp-src; \
+        UV_CACHE_DIR=/tmp/uv-cache uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache /opt/everos-mcp-src; \
     fi \
     && ln -sf /opt/everos-mcp/.venv/bin/everos-mcp /usr/local/bin/everos-mcp \
     && chmod -R a+rX /opt/everos-mcp \
-    && rm -rf /opt/everos-mcp-src
+    && chown -R 1000:1000 /home/zeroclaw \
+    && rm -rf /opt/everos-mcp-src /tmp/uv-cache /root/.cache
 
-ENV EVEROS_BASE_URL=http://everos:8888 \
+ENV HOME=/home/zeroclaw \
+    ZEROCLAW_DATA_DIR=/home/zeroclaw \
+    ZEROCLAW_CONFIG_PATH=/home/zeroclaw/config.toml \
+    EVEROS_BASE_URL=http://everos:8888 \
     EVEROS_MCP_TRANSPORT=stdio \
     PATH="/usr/local/bin:${PATH}"
 
@@ -49,5 +54,6 @@ COPY docker/zeroclaw-entrypoint.sh /usr/local/bin/zeroclaw-entrypoint.sh
 RUN chmod +x /usr/local/bin/zeroclaw-entrypoint.sh
 
 USER 1000:1000
+WORKDIR /home/zeroclaw
 ENTRYPOINT ["/usr/local/bin/zeroclaw-entrypoint.sh"]
 CMD ["daemon"]

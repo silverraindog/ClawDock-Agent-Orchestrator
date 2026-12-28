@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+mkdir -p "${HOME:-/home/hermes-agent}/.hermes" 2>/dev/null || true
+
 if [ $# -gt 0 ]; then
     if [ "$1" = "gateway" ]; then
         if command -v gateway >/dev/null 2>&1; then

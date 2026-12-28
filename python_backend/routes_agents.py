@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.responses import JSONResponse, StreamingResponse
 
 from config_schema import AgentFullConfigSchema
+from config_diff import compute_unified_line_diff, extract_persistence_facts_from_native
 from docker_manager import ALLOWED_AGENT_IDS, SAFE_CONTAINER_REF_RE, get_docker_env, resolve_docker_socket_path
 from sqlite_migration import (
     convert_legacy_version_to_int,
@@ -1265,6 +1266,228 @@ def stream_agent_logs(agent_id: str, request: Request, tail: int = 100):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+def _container_config_read_targets(agent_id: str) -> List[str]:
+    if agent_id == "hermes-agent":
+        primary, _, _, _ = _resolve_hermes_config_paths()
+        items = [primary, "/home/hermes-agent/config.yaml", "/home/hermes-agent/.hermes/config.yaml"]
+        return list(dict.fromkeys([p for p in items if p]))
+    if agent_id == "zeroclaw":
+        return ["/home/zeroclaw/config.toml", "/root/.zeroclaw/config.toml", "/home/zeroclaw/.zeroclaw/config.toml"]
+    if agent_id == "openclaw":
+        return ["/home/openclaw/.openclaw/openclaw.json", "/home/openclaw/openclaw.json", "/root/.openclaw/openclaw.json"]
+    return ["/home/picoclaw/.picoclaw/config.json", "/root/.picoclaw/config.json", "/home/sipeed/.picoclaw/config.json"]
+
+
+def _model_matches_expected(persisted: Optional[str], expected: str) -> bool:
+    if not persisted or not expected:
+        return False
+    p = persisted.strip().lower()
+    e = expected.strip().lower()
+    return p == e or p.endswith(f"/{e}") or e.endswith(f"/{p}")
+
+
+@router.post("/api/agents/{agent_id}/native-diff")
+async def compute_agent_native_diff(agent_id: str, request: Request) -> Any:
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": f"Unsupported agentId '{agent_id}'."})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    proposed = body.get("proposedNativeContent")
+    if not isinstance(proposed, str) or not proposed.strip():
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "proposedNativeContent must be a non-empty string."},
+        )
+
+    current = body.get("currentNativeContent") if isinstance(body.get("currentNativeContent"), str) else ""
+    file_name = (
+        "config.yaml"
+        if agent_id == "hermes-agent"
+        else ("config.toml" if agent_id == "zeroclaw" else ("openclaw.json" if agent_id == "openclaw" else "config.json"))
+    )
+    file_path = ""
+    source = "request_snapshot"
+
+    if not current:
+        try:
+            current_data = docker_exec_config(agent_id)
+            if isinstance(current_data, dict):
+                current = str(current_data.get("nativeContent") or "")
+                file_name = str(current_data.get("nativeFileName") or file_name)
+                file_path = str(current_data.get("filePath") or "")
+                source = str(current_data.get("source") or source)
+        except Exception:
+            current = ""
+
+    diff = compute_unified_line_diff(current, proposed)
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "fileName": file_name,
+        "filePath": file_path,
+        "source": source,
+        **diff,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+@router.post("/api/agents/{agent_id}/verify-persistence")
+async def verify_agent_persistence(agent_id: str, request: Request) -> Any:
+    if agent_id not in ALLOWED_AGENT_IDS:
+        return JSONResponse(status_code=400, content={"success": False, "error": f"Unsupported agentId '{agent_id}'."})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    expected_model = body.get("expectedModel").strip() if isinstance(body.get("expectedModel"), str) else ""
+    expected_provider = body.get("expectedProvider").strip() if isinstance(body.get("expectedProvider"), str) else ""
+    expect_everos = body.get("expectEveros") is True
+    raw_mcp_names = body.get("expectedMcpNames")
+    expected_mcp_names = (
+        [n.strip() for n in raw_mcp_names if isinstance(n, str) and n.strip()]
+        if isinstance(raw_mcp_names, list)
+        else []
+    )
+
+    host_facts: Dict[str, Any] = {
+        "parsedOk": False,
+        "persistedModel": None,
+        "persistedProvider": None,
+        "mcpServersFound": [],
+        "everosConfigured": False,
+        "everosTransport": None,
+    }
+    host_file_path = ""
+    try:
+        host_data = docker_exec_config(agent_id)
+        if isinstance(host_data, dict):
+            host_file_path = str(host_data.get("filePath") or "")
+            host_facts = extract_persistence_facts_from_native(agent_id, str(host_data.get("nativeContent") or ""))
+    except Exception as exc:
+        host_facts["parseError"] = str(exc)
+
+    container_running = False
+    container_verified = False
+    container_name: Optional[str] = None
+    container_path: Optional[str] = None
+    container_facts: Optional[Dict[str, Any]] = None
+
+    socket_path = resolve_docker_socket_path()
+    has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+    if has_socket:
+        candidates = {
+            "hermes-agent": ("hermes-agent-core", "hermes-agent"),
+            "zeroclaw": ("zeroclaw-daemon", "zeroclaw"),
+            "openclaw": ("openclaw-gateway", "openclaw-hub", "openclaw"),
+            "picoclaw": ("picoclaw-launcher", "picoclaw-edge", "picoclaw"),
+        }.get(agent_id, (agent_id,))
+        docker_env = get_docker_env()
+        for c_name in candidates:
+            if not SAFE_CONTAINER_REF_RE.match(c_name):
+                continue
+            try:
+                insp = subprocess.run(
+                    ["docker", "inspect", "-f", "{{.State.Running}}", c_name],
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    env=docker_env,
+                    check=False,
+                )
+                if insp.returncode == 0:
+                    flag = insp.stdout.strip().lower()
+                    if flag == "true":
+                        container_running = True
+                        container_name = c_name
+                        break
+                    elif flag == "false" and not container_name:
+                        container_name = c_name
+            except Exception:
+                continue
+
+        if container_running and container_name and SAFE_CONTAINER_REF_RE.match(container_name):
+            for target_path in _container_config_read_targets(agent_id):
+                try:
+                    proc = subprocess.run(
+                        ["docker", "exec", container_name, "cat", target_path],
+                        shell=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=2.5,
+                        env=docker_env,
+                        check=False,
+                    )
+                    if proc.returncode == 0 and proc.stdout and len(proc.stdout.strip()) > 5:
+                        container_path = target_path
+                        container_facts = extract_persistence_facts_from_native(agent_id, proc.stdout)
+                        container_verified = bool(container_facts.get("parsedOk"))
+                        break
+                except Exception:
+                    continue
+
+    active_facts = container_facts if (container_facts and container_facts.get("parsedOk")) else host_facts
+    mismatches: List[str] = []
+
+    if not active_facts.get("parsedOk"):
+        mismatches.append(str(active_facts.get("parseError") or "Native configuration could not be parsed."))
+    else:
+        if expected_model and not _model_matches_expected(active_facts.get("persistedModel"), expected_model):
+            mismatches.append(
+                f"Expected model '{expected_model}', found '{active_facts.get('persistedModel') or 'none'}'."
+            )
+        if expected_provider and str(active_facts.get("persistedProvider") or "").lower() != expected_provider.lower():
+            mismatches.append(
+                f"Expected provider '{expected_provider}', found '{active_facts.get('persistedProvider') or 'none'}'."
+            )
+        if expect_everos and not active_facts.get("everosConfigured"):
+            mismatches.append("Expected EverOS MCP configuration, but none found in persisted file.")
+        found_lower = {str(s).lower() for s in (active_facts.get("mcpServersFound") or [])}
+        for exp_mcp in expected_mcp_names:
+            if exp_mcp.lower() not in found_lower:
+                mismatches.append(f"Expected MCP server '{exp_mcp}' missing from persisted file.")
+
+    if container_running and not container_verified:
+        mismatches.append(
+            f"Container {container_name} is running, but could not read back a valid persisted config file."
+        )
+
+    host_verified = bool(host_facts.get("parsedOk"))
+    verified = (
+        (container_verified and len(mismatches) == 0)
+        if container_running
+        else (host_verified and len(mismatches) == 0)
+    )
+
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "verified": verified,
+        "hostVerified": host_verified,
+        "hostFilePath": host_file_path,
+        "containerRunning": container_running,
+        "containerVerified": container_verified,
+        "containerName": container_name,
+        "containerPath": container_path,
+        "persistedModel": active_facts.get("persistedModel"),
+        "persistedProvider": active_facts.get("persistedProvider"),
+        "mcpServersFound": active_facts.get("mcpServersFound") or [],
+        "everosConfigured": bool(active_facts.get("everosConfigured")),
+        "everosTransport": active_facts.get("everosTransport"),
+        "mismatchDetails": mismatches,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
 
 
 @router.get("/api/agents/{agent_id}/metrics/stream")

@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+mkdir -p "${HOME:-/home/picoclaw}/.picoclaw" 2>/dev/null || true
+
 if [ $# -gt 0 ] && command -v "$1" >/dev/null 2>&1; then
     exec "$@"
 elif [ -x "/entrypoint.sh" ]; then

@@ -579,6 +579,202 @@ def _upsert_everos_mcp_server(items: List[Any], entry: Dict[str, Any]) -> List[A
     return filtered
 
 
+def validate_mcp_stdio_probe_payload(
+    body: Any,
+) -> Tuple[bool, Optional[str], str, List[str], int, Optional[str]]:
+    if not isinstance(body, dict):
+        return False, None, "everos-mcp", [], 4000, "Request body must be a JSON object."
+
+    raw_agent = body.get("agentId")
+    agent_id = raw_agent.strip() if isinstance(raw_agent, str) and raw_agent.strip() else "all"
+    if agent_id != "all" and not is_supported_agent_id(agent_id):
+        return False, None, "everos-mcp", [], 4000, "Unsupported agentId. Use one of the 4 agents or 'all'."
+
+    raw_cmd = body.get("command")
+    command = raw_cmd.strip() if isinstance(raw_cmd, str) and raw_cmd.strip() else "everos-mcp"
+    if not re.match(r"^[a-zA-Z0-9._:/-]+$", command) or ".." in command or command.startswith("-"):
+        return False, None, command, [], 4000, "Invalid stdio command."
+
+    raw_args = body.get("args")
+    args: List[str] = []
+    if raw_args is not None:
+        if not isinstance(raw_args, list) or len(raw_args) > _MAX_ARGS:
+            return False, None, command, [], 4000, "args must be an array of strings."
+        for item in raw_args:
+            if (
+                not isinstance(item, str)
+                or len(item) > _MAX_ARG_LEN
+                or _SHELL_META_RE.search(item)
+            ):
+                return False, None, command, [], 4000, "Invalid stdio argument."
+            args.append(item)
+
+    raw_timeout = body.get("timeoutMs", 4000)
+    try:
+        timeout_ms = int(raw_timeout)
+    except Exception:
+        timeout_ms = 4000
+    timeout_ms = max(1000, min(10000, timeout_ms))
+    return True, agent_id, command, args, timeout_ms, None
+
+
+_STDIO_CANDIDATES: Dict[str, Tuple[str, ...]] = {
+    "hermes-agent": ("hermes-agent-core", "hermes-agent"),
+    "zeroclaw": ("zeroclaw-daemon", "zeroclaw"),
+    "openclaw": ("openclaw-gateway", "openclaw-hub", "openclaw"),
+    "picoclaw": ("picoclaw-launcher", "picoclaw-edge", "picoclaw"),
+}
+
+
+def probe_mcp_stdio_in_container(
+    agent_id: str,
+    command: str = "everos-mcp",
+    args: Optional[List[str]] = None,
+    timeout_ms: int = 4000,
+) -> Dict[str, Any]:
+    try:
+        from .config_diff import build_stdio_mcp_probe_stdin, parse_stdio_mcp_probe_output
+        from .docker_manager import resolve_docker_socket_path
+    except ImportError:
+        from config_diff import build_stdio_mcp_probe_stdin, parse_stdio_mcp_probe_output
+        from docker_manager import resolve_docker_socket_path
+
+    started_at = time.monotonic()
+    socket_path = resolve_docker_socket_path()
+    has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+    if not has_socket:
+        return {
+            "agentId": agent_id,
+            "containerName": None,
+            "containerRunning": False,
+            "reachable": False,
+            "latencyMs": 1,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "tools": [],
+            "toolsError": None,
+            "message": f"Docker control channel unavailable at {socket_path}; cannot exec '{command}' inside {agent_id}.",
+            "error": "Docker daemon unreachable",
+        }
+
+    env = get_docker_env()
+    target_container: Optional[str] = None
+    container_running = False
+    for c_name in _STDIO_CANDIDATES.get(agent_id, (agent_id,)):
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", c_name):
+            continue
+        try:
+            insp = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}},{{.Name}}", c_name],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=env,
+                check=False,
+            )
+            if insp.returncode == 0 and insp.stdout.strip():
+                running_flag, raw_name = insp.stdout.strip().split(",", 1)
+                resolved_name = raw_name.strip().lstrip("/") or c_name
+                target_container = resolved_name
+                container_running = running_flag.strip().lower() == "true"
+                if container_running:
+                    break
+        except Exception:
+            continue
+
+    if not target_container or not container_running:
+        return {
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": False,
+            "reachable": False,
+            "latencyMs": max(1, int((time.monotonic() - started_at) * 1000)),
+            "protocolVersion": None,
+            "serverInfo": None,
+            "tools": [],
+            "toolsError": None,
+            "message": f"Container for '{agent_id}' is not running; start it before probing '{command}' over stdio.",
+            "error": "Container offline",
+        }
+
+    stdin_payload = build_stdio_mcp_probe_stdin()
+    timeout_sec = max(1.0, min(10.0, timeout_ms / 1000.0))
+    try:
+        proc = subprocess.run(
+            ["docker", "exec", "-i", target_container, command, *(args or [])],
+            shell=False,
+            input=stdin_payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            env=env,
+            check=False,
+        )
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        parsed = parse_stdio_mcp_probe_output(proc.stdout or "")
+        if parsed["reachable"]:
+            tools_count = len(parsed["tools"])
+            suffix = f", {tools_count} tools" if tools_count else ""
+            return {
+                "agentId": agent_id,
+                "containerName": target_container,
+                "containerRunning": True,
+                "reachable": True,
+                "latencyMs": latency_ms,
+                "protocolVersion": parsed["protocolVersion"],
+                "serverInfo": parsed["serverInfo"],
+                "tools": parsed["tools"],
+                "toolsError": parsed["toolsError"],
+                "message": f"Stdio handshake succeeded inside {target_container} ({latency_ms}ms{suffix}).",
+                "error": None,
+            }
+        err_text = (proc.stderr or proc.stdout or f"Process exited with code {proc.returncode}").strip()[:240]
+        return {
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "reachable": False,
+            "latencyMs": latency_ms,
+            "protocolVersion": parsed["protocolVersion"],
+            "serverInfo": parsed["serverInfo"],
+            "tools": parsed["tools"],
+            "toolsError": parsed["toolsError"],
+            "message": f"Command '{command}' inside {target_container} did not complete MCP initialize handshake.",
+            "error": err_text,
+        }
+    except subprocess.TimeoutExpired:
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        return {
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "reachable": False,
+            "latencyMs": latency_ms,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "tools": [],
+            "toolsError": "Stdio probe timed out awaiting JSON-RPC response.",
+            "message": f"Timed out running '{command}' inside {target_container} after {timeout_ms}ms.",
+            "error": "Timed out",
+        }
+    except Exception as exc:
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        return {
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "reachable": False,
+            "latencyMs": latency_ms,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "tools": [],
+            "toolsError": None,
+            "message": f"Failed to probe '{command}' inside {target_container}.",
+            "error": str(exc)[:200],
+        }
+
+
 @router.post("/api/mcp/probe")
 async def probe_mcp_endpoint(request: Request) -> Any:
     try:
@@ -597,6 +793,28 @@ async def probe_mcp_endpoint(request: Request) -> Any:
     return {
         "success": True,
         **probe,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+@router.post("/api/mcp/probe-stdio")
+async def probe_mcp_stdio(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok, agent_id, command, args, timeout_ms, error = validate_mcp_stdio_probe_payload(body)
+    if not ok or not agent_id:
+        return JSONResponse(status_code=400, content={"success": False, "error": error or "Invalid request"})
+
+    targets = list(_SUPPORTED_EVEROS_AGENTS) if agent_id == "all" else [agent_id]
+    results = [probe_mcp_stdio_in_container(aid, command, args, timeout_ms) for aid in targets]
+    return {
+        "success": True,
+        "command": command,
+        "args": args,
+        "anyReachable": any(r.get("reachable") for r in results),
+        "results": results,
         "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
     }
 
