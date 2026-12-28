@@ -185,6 +185,42 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Build Hermes Bot Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.hermes
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build ZeroClaw Bot Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.zeroclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build OpenClaw Bot Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.openclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build PicoClaw Bot Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.picoclaw
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release-guard:
     name: Detect release metadata merge
     runs-on: ubuntu-latest
@@ -324,6 +360,10 @@ jobs:
             'ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
             'ghcr[.]io/silverraindog/everos'
             'ghcr[.]io/silverraindog/everos-mcp'
+            'ghcr[.]io/silverraindog/clawdock-hermes-agent'
+            'ghcr[.]io/silverraindog/clawdock-zeroclaw'
+            'ghcr[.]io/silverraindog/clawdock-openclaw'
+            'ghcr[.]io/silverraindog/clawdock-picoclaw'
           )
           for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
             if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
@@ -444,6 +484,127 @@ jobs:
           labels: ${{ steps.everos-mcp-meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Extract Hermes Docker Metadata & OCI Labels
+        id: hermes-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/silverraindog/clawdock-hermes-agent
+          tags: |
+            type=raw,value=${{ env.NEW_VERSION }}
+            type=raw,value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=ClawDock Hermes Agent
+            org.opencontainers.image.description=Hermes Agent with bundled everos-mcp (stdio) for ClawDock
+            org.opencontainers.image.version=${{ env.NEW_VERSION }}
+            org.opencontainers.image.vendor=ClawDock
+
+      - name: Build and Push Hermes Docker Image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.hermes
+          push: true
+          tags: ${{ steps.hermes-meta.outputs.tags }}
+          labels: ${{ steps.hermes-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract ZeroClaw Docker Metadata & OCI Labels
+        id: zeroclaw-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/silverraindog/clawdock-zeroclaw
+          tags: |
+            type=raw,value=${{ env.NEW_VERSION }}
+            type=raw,value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=ClawDock ZeroClaw
+            org.opencontainers.image.description=ZeroClaw with bundled everos-mcp (stdio) for ClawDock
+            org.opencontainers.image.version=${{ env.NEW_VERSION }}
+            org.opencontainers.image.vendor=ClawDock
+
+      - name: Build and Push ZeroClaw Docker Image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.zeroclaw
+          push: true
+          tags: ${{ steps.zeroclaw-meta.outputs.tags }}
+          labels: ${{ steps.zeroclaw-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract OpenClaw Docker Metadata & OCI Labels
+        id: openclaw-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/silverraindog/clawdock-openclaw
+          tags: |
+            type=raw,value=${{ env.NEW_VERSION }}
+            type=raw,value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=ClawDock OpenClaw Gateway
+            org.opencontainers.image.description=OpenClaw Gateway with bundled everos-mcp (stdio) for ClawDock
+            org.opencontainers.image.version=${{ env.NEW_VERSION }}
+            org.opencontainers.image.vendor=ClawDock
+
+      - name: Build and Push OpenClaw Docker Image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.openclaw
+          push: true
+          tags: ${{ steps.openclaw-meta.outputs.tags }}
+          labels: ${{ steps.openclaw-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Extract PicoClaw Docker Metadata & OCI Labels
+        id: picoclaw-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/silverraindog/clawdock-picoclaw
+          tags: |
+            type=raw,value=${{ env.NEW_VERSION }}
+            type=raw,value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{version}},value=v${{ env.NEW_VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' }}
+            type=semver,pattern={{major}},value=v${{ env.NEW_VERSION }},enable=${{ env.IS_PRERELEASE != 'true' && env.SEMVER_MAJOR != '0' }}
+            type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=ClawDock PicoClaw Launcher
+            org.opencontainers.image.description=PicoClaw Launcher with bundled everos-mcp (stdio) for ClawDock
+            org.opencontainers.image.version=${{ env.NEW_VERSION }}
+            org.opencontainers.image.vendor=ClawDock
+
+      - name: Build and Push PicoClaw Docker Image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.picoclaw
+          push: true
+          tags: ${{ steps.picoclaw-meta.outputs.tags }}
+          labels: ${{ steps.picoclaw-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
         uses: peter-evans/create-pull-request@v8
@@ -455,9 +616,13 @@ jobs:
           title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
             Updates the package version and Compose image tags for published images:
-            - `ghcr.io/\({{ env.REPO_LOWER }}:\){{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/everos:\({{ env.NEW_VERSION }}` - `ghcr.io/silverraindog/everos-mcp:\){{ env.NEW_VERSION }}`
-            Agent services pull their official upstream images directly.
+            - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/everos-mcp:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-hermes-agent:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-zeroclaw:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-openclaw:${{ env.NEW_VERSION }}`
+            - `ghcr.io/silverraindog/clawdock-picoclaw:${{ env.NEW_VERSION }}`
             This pull request will be approved and merged after publication.
 
       - name: Push Release Git Tag
@@ -475,6 +640,18 @@ jobs:
           docker buildx imagetools create \
             --tag "ghcr.io/silverraindog/everos-mcp:latest" \
             "ghcr.io/silverraindog/everos-mcp:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-hermes-agent:latest" \
+            "ghcr.io/silverraindog/clawdock-hermes-agent:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-zeroclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-zeroclaw:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-openclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-openclaw:$NEW_VERSION"
+          docker buildx imagetools create \
+            --tag "ghcr.io/silverraindog/clawdock-picoclaw:latest" \
+            "ghcr.io/silverraindog/clawdock-picoclaw:$NEW_VERSION"
 
       - name: Approve and Merge Release Metadata Pull Request
         if: steps.release-pr.outputs.pull-request-number != ''

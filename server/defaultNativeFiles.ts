@@ -118,14 +118,19 @@ storage:
 mcp_servers:
   everos:
     enabled: true
-    transport: "http"
-    url: "http://everos-mcp:8765/mcp"
+    transport: "stdio"
+    command: "everos-mcp"
+    args: []
+    env:
+      EVEROS_BASE_URL: "http://everos:8888"
+      EVEROS_MCP_TRANSPORT: "stdio"
 
 env:
   HERMES_LOG_LEVEL: "INFO"
   PYTHONUNBUFFERED: "1"
   WORKSPACE_ROOT: "/workspace"
-  EVEROS_MCP_URL: "http://everos-mcp:8765/mcp"`
+  EVEROS_BASE_URL: "http://everos:8888"
+  EVEROS_MCP_TRANSPORT: "stdio"`
   },
   'openclaw': {
     fileName: 'openclaw.json',
@@ -148,7 +153,8 @@ env:
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
           "EVEROS_ENDPOINT": "http://everos:8888",
-          "EVEROS_MCP_URL": "http://everos-mcp:8765/mcp",
+          "EVEROS_BASE_URL": "http://everos:8888",
+          "EVEROS_MCP_TRANSPORT": "stdio",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -313,8 +319,13 @@ env:
         "servers": {
           "everos": {
             "enabled": true,
-            "transport": "http",
-            "url": "http://everos-mcp:8765/mcp"
+            "transport": "stdio",
+            "command": "everos-mcp",
+            "args": [],
+            "env": {
+              "EVEROS_BASE_URL": "http://everos:8888",
+              "EVEROS_MCP_TRANSPORT": "stdio"
+            }
           },
           "openclaw-vps": {
             "enabled": true,
@@ -394,7 +405,8 @@ env:
         OPENCLAW_ENABLE_PLUGINS: "true",
         OPENCLAW_PLUGIN_EVEROS: "true",
         EVEROS_ENDPOINT: "http://everos:8888",
-        EVEROS_MCP_URL: "http://everos-mcp:8765/mcp"
+        EVEROS_BASE_URL: "http://everos:8888",
+        EVEROS_MCP_TRANSPORT: "stdio"
       }
     }, null, 2)
   },
@@ -419,7 +431,8 @@ env:
           "OPENCLAW_ENABLE_PLUGINS": "true",
           "OPENCLAW_PLUGIN_EVEROS": "true",
           "EVEROS_ENDPOINT": "http://everos:8888",
-          "EVEROS_MCP_URL": "http://everos-mcp:8765/mcp",
+          "EVEROS_BASE_URL": "http://everos:8888",
+          "EVEROS_MCP_TRANSPORT": "stdio",
           "OPENCLAW_REMOTE_SKILLS_URL": "https://openclawvps.io/skills",
           "OPENCLAW_REMOTE_MCP_URL": "https://openclawvps.io/skills/mcp"
         }
@@ -582,6 +595,16 @@ env:
       },
       "mcp": {
         "servers": {
+          "everos": {
+            "enabled": true,
+            "transport": "stdio",
+            "command": "everos-mcp",
+            "args": [],
+            "env": {
+              "EVEROS_BASE_URL": "http://everos:8888",
+              "EVEROS_MCP_TRANSPORT": "stdio"
+            }
+          },
           "openclaw-vps": {
             "enabled": true,
             "command": "openclaw-mcp-client",
@@ -655,10 +678,16 @@ db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
 
-[mcp_servers.everos]
+[mcp]
 enabled = true
-transport = "http"
-url = "http://everos-mcp:8765/mcp"
+deferred_loading = false
+
+[[mcp.servers]]
+name = "everos"
+transport = "stdio"
+command = "everos-mcp"
+args = []
+env = { EVEROS_BASE_URL = "http://everos:8888", EVEROS_MCP_TRANSPORT = "stdio" }
 
 [channels.telegram.main]
 enabled = true
@@ -715,14 +744,20 @@ quickstart_completed = true`
       },
       tools: {
         skills: { enabled: true },
-        read_file: { enabled: true, mode: "bytes" }
-      },
-      mcp: {
-        servers: {
-          everos: {
-            enabled: true,
-            transport: "http",
-            url: "http://everos-mcp:8765/mcp"
+        read_file: { enabled: true, mode: "bytes" },
+        mcp: {
+          enabled: true,
+          servers: {
+            everos: {
+              enabled: true,
+              transport: "stdio",
+              command: "everos-mcp",
+              args: [],
+              env: {
+                EVEROS_BASE_URL: "http://everos:8888",
+                EVEROS_MCP_TRANSPORT: "stdio"
+              }
+            }
           }
         }
       },

@@ -550,6 +550,20 @@ export const OPENCLAW_V2_CONFIG_DEFAULT = {
       "enabled": true
     }
   },
+  "mcp": {
+    "servers": {
+      "everos": {
+        "enabled": true,
+        "transport": "stdio",
+        "command": "everos-mcp",
+        "args": [],
+        "env": {
+          "EVEROS_BASE_URL": "http://everos:8888",
+          "EVEROS_MCP_TRANSPORT": "stdio"
+        }
+      }
+    }
+  },
   "skills": {
     "entries": {
       "1password": {

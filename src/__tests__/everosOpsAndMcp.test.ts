@@ -352,3 +352,116 @@ describe('EverOS routes: offline zeros, TOML CIDR guard, diff, and restart', () 
     expect(dryRunJson.simulated).toBe(true);
   });
 });
+
+describe('Bot Dockerfiles, Compose builds, and default stdio everos-mcp wiring', () => {
+  const servers: http.Server[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve())))
+    );
+  });
+
+  it('syncs stdio everos-mcp by default when POST /api/mcp/sync-everos is called with no url', async () => {
+    let persisted: Record<string, any> = { configs: {} };
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createMcpRouter({
+        loadPersistence: () => persisted,
+        savePersistence: (next) => {
+          persisted = next;
+        },
+        log: () => {},
+      })
+    );
+    const { server, baseUrl } = await listen(app);
+    servers.push(server);
+
+    const res = await fetch(`${baseUrl}/api/mcp/sync-everos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.transport).toBe('stdio');
+    expect(json.command).toBe('everos-mcp');
+    expect(json.updatedAgents).toEqual(['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']);
+    for (const agentId of json.updatedAgents) {
+      const entry = persisted.configs[agentId].mcpServers.find((s: any) => s.id === 'mcp-everos');
+      expect(entry).toMatchObject({
+        name: 'everos',
+        transport: 'stdio',
+        command: 'everos-mcp',
+        args: [],
+        enabled: true,
+        env: {
+          EVEROS_BASE_URL: 'http://everos:8888',
+          EVEROS_MCP_TRANSPORT: 'stdio',
+        },
+      });
+    }
+  });
+
+  it('bundles EverMind-AI/EverOS plugins/mcp (everos-mcp) with stdio transport in all 4 bot Dockerfiles and entrypoints', () => {
+    const bots = ['hermes', 'openclaw', 'picoclaw', 'zeroclaw'] as const;
+    for (const bot of bots) {
+      const dockerfile = fs.readFileSync(path.resolve(process.cwd(), `docker/Dockerfile.${bot}`), 'utf8');
+      expect(dockerfile).toContain('https://github.com/EverMind-AI/EverOS.git');
+      expect(dockerfile).toContain('git sparse-checkout set plugins/mcp');
+      expect(dockerfile).toContain('/usr/local/bin/everos-mcp');
+      expect(dockerfile).toContain('EVEROS_MCP_TRANSPORT=stdio');
+      expect(dockerfile).toContain('EVEROS_BASE_URL=http://everos:8888');
+      expect(dockerfile).not.toContain('tt-a1i/everos-mcp');
+      expect(dockerfile).not.toContain('EVEROS_MCP_TRANSPORT=http');
+
+      const entrypoint = fs.readFileSync(path.resolve(process.cwd(), `docker/${bot}-entrypoint.sh`), 'utf8');
+      expect(entrypoint).not.toContain('Starting everos-mcp in background');
+    }
+
+    const compose = fs.readFileSync(path.resolve(process.cwd(), 'docker-compose.yml'), 'utf8');
+    const ciWorkflow = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
+    for (const df of ['Dockerfile.hermes', 'Dockerfile.zeroclaw', 'Dockerfile.openclaw', 'Dockerfile.picoclaw']) {
+      expect(compose).toContain(`dockerfile: docker/${df}`);
+      expect(ciWorkflow).toContain(`./docker/${df}`);
+    }
+    for (const repo of [
+      'ghcr.io/silverraindog/clawdock-hermes-agent',
+      'ghcr.io/silverraindog/clawdock-zeroclaw',
+      'ghcr.io/silverraindog/clawdock-openclaw',
+      'ghcr.io/silverraindog/clawdock-picoclaw',
+    ]) {
+      expect(compose).toContain(`${repo}:`);
+      expect(ciWorkflow).toContain(repo);
+    }
+  });
+
+  it('configures stdio everos-mcp in both frontend and backend DEFAULT_NATIVE_FILES across all 4 bots', async () => {
+    const { DEFAULT_NATIVE_FILES: frontendDefaults, INITIAL_MCP_SERVERS } = await import('../data/defaults');
+    const { DEFAULT_NATIVE_FILES: backendDefaults } = await import('../../server/defaultNativeFiles');
+    const { getAgentMcpSchemaSpec, parseAgentMcpFromNative } = await import('../utils/agentMcpSchema');
+
+    const everosCatalog = INITIAL_MCP_SERVERS.find((s) => s.id === 'mcp-everos');
+    expect(everosCatalog).toMatchObject({
+      transport: 'stdio',
+      command: 'everos-mcp',
+      args: [],
+    });
+
+    for (const agentId of ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const) {
+      const spec = getAgentMcpSchemaSpec(agentId)!;
+      for (const sourceDefaults of [frontendDefaults, backendDefaults]) {
+        const parsed = parseAgentMcpFromNative(spec, sourceDefaults[agentId].content);
+        expect(parsed.parseError).toBeUndefined();
+        const everos = parsed.servers.find((s) => s.name === 'everos');
+        expect(everos).toMatchObject({
+          name: 'everos',
+          transport: 'stdio',
+          command: 'everos-mcp',
+          args: [],
+        });
+      }
+    }
+  });
+});
+

@@ -863,20 +863,17 @@ export const INITIAL_MCP_SERVERS: MCPServerConfig[] = [
   {
     id: 'mcp-everos',
     name: 'EverOS Memory Runtime MCP Server',
-    description: 'EverMind AI persistent memory MCP bridge (everos-mcp) exposing HTTP/SSE on port 8765 in front of the core EverOS API at http://everos:8888.',
-    transport: 'http',
-    command: 'uvx',
-    args: ['everos-mcp'],
+    description: 'EverMind AI persistent memory MCP client (everos-mcp) running in-container over stdio in front of the core EverOS API at http://everos:8888.',
+    transport: 'stdio',
+    command: 'everos-mcp',
+    args: [],
     env: {
       EVEROS_BASE_URL: 'http://everos:8888',
-      EVEROS_MCP_TRANSPORT: 'http',
-      EVEROS_MCP_HOST: '0.0.0.0',
-      EVEROS_MCP_PORT: '8765'
+      EVEROS_MCP_TRANSPORT: 'stdio'
     },
-    url: 'http://everos-mcp:8765/mcp',
     enabled: true,
     category: 'Memory',
-    status: 'disconnected',
+    status: 'connected',
     toolsProvided: [
       'everos_store_memory',
       'everos_retrieve_mrag',
@@ -1174,10 +1171,22 @@ storage:
   max_history_turns: 100
   vector_db_url: "http://everos:8888"
 
+mcp_servers:
+  everos:
+    enabled: true
+    transport: "stdio"
+    command: "everos-mcp"
+    args: []
+    env:
+      EVEROS_BASE_URL: "http://everos:8888"
+      EVEROS_MCP_TRANSPORT: "stdio"
+
 env:
   HERMES_LOG_LEVEL: "INFO"
   PYTHONUNBUFFERED: "1"
-  WORKSPACE_ROOT: "/workspace"`
+  WORKSPACE_ROOT: "/workspace"
+  EVEROS_BASE_URL: "http://everos:8888"
+  EVEROS_MCP_TRANSPORT: "stdio"`
   },
   'openclaw': {
     fileName: 'openclaw.json',
@@ -1306,6 +1315,17 @@ db_path = "/data/everos/memories/zeroclaw"
 auto_summarize_interval = 50
 max_history_turns = 40
 
+[mcp]
+enabled = true
+deferred_loading = false
+
+[[mcp.servers]]
+name = "everos"
+transport = "stdio"
+command = "everos-mcp"
+args = []
+env = { EVEROS_BASE_URL = "http://everos:8888", EVEROS_MCP_TRANSPORT = "stdio" }
+
 [channels.telegram.main]
 enabled = true
 bot_token = "env:ZEROCLAW_TELEGRAM_TOKEN"
@@ -1361,7 +1381,22 @@ quickstart_completed = true`
       },
       tools: {
         skills: { enabled: true },
-        read_file: { enabled: true, mode: "bytes" }
+        read_file: { enabled: true, mode: "bytes" },
+        mcp: {
+          enabled: true,
+          servers: {
+            everos: {
+              enabled: true,
+              transport: "stdio",
+              command: "everos-mcp",
+              args: [],
+              env: {
+                EVEROS_BASE_URL: "http://everos:8888",
+                EVEROS_MCP_TRANSPORT: "stdio"
+              }
+            }
+          }
+        }
       },
       heartbeat: {
         enabled: true,

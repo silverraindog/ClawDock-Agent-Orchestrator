@@ -20,6 +20,7 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
   initialUrl = DEFAULT_EVEROS_MCP_URL,
 }) => {
   const [mcpUrl, setMcpUrl] = useState(initialUrl);
+  const [syncTransport, setSyncTransport] = useState<'stdio' | 'http'>('stdio');
   const [isProbing, setIsProbing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [probeResult, setProbeResult] = useState<McpProbeResponse | null>(null);
@@ -54,10 +55,14 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
     setIsSyncing(true);
     setSyncNotice(null);
     try {
+      const payload =
+        syncTransport === 'stdio'
+          ? { transport: 'stdio', command: 'everos-mcp', args: [] }
+          : { transport: 'http', url: mcpUrl.trim() };
       const res = await fetch('/api/mcp/sync-everos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: mcpUrl.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.success === false) {
@@ -66,12 +71,16 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
       }
       setSyncNotice({
         ok: true,
-        text: data?.message || `Synced ${mcpUrl.trim()} to all 4 agents.`,
+        text:
+          data?.message ||
+          (syncTransport === 'stdio'
+            ? 'Synced everos-mcp (stdio) to all 4 agents.'
+            : `Synced ${mcpUrl.trim()} to all 4 agents.`),
       });
     } catch (err: unknown) {
       setSyncNotice({
         ok: false,
-        text: err instanceof Error ? err.message : 'Network error syncing everos-mcp URL.',
+        text: err instanceof Error ? err.message : 'Network error syncing everos-mcp.',
       });
     } finally {
       setIsSyncing(false);
@@ -108,7 +117,7 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
             )}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400">
-            Probes the <code className="font-mono">everos-mcp</code> bridge (<code className="font-mono">/mcp</code> with <code className="font-mono">/sse</code> fallback), inspects advertised <code className="font-mono">tools/list</code> schemas, and syncs the endpoint URL to all 4 agents.
+            All 4 bots bundle <code className="font-mono">everos-mcp</code> for in-container <code className="font-mono">stdio</code> transport pointing at <code className="font-mono">http://everos:8888</code>; optionally probe or sync an HTTP bridge endpoint below.
           </p>
         </div>
 
@@ -127,7 +136,7 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
             type="button"
             id="everos-mcp-sync-all-btn"
             onClick={() => void handleSyncAllAgents()}
-            disabled={isSyncing || !mcpUrl.trim()}
+            disabled={isSyncing || (syncTransport === 'http' && !mcpUrl.trim())}
             className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             {isSyncing ? (
@@ -140,18 +149,34 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
         </div>
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="everos-mcp-url-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-          EverOS-MCP Endpoint URL
-        </label>
-        <input
-          id="everos-mcp-url-input"
-          type="text"
-          value={mcpUrl}
-          onChange={(e) => setMcpUrl(e.target.value)}
-          placeholder="http://everos-mcp:8765/mcp"
-          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-mono"
-        />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="space-y-1.5">
+          <label htmlFor="everos-mcp-sync-transport" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Bot Sync Transport
+          </label>
+          <select
+            id="everos-mcp-sync-transport"
+            value={syncTransport}
+            onChange={(e) => setSyncTransport(e.target.value === 'http' ? 'http' : 'stdio')}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-mono"
+          >
+            <option value="stdio">stdio (everos-mcp in-container)</option>
+            <option value="http">http (remote MCP URL)</option>
+          </select>
+        </div>
+        <div className="space-y-1.5 md:col-span-2">
+          <label htmlFor="everos-mcp-url-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Optional HTTP Bridge Probe / URL
+          </label>
+          <input
+            id="everos-mcp-url-input"
+            type="text"
+            value={mcpUrl}
+            onChange={(e) => setMcpUrl(e.target.value)}
+            placeholder="http://everos-mcp:8765/mcp"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-mono"
+          />
+        </div>
       </div>
 
       {errorMsg && (

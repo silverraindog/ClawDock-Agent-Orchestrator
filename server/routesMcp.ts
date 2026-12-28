@@ -541,6 +541,24 @@ function buildEverosMcpEntry(url: string): Record<string, any> {
   };
 }
 
+function buildEverosStdioMcpEntry(command = 'everos-mcp', args: string[] = []): Record<string, any> {
+  const baseUrl = (process.env.EVEROS_BASE_URL || process.env.EVEROS_URL || 'http://everos:8888').trim() || 'http://everos:8888';
+  return {
+    id: 'mcp-everos',
+    name: 'everos',
+    description: 'Shared EverOS persistent memory & hybrid mRAG tools via in-container stdio everos-mcp.',
+    transport: 'stdio',
+    command,
+    args,
+    env: {
+      EVEROS_BASE_URL: baseUrl,
+      EVEROS_MCP_TRANSPORT: 'stdio',
+    },
+    enabled: true,
+    category: 'Memory & Knowledge',
+  };
+}
+
 function upsertEverosMcpServer(list: Record<string, any>[], entry: Record<string, any>): Record<string, any>[] {
   const next = list.filter(
     (item) =>
@@ -643,10 +661,62 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
 
   router.post('/api/mcp/sync-everos', (req, res) => {
     const body = isPlainRecord(req.body) ? req.body : {};
-    const rawUrl =
-      typeof body.url === 'string' && body.url.trim()
-        ? body.url.trim()
-        : (process.env.EVEROS_MCP_URL || DEFAULT_EVEROS_MCP_URL).trim();
+    const explicitUrl = typeof body.url === 'string' ? body.url.trim() : '';
+    const requestedTransport =
+      typeof body.transport === 'string' && body.transport.trim()
+        ? body.transport.trim().toLowerCase()
+        : explicitUrl
+          ? 'http'
+          : (process.env.EVEROS_MCP_TRANSPORT || 'stdio').trim().toLowerCase();
+
+    if (requestedTransport === 'stdio') {
+      const command =
+        typeof body.command === 'string' && body.command.trim() ? body.command.trim() : 'everos-mcp';
+      if (!/^[a-zA-Z0-9._:/-]+$/.test(command)) {
+        return res.status(400).json({ success: false, error: 'Invalid stdio command.' });
+      }
+      const args = Array.isArray(body.args)
+        ? body.args.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+      try {
+        const persistence = deps.loadPersistence();
+        if (!isPlainRecord(persistence.configs)) {
+          persistence.configs = {};
+        }
+        const entry = buildEverosStdioMcpEntry(command, args);
+        const updatedAgents: string[] = [];
+
+        for (const agentId of SUPPORTED_EVEROS_AGENTS) {
+          if (!isPlainRecord(persistence.configs[agentId])) {
+            persistence.configs[agentId] = { mcpServers: [] };
+          }
+          const existing = Array.isArray(persistence.configs[agentId].mcpServers)
+            ? (persistence.configs[agentId].mcpServers as Record<string, any>[])
+            : [];
+          persistence.configs[agentId].mcpServers = upsertEverosMcpServer(existing, {
+            ...entry,
+            args: [...entry.args],
+            env: { ...entry.env },
+          });
+          updatedAgents.push(agentId);
+        }
+
+        deps.savePersistence(persistence, 'mcp_sync_everos_all');
+        deps.log('INFO', 'mcp-orchestrator', `Synced everos-mcp (stdio: ${command}) to ${updatedAgents.length} agents`);
+        return res.json({
+          success: true,
+          transport: 'stdio',
+          command,
+          args,
+          updatedAgents,
+          message: `Synced everos-mcp (stdio: ${command}) to ${updatedAgents.join(', ')}.`,
+        });
+      } catch (err: any) {
+        return res.status(500).json({ success: false, error: err?.message || 'Failed to sync everos-mcp stdio config.' });
+      }
+    }
+
+    const rawUrl = explicitUrl || (process.env.EVEROS_MCP_URL || DEFAULT_EVEROS_MCP_URL).trim();
 
     const check = validateMcpProbeUrl(rawUrl);
     if (!check.ok && 'error' in check) {

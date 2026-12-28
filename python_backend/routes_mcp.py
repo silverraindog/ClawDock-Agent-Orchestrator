@@ -545,6 +545,24 @@ def _build_everos_mcp_entry(url: str) -> Dict[str, Any]:
     }
 
 
+def _build_everos_stdio_mcp_entry(command: str = "everos-mcp", args: Optional[List[str]] = None) -> Dict[str, Any]:
+    base_url = (os.environ.get("EVEROS_BASE_URL") or os.environ.get("EVEROS_URL") or "http://everos:8888").strip() or "http://everos:8888"
+    return {
+        "id": "mcp-everos",
+        "name": "everos",
+        "description": "Shared EverOS persistent memory & hybrid mRAG tools via in-container stdio everos-mcp.",
+        "transport": "stdio",
+        "command": command,
+        "args": list(args or []),
+        "env": {
+            "EVEROS_BASE_URL": base_url,
+            "EVEROS_MCP_TRANSPORT": "stdio",
+        },
+        "enabled": True,
+        "category": "Memory & Knowledge",
+    }
+
+
 def _upsert_everos_mcp_server(items: List[Any], entry: Dict[str, Any]) -> List[Any]:
     filtered = [
         item
@@ -592,7 +610,44 @@ async def sync_everos_mcp_to_all_agents(request: Request) -> Any:
     if not isinstance(body, dict):
         body = {}
 
-    raw_url = body.get("url").strip() if isinstance(body.get("url"), str) and body.get("url").strip() else os.environ.get("EVEROS_MCP_URL", _DEFAULT_EVEROS_MCP_URL).strip()
+    explicit_url = body.get("url").strip() if isinstance(body.get("url"), str) else ""
+    raw_transport = body.get("transport").strip().lower() if isinstance(body.get("transport"), str) and body.get("transport").strip() else (
+        "http" if explicit_url else os.environ.get("EVEROS_MCP_TRANSPORT", "stdio").strip().lower()
+    )
+
+    if raw_transport == "stdio":
+        command = body.get("command").strip() if isinstance(body.get("command"), str) and body.get("command").strip() else "everos-mcp"
+        if not re.match(r"^[a-zA-Z0-9._:/-]+$", command):
+            return JSONResponse(status_code=400, content={"success": False, "error": "Invalid stdio command."})
+        raw_args = body.get("args")
+        args = [item.strip() for item in raw_args if isinstance(item, str) and item.strip()] if isinstance(raw_args, list) else []
+        try:
+            persistence = _load_persistence(request)
+            if not isinstance(persistence.get("configs"), dict):
+                persistence["configs"] = {}
+            entry = _build_everos_stdio_mcp_entry(command, args)
+            updated_agents: List[str] = []
+            for agent_id in _SUPPORTED_EVEROS_AGENTS:
+                if not isinstance(persistence["configs"].get(agent_id), dict):
+                    persistence["configs"][agent_id] = {"mcpServers": []}
+                existing = persistence["configs"][agent_id].get("mcpServers")
+                existing_list = existing if isinstance(existing, list) else []
+                entry_copy = {**entry, "args": list(entry["args"]), "env": dict(entry["env"])}
+                persistence["configs"][agent_id]["mcpServers"] = _upsert_everos_mcp_server(existing_list, entry_copy)
+                updated_agents.append(agent_id)
+            _save_persistence(request, persistence, "mcp_sync_everos_all")
+            return {
+                "success": True,
+                "transport": "stdio",
+                "command": command,
+                "args": args,
+                "updatedAgents": updated_agents,
+                "message": f"Synced everos-mcp (stdio: {command}) to {', '.join(updated_agents)}.",
+            }
+        except Exception as exc:
+            return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
+
+    raw_url = explicit_url or os.environ.get("EVEROS_MCP_URL", _DEFAULT_EVEROS_MCP_URL).strip()
     ok, error = _validate_mcp_probe_url(raw_url)
     if not ok:
         return JSONResponse(status_code=400, content={"success": False, "error": error})

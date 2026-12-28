@@ -143,6 +143,15 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(compose["services"]["everos-mcp"]["image"],
                          f"ghcr.io/silverraindog/everos-mcp:{version}")
 
+        expected_agents = {
+            "hermes": ("ghcr.io/silverraindog/clawdock-hermes-agent", "docker/Dockerfile.hermes"),
+            "zeroclaw": ("ghcr.io/silverraindog/clawdock-zeroclaw", "docker/Dockerfile.zeroclaw"),
+            "openclaw": ("ghcr.io/silverraindog/clawdock-openclaw", "docker/Dockerfile.openclaw"),
+            "picoclaw-launcher": ("ghcr.io/silverraindog/clawdock-picoclaw", "docker/Dockerfile.picoclaw"),
+        }
+        for agent, (image_repo, _) in expected_agents.items():
+            self.assertEqual(compose["services"][agent]["image"], f"{image_repo}:{version}")
+
         versioning = next(step for step in self.steps if step.get("id") == "versioning")["run"]
         script = versioning[versioning.index("IMAGE_PATTERNS="):versioning.index("git add package.json")]
         original = (ROOT / "docker-compose.yml").read_text()
@@ -164,16 +173,10 @@ class ReleaseMetadataTests(unittest.TestCase):
                              "ghcr.io/silverraindog/everos:1.2.3")
             self.assertEqual(updated["services"]["everos-mcp"]["image"],
                              "ghcr.io/silverraindog/everos-mcp:1.2.3")
-            self.assertEqual(updated["services"]["hermes"]["image"],
-                             "nousresearch/hermes-agent:latest")
-            self.assertEqual(updated["services"]["zeroclaw"]["image"],
-                             "ghcr.io/zeroclaw-labs/zeroclaw:debian")
-            self.assertEqual(updated["services"]["openclaw"]["image"],
-                             "ghcr.io/openclaw/openclaw:latest")
-            self.assertEqual(updated["services"]["picoclaw-launcher"]["image"],
-                             "sipeed/picoclaw:v0.3.1")
-            for agent in ("hermes", "zeroclaw", "openclaw", "picoclaw-launcher"):
-                self.assertNotIn("build", updated["services"][agent])
+            for agent, (image_repo, dockerfile) in expected_agents.items():
+                self.assertEqual(updated["services"][agent]["image"], f"{image_repo}:1.2.3")
+                self.assertEqual(updated["services"][agent]["build"]["dockerfile"], dockerfile)
+                self.assertIn("EVEROS_MCP_TRANSPORT=stdio", updated["services"][agent]["environment"])
 
             for invalid in (
                 original.replace("ghcr.io/silverraindog/everos:", "ghcr.io/silverraindog/missing:"),

@@ -1,35 +1,46 @@
+# Hermes Agent with bundled EverOS MCP client (EverMind-AI/EverOS plugins/mcp) for stdio transport
+ARG EVEROS_REF=main
+
+FROM python:3.12-slim AS everos-mcp-source
+ARG EVEROS_REF=main
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /repo
+RUN git clone --depth 1 --branch "${EVEROS_REF}" --filter=blob:none --sparse \
+    https://github.com/EverMind-AI/EverOS.git . \
+    && git sparse-checkout set plugins/mcp
+
 FROM nousresearch/hermes-agent:latest
 
 USER root
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+COPY --from=everos-mcp-source /repo/plugins/mcp /opt/everos-mcp-src
 
 RUN if command -v apk >/dev/null 2>&1; then \
-        apk update && apk add --no-cache python3 py3-pip git curl ca-certificates bash; \
+        apk update && apk add --no-cache python3 ca-certificates bash; \
     elif command -v apt-get >/dev/null 2>&1; then \
         apt-get update && apt-get install -y --no-install-recommends \
-            python3 \
-            python3-pip \
-            git \
-            curl \
             ca-certificates \
             bash \
         && rm -rf /var/lib/apt/lists/*; \
-    fi
-
-WORKDIR /tmp/everos-mcp
-RUN git clone https://github.com/tt-a1i/everos-mcp.git . && uv sync --group dev
-
-RUN mkdir -p /usr/local/bin && \
-    echo '#!/bin/sh' > /usr/local/bin/everos-mcp && \
-    echo 'exec uv run --directory /tmp/everos-mcp evermemos-mcp "$@"' >> /usr/local/bin/everos-mcp && \
-    chmod +x /usr/local/bin/everos-mcp
+    fi \
+    && mkdir -p /opt/everos-mcp \
+    && (UV_PYTHON_INSTALL_DIR=/opt/everos-mcp/python uv venv --python 3.12 --managed-python /opt/everos-mcp/.venv || uv venv /opt/everos-mcp/.venv) \
+    && if [ -f /opt/everos-mcp-src/uv.lock ]; then \
+        uv export --directory /opt/everos-mcp-src --frozen --no-dev --no-emit-project -o /tmp/everos-requirements.txt \
+        && uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache -r /tmp/everos-requirements.txt /opt/everos-mcp-src \
+        && rm -f /tmp/everos-requirements.txt; \
+    else \
+        uv pip install --python /opt/everos-mcp/.venv/bin/python --no-cache /opt/everos-mcp-src; \
+    fi \
+    && ln -sf /opt/everos-mcp/.venv/bin/everos-mcp /usr/local/bin/everos-mcp \
+    && chmod -R a+rX /opt/everos-mcp \
+    && rm -rf /opt/everos-mcp-src
 
 ENV EVEROS_BASE_URL=http://everos:8888 \
-    EVEROS_MCP_TRANSPORT=http \
-    EVEROS_MCP_HOST=0.0.0.0 \
-    EVEROS_MCP_PORT=8765 \
-    EVEROS_MCP_URL=http://127.0.0.1:8765/mcp
-
-RUN mkdir -p /etc/cont-init.d && \
-    printf '#!/bin/sh\nif ! ps -ef 2>/dev/null | grep -E "everos-mcp|everos_mcp" | grep -v grep >/dev/null 2>&1; then\n    (everos-mcp || python3 -m everos_mcp || true) >/tmp/everos-mcp.log 2>&1 &\nfi\nexit 0\n' > /etc/cont-init.d/99-everos-mcp.sh && \
-    chmod +x /etc/cont-init.d/99-everos-mcp.sh
+    EVEROS_MCP_TRANSPORT=stdio \
+    PATH="/usr/local/bin:${PATH}"
