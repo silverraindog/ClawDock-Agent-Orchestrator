@@ -41,6 +41,7 @@ import { EverOSGatewayLogViewer } from './everos/EverOSGatewayLogViewer';
 import { EverOSHeroBanner } from './everos/EverOSHeroBanner';
 import { EverOSMemoryBankView } from './everos/EverOSMemoryBankView';
 import { EverOSMcpInspectorCard } from './everos/EverOSMcpInspectorCard';
+import { EverOSMcpLiveMonitorCard } from './everos/EverOSMcpLiveMonitorCard';
 
 interface EverOSTabProps {
   onOpenAgentConfig?: (agentId: AgentId) => void;
@@ -694,6 +695,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       {/* ==================================================================== */}
       {activeSubTab === 'gateway' && (
         <div className="space-y-6">
+          <EverOSMcpLiveMonitorCard />
           <EverOSMcpInspectorCard />
           <EverOSHealthVerificationWidget
             serverUrl={config.serverUrl}

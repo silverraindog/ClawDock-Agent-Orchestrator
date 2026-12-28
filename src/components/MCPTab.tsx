@@ -3,6 +3,7 @@ import { ConfigureServerModal, AddCustomServerModal } from './mcp/MCPServerModal
 import { MCPInstalledServersView } from './mcp/MCPInstalledServersView';
 import { MCPImportJsonPanel } from './mcp/MCPImportJsonPanel';
 import { MCPCatalogView } from './mcp/MCPCatalogView';
+import { MCPToolSchemaInspectorView } from './mcp/MCPToolSchemaInspectorView';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { 
   Server, 
@@ -61,8 +62,8 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   isSyncingRemote = false,
   selectedAgentId = 'hermes-agent'
 }) => {
-  // Source selector: 'installed' (Primary: mcpServers) | 'catalog' (Secondary: mcpservers.org) | 'import' (JSON)
-  const [sourceMode, setSourceMode] = useState<'catalog' | 'installed' | 'import'>('catalog');
+  // Source selector: 'installed' | 'catalog' | 'import' | 'inspector'
+  const [sourceMode, setSourceMode] = useState<'catalog' | 'installed' | 'import' | 'inspector'>('catalog');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedCapability, setSelectedCapability] = useState<string>('All');
@@ -619,7 +620,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               <button
                 id="mcp-source-import"
                 onClick={() => setSourceMode('import')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium transition-all ${
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-medium transition-all ${
                   sourceMode === 'import'
                     ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -628,6 +629,21 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               >
                 <Code2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>Import JSON</span>
+              </button>
+
+              {/* Tool Schema Inspector & Test Runner */}
+              <button
+                id="mcp-source-inspector"
+                onClick={() => setSourceMode('inspector')}
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
+                  sourceMode === 'inspector'
+                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+                title="Interactive tool schema inspector and test runner against containers"
+              >
+                <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Tool Inspector</span>
               </button>
             </div>
 
@@ -802,6 +818,17 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               setJsonError(null);
             }}
             onExecuteImport={handleExecuteImport}
+          />
+        )}
+
+        {/* ========================================================================= */}
+        {/* SOURCE 4: TOOL SCHEMA INSPECTOR & RUNNER                                  */}
+        {/* ========================================================================= */}
+        {sourceMode === 'inspector' && (
+          <MCPToolSchemaInspectorView
+            mcpServers={mcpServers}
+            catalogServers={catalogServers}
+            selectedAgentId={selectedAgentId}
           />
         )}
       </div>
