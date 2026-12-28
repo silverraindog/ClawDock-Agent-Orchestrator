@@ -181,6 +181,7 @@ services:
       - HERMES_UID=${HERMES_UID:-1000}
       - HERMES_GID=${HERMES_GID:-1000}
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_USER_ID=hermes
       - EVEROS_MCP_TRANSPORT=stdio
     ports:
       - "0.0.0.0:8000:8642"
@@ -212,6 +213,7 @@ services:
       - SHELL=/bin/bash
       - PATH=/home/zeroclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_USER_ID=zeroclaw
       - EVEROS_MCP_TRANSPORT=stdio
     networks: [claw-network]
     extra_hosts:
@@ -254,6 +256,7 @@ services:
       - PATH=/home/openclaw/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       - OPENCLAW_CONFIG_PATH=/home/openclaw/openclaw.json
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_USER_ID=openclaw
       - EVEROS_MCP_TRANSPORT=stdio
       - OPENCLAW_GATEWAY_TOKEN=clawdock-dev-token
     extra_hosts:
@@ -282,6 +285,7 @@ services:
     environment:
       - HOME=/home/picoclaw
       - EVEROS_BASE_URL=http://everos:8888
+      - EVEROS_USER_ID=picoclaw
       - EVEROS_MCP_TRANSPORT=stdio
     extra_hosts:
       - "host.docker.internal:host-gateway"
