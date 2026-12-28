@@ -16,9 +16,9 @@ COPY package.json package-lock.json* ./
 
 # Install frontend build dependencies reproducibly and clear npm cache
 RUN if [ -f package-lock.json ]; then \
-        npm ci --include=optional --legacy-peer-deps; \
+        npm ci --omit=optional --legacy-peer-deps; \
     else \
-        npm install --legacy-peer-deps; \
+        npm install --omit=optional --legacy-peer-deps; \
     fi \
     && npm cache clean --force
 

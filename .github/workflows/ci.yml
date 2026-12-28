@@ -101,7 +101,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci --include=optional --legacy-peer-deps
+        run: npm ci --omit=optional --legacy-peer-deps
 
       - name: Run Type Check & Linter
         run: npm run lint
