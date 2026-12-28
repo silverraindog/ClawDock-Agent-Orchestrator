@@ -45,8 +45,12 @@ jobs:
 
       - name: Sync package-lock.json with package.json
         run: |
-          npm install --package-lock-only --include=optional --legacy-peer-deps
-          npm ci --dry-run --include=optional --legacy-peer-deps
+          if ! npm ci --dry-run --include=optional --legacy-peer-deps; then
+            echo "package-lock.json is out of sync with npm $(npm -v); regenerating cleanly..."
+            rm -f package-lock.json
+            npm install --package-lock-only --include=optional --legacy-peer-deps
+            npm ci --dry-run --include=optional --legacy-peer-deps
+          fi
 
       - name: Sync Dockerfile and docker-compose.yml versions with package.json
         run: |
