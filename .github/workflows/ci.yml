@@ -59,7 +59,8 @@ jobs:
       github.ref != 'refs/heads/main' &&
       github.ref != 'refs/heads/master' &&
       github.ref != 'refs/heads/ai-studio-sync' &&
-      !startsWith(github.ref, 'refs/heads/automation/release-version-')
+      !startsWith(github.ref, 'refs/heads/automation/release-version-') &&
+      !startsWith(github.ref, 'refs/heads/automation/sync-files-')
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
@@ -260,7 +261,7 @@ jobs:
 
           MATCHES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/pulls" |
             jq -s --arg repo "$GITHUB_REPOSITORY" --arg branch "$RELEASE_BRANCH" \
-              '[.[][] | select(.merged_at != null and .head.repo.full_name == $repo and .base.ref == $branch and .head.ref == ("automation/release-version-" + $branch))] | length')
+              '[.[][] | select(.merged_at != null and .head.repo.full_name == $repo and .base.ref == $branch and (.head.ref == ("automation/release-version-" + $branch) or .head.ref == ("automation/sync-files-" + $branch)))] | length')
           METADATA_ONLY=true
           if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
             METADATA_ONLY=false

@@ -1,0 +1,127 @@
+name: Sync Lockfile & Version Metadata
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-files-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Sync package-lock.json & Version Tags
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        !startsWith(github.ref, 'refs/heads/automation/release-version-') &&
+        !startsWith(github.ref, 'refs/heads/automation/sync-files-') &&
+        !contains(github.event.head_commit.message, '[skip ci]') &&
+        github.actor != 'github-actions[bot]'
+      )
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Sync package-lock.json with package.json
+        run: |
+          npm install --package-lock-only --include=optional --legacy-peer-deps
+          npm ci --dry-run --include=optional --legacy-peer-deps
+
+      - name: Sync Dockerfile and docker-compose.yml versions with package.json
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ -z "$PKG_VERSION" ]; then
+            echo "Could not read version from package.json" >&2
+            exit 1
+          fi
+          echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+
+          if grep -qE '^[[:space:]]*LABEL[[:space:]]+version="' Dockerfile; then
+            sed -i -E "s|^([[:space:]]*LABEL[[:space:]]+version=\")[^\"]*(\".*)$|\1${PKG_VERSION}\2|" Dockerfile
+          fi
+
+          IMAGE_PATTERNS=(
+            'ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
+            'ghcr[.]io/silverraindog/everos'
+            'ghcr[.]io/silverraindog/everos-mcp'
+            'ghcr[.]io/silverraindog/clawdock-hermes-agent'
+            'ghcr[.]io/silverraindog/clawdock-zeroclaw'
+            'ghcr[.]io/silverraindog/clawdock-openclaw'
+            'ghcr[.]io/silverraindog/clawdock-picoclaw'
+          )
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            MATCH_COUNT=$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)
+            if [ "$MATCH_COUNT" -ne 1 ]; then
+              echo "Expected exactly one image matching ${IMAGE_PATTERN} in docker-compose.yml, found ${MATCH_COUNT}" >&2
+              exit 1
+            fi
+          done
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${PKG_VERSION}|" docker-compose.yml
+          done
+
+      - name: Check for Sync Changes
+        id: changes
+        run: |
+          if git diff --quiet -- package-lock.json Dockerfile docker-compose.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "All files are already in sync with package.json (${PKG_VERSION})."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- package-lock.json Dockerfile docker-compose.yml
+          fi
+
+      - name: Commit & Push Synced Files (non-protected branches)
+        if: >-
+          steps.changes.outputs.changed == 'true' &&
+          github.ref != 'refs/heads/main' &&
+          github.ref != 'refs/heads/master'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json Dockerfile docker-compose.yml
+          git commit -m "chore: sync lockfile and version metadata (${PKG_VERSION}) [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}"
+
+      - name: Create or Update Sync Pull Request (main/master)
+        if: >-
+          steps.changes.outputs.changed == 'true' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/sync-files-${{ github.ref_name }}
+          base: ${{ github.ref_name }}
+          delete-branch: true
+          commit-message: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }}) [skip ci]"
+          title: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }})"
+          body: |
+            Automated sync generated when `package.json`, `package-lock.json`, `Dockerfile`, or `docker-compose.yml` changed:
+            - Regenerated `package-lock.json` under Node 24 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`.
+            - Synced `Dockerfile` `LABEL version` to `${{ env.PKG_VERSION }}`.
+            - Synced all 7 GHCR image tags in `docker-compose.yml` to `:${{ env.PKG_VERSION }}`.
+          add-paths: |
+            package-lock.json
+            Dockerfile
+            docker-compose.yml
