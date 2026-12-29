@@ -11,32 +11,26 @@ FROM node:24-bookworm-slim AS frontend-builder
 
 WORKDIR /app
 
-# Install build tools and python3 for optional native modules (Rollup linux-x64-gnu, etc.)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 \
-    make \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
-
 # Copy package manifests first for clean dependency layer caching
 COPY package.json package-lock.json* ./
 
-# Install frontend build dependencies reproducibly and clear npm cache
+# Install frontend build dependencies reproducibly (skipping unrelated install scripts
+# like macOS/iOS-only appium-ios-tuntap while keeping optional prebuilt Rollup/esbuild binaries)
 RUN set -eu; \
     if [ -f package-lock.json ]; then \
-        if npm ci --include=optional --legacy-peer-deps >/tmp/npm-ci.log 2>&1; then \
+        if npm ci --include=optional --legacy-peer-deps --ignore-scripts >/tmp/npm-ci.log 2>&1; then \
             cat /tmp/npm-ci.log; \
         elif grep -qE 'code EUSAGE|must be in sync|are in sync|from lock file' /tmp/npm-ci.log; then \
             cat /tmp/npm-ci.log >&2; \
             echo "WARNING: package-lock.json is out of sync with npm $(npm -v); falling back to npm install"; \
-            npm install --include=optional --legacy-peer-deps; \
+            npm install --include=optional --legacy-peer-deps --ignore-scripts; \
         else \
             cat /tmp/npm-ci.log >&2; \
             exit 1; \
         fi; \
         rm -f /tmp/npm-ci.log; \
     else \
-        npm install --include=optional --legacy-peer-deps; \
+        npm install --include=optional --legacy-peer-deps --ignore-scripts; \
     fi; \
     npm cache clean --force
 
