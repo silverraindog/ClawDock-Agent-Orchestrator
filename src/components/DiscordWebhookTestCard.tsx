@@ -15,6 +15,7 @@ import {
   type DiscordWebhookLivenessState,
 } from '../utils/apiBridge';
 import { DiscordWebhookStatusBadge } from './DiscordWebhookStatusBadge';
+import { apiFetch } from '../utils/api/core';
 
 const CLIENT_DISCORD_WEBHOOK_RE =
   /^https:\/\/(discord\.com|ptb\.discord\.com|canary\.discord\.com|discordapp\.com)\/api\/(?:v\d{1,2}\/)?webhooks\/\d{15,22}\/[A-Za-z0-9._-]{20,120}\/?$/i;
@@ -337,7 +338,7 @@ export const DiscordWebhookTestCard: React.FC<DiscordWebhookTestCardProps> = ({
     setFeedback(null);
     const startedAt = Date.now();
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-webhook`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-webhook`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

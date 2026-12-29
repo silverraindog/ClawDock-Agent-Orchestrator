@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import {
   AlertCircle,
   Check,
@@ -101,7 +102,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
           : [primaryFileId];
       let snap: EnvSnapshot | null = null;
       for (const candidate of candidates) {
-        const res = await fetch(`/api/env-files/${encodeURIComponent(candidate)}?reveal=false`, {
+        const res = await apiFetch(`/api/env-files/${encodeURIComponent(candidate)}?reveal=false`, {
           cache: 'no-store',
         });
         const ct = res.headers.get('content-type') || '';
@@ -251,7 +252,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
   };
 
   const writeEnvFile = async (fileId: string, upserts: Array<{ key: string; value: string; enabled: boolean }>) => {
-    const snapRes = await fetch(`/api/env-files/${encodeURIComponent(fileId)}?reveal=false`, {
+    const snapRes = await apiFetch(`/api/env-files/${encodeURIComponent(fileId)}?reveal=false`, {
       cache: 'no-store',
     });
     const snapCt = snapRes.headers.get('content-type') || '';
@@ -263,7 +264,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
       throw new Error(snapData?.detail || snapData?.error || `Failed to read ${fileId}.`);
     }
 
-    const saveRes = await fetch(`/api/env-files/${encodeURIComponent(fileId)}`, {
+    const saveRes = await apiFetch(`/api/env-files/${encodeURIComponent(fileId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -322,7 +323,7 @@ export const HermesDiscordSetup: React.FC<HermesDiscordSetupProps> = ({
 
       if (andRecreate) {
         setRecreating(true);
-        const recRes = await fetch(`/api/env-files/${encodeURIComponent(writtenIds[0])}/recreate`, {
+        const recRes = await apiFetch(`/api/env-files/${encodeURIComponent(writtenIds[0])}/recreate`, {
           method: 'POST',
         });
         const recData = await recRes.json().catch(() => ({}));

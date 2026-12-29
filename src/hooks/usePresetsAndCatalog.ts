@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { DEFAULT_CONFIGS, INITIAL_MCP_SERVERS, INITIAL_SKILLS } from '../data/defaults';
 import {
+  apiFetch,
   fetchOpenClawSkillsSync,
   getLocalPresets,
   installSkillForAgent,
@@ -207,7 +208,7 @@ export function usePresetsAndCatalog({
 
       setMcpServers((prev) => prev.map((m) => (m.id === serverId ? { ...m, status: 'testing' } : m)));
       try {
-        const res = await fetch('/api/mcp/probe', {
+        const res = await apiFetch('/api/mcp/probe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: target.url }),

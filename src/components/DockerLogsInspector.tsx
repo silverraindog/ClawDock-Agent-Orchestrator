@@ -23,6 +23,7 @@ import {
 import { AgentId } from '../types';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 
 interface DockerLogsInspectorProps {
   agentId: AgentId;
@@ -76,7 +77,7 @@ export const DockerLogsInspector: React.FC<DockerLogsInspectorProps> = ({
     const start = performance.now();
     try {
       const timestamp = Date.now();
-      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=100&t=${timestamp}`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=100&t=${timestamp}`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });

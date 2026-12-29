@@ -1,4 +1,4 @@
-import { getApiAuthHeaders } from './core';
+import { apiFetch } from './core';
 
 export type AuditCategory = 'config' | 'container' | 'gateway' | 'env' | 'skills' | 'security' | 'system';
 export type AuditOutcome = 'success' | 'rejected' | 'error';
@@ -47,7 +47,7 @@ export async function fetchAuditLogs(options?: {
   }
   const qs = params.toString();
   try {
-    const res = await fetch(`/api/audit-logs${qs ? `?${qs}` : ''}`, {
+    const res = await apiFetch(`/api/audit-logs${qs ? `?${qs}` : ''}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
@@ -70,11 +70,10 @@ export async function fetchAuditLogs(options?: {
 
 export async function clearAuditLogs(): Promise<{ success: boolean; error?: string }> {
   try {
-    const res = await fetch('/api/audit-logs', {
+    const res = await apiFetch('/api/audit-logs', {
       method: 'DELETE',
       headers: {
         Accept: 'application/json',
-        ...getApiAuthHeaders(),
       },
     });
     const data = await res.json().catch(() => ({}));

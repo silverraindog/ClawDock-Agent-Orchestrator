@@ -1,5 +1,5 @@
 import type { AgentId, StorageConfig } from '../../types';
-import { getApiAuthHeaders } from './core';
+import { apiFetch } from './core';
 
 export interface MemoryBackendDefinition {
   label: string;
@@ -80,7 +80,7 @@ export interface AutoConfigureEverosResponse {
 
 export async function fetchMemoryBackendState(): Promise<MemoryBackendOverviewResponse | null> {
   try {
-    const res = await fetch('/api/memory-backend', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/memory-backend', { headers: { Accept: 'application/json' } });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -92,9 +92,9 @@ export async function autoConfigureEverosMemory(
   options?: { agentId?: AgentId; serverUrl?: string }
 ): Promise<AutoConfigureEverosResponse> {
   try {
-    const res = await fetch('/api/memory-backend/auto-configure-everos', {
+    const res = await apiFetch('/api/memory-backend/auto-configure-everos', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(options || {}),
     });
     const data = await res.json().catch(() => ({}));
@@ -122,9 +122,9 @@ export async function saveMemoryBackendConfig(
   applyToAll: boolean = false
 ): Promise<MemoryBackendSaveResponse> {
   try {
-    const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}`, {
+    const res = await apiFetch(`/api/memory-backend/${encodeURIComponent(agentId)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ storage, applyToAll }),
     });
     const data = await res.json().catch(() => ({}));
@@ -152,9 +152,9 @@ export async function testMemoryBackendConnection(
   storage: Partial<StorageConfig>
 ): Promise<MemoryBackendTestResponse> {
   try {
-    const res = await fetch(`/api/memory-backend/${encodeURIComponent(agentId)}/test`, {
+    const res = await apiFetch(`/api/memory-backend/${encodeURIComponent(agentId)}/test`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ storage }),
     });
     const data = await res.json().catch(() => ({}));

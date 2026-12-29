@@ -207,6 +207,31 @@ class TestZeroClawV4Config(unittest.TestCase):
         self.assertEqual(parsed["schema_version"], 4)
         self.assertEqual(parsed["memory"]["backend"], "everos")
         self.assertEqual(parsed["memory"]["plugins"]["everos"]["api_uri"], "http://everos:8888")
+        everos_mcp = next((s for s in parsed["mcp"]["servers"] if s.get("name") == "everos"), None)
+        self.assertIsNotNone(everos_mcp)
+        self.assertEqual(everos_mcp["transport"], "stdio")
+        self.assertEqual(everos_mcp["command"], "everos-mcp")
+        self.assertEqual(everos_mcp["env"]["EVEROS_BASE_URL"], "http://everos:8888")
+        self.assertEqual(everos_mcp["env"]["EVEROS_USER_ID"], "zeroclaw")
+
+    def test_merge_v4_toml_updates_everos_mcp_preserving_siblings(self):
+        base = build_default_zeroclaw_v4_toml(
+            {
+                "model": {"provider": "deepseek", "model": "deepseek-r1"},
+                "storage": {"memoryBackend": "everos", "vectorDbUrl": "http://everos:8888"},
+            }
+        ) + '\n[[mcp.servers]]\nname = "github"\ntransport = "stdio"\ncommand = "gh-mcp"\n'
+        merged = merge_zeroclaw_toml_config(
+            base,
+            {"storage": {"memoryBackend": "everos", "vectorDbUrl": "http://everos-updated:8888"}},
+        )
+        reparsed = tomllib.loads(merged)
+        everos_mcp = next((s for s in reparsed["mcp"]["servers"] if s.get("name") == "everos"), None)
+        gh_mcp = next((s for s in reparsed["mcp"]["servers"] if s.get("name") == "github"), None)
+        self.assertIsNotNone(everos_mcp)
+        self.assertEqual(everos_mcp["env"]["EVEROS_BASE_URL"], "http://everos-updated:8888")
+        self.assertEqual(everos_mcp["env"]["EVEROS_USER_ID"], "zeroclaw")
+        self.assertEqual(gh_mcp["command"], "gh-mcp")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ import { OpenClawDoctorDrawer } from './diagnostics/OpenClawDoctorDrawer';
 import { AgentRepairDrawer } from './diagnostics/AgentRepairDrawer';
 import { RequestLogsTable } from './RequestLogsTable';
 import { useServerRequestLogsStream } from '../hooks/useDiagnosticsStreams';
-import { getApiAuthHeaders } from '../utils/api/core';
+import { apiFetch } from '../utils/api/core';
 
 export { DockerSocketReadOnlyDiagnostic, AgentModelDiscovery, APIRequestInterceptor, useServerRequestLogs, type ServerRequestLog };
 
@@ -106,7 +106,7 @@ export const DiagnosticsTab = ({
   useEffect(() => {
     if (gatewayStatus !== undefined) return;
     let cancelled = false;
-    fetch('/api/persistence', { headers: { Accept: 'application/json' } })
+    apiFetch('/api/persistence', { headers: { Accept: 'application/json' } })
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => {
         if (cancelled || !payload) return;
@@ -239,14 +239,14 @@ export const DiagnosticsTab = ({
     }
     setLocalGatewaySetupBusy(true);
     try {
-      await fetch('/api/gateway/onboard', {
+      await apiFetch('/api/gateway/onboard', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'local', port: 8082, bind: 'lan' })
       });
-      await fetch('/api/persistence', {
+      await apiFetch('/api/persistence', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           gateway: { mode: 'local', port: 8082, bind: 'lan', onboardedAt: new Date().toISOString() }
         })

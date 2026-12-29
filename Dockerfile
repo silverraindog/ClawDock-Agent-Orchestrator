@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # =============================================================================
 # ClawDock Agent Orchestrator - Production Multi-Stage Dockerfile
 # Stage 1: Build the Modern Sleek React Web UI (Vite + Tailwind CSS)
@@ -14,25 +15,29 @@ WORKDIR /app
 # Copy package manifests first for clean dependency layer caching
 COPY package.json package-lock.json* ./
 
-# Install frontend build dependencies reproducibly (skipping unrelated install scripts
-# like macOS/iOS-only appium-ios-tuntap while keeping optional prebuilt Rollup/esbuild binaries)
-RUN set -eu; \
+# Prevent lifecycle scripts and native node-gyp compilation (e.g. macOS/iOS-only appium-ios-tuntap
+# pulled in via devDependency agent-qa) while preserving optional prebuilt Rollup/esbuild binaries.
+ENV npm_config_ignore_scripts=true \
+    npm_config_build_from_source=false
+
+# Install production/build frontend dependencies reproducibly (omitting devDependencies like agent-qa)
+RUN --mount=type=cache,target=/root/.npm \
+    set -eu; \
     if [ -f package-lock.json ]; then \
-        if npm ci --include=optional --legacy-peer-deps --ignore-scripts >/tmp/npm-ci.log 2>&1; then \
+        if npm ci --omit=dev --include=optional --legacy-peer-deps --ignore-scripts >/tmp/npm-ci.log 2>&1; then \
             cat /tmp/npm-ci.log; \
         elif grep -qE 'code EUSAGE|must be in sync|are in sync|from lock file' /tmp/npm-ci.log; then \
             cat /tmp/npm-ci.log >&2; \
             echo "WARNING: package-lock.json is out of sync with npm $(npm -v); falling back to npm install"; \
-            npm install --include=optional --legacy-peer-deps --ignore-scripts; \
+            npm install --omit=dev --include=optional --legacy-peer-deps --ignore-scripts; \
         else \
             cat /tmp/npm-ci.log >&2; \
             exit 1; \
         fi; \
         rm -f /tmp/npm-ci.log; \
     else \
-        npm install --include=optional --legacy-peer-deps --ignore-scripts; \
-    fi; \
-    npm cache clean --force
+        npm install --omit=dev --include=optional --legacy-peer-deps --ignore-scripts; \
+    fi
 
 # Copy frontend source and schema assets required by Vite build
 COPY tsconfig.json vite.config.ts index.html ./
@@ -45,10 +50,37 @@ ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 
 # Compile production SPA into /app/dist
-RUN npx vite build
+RUN npx vite build && test -f /app/dist/index.html
 
 # ------------------------------------------------------------------------------
-# Stage 2: Python Backend & Docker Orchestration Runtime
+# Stage 2: Python Dependency Builder (resolves pkg-config & C headers cleanly)
+# ------------------------------------------------------------------------------
+FROM python:3.11-slim AS python-builder
+
+WORKDIR /build
+
+ENV PKG_CONFIG_PATH="/usr/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig" \
+    PIP_PREFER_BINARY=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    pkg-config \
+    python3-dev \
+    libffi-dev \
+    libssl-dev \
+    && pkg-config --version \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY python_backend/requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --upgrade pip \
+    && /opt/venv/bin/pip install --prefer-binary -r requirements.txt \
+    && /opt/venv/bin/python -c "import fastapi, uvicorn, pydantic, docker, yaml, httpx, jinja2, tomlkit"
+
+# ------------------------------------------------------------------------------
+# Stage 3: Python Backend & Docker Orchestration Runtime
 # ------------------------------------------------------------------------------
 FROM python:3.11-slim AS runtime
 
@@ -80,9 +112,9 @@ $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list
     docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python requirements from standard PyPI
-COPY python_backend/requirements.txt ./
-RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
+# Copy prebuilt Python virtual environment from python-builder stage and verify runtime ABI bindings
+COPY --from=python-builder /opt/venv /opt/venv
+RUN /opt/venv/bin/python -c "import fastapi, uvicorn, pydantic, docker, yaml, httpx, jinja2, tomlkit, sqlite3, ssl, ctypes"
 
 # Copy package manifest as fallback version metadata when APP_VERSION is not provided
 COPY package.json ./
@@ -94,7 +126,8 @@ COPY python_backend/ ./
 COPY --from=frontend-builder /app/dist /app/dist
 
 # Set up runtime configuration and data directories
-ENV PORT=3000 \
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PORT=3000 \
     APP_VERSION=$APP_VERSION \
     PYTHONUNBUFFERED=1 \
     CONFIG_STORE_DIR=/data/configs \

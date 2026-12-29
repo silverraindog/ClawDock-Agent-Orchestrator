@@ -290,9 +290,17 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 type="button"
                 disabled={isReadOnly}
                 onClick={async () => {
-                  const res = await opsApi.evaluatePlaybooks();
-                  onAddToast?.('info', 'Playbooks Evaluated', `Triggered ${res.triggeredCount || 0} remediation playbook(s).`);
-                  await loadAll();
+                  try {
+                    const res = await opsApi.evaluatePlaybooks();
+                    onAddToast?.('info', 'Playbooks Evaluated', `Triggered ${res.triggeredCount || 0} remediation playbook(s).`);
+                    await loadAll();
+                  } catch (err: unknown) {
+                    onAddToast?.(
+                      'error',
+                      'Playbook Evaluation Failed',
+                      err instanceof Error ? err.message : 'Unable to evaluate playbooks.'
+                    );
+                  }
                 }}
                 className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
               >

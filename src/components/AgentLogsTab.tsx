@@ -20,6 +20,7 @@ import { ContainerHealthDot } from './ContainerHealthDot';
 import { parseDockerTimestampedLine, formatDockerLogsCommand } from '../utils/dockerLogLine';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { FleetLogSearchPanel } from './logs/FleetLogSearchPanel';
+import { apiFetch } from '../utils/api/core';
 
 interface AgentLogsTabProps {
   agents: AgentInfo[];
@@ -108,7 +109,7 @@ export const AgentLogsTab: React.FC<AgentLogsTabProps> = ({
   const fetchContainerLogs = async () => {
     if (!activeAgentId) return;
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(activeAgentId)}/logs?tail=200`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(activeAgentId)}/logs?tail=200`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });

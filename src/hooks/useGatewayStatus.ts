@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentFullConfig, AgentId, GatewayOnboardingStatus } from '../types';
 import { DEFAULT_CONFIGS } from '../data/defaults';
-import { getLocalPersistence, saveLocalPersistence } from '../utils/apiBridge';
+import { apiFetch, getLocalPersistence, saveLocalPersistence } from '../utils/apiBridge';
 import type { ToastKind } from './useToastQueue';
 
 export interface GatewaySetupOptions {
@@ -65,7 +65,7 @@ export function useGatewayStatus({
     ): Promise<PersistenceGatewayEnvelope | null> => {
       let backendPersistence: PersistenceGatewayEnvelope | null = null;
       try {
-        const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
+        const res = await apiFetch('/api/persistence', { headers: { Accept: 'application/json' } });
         if (res.ok) {
           const json = (await res.json().catch(() => null)) as
             | { data?: PersistenceGatewayEnvelope }
@@ -118,7 +118,7 @@ export function useGatewayStatus({
 
         await logPersistenceStateForGatewayWrite('handleSetupGateway (BEFORE write)', gatewayPayload);
 
-        const res = await fetch('/api/gateway/onboard', {
+        const res = await apiFetch('/api/gateway/onboard', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...gatewayPayload, auto }),
@@ -140,7 +140,7 @@ export function useGatewayStatus({
           },
         };
         const nextConfigsSnapshot = { ...latestConfigs, openclaw: nextOpenClawCfg };
-        const persistSyncRes = await fetch('/api/persistence', {
+        const persistSyncRes = await apiFetch('/api/persistence', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -235,8 +235,8 @@ export function useGatewayStatus({
 
       try {
         const [persistRes, statusRes] = await Promise.all([
-          fetch('/api/persistence', { headers: { Accept: 'application/json' } }),
-          fetch('/api/gateway/status', { headers: { Accept: 'application/json' } }).catch(() => null),
+          apiFetch('/api/persistence', { headers: { Accept: 'application/json' } }),
+          apiFetch('/api/gateway/status', { headers: { Accept: 'application/json' } }).catch(() => null),
         ]);
 
         if (!persistRes.ok) {

@@ -88,6 +88,7 @@ const AGENT_HOME_SPECS = [
 const TRACKED_ENV_KEYS: Array<{ key: string; requiredFor: string }> = [
   { key: 'OPENCLAW_GATEWAY_TOKEN', requiredFor: 'OpenClaw gateway authentication & ClawDock WS control' },
   { key: 'EVEROS_BASE_URL', requiredFor: 'EverOS memory API URL reached by in-container stdio everos-mcp' },
+  { key: 'EVEROS_USER_ID', requiredFor: 'Per-agent EverOS memory namespace identifier (hermes/zeroclaw/openclaw/picoclaw)' },
   { key: 'HERMES_GATEWAY_TOKEN', requiredFor: 'Hermes Agent gateway/bot runtime' },
   { key: 'ZEROCLAW_GATEWAY_TOKEN', requiredFor: 'ZeroClaw daemon gateway runtime' },
   { key: 'PICOCLAW_GATEWAY_TOKEN', requiredFor: 'PicoClaw edge gateway runtime' },

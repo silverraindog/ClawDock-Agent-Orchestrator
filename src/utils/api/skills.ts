@@ -1,6 +1,6 @@
 import type { AgentId, AgentInstalledSkill, SkillItem } from '../../types';
 import { DEFAULT_AGENT_INSTALLED_SKILLS } from '../../data/agentDefaultSkills';
-import { getApiAuthHeaders } from './core';
+import { apiFetch } from './core';
 
 export interface AgentInstalledSkillsSummary {
   totalInstalled: number;
@@ -42,7 +42,7 @@ function summarizeSkillsList(skills: AgentInstalledSkill[]): AgentInstalledSkill
 
 export async function fetchAgentInstalledSkills(agentId: AgentId): Promise<AgentInstalledSkillsResponse> {
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/installed-skills`, {
+    const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/installed-skills`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -87,11 +87,11 @@ export async function upgradeAgentSkill(
   targetVersion?: string
 ): Promise<AgentSkillMutationResponse> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}/upgrade`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(targetVersion ? { targetVersion } : {}),
       }
     );
@@ -120,11 +120,11 @@ export async function reinstallAgentSkill(
   skillId: string
 ): Promise<AgentSkillMutationResponse> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}/reinstall`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -149,11 +149,11 @@ export async function reinstallAgentSkill(
 
 export async function upgradeAllAgentSkills(agentId: AgentId): Promise<AgentSkillMutationResponse> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/upgrade-all`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
       }
     );
     const data = await res.json().catch(() => ({}));
@@ -181,11 +181,11 @@ export async function installSkillForAgent(
   skill: Partial<SkillItem> & { id: string }
 ): Promise<AgentSkillMutationResponse> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skill.id)}/install`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: skill.name,
           category: skill.category,
@@ -222,11 +222,11 @@ export async function uninstallSkillForAgent(
   skillId: string
 ): Promise<AgentSkillMutationResponse> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/installed-skills/${encodeURIComponent(skillId)}`,
       {
         method: 'DELETE',
-        headers: { Accept: 'application/json', ...getApiAuthHeaders() },
+        headers: { Accept: 'application/json' },
       }
     );
     const data = await res.json().catch(() => ({}));

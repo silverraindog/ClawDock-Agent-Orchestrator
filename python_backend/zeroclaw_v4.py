@@ -380,6 +380,137 @@ def _upsert_toml_section_keys(
     return lines
 
 
+def _format_toml_inline_table(obj: Dict[str, str]) -> str:
+    inner = ", ".join(f"{k} = {json.dumps(str(v if v is not None else ''))}" for k, v in obj.items())
+    return f"{{ {inner} }}"
+
+
+def _upsert_zeroclaw_everos_mcp_server(
+    raw_lines: List[str],
+    parsed: Dict[str, Any],
+    everos_url: str,
+    everos_user_id: str = "zeroclaw",
+    everos_transport: str = "stdio",
+) -> List[str]:
+    lines = list(raw_lines)
+    any_header_re = re.compile(r"^\s*\[+[^\]]+\]+\s*(?:#.*)?$")
+    mcp_header_re = re.compile(r"^\s*\[\[mcp\.servers\]\]\s*(?:#.*)?$")
+    name_re = re.compile(r"""^\s*name\s*=\s*["']([^"']+)["']""")
+
+    mcp_obj = parsed.get("mcp") if isinstance(parsed.get("mcp"), dict) else {}
+    existing_servers = mcp_obj.get("servers") if isinstance(mcp_obj.get("servers"), list) else []
+    parsed_everos: Dict[str, Any] = next(
+        (s for s in existing_servers if isinstance(s, dict) and str(s.get("name") or "") == "everos"),
+        {},
+    )
+    parsed_env = {
+        str(k): str(v if v is not None else "")
+        for k, v in (parsed_everos.get("env") or {}).items()
+    } if isinstance(parsed_everos.get("env"), dict) else {}
+
+    match_start = -1
+    match_end = len(lines)
+    for idx, line in enumerate(lines):
+        if not mcp_header_re.match(line):
+            continue
+        block_end = len(lines)
+        for j in range(idx + 1, len(lines)):
+            if any_header_re.match(lines[j]):
+                block_end = j
+                break
+        if any((m := name_re.match(ln)) and m.group(1) == "everos" for ln in lines[idx + 1 : block_end]):
+            match_start = idx
+            match_end = block_end
+            break
+
+    is_http = (
+        parsed_everos.get("transport") == "http"
+        or (bool(parsed_everos.get("url")) and not parsed_everos.get("command"))
+        or (
+            match_start != -1
+            and any(re.match(r"""^\s*transport\s*=\s*["']http["']""", ln) for ln in lines[match_start + 1 : match_end])
+        )
+    )
+
+    next_env: Dict[str, str] = {
+        **parsed_env,
+        "EVEROS_BASE_URL": everos_url,
+        "EVEROS_USER_ID": everos_user_id,
+    }
+    if not is_http:
+        next_env["EVEROS_MCP_TRANSPORT"] = str(parsed_env.get("EVEROS_MCP_TRANSPORT") or everos_transport or "stdio")
+
+    if match_start != -1:
+        if not is_http:
+            has_transport = any(re.match(r"^\s*transport\s*=", ln) for ln in lines[match_start + 1 : match_end])
+            has_command = any(re.match(r"^\s*command\s*=", ln) for ln in lines[match_start + 1 : match_end])
+            extra_head: List[str] = []
+            if not has_transport:
+                extra_head.append('transport = "stdio"')
+            if not has_command:
+                extra_head.extend(['command = "everos-mcp"', "args = []"])
+            if extra_head:
+                head_insert = match_end
+                while head_insert > match_start + 1 and not lines[head_insert - 1].strip():
+                    head_insert -= 1
+                lines[head_insert:head_insert] = extra_head
+                match_end += len(extra_head)
+
+        env_line_idx = next(
+            (i for i in range(match_start + 1, match_end) if re.match(r"^\s*env\s*=", lines[i])),
+            -1,
+        )
+        if env_line_idx != -1:
+            lines[env_line_idx] = f"env = {_format_toml_inline_table(next_env)}"
+            return lines
+
+        if match_end < len(lines) and re.match(r"^\s*\[mcp\.servers\.env\]\s*(?:#.*)?$", lines[match_end]):
+            sub_end = len(lines)
+            for k in range(match_end + 1, len(lines)):
+                if any_header_re.match(lines[k]):
+                    sub_end = k
+                    break
+            needed = {k: f"{k} = {json.dumps(v)}" for k, v in next_env.items()}
+            for k in range(match_end + 1, sub_end):
+                km = _KEY_ASSIGN_RE.match(lines[k])
+                if km and km.group(1) in needed:
+                    lines[k] = needed.pop(km.group(1))
+            if needed:
+                sub_insert = sub_end
+                while sub_insert > match_end + 1 and not lines[sub_insert - 1].strip():
+                    sub_insert -= 1
+                lines[sub_insert:sub_insert] = list(needed.values())
+            return lines
+
+        insert_at = match_end
+        while insert_at > match_start + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+        lines.insert(insert_at, f"env = {_format_toml_inline_table(next_env)}")
+        return lines
+
+    new_block = [
+        "[[mcp.servers]]",
+        'name = "everos"',
+        'transport = "stdio"',
+        'command = "everos-mcp"',
+        "args = []",
+        f"env = {_format_toml_inline_table(next_env)}",
+    ]
+    onboard_idx = next(
+        (i for i, ln in enumerate(lines) if re.match(r"^\s*\[onboard_state\]\s*(?:#.*)?$", ln)),
+        -1,
+    )
+    if onboard_idx != -1:
+        insert_block = ([] if (onboard_idx > 0 and not lines[onboard_idx - 1].strip()) else [""]) + new_block + [""]
+        lines[onboard_idx:onboard_idx] = insert_block
+        return lines
+
+    if lines and lines[-1].strip():
+        lines.append("")
+    lines.extend(new_block)
+    return lines
+
+
 def build_default_zeroclaw_v4_toml(cfg: Optional[Dict[str, Any]] = None) -> str:
     cfg = cfg if isinstance(cfg, dict) else {}
     m = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
@@ -532,6 +663,27 @@ def build_default_zeroclaw_v4_toml(cfg: Optional[Dict[str, Any]] = None) -> str:
             lines.append(f"channel_ids = {json.dumps(ch_ids)}")
         lines.append(f"mention_only = {'true' if dc.get('requireMention') else 'false'}")
 
+    custom_env = cfg.get("customEnv") if isinstance(cfg.get("customEnv"), dict) else {}
+    if raw_backend == "everos" or bool(sto.get("syncWithEverOS")):
+        raw_stor_url = str(sto.get("vectorDbUrl") or "").strip().rstrip("/")
+        raw_env_url = str(custom_env.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
+        everos_url = (
+            raw_stor_url
+            if (raw_stor_url and raw_stor_url != "http://everos:8888")
+            else (raw_env_url or raw_stor_url or "http://everos:8888")
+        ) or "http://everos:8888"
+        everos_user_id = str(custom_env.get("EVEROS_USER_ID") or "zeroclaw").strip() or "zeroclaw"
+        everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+        lines.extend([
+            "",
+            "[[mcp.servers]]",
+            'name = "everos"',
+            'transport = "stdio"',
+            'command = "everos-mcp"',
+            "args = []",
+            f"env = {_format_toml_inline_table({'EVEROS_BASE_URL': everos_url, 'EVEROS_USER_ID': everos_user_id, 'EVEROS_MCP_TRANSPORT': everos_transport})}",
+        ])
+
     lines.extend(["", "[onboard_state]", "quickstart_completed = true", ""])
     return "\n".join(lines)
 
@@ -676,6 +828,30 @@ def merge_zeroclaw_toml_config(
                     stor_entries.append(("url", sto["vectorDbUrl"].strip()))
                 if stor_entries:
                     lines = _upsert_toml_section_keys(lines, f"storage.{active_backend}.{stor_alias}", stor_entries)
+
+        custom_env = cfg.get("customEnv") if isinstance(cfg.get("customEnv"), dict) else {}
+        if active_backend == "everos" or bool(sto.get("syncWithEverOS")):
+            raw_stor_url = str(sto.get("vectorDbUrl") or "").strip().rstrip("/")
+            raw_env_url = str(custom_env.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
+            existing_plugin_url = str(((plugins_tbl.get("everos") or {}) if isinstance(plugins_tbl.get("everos"), dict) else {}).get("api_uri") or "").strip().rstrip("/")
+            everos_url = (
+                raw_stor_url
+                if (raw_stor_url and raw_stor_url != "http://everos:8888")
+                else (raw_env_url or raw_stor_url or existing_plugin_url or "http://everos:8888")
+            ) or "http://everos:8888"
+            everos_user_id = str(custom_env.get("EVEROS_USER_ID") or "zeroclaw").strip() or "zeroclaw"
+            everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+            lines = _upsert_zeroclaw_everos_mcp_server(lines, parsed, everos_url, everos_user_id, everos_transport)
+    elif isinstance(cfg.get("customEnv"), dict):
+        cenv = cfg["customEnv"]
+        existing_mem = parsed.get("memory") if isinstance(parsed.get("memory"), dict) else {}
+        existing_base = str(existing_mem.get("backend") or "").split(".", 1)[0].strip()
+        if existing_base == "everos" or cenv.get("EVEROS_BASE_URL") or cenv.get("EVEROS_USER_ID"):
+            existing_plugin_url = str((((existing_mem.get("plugins") or {}) if isinstance(existing_mem.get("plugins"), dict) else {}).get("everos") or {}).get("api_uri") or "").strip().rstrip("/")
+            everos_url = str(cenv.get("EVEROS_BASE_URL") or existing_plugin_url or "http://everos:8888").strip().rstrip("/") or "http://everos:8888"
+            everos_user_id = str(cenv.get("EVEROS_USER_ID") or "zeroclaw").strip() or "zeroclaw"
+            everos_transport = str(cenv.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+            lines = _upsert_zeroclaw_everos_mcp_server(lines, parsed, everos_url, everos_user_id, everos_transport)
 
     ch = cfg.get("channels")
     dc = ch.get("discord") if isinstance(ch, dict) and isinstance(ch.get("discord"), dict) else None

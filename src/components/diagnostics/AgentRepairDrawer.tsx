@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentId } from '../../types';
-import { getApiAuthHeaders } from '../../utils/api/core';
+import { apiFetch } from '../../utils/api/core';
 import { useModalEscape } from '../../utils/useModalEscape';
 
 export interface AgentRepairDrawerProps {
@@ -109,8 +109,8 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
       setPreview(null);
       setConfirmApply(false);
       try {
-        const res = await fetch(`${apiBase}/source?name=${encodeURIComponent(sourceName)}`, {
-          headers: { Accept: 'application/json', ...getApiAuthHeaders() },
+        const res = await apiFetch(`${apiBase}/source?name=${encodeURIComponent(sourceName)}`, {
+          headers: { Accept: 'application/json' },
           cache: 'no-store',
         });
         if (!res.ok) {
@@ -138,8 +138,8 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
 
     try {
       if (isNativeRepairAgent) {
-        const res = await fetch(`${apiBase}/sources`, {
-          headers: { Accept: 'application/json', ...getApiAuthHeaders() },
+        const res = await apiFetch(`${apiBase}/sources`, {
+          headers: { Accept: 'application/json' },
           cache: 'no-store',
         });
         if (!res.ok) {
@@ -165,11 +165,11 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
         await loadNativeSource(defaultName);
       } else {
         const [cfgRes, healthRes] = await Promise.all([
-          fetch(`/api/agents/${encodeURIComponent(selectedAgent)}/config`, {
-            headers: { Accept: 'application/json', ...getApiAuthHeaders() },
+          apiFetch(`/api/agents/${encodeURIComponent(selectedAgent)}/config`, {
+            headers: { Accept: 'application/json' },
             cache: 'no-store',
           }),
-          fetch('/api/health', { cache: 'no-store' }),
+          apiFetch('/api/health', { cache: 'no-store' }),
         ]);
         const cfgPayload = cfgRes.ok ? await cfgRes.json() : null;
         const model = cfgPayload?.config?.model || {};
@@ -204,9 +204,9 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
     setStatusMessage(null);
     setConfirmApply(false);
     try {
-      const res = await fetch(`${apiBase}/preview`, {
+      const res = await apiFetch(`${apiBase}/preview`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
       });
       if (!res.ok) {
@@ -232,9 +232,9 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
     setBusyAction('apply');
     setError(null);
     try {
-      const res = await fetch(`${apiBase}/apply`, {
+      const res = await apiFetch(`${apiBase}/apply`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: preview.token, confirmed: true }),
       });
       if (!res.ok) {
@@ -264,9 +264,9 @@ export const AgentRepairDrawer: React.FC<AgentRepairDrawerProps> = ({
     setError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(selectedAgent)}/restart`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(selectedAgent)}/restart`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
       });
       if (!res.ok) {
         const msg = await readRepairError(res, `Failed to restart ${selectedAgent}`);

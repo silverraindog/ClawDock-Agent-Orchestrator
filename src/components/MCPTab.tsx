@@ -5,6 +5,7 @@ import { MCPImportJsonPanel } from './mcp/MCPImportJsonPanel';
 import { MCPCatalogView } from './mcp/MCPCatalogView';
 import { MCPToolSchemaInspectorView } from './mcp/MCPToolSchemaInspectorView';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import { 
   Server, 
   Search, 
@@ -110,7 +111,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
     });
 
     // Remote
-    fetch('/api/mcp/remote-sources')
+    apiFetch('/api/mcp/remote-sources')
       .then(res => res.json())
       .then(data => {
         if (isMounted && data.success) {
@@ -128,7 +129,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
     try {
       const [officialRes, remoteRes] = await Promise.all([
         fetchOfficialMcpCatalog(),
-        fetch('/api/mcp/remote-sources').then(r => r.json())
+        apiFetch('/api/mcp/remote-sources').then(r => r.json())
       ]);
       if (officialRes.success && officialRes.servers) {
         setCatalogServers(officialRes.servers);
@@ -313,7 +314,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
     };
 
     try {
-      const resp = await fetch('/api/mcp/install-to-agent', {
+      const resp = await apiFetch('/api/mcp/install-to-agent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agentId: targetBot, mcpServerConfig: newInstalledServer })

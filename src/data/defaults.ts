@@ -201,6 +201,9 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       HERMES_LOG_LEVEL: 'INFO',
       PYTHONUNBUFFERED: '1',
       WORKSPACE_ROOT: '/workspace',
+      EVEROS_BASE_URL: 'http://everos:8888',
+      EVEROS_USER_ID: 'hermes',
+      EVEROS_MCP_TRANSPORT: 'stdio',
     },
     moa: {
       enabled: true,
@@ -323,6 +326,9 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
     customEnv: {
       RUST_LOG: 'info',
       ZEROCLAW_MAX_RAM_MB: '16',
+      EVEROS_BASE_URL: 'http://everos:8888',
+      EVEROS_USER_ID: 'zeroclaw',
+      EVEROS_MCP_TRANSPORT: 'stdio',
     },
     moa: {
       enabled: false,
@@ -428,6 +434,9 @@ export const DEFAULT_CONFIGS: Record<AgentId, AgentFullConfig> = {
       OPENCLAW_ENABLE_PLUGINS: 'true',
       OPENCLAW_PLUGIN_EVEROS: 'true',
       EVEROS_ENDPOINT: 'http://everos:8888',
+      EVEROS_BASE_URL: 'http://everos:8888',
+      EVEROS_USER_ID: 'openclaw',
+      EVEROS_MCP_TRANSPORT: 'stdio',
       OPENCLAW_REMOTE_SKILLS_URL: 'https://openclawvps.io/skills',
       OPENCLAW_REMOTE_MCP_URL: 'https://openclawvps.io/skills/mcp',
     },
@@ -1179,6 +1188,7 @@ mcp_servers:
     args: []
     env:
       EVEROS_BASE_URL: "http://everos:8888"
+      EVEROS_USER_ID: "hermes"
       EVEROS_MCP_TRANSPORT: "stdio"
 
 env:
@@ -1186,6 +1196,7 @@ env:
   PYTHONUNBUFFERED: "1"
   WORKSPACE_ROOT: "/workspace"
   EVEROS_BASE_URL: "http://everos:8888"
+  EVEROS_USER_ID: "hermes"
   EVEROS_MCP_TRANSPORT: "stdio"`
   },
   'openclaw': {
@@ -1247,7 +1258,10 @@ env:
         NODE_ENV: "production",
         OPENCLAW_ENABLE_PLUGINS: "true",
         OPENCLAW_PLUGIN_EVEROS: "true",
-        EVEROS_ENDPOINT: "http://everos:8888"
+        EVEROS_ENDPOINT: "http://everos:8888",
+        EVEROS_BASE_URL: "http://everos:8888",
+        EVEROS_USER_ID: "openclaw",
+        EVEROS_MCP_TRANSPORT: "stdio"
       }
     }, null, 2)
   },
@@ -1324,7 +1338,7 @@ name = "everos"
 transport = "stdio"
 command = "everos-mcp"
 args = []
-env = { EVEROS_BASE_URL = "http://everos:8888", EVEROS_MCP_TRANSPORT = "stdio" }
+env = { EVEROS_BASE_URL = "http://everos:8888", EVEROS_USER_ID = "zeroclaw", EVEROS_MCP_TRANSPORT = "stdio" }
 
 [channels.telegram.main]
 enabled = true
@@ -1392,6 +1406,7 @@ quickstart_completed = true`
               args: [],
               env: {
                 EVEROS_BASE_URL: "http://everos:8888",
+                EVEROS_USER_ID: "picoclaw",
                 EVEROS_MCP_TRANSPORT: "stdio"
               }
             }

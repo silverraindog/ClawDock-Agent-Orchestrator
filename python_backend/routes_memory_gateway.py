@@ -52,6 +52,145 @@ def get_memory_backends():
     )
 
 
+def _sync_native_memory_backend_py(m: Any, agent_id: str, storage: Dict[str, Any]) -> None:
+    everos_active = storage.get("memoryBackend") == "everos" or bool(storage.get("syncWithEverOS"))
+    everos_url = (
+        m._normalize_everos_url_py(storage.get("vectorDbUrl"), storage.get("memoryBackend") or "everos")
+        or m._resolve_default_everos_url_py()
+    )
+    everos_user_id = m._resolve_everos_user_id_py(agent_id)
+
+    if agent_id == "zeroclaw":
+        storage_cfg = {"storage": storage, "customEnv": {"EVEROS_BASE_URL": everos_url, "EVEROS_USER_ID": everos_user_id, "EVEROS_MCP_TRANSPORT": "stdio"}}
+        base_store_toml = ""
+        for store_cand in (
+            "/home/zeroclaw/config.toml",
+            "/opt/bots/home/zeroclaw/config.toml",
+            "/data/clawdock/zeroclaw.toml",
+            os.path.join("data", "clawdock", "zeroclaw.toml"),
+        ):
+            if os.path.isfile(store_cand):
+                try:
+                    base_store_toml = Path(store_cand).read_text(encoding="utf-8")
+                    if base_store_toml.strip():
+                        break
+                except OSError:
+                    continue
+        merged_store_toml = zeroclaw_v4.merge_zeroclaw_toml_config(base_store_toml, storage_cfg, preserve_secrets=True)
+        sanitized_store_toml, _, _ = sanitize_raw_config_pre_save(merged_store_toml, "toml", "zeroclaw")
+        for out_dir in ("/data/clawdock", os.path.join("data", "clawdock")):
+            try:
+                os.makedirs(out_dir, exist_ok=True)
+                Path(os.path.join(out_dir, "zeroclaw.toml")).write_text(sanitized_store_toml, encoding="utf-8")
+                break
+            except OSError:
+                continue
+        for rt_cand in ("/home/zeroclaw/config.toml", "/opt/bots/home/zeroclaw/config.toml"):
+            if os.path.isfile(rt_cand):
+                try:
+                    cur_rt = Path(rt_cand).read_text(encoding="utf-8")
+                    next_rt = zeroclaw_v4.merge_zeroclaw_toml_config(cur_rt, storage_cfg, preserve_secrets=True)
+                    Path(rt_cand).write_text(next_rt, encoding="utf-8")
+                    os.chmod(rt_cand, 0o600)
+                except OSError:
+                    pass
+    elif agent_id == "hermes-agent":
+        for hermes_cand in (
+            "/data/clawdock/config.yaml",
+            os.path.join("data", "clawdock", "config.yaml"),
+            "/home/hermes-agent/config.yaml",
+            "/opt/bots/home/hermes-agent/config.yaml",
+        ):
+            if not os.path.isfile(hermes_cand):
+                continue
+            try:
+                doc = yaml.safe_load(Path(hermes_cand).read_text(encoding="utf-8"))
+                if not isinstance(doc, dict):
+                    continue
+                sto_doc = doc.get("storage") if isinstance(doc.get("storage"), dict) else {}
+                sto_doc["memory_backend"] = storage.get("memoryBackend") or "everos"
+                sto_doc["db_path"] = storage.get("dbPath") or "/data/everos/memories/hermes-agent"
+                if storage.get("vectorDbUrl") is not None:
+                    sto_doc["vector_db_url"] = everos_url
+                doc["storage"] = sto_doc
+                if everos_active:
+                    env_doc = doc.get("env") if isinstance(doc.get("env"), dict) else {}
+                    env_doc["EVEROS_BASE_URL"] = everos_url
+                    env_doc["EVEROS_USER_ID"] = everos_user_id
+                    env_doc.setdefault("EVEROS_MCP_TRANSPORT", "stdio")
+                    doc["env"] = env_doc
+                    mcp_doc = doc.get("mcp_servers") if isinstance(doc.get("mcp_servers"), dict) else {}
+                    prev_ev = mcp_doc.get("everos") if isinstance(mcp_doc.get("everos"), dict) else {}
+                    is_http = prev_ev.get("transport") == "http" or (bool(prev_ev.get("url")) and not prev_ev.get("command"))
+                    ev_env = dict(prev_ev.get("env")) if isinstance(prev_ev.get("env"), dict) else {}
+                    ev_env["EVEROS_BASE_URL"] = everos_url
+                    ev_env["EVEROS_USER_ID"] = everos_user_id
+                    if is_http:
+                        mcp_doc["everos"] = {**prev_ev, "enabled": prev_ev.get("enabled", True) is not False, "env": ev_env}
+                    else:
+                        ev_env.setdefault("EVEROS_MCP_TRANSPORT", "stdio")
+                        mcp_doc["everos"] = {
+                            **prev_ev,
+                            "enabled": prev_ev.get("enabled", True) is not False,
+                            "transport": "stdio",
+                            "command": prev_ev.get("command") or "everos-mcp",
+                            "args": prev_ev["args"] if isinstance(prev_ev.get("args"), list) else [],
+                            "env": ev_env,
+                        }
+                    doc["mcp_servers"] = mcp_doc
+                Path(hermes_cand).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+            except Exception:
+                continue
+    elif agent_id == "openclaw":
+        import json as _json
+
+        for oc_cand in (
+            "/data/clawdock/openclaw.json",
+            os.path.join("data", "clawdock", "openclaw.json"),
+            "/home/openclaw/.openclaw/openclaw.json",
+            "/opt/bots/home/openclaw/.openclaw/openclaw.json",
+        ):
+            if not os.path.isfile(oc_cand):
+                continue
+            try:
+                doc = _json.loads(Path(oc_cand).read_text(encoding="utf-8"))
+                if not isinstance(doc, dict):
+                    continue
+                if everos_active:
+                    env_doc = doc.get("env") if isinstance(doc.get("env"), dict) else {"shellEnv": {"enabled": True, "timeoutMs": 5000}, "vars": {}}
+                    vars_doc = env_doc.get("vars") if isinstance(env_doc.get("vars"), dict) else {}
+                    vars_doc["EVEROS_BASE_URL"] = everos_url
+                    vars_doc["EVEROS_ENDPOINT"] = everos_url
+                    vars_doc["EVEROS_USER_ID"] = everos_user_id
+                    vars_doc.setdefault("EVEROS_MCP_TRANSPORT", "stdio")
+                    env_doc["vars"] = vars_doc
+                    doc["env"] = env_doc
+                    mcp_doc = doc.get("mcp") if isinstance(doc.get("mcp"), dict) else {}
+                    srv_doc = mcp_doc.get("servers") if isinstance(mcp_doc.get("servers"), dict) else {}
+                    prev_ev = srv_doc.get("everos") if isinstance(srv_doc.get("everos"), dict) else {}
+                    is_http = prev_ev.get("transport") == "http" or (bool(prev_ev.get("url")) and not prev_ev.get("command"))
+                    ev_env = dict(prev_ev.get("env")) if isinstance(prev_ev.get("env"), dict) else {}
+                    ev_env["EVEROS_BASE_URL"] = everos_url
+                    ev_env["EVEROS_USER_ID"] = everos_user_id
+                    if is_http:
+                        srv_doc["everos"] = {**prev_ev, "enabled": prev_ev.get("enabled", True) is not False, "env": ev_env}
+                    else:
+                        ev_env.setdefault("EVEROS_MCP_TRANSPORT", "stdio")
+                        srv_doc["everos"] = {
+                            **prev_ev,
+                            "enabled": prev_ev.get("enabled", True) is not False,
+                            "transport": "stdio",
+                            "command": prev_ev.get("command") or "everos-mcp",
+                            "args": prev_ev["args"] if isinstance(prev_ev.get("args"), list) else [],
+                            "env": ev_env,
+                        }
+                    mcp_doc["servers"] = srv_doc
+                    doc["mcp"] = mcp_doc
+                Path(oc_cand).write_text(_json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            except Exception:
+                continue
+
+
 @router.post("/api/memory-backend/auto-configure-everos")
 async def auto_configure_everos_memory(payload: Dict[str, Any] = Body(default={})):
     m = _m()
@@ -94,6 +233,7 @@ async def auto_configure_everos_memory(payload: Dict[str, Any] = Body(default={}
         updated_agents[tid] = next_storage
         configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "agentId": tid, "storage": next_storage}
         m._sync_agent_everos_env_vars_py(tid, next_storage, only_if_missing=False)
+        _sync_native_memory_backend_py(m, tid, next_storage)
 
     next_data, is_gw_write, _ = m.merge_persistence_safely(persisted, {"configs": configs_patch}, "POST /api/memory-backend/auto-configure-everos")
     m.write_persistence_all(next_data, "POST /api/memory-backend/auto-configure-everos", force_gateway_audit=is_gw_write)
@@ -154,40 +294,7 @@ def update_memory_backend(agent_id: str, payload: Dict[str, Any] = Body(default=
         updated_agents[tid] = per_storage
         configs_patch[tid] = {**(existing_cfg if isinstance(existing_cfg, dict) else {"agentId": tid}), "storage": per_storage}
         m._sync_agent_everos_env_vars_py(tid, per_storage, only_if_missing=False)
-        if tid == "zeroclaw":
-            storage_cfg = {"storage": per_storage}
-            base_store_toml = ""
-            for store_cand in (
-                "/home/zeroclaw/config.toml",
-                "/opt/bots/home/zeroclaw/config.toml",
-                "/data/clawdock/zeroclaw.toml",
-                os.path.join("data", "clawdock", "zeroclaw.toml"),
-            ):
-                if os.path.isfile(store_cand):
-                    try:
-                        base_store_toml = Path(store_cand).read_text(encoding="utf-8")
-                        if base_store_toml.strip():
-                            break
-                    except OSError:
-                        continue
-            merged_store_toml = zeroclaw_v4.merge_zeroclaw_toml_config(base_store_toml, storage_cfg, preserve_secrets=True)
-            sanitized_store_toml, _, _ = sanitize_raw_config_pre_save(merged_store_toml, "toml", "zeroclaw")
-            for out_dir in ("/data/clawdock", os.path.join("data", "clawdock")):
-                try:
-                    os.makedirs(out_dir, exist_ok=True)
-                    Path(os.path.join(out_dir, "zeroclaw.toml")).write_text(sanitized_store_toml, encoding="utf-8")
-                    break
-                except OSError:
-                    continue
-            for rt_cand in ("/home/zeroclaw/config.toml", "/opt/bots/home/zeroclaw/config.toml"):
-                if os.path.isfile(rt_cand):
-                    try:
-                        cur_rt = Path(rt_cand).read_text(encoding="utf-8")
-                        next_rt = zeroclaw_v4.merge_zeroclaw_toml_config(cur_rt, storage_cfg, preserve_secrets=True)
-                        Path(rt_cand).write_text(next_rt, encoding="utf-8")
-                        os.chmod(rt_cand, 0o600)
-                    except OSError:
-                        pass
+        _sync_native_memory_backend_py(m, tid, per_storage)
 
     next_data, is_gw_write, _ = m.merge_persistence_safely(persisted, {"configs": configs_patch}, f"PUT /api/memory-backend/{agent_id}")
     m.write_persistence_all(next_data, f"PUT /api/memory-backend/{agent_id}", force_gateway_audit=is_gw_write)

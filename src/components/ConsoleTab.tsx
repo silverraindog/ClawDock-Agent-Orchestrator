@@ -23,6 +23,7 @@ import {
 import { AgentInfo, ChatMessage } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
+import { apiFetch } from '../utils/api/core';
 import { WebSocketShellConsole } from './terminal/WebSocketShellConsole';
 import { useAgentLogStream } from '../hooks/useDiagnosticsStreams';
 import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
@@ -73,7 +74,7 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   const logsEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch('/api/ci/status')
+    apiFetch('/api/ci/status')
       .then(res => res.json())
       .then(data => {
         if (data && data.success) {

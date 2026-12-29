@@ -1,5 +1,7 @@
+import { apiFetch } from './api/core';
+
 export async function applyAgentUpdate(agent: 'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw'): Promise<string> {
-  const response = await fetch('/api/updates/apply', {
+  const response = await apiFetch('/api/updates/apply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: `update-agent-${agent}`, targetVersion: 'latest' })

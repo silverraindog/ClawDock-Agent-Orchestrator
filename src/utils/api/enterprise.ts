@@ -5,6 +5,7 @@
 
 import type { OperatorRbacStatus, OperatorSessionInfo, TenantWorkspace } from '../../hooks/useOperatorSession';
 import {
+  apiFetch,
   getApiAuthHeaders,
   getOperatorSessionToken,
   setOperatorSessionToken,
@@ -292,7 +293,7 @@ export function buildEnterpriseHeaders(extra: Record<string, string> = {}): Reco
 }
 
 async function apiJson<T = Record<string, unknown>>(url: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     ...init,
     headers: buildEnterpriseHeaders(init.headers as Record<string, string>),
     cache: 'no-store',

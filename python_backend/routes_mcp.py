@@ -554,8 +554,33 @@ def _build_everos_mcp_entry(url: str) -> Dict[str, Any]:
     }
 
 
-def _build_everos_stdio_mcp_entry(command: str = "everos-mcp", args: Optional[List[str]] = None) -> Dict[str, Any]:
-    base_url = (os.environ.get("EVEROS_BASE_URL") or os.environ.get("EVEROS_URL") or "http://everos:8888").strip() or "http://everos:8888"
+_EVEROS_USER_ID_BY_AGENT: Dict[str, str] = {
+    "hermes-agent": "hermes",
+    "hermes": "hermes",
+    "zeroclaw": "zeroclaw",
+    "openclaw": "openclaw",
+    "picoclaw": "picoclaw",
+}
+
+
+def _build_everos_stdio_mcp_entry(
+    command: str = "everos-mcp",
+    args: Optional[List[str]] = None,
+    agent_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    base_url = (
+        os.environ.get("EVEROS_BASE_URL")
+        or os.environ.get("EVEROS_URL")
+        or os.environ.get("EVEROS_ENDPOINT")
+        or "http://everos:8888"
+    ).strip() or "http://everos:8888"
+    user_id = _EVEROS_USER_ID_BY_AGENT.get(str(agent_id or "").strip().lower(), "")
+    env_map: Dict[str, str] = {
+        "EVEROS_BASE_URL": base_url,
+        "EVEROS_MCP_TRANSPORT": "stdio",
+    }
+    if user_id:
+        env_map["EVEROS_USER_ID"] = user_id
     return {
         "id": "mcp-everos",
         "name": "everos",
@@ -563,10 +588,7 @@ def _build_everos_stdio_mcp_entry(command: str = "everos-mcp", args: Optional[Li
         "transport": "stdio",
         "command": command,
         "args": list(args or []),
-        "env": {
-            "EVEROS_BASE_URL": base_url,
-            "EVEROS_MCP_TRANSPORT": "stdio",
-        },
+        "env": env_map,
         "enabled": True,
         "category": "Memory & Knowledge",
     }
@@ -1436,13 +1458,13 @@ async def sync_everos_mcp_to_all_agents(request: Request) -> Any:
             persistence = _load_persistence(request)
             if not isinstance(persistence.get("configs"), dict):
                 persistence["configs"] = {}
-            entry = _build_everos_stdio_mcp_entry(command, args)
             updated_agents: List[str] = []
             for agent_id in _SUPPORTED_EVEROS_AGENTS:
                 if not isinstance(persistence["configs"].get(agent_id), dict):
                     persistence["configs"][agent_id] = {"mcpServers": []}
                 existing = persistence["configs"][agent_id].get("mcpServers")
                 existing_list = existing if isinstance(existing, list) else []
+                entry = _build_everos_stdio_mcp_entry(command, args, agent_id=agent_id)
                 entry_copy = {**entry, "args": list(entry["args"]), "env": dict(entry["env"])}
                 persistence["configs"][agent_id]["mcpServers"] = _upsert_everos_mcp_server(existing_list, entry_copy)
                 updated_agents.append(agent_id)

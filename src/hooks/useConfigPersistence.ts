@@ -14,8 +14,8 @@ import type { InjectionStatusInfo } from '../components/ConfigInjectionAlert';
 import type { VerboseLogData } from '../components/VerboseLogInspector';
 import { fetchAndInjectConfigHelper } from './configPersistence/injectConfigHelper';
 import {
+  apiFetch,
   commitState,
-  getApiAuthHeaders,
   getLocalPersistence,
   restartAgentContainer,
   saveLocalLastKnownGoodConfig,
@@ -127,7 +127,7 @@ export function useConfigPersistence({
     });
 
     try {
-      const res = await fetch('/api/test-conn-v2', {
+      const res = await apiFetch('/api/test-conn-v2', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: activeProvider, apiKey: activeApiKey, baseUrl: activeBaseUrl }),
@@ -187,7 +187,7 @@ export function useConfigPersistence({
       let containerId = currentAgent.containerId;
       if (restartContainer) {
         try {
-          const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
+          const detectRes = await apiFetch(`/api/agents/${selectedAgentId}/detect`);
           if (detectRes.ok) {
             const detectData = await detectRes.json();
             if (detectData && typeof detectData.status === 'string') {
@@ -307,7 +307,7 @@ export function useConfigPersistence({
       let detectData: DetectContainerPayload | null = null;
       if (restartContainer) {
         try {
-          const detectRes = await fetch(`/api/agents/${selectedAgentId}/detect`);
+          const detectRes = await apiFetch(`/api/agents/${selectedAgentId}/detect`);
           if (detectRes.ok) {
             detectData = (await detectRes.json()) as DetectContainerPayload;
             containerIsRunning = detectData.status === 'running';
@@ -625,9 +625,9 @@ export function useConfigPersistence({
         }
         let persistencePayload = JSON.stringify(persistBodyObj);
         persistencePayload = sanitizeJsonEndpoints(persistencePayload);
-        const persistPutRes = await fetch('/api/persistence', {
+        const persistPutRes = await apiFetch('/api/persistence', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: persistencePayload,
         });
         if (!persistPutRes.ok) {
@@ -655,38 +655,25 @@ export function useConfigPersistence({
       );
 
       const saveTimeoutMs = 60000;
-      const saveController = new AbortController();
-      let saveTimedOut = false;
-      const saveTimeout = setTimeout(() => {
-        saveTimedOut = true;
-        saveController.abort(
-          new Error(
-            `Save request timed out after ${saveTimeoutMs / 1000}s while syncing or restarting ${currentAgent.name}.`
-          )
-        );
-      }, saveTimeoutMs);
       let res: Response;
       try {
-        res = await fetch(`/api/agents/${selectedAgentId}/config`, {
+        res = await apiFetch(`/api/agents/${selectedAgentId}/config`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: generatedJsonPayload,
-          signal: saveController.signal,
+          timeoutMs: saveTimeoutMs,
         });
       } catch (fetchErr: unknown) {
         const rawMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr || '');
         const isAbort =
-          saveTimedOut ||
           (fetchErr instanceof Error && fetchErr.name === 'AbortError') ||
-          /aborted without reason/i.test(rawMsg);
+          /timed out|aborted without reason/i.test(rawMsg);
         if (isAbort) {
           throw new Error(
             `Save request timed out after ${saveTimeoutMs / 1000}s while syncing or restarting ${currentAgent.name}. The configuration file may already have been written—check container status before retrying.`
           );
         }
         throw fetchErr;
-      } finally {
-        clearTimeout(saveTimeout);
       }
 
       interface SaveAgentConfigResponse {
@@ -926,7 +913,7 @@ export function useConfigPersistence({
             [selectedAgentId]: lkgcSnapshot,
           };
           localStorage.setItem('clawdock_persistence_v2', JSON.stringify(persistData));
-          fetch('/api/persistence', {
+          apiFetch('/api/persistence', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ key: 'checkpointHistory', value: nextMap }),

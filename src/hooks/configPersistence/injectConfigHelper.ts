@@ -11,6 +11,7 @@ import {
   SchemaValidationError,
   validateAgentConfig,
 } from '../../utils/configValidator';
+import { apiFetch } from '../../utils/api/core';
 
 interface ExecConfigResponsePayload {
   success?: boolean;
@@ -82,7 +83,7 @@ export async function fetchAndInjectConfigHelper({
 
     let healthRes: Response;
     try {
-      healthRes = await fetch('/api/health');
+      healthRes = await apiFetch('/api/health');
     } catch (netErr: unknown) {
       throw new NetworkTransportError(
         `Could not establish connection to backend API: ${getErrorMessage(netErr, 'Server offline or unreachable')}`,
@@ -115,7 +116,7 @@ export async function fetchAndInjectConfigHelper({
     );
 
     try {
-      const detectRes = await fetch(`/api/agents/${agentId}/detect`);
+      const detectRes = await apiFetch(`/api/agents/${agentId}/detect`);
       if (detectRes.ok) {
         const detectData = (await detectRes.json()) as { status?: string };
         verboseLogs.push(
@@ -138,7 +139,7 @@ export async function fetchAndInjectConfigHelper({
 
     let res: Response;
     try {
-      res = await fetch(endpoint, { method: 'POST' });
+      res = await apiFetch(endpoint, { method: 'POST' });
       if (res.status === 405) {
         verboseLogs.push(
           `[${new Date().toLocaleTimeString()}] [WARN] POST returned 405 Method Not Allowed. Retrying with GET...`
@@ -146,14 +147,14 @@ export async function fetchAndInjectConfigHelper({
         console.warn(
           `[Config Injection] POST ${endpoint} returned 405 Method Not Allowed. Falling back to GET...`
         );
-        res = await fetch(endpoint, { method: 'GET' });
+        res = await apiFetch(endpoint, { method: 'GET' });
       }
     } catch (netErr: unknown) {
       try {
         verboseLogs.push(
           `[${new Date().toLocaleTimeString()}] [RETRY] Network retry with GET ${endpoint}...`
         );
-        res = await fetch(endpoint, { method: 'GET' });
+        res = await apiFetch(endpoint, { method: 'GET' });
       } catch {
         throw new NetworkTransportError(
           `Failed network request to ${endpoint}: ${getErrorMessage(netErr, 'Host network error')}`,

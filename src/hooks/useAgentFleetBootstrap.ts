@@ -10,6 +10,7 @@ import type {
 import { INITIAL_AGENTS } from '../data/defaults';
 import {
   AgentExecResult,
+  apiFetch,
   fetchAllAgentConfigs,
   fetchCheckpointHistory,
   fetchLastKnownGoodConfigs,
@@ -107,7 +108,7 @@ export function useAgentFleetBootstrap({
       for (const id of agentIds) {
         try {
           const url = `/api/agents/${id}/version`;
-          const res = await fetch(url, {
+          const res = await apiFetch(url, {
             headers: { Accept: 'application/json' },
           });
           const contentType = res.headers.get('content-type') || '';
@@ -421,18 +422,17 @@ export function useAgentFleetBootstrap({
           targetAgents.map(async (ag) => {
             const controller = new AbortController();
             activeControllers.add(controller);
-            const timer = setTimeout(() => controller.abort(), 8000);
             try {
-              const res = await fetch(`/api/agents/${encodeURIComponent(ag.id)}/logs?tail=1`, {
+              const res = await apiFetch(`/api/agents/${encodeURIComponent(ag.id)}/logs?tail=1`, {
                 method: 'GET',
                 cache: 'no-store',
                 signal: controller.signal,
+                timeoutMs: 8000,
               });
               return { id: ag.id, ok: res.ok || res.status === 200 || res.status === 304 };
             } catch {
               return { id: ag.id, ok: false };
             } finally {
-              clearTimeout(timer);
               activeControllers.delete(controller);
             }
           })

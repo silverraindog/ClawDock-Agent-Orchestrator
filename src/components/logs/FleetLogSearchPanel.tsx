@@ -14,6 +14,7 @@ import { SUPPORTED_AGENT_IDS } from '../../utils/configPreflight';
 import { parseDockerTimestampedLine } from '../../utils/dockerLogLine';
 import { redactTextSecrets } from '../../utils/diagnosticBundle';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { apiFetch } from '../../utils/api/core';
 
 export interface CrossAgentLogItem {
   id: string;
@@ -99,7 +100,7 @@ export const FleetLogSearchPanel: React.FC<FleetLogSearchPanelProps> = ({
       const results = await Promise.all(
         SUPPORTED_AGENT_IDS.map(async (agentId) => {
           try {
-            const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=150`, {
+            const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=150`, {
               headers: { Accept: 'application/json' },
               cache: 'no-store',
             });

@@ -559,6 +559,7 @@ export const OPENCLAW_V2_CONFIG_DEFAULT = {
         "args": [],
         "env": {
           "EVEROS_BASE_URL": "http://everos:8888",
+          "EVEROS_USER_ID": "openclaw",
           "EVEROS_MCP_TRANSPORT": "stdio"
         }
       }

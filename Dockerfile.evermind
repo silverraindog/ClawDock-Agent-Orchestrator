@@ -1,17 +1,29 @@
+# syntax=docker/dockerfile:1
 FROM python:3.12-slim AS builder
 
 WORKDIR /build
+
+ENV PKG_CONFIG_PATH="/usr/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig" \
+    PIP_PREFER_BINARY=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Install native compilation dependencies for SQLite/LanceDB wheels in builder stage only
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     build-essential \
+    pkg-config \
+    python3-dev \
+    libffi-dev \
+    libssl-dev \
     ca-certificates \
+    && pkg-config --version \
     && rm -rf /var/lib/apt/lists/*
 
-RUN python -m venv /opt/everos \
-    && /opt/everos/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/everos/bin/pip install --no-cache-dir --default-timeout=100 --retries 5 everos
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m venv /opt/everos \
+    && /opt/everos/bin/pip install --upgrade pip \
+    && /opt/everos/bin/pip install --prefer-binary --default-timeout=100 --retries 5 everos \
+    && test -x /opt/everos/bin/everos
 
 FROM python:3.12-slim AS runtime
 
@@ -29,7 +41,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /opt/everos /opt/everos
 RUN ln -sf /opt/everos/bin/everos /usr/local/bin/everos \
     && mkdir -p /data/everos \
-    && chmod 0775 /data/everos
+    && chmod 0775 /data/everos \
+    && test -x /usr/local/bin/everos \
+    && /opt/everos/bin/python -c "import ssl, ctypes, sqlite3"
 
 ENV PATH="/opt/everos/bin:/root/.local/bin:/usr/local/bin:${PATH}" \
     EVEROS_STORAGE_DIR=/data/everos \

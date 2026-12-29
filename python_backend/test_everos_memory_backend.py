@@ -318,6 +318,75 @@ class TestEverosMemoryBackend(unittest.TestCase):
             self.assertIn("MEMORY_BACKEND=everos", content)
             self.assertIn("CUSTOM_FLAG=keep", content)
 
+    def test_sanitize_openclaw_native_obj_injects_everos_env_and_mcp(self):
+        cleaned = backend_main.sanitize_openclaw_native_obj(
+            {
+                "model": {"provider": "ollama", "model": "bonsai-2:9b-65k"},
+                "storage": {"memoryBackend": "everos", "vectorDbUrl": "http://everos-py:8888"},
+            }
+        )
+        self.assertEqual(cleaned["env"]["vars"]["EVEROS_BASE_URL"], "http://everos-py:8888")
+        self.assertEqual(cleaned["env"]["vars"]["EVEROS_USER_ID"], "openclaw")
+        self.assertEqual(cleaned["mcp"]["servers"]["everos"]["env"]["EVEROS_BASE_URL"], "http://everos-py:8888")
+        self.assertEqual(cleaned["mcp"]["servers"]["everos"]["env"]["EVEROS_USER_ID"], "openclaw")
+
+    def test_hermes_save_config_preserves_and_injects_everos_env_and_mcp(self):
+        from fastapi.testclient import TestClient
+        import yaml
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp) / "store"
+            store_dir.mkdir(parents=True, exist_ok=True)
+            data_dir = Path(tmp) / "data" / "clawdock"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            existing_yaml = data_dir / "config.yaml"
+            existing_yaml.write_text(
+                yaml.safe_dump(
+                    {
+                        "mcp_servers": {
+                            "custom_tool": {"enabled": True, "transport": "stdio", "command": "tool-mcp", "args": []}
+                        }
+                    },
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            orig_cwd = os.getcwd()
+            client = TestClient(backend_main.app)
+            try:
+                os.chdir(tmp)
+                with mock.patch.object(backend_main, "CONFIG_STORE_DIR", str(store_dir)), mock.patch.object(
+                    backend_main, "_sync_agent_everos_env_vars_py", return_value=True
+                ), mock.patch(
+                    "routes_agents.os.path.isfile",
+                    side_effect=lambda p: False if str(p).startswith(("/home/", "/opt/", "/data/")) else _REAL_EXISTS(p),
+                ), mock.patch(
+                    "routes_agents.os.makedirs",
+                    side_effect=lambda p, *a, **kw: _raise_ro(p) if str(p) == "/data/clawdock" else _REAL_MAKEDIRS(p, *a, **kw),
+                ):
+                    resp = client.put(
+                        "/api/agents/hermes-agent/config",
+                        json={
+                            "config": {
+                                "model": {"provider": "ollama", "model": "gemma4-soul:latest"},
+                                "storage": {"memoryBackend": "everos", "vectorDbUrl": "http://everos-hermes:8888"},
+                            }
+                        },
+                    )
+            finally:
+                os.chdir(orig_cwd)
+            self.assertEqual(resp.status_code, 200)
+            written = yaml.safe_load(existing_yaml.read_text(encoding="utf-8"))
+            self.assertEqual(written["env"]["EVEROS_BASE_URL"], "http://everos-hermes:8888")
+            self.assertEqual(written["env"]["EVEROS_USER_ID"], "hermes")
+            self.assertEqual(written["mcp_servers"]["custom_tool"]["command"], "tool-mcp")
+            self.assertEqual(written["mcp_servers"]["everos"]["env"]["EVEROS_BASE_URL"], "http://everos-hermes:8888")
+            self.assertEqual(written["mcp_servers"]["everos"]["env"]["EVEROS_USER_ID"], "hermes")
+
+
+def _raise_ro(path_value: str) -> None:
+    raise PermissionError(errno.EACCES, "mocked /data blocked", path_value)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ import {
   Stethoscope,
   X,
 } from 'lucide-react';
-import { getApiAuthHeaders } from '../../utils/api/core';
+import { apiFetch } from '../../utils/api/core';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { useModalEscape } from '../../utils/useModalEscape';
 
@@ -67,9 +67,9 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
     setResultMessage(null);
     setConfirmApply(false);
     try {
-      const res = await fetch('/api/openclaw/repair/doctor/preview', {
+      const res = await apiFetch('/api/openclaw/repair/doctor/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
       });
       if (!res.ok) {
         const msg = await readErrorMessage(res, 'OpenClaw doctor preview failed');
@@ -97,8 +97,8 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/openclaw/repair/doctor/current', {
-        headers: { Accept: 'application/json', ...getApiAuthHeaders() },
+      const res = await apiFetch('/api/openclaw/repair/doctor/current', {
+        headers: { Accept: 'application/json' },
         cache: 'no-store',
       });
       if (!res.ok) {
@@ -132,9 +132,9 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
     setActionBusy('apply');
     setError(null);
     try {
-      const res = await fetch('/api/openclaw/repair/doctor/apply', {
+      const res = await apiFetch('/api/openclaw/repair/doctor/apply', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: review.token, confirmed: true }),
       });
       if (!res.ok) {
@@ -166,9 +166,9 @@ export const OpenClawDoctorDrawer: React.FC<OpenClawDoctorDrawerProps> = ({
     setActionBusy('cancel');
     setError(null);
     try {
-      const res = await fetch('/api/openclaw/repair/doctor/cancel', {
+      const res = await apiFetch('/api/openclaw/repair/doctor/cancel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: review.token }),
       });
       if (!res.ok) {

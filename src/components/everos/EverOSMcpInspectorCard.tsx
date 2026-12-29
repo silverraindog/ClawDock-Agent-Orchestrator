@@ -9,6 +9,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { McpProbeResponse } from '../../types';
+import { apiFetch } from '../../utils/api/core';
 
 const DEFAULT_EVEROS_MCP_URL = 'http://everos-mcp:8765/mcp';
 
@@ -31,10 +32,11 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
     setIsProbing(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/mcp/probe', {
+      const res = await apiFetch('/api/mcp/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: mcpUrl.trim() }),
+        timeoutMs: 12000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.success === false) {
@@ -59,10 +61,11 @@ export const EverOSMcpInspectorCard: React.FC<EverOSMcpInspectorCardProps> = ({
         syncTransport === 'stdio'
           ? { transport: 'stdio', command: 'everos-mcp', args: [] }
           : { transport: 'http', url: mcpUrl.trim() };
-      const res = await fetch('/api/mcp/sync-everos', {
+      const res = await apiFetch('/api/mcp/sync-everos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        timeoutMs: 15000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.success === false) {

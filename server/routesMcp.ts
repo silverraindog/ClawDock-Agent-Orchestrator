@@ -565,8 +565,24 @@ function buildEverosMcpEntry(url: string): Record<string, any> {
   };
 }
 
-function buildEverosStdioMcpEntry(command = 'everos-mcp', args: string[] = []): Record<string, any> {
-  const baseUrl = (process.env.EVEROS_BASE_URL || process.env.EVEROS_URL || 'http://everos:8888').trim() || 'http://everos:8888';
+const EVEROS_USER_ID_BY_AGENT: Record<string, string> = {
+  'hermes-agent': 'hermes',
+  hermes: 'hermes',
+  zeroclaw: 'zeroclaw',
+  openclaw: 'openclaw',
+  picoclaw: 'picoclaw',
+};
+
+function buildEverosStdioMcpEntry(
+  command = 'everos-mcp',
+  args: string[] = [],
+  agentId?: string
+): Record<string, any> {
+  const baseUrl =
+    (process.env.EVEROS_BASE_URL || process.env.EVEROS_URL || process.env.EVEROS_ENDPOINT || 'http://everos:8888').trim() ||
+    'http://everos:8888';
+  const normalizedAgent = String(agentId || '').trim().toLowerCase();
+  const userId = EVEROS_USER_ID_BY_AGENT[normalizedAgent] || '';
   return {
     id: 'mcp-everos',
     name: 'everos',
@@ -576,6 +592,7 @@ function buildEverosStdioMcpEntry(command = 'everos-mcp', args: string[] = []): 
     args,
     env: {
       EVEROS_BASE_URL: baseUrl,
+      ...(userId ? { EVEROS_USER_ID: userId } : {}),
       EVEROS_MCP_TRANSPORT: 'stdio',
     },
     enabled: true,
@@ -1714,7 +1731,6 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
         if (!isPlainRecord(persistence.configs)) {
           persistence.configs = {};
         }
-        const entry = buildEverosStdioMcpEntry(command, args);
         const updatedAgents: string[] = [];
 
         for (const agentId of SUPPORTED_EVEROS_AGENTS) {
@@ -1724,6 +1740,7 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
           const existing = Array.isArray(persistence.configs[agentId].mcpServers)
             ? (persistence.configs[agentId].mcpServers as Record<string, any>[])
             : [];
+          const entry = buildEverosStdioMcpEntry(command, args, agentId);
           persistence.configs[agentId].mcpServers = upsertEverosMcpServer(existing, {
             ...entry,
             args: [...entry.args],

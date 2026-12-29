@@ -31,6 +31,7 @@ import {
   Cell
 } from 'recharts';
 import { AgentFullConfig, AgentInfo } from '../types';
+import { apiFetch } from '../utils/api/core';
 
 interface MoAConsensusMonitorProps {
   agent: AgentInfo;
@@ -164,7 +165,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
   const handleProbeHealth = async () => {
     setIsSimulating(true);
     try {
-      await fetch('/api/health/llm?refresh=1', { cache: 'no-store' }).catch(() => {});
+      await apiFetch('/api/health/llm?refresh=1', { cache: 'no-store' }).catch(() => {});
     } finally {
       setIsSimulating(false);
     }

@@ -22,6 +22,7 @@ import {
 import { AgentInfo } from '../types';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 
 export type LogLevel = 'All' | 'Info' | 'Warning' | 'Error';
 
@@ -115,7 +116,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   const fetchLogs = async (forceResetBaseline = false) => {
     if (!agent || !agent.id) return;
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/logs?tail=200`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(agent.id)}/logs?tail=200`, {
         headers: { 'Accept': 'application/json' },
         cache: 'no-store'
       });
@@ -467,7 +468,7 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
     // Call DELETE on server to clear server-side log buffer as well
     try {
       if (agent?.id) {
-        await fetch(`/api/agents/${agent.id}/logs`, { method: 'DELETE' });
+        await apiFetch(`/api/agents/${agent.id}/logs`, { method: 'DELETE' });
       }
     } catch (err) {
       console.warn(`[LiveLogsWidget] DELETE /api/agents/${agent?.id}/logs error:`, err);

@@ -827,6 +827,25 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       });
     }
 
+    if (isDryRun) {
+      const df = await runDockerFileAsync(['system', 'df'], {
+        timeout: 15000,
+        env: getDockerExecEnv(),
+      });
+      const previewOut = df.stdout.trim() || df.stderr.trim() || 'No reclaimable usage breakdown returned by docker system df.';
+      return res.json({
+        success: true,
+        command,
+        reclaimedSpace: '0B (preview)',
+        output: `[dry-run] No resources were removed. Would run: ${command}\n\n${previewOut}`,
+        emulated: false,
+        simulated: false,
+        dryRun: true,
+        message: 'Dry-run preview completed without modifying Docker resources.',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     const { stdout, stderr, error } = await runDockerFileAsync(['system', 'prune', '-f'], {
       timeout: 30000,
       env: getDockerExecEnv(),

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { MCPServerConfig } from '../../types';
 import { copyTextToClipboard } from '../../utils/clipboard';
-import { getApiAuthHeaders } from '../../utils/api/core';
+import { apiFetch } from '../../utils/api/core';
 import {
   buildJsonRpcToolCallEnvelope,
   buildSamplePayloadFromSchema,
@@ -236,7 +236,7 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
 
   useEffect(() => {
     let active = true;
-    fetch('/api/mcp/inspector-presets', { headers: getApiAuthHeaders() })
+    apiFetch('/api/mcp/inspector-presets')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !Array.isArray(data?.presets)) return;
@@ -464,12 +464,11 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
     try {
       const headers = {
         'Content-Type': 'application/json',
-        ...getApiAuthHeaders(),
       };
 
       if (transport === 'stdio') {
         const command = commandInput.trim() || 'everos-mcp';
-        const res = await fetch('/api/mcp/probe-stdio', {
+        const res = await apiFetch('/api/mcp/probe-stdio', {
           method: 'POST',
           headers,
           body: JSON.stringify({ agentId: targetAgent, command, args: parsedArgs, timeoutMs: 5000 }),
@@ -541,7 +540,7 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
         });
       } else {
         const url = endpointUrl.trim();
-        const res = await fetch('/api/mcp/probe', {
+        const res = await apiFetch('/api/mcp/probe', {
           method: 'POST',
           headers,
           body: JSON.stringify({ url }),
@@ -653,11 +652,10 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
 
     const startedAt = Date.now();
     try {
-      const res = await fetch('/api/mcp/call-tool', {
+      const res = await apiFetch('/api/mcp/call-tool', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getApiAuthHeaders(),
         },
         body: JSON.stringify(bodyPayload),
       });
@@ -783,11 +781,10 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
     };
 
     try {
-      const res = await fetch('/api/mcp/inspector-presets', {
+      const res = await apiFetch('/api/mcp/inspector-presets', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getApiAuthHeaders(),
         },
         body: JSON.stringify(localPreset),
       });
@@ -814,9 +811,8 @@ export const MCPToolSchemaInspectorView: React.FC<MCPToolSchemaInspectorViewProp
 
   const handleDeletePreset = async (presetId: string) => {
     try {
-      const res = await fetch(`/api/mcp/inspector-presets/${encodeURIComponent(presetId)}`, {
+      const res = await apiFetch(`/api/mcp/inspector-presets/${encodeURIComponent(presetId)}`, {
         method: 'DELETE',
-        headers: getApiAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json().catch(() => null);

@@ -48,6 +48,80 @@ export function getApiAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+export interface ApiFetchOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+export async function apiFetch(input: RequestInfo | URL, init: ApiFetchOptions = {}): Promise<Response> {
+  const { timeoutMs, headers: rawHeaders, signal: externalSignal, ...rest } = init;
+  const authHeaders = getApiAuthHeaders();
+  const mergedHeaders: Record<string, string> = {};
+  if (rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      mergedHeaders[key] = value;
+    });
+  } else if (Array.isArray(rawHeaders)) {
+    for (const [key, value] of rawHeaders) {
+      mergedHeaders[key] = value;
+    }
+  } else if (rawHeaders && typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined) {
+        mergedHeaders[key] = String(value);
+      }
+    }
+  }
+  const existingKeysLower = new Set(Object.keys(mergedHeaders).map((k) => k.toLowerCase()));
+  for (const [key, value] of Object.entries(authHeaders)) {
+    if (!existingKeysLower.has(key.toLowerCase())) {
+      mergedHeaders[key] = value;
+    }
+  }
+
+  if (!timeoutMs || timeoutMs <= 0) {
+    return fetch(input, {
+      ...rest,
+      headers: mergedHeaders,
+      signal: externalSignal,
+    });
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    const secs = Math.max(1, Math.round(timeoutMs / 1000));
+    controller.abort(new DOMException(`Request timed out (${secs}s)`, 'TimeoutError'));
+  }, timeoutMs);
+
+  try {
+    return await fetch(input, {
+      ...rest,
+      headers: mergedHeaders,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      const secs = Math.max(1, Math.round(timeoutMs / 1000));
+      throw new Error(`Request timed out (${secs}s)`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 export interface ModelOptionItem {
   value: string;
   label: string;

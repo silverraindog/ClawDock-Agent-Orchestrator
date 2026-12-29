@@ -6,6 +6,7 @@ import {
   CheckCircle2, Network, ShieldCheck,
 } from 'lucide-react';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { apiFetch } from '../../utils/api/core';
 
 export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
   const [loading, setLoading] = useState(false);
@@ -18,8 +19,8 @@ export const DockerSocketReadOnlyDiagnostic: React.FC = () => {
     setError(null);
     try {
       const [diagRes, healthRes] = await Promise.all([
-        fetch('/api/docker/socket-diagnostic-readonly'),
-        fetch('/api/docker/socket-health')
+        apiFetch('/api/docker/socket-diagnostic-readonly', { timeoutMs: 10000 }),
+        apiFetch('/api/docker/socket-health', { timeoutMs: 10000 })
       ]);
       if (!diagRes.ok) throw new Error(`HTTP ${diagRes.status}: ${diagRes.statusText}`);
       const diagData = await diagRes.json();

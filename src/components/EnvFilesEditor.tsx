@@ -13,6 +13,7 @@ import {
   RotateCcw,
   FileText,
 } from "lucide-react";
+import { apiFetch } from "../utils/api/core";
 
 export interface EnvCatalogEntry {
   id: string;
@@ -170,7 +171,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
     setIsLoadingCatalog(true);
     setLoadError(null);
     try {
-      const res = await fetch("/api/env-files", { cache: "no-store" });
+      const res = await apiFetch("/api/env-files", { cache: "no-store" });
       const data = await parseJsonResponse<{ files?: EnvCatalogEntry[] }>(
         res,
         "Failed to load environment files catalog"
@@ -199,7 +200,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
       setIsLoadingFile(true);
       setLoadError(null);
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/env-files/${encodeURIComponent(fileId)}?reveal=${revealSecrets ? "true" : "false"}`,
           { cache: "no-store" }
         );
@@ -409,7 +410,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
     setSaveError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(`/api/env-files/${encodeURIComponent(fileData.id)}`, {
+      const res = await apiFetch(`/api/env-files/${encodeURIComponent(fileData.id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -439,7 +440,7 @@ export function EnvFilesEditor({ agentId, onSuccess }: EnvFilesEditorProps) {
     setRecreateError(null);
     setStatusMessage(null);
     try {
-      const res = await fetch(`/api/env-files/${encodeURIComponent(fileData.id)}/recreate`, {
+      const res = await apiFetch(`/api/env-files/${encodeURIComponent(fileData.id)}/recreate`, {
         method: "POST",
       });
       const result = await parseJsonResponse<{ message?: string }>(

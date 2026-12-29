@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import type { AgentInfo, SkillItem, SystemUpdateItem } from '../types';
 import { INITIAL_UPDATES } from '../data/updatesData';
-import { getLocalUpdates, saveLocalAgentStates, saveLocalUpdates } from '../utils/apiBridge';
+import { apiFetch, getLocalUpdates, saveLocalAgentStates, saveLocalUpdates } from '../utils/apiBridge';
 import type { ToastKind } from './useToastQueue';
 
 export interface UseUpdatesManagerOptions {
@@ -41,7 +41,7 @@ export function useUpdatesManager({
   const handleCheckAllUpdates = useCallback(async () => {
     setIsCheckingUpdates(true);
     try {
-      await fetch('/api/updates/check', {
+      await apiFetch('/api/updates/check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -65,7 +65,7 @@ export function useUpdatesManager({
   const handleCheckSingleUpdate = useCallback(
     async (id: string) => {
       try {
-        await fetch('/api/updates/check', {
+        await apiFetch('/api/updates/check', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id }),
@@ -89,7 +89,7 @@ export function useUpdatesManager({
       const versionToApply = targetVersion || item.latestVersion;
 
       try {
-        const res = await fetch('/api/updates/apply', {
+        const res = await apiFetch('/api/updates/apply', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id, targetVersion: versionToApply }),
@@ -231,7 +231,7 @@ export function useUpdatesManager({
       const containerIdByTarget: Record<string, string> = {};
       let missingIds = 0;
 
-      const res = await fetch('/api/updates/apply-all', {
+      const res = await apiFetch('/api/updates/apply-all', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: pending.map((p) => p.id) }),

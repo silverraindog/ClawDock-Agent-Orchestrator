@@ -10,7 +10,7 @@ interface DetectAgentPayload {
 import { INITIAL_AGENTS } from '../data/defaults';
 import { SUPPORTED_AGENT_IDS } from '../utils/configPreflight';
 import {
-  getApiAuthHeaders,
+  apiFetch,
   restartAgentContainer,
   restartAllAgentContainers,
   startAgentContainer,
@@ -66,7 +66,7 @@ export function useContainerLifecycle({
     const targetName = agentsRef.current.find((a) => a.id === targetId)?.name || targetId;
     setIsDetecting(true);
     try {
-      const res = await fetch(`/api/agents/${targetId}/detect`);
+      const res = await apiFetch(`/api/agents/${targetId}/detect`);
       const data = (await res.json()) as DetectAgentPayload;
 
       setAgents((prev) => {
@@ -120,7 +120,7 @@ export function useContainerLifecycle({
       const results = await Promise.all(
         SUPPORTED_AGENT_IDS.map(async (id) => {
           try {
-            const res = await fetch(`/api/agents/${encodeURIComponent(id)}/detect`);
+            const res = await apiFetch(`/api/agents/${encodeURIComponent(id)}/detect`);
             if (!res.ok) return null;
             const data = (await res.json()) as DetectAgentPayload;
             return { id, data };
@@ -400,7 +400,7 @@ export function useContainerLifecycle({
     async (agentId: AgentId) => {
       try {
         addToast('info', 'Pulling Docker Image', `Initiating docker pull for ${agentId}...`);
-        const res = await fetch(`/api/agents/${agentId}/install`, { method: 'POST' });
+        const res = await apiFetch(`/api/agents/${agentId}/install`, { method: 'POST' });
         const data = await res.json();
 
         setAgents((prev) =>
@@ -445,9 +445,9 @@ export function useContainerLifecycle({
   const handleBindContainer = useCallback(
     async (agentId: AgentId, container: DiscoveredContainer) => {
       try {
-        await fetch('/api/docker/containers/bind', {
+        await apiFetch('/api/docker/containers/bind', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             agentId,
             containerId: container.id,
@@ -531,9 +531,9 @@ export function useContainerLifecycle({
   const handleUnbindContainer = useCallback(
     async (agentId: AgentId) => {
       try {
-        await fetch('/api/docker/containers/unbind', {
+        await apiFetch('/api/docker/containers/unbind', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agentId }),
         });
         setAgents((prev) =>
