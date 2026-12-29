@@ -311,7 +311,8 @@ describe('Dockerfile optimizations, pkg-config resolution, and node-gyp preventi
     expect(dockerfile).toContain('--prefer-binary');
     expect(dockerfile).toContain('COPY --from=python-builder /opt/venv /opt/venv');
     expect(dockerfile).toContain('/opt/venv/bin/python -c "import fastapi');
-    expect(dockerfile).toContain('LABEL version="0.28.1"');
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    expect(dockerfile).toContain(`LABEL version="${pkg.version}"`);
     expect(dockerfile).toContain('ARG APP_VERSION=dev');
   });
 
@@ -367,4 +368,44 @@ describe('Dockerfile optimizations, pkg-config resolution, and node-gyp preventi
     expect(openclawDockerfile).toContain('npm_config_ignore_scripts=true');
     expect(openclawDockerfile).toContain('npm_config_build_from_source=false');
   });
+
+  it('keeps package-lock.json, docker-compose.yml, Dockerfile, and CI workflows in sync without waiting-task deadlocks', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package-lock.json'), 'utf8'));
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.['']?.version).toBe(pkg.version);
+
+    const compose = YAML.load(
+      fs.readFileSync(path.resolve(process.cwd(), 'docker-compose.yml'), 'utf8')
+    ) as Record<string, any>;
+    const expectedImages: Record<string, string> = {
+      'clawdock-orchestrator': 'ghcr.io/silverraindog/clawdock-agent-orchestrator',
+      everos: 'ghcr.io/silverraindog/everos',
+      'everos-mcp': 'ghcr.io/silverraindog/everos-mcp',
+      hermes: 'ghcr.io/silverraindog/clawdock-hermes-agent',
+      zeroclaw: 'ghcr.io/silverraindog/clawdock-zeroclaw',
+      openclaw: 'ghcr.io/silverraindog/clawdock-openclaw',
+      'picoclaw-launcher': 'ghcr.io/silverraindog/clawdock-picoclaw',
+    };
+    for (const [serviceName, imageRepo] of Object.entries(expectedImages)) {
+      expect(compose.services[serviceName].image).toBe(`${imageRepo}:${pkg.version}`);
+    }
+
+    const ci = YAML.load(
+      fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf8')
+    ) as Record<string, any>;
+    const sync = YAML.load(
+      fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/sync-files.yml'), 'utf8')
+    ) as Record<string, any>;
+
+    for (const [jobName, job] of Object.entries(ci.jobs as Record<string, any>)) {
+      expect(typeof job['timeout-minutes'], `ci.yml job ${jobName} timeout-minutes`).toBe('number');
+    }
+    expect(typeof sync.jobs.sync['timeout-minutes']).toBe('number');
+    expect(String(ci.concurrency['cancel-in-progress'])).toContain("github.event_name == 'pull_request'");
+    expect(String(ci.jobs['docker-pr-build'].if)).toContain('automation/release-version-');
+    expect(String(ci.jobs['docker-pr-build'].if)).toContain('automation/sync-files-');
+    expect(String(ci.jobs['release-guard'].steps[1].run)).toContain('update release metadata to ');
+  });
 });
+
