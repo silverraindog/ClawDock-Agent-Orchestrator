@@ -952,6 +952,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 override_obj=parsed_saved_oc,
                 runtime_overrides=runtime_secret_overrides,
                 discord_input=raw_discord_input,
+                skip_container_sync=container_synced,
+                run_cli_onboard=False,
             )
 
     raw_restart = payload.get("restartContainer")

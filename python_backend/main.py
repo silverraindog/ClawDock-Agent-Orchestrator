@@ -1265,6 +1265,8 @@ def sync_openclaw_gateway_config(
     override_obj: Optional[Dict[str, Any]] = None,
     runtime_overrides: Optional[Dict[str, str]] = None,
     discord_input: Optional[Dict[str, Any]] = None,
+    skip_container_sync: bool = False,
+    run_cli_onboard: bool = True,
 ) -> Dict[str, Any]:
     mode_val = str(mode or "local").strip() or "local"
     bind_val = str(bind or "lan").strip() or "lan"
@@ -1348,6 +1350,14 @@ def sync_openclaw_gateway_config(
     container_onboarded = False
     container_restarted = False
     container_name = ""
+
+    if skip_container_sync and not restart_if_needed:
+        return {
+            "execLogs": exec_logs,
+            "containerOnboarded": False,
+            "containerRestarted": False,
+            "containerName": "",
+        }
 
     for c in _discover_openclaw_containers():
         container_name = c["name"]
@@ -1439,23 +1449,31 @@ def sync_openclaw_gateway_config(
                         exec_logs.append(f'Wrote gateway.mode="{mode_val}" to running container {container_name}')
                 except Exception:
                     pass
-                for extra in list(dict.fromkeys([*env_targets, "/home/openclaw/.openclaw/openclaw.json"])):
+                extra_cp_targets = list(
+                    dict.fromkeys(
+                        p for p in env_targets if not container_onboarded or p != "/home/openclaw/.openclaw/openclaw.json"
+                    )
+                )
+                if not container_onboarded and "/home/openclaw/.openclaw/openclaw.json" not in extra_cp_targets:
+                    extra_cp_targets.append("/home/openclaw/.openclaw/openclaw.json")
+                for extra in extra_cp_targets:
                     try:
                         cp_extra = subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{extra}"], capture_output=True, timeout=3, env=get_docker_env())
                         if cp_extra.returncode == 0:
                             container_onboarded = True
                     except Exception:
                         pass
-                try:
-                    subprocess.run(
-                        ["docker", "exec", container_name, "sh", "-c", f"openclaw config set gateway.mode {mode_val} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode {mode_val} >/dev/null 2>&1 || openclaw onboard --mode {mode_val} >/dev/null 2>&1 || true"],
-                        capture_output=True,
-                        timeout=8,
-                        env=get_docker_env(),
-                    )
-                    exec_logs.append(f"Applied OpenClaw CLI gateway.mode={mode_val} in {container_name}")
-                except Exception:
-                    pass
+                if run_cli_onboard:
+                    try:
+                        subprocess.run(
+                            ["docker", "exec", container_name, "sh", "-c", f"openclaw config set gateway.mode {mode_val} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode {mode_val} >/dev/null 2>&1 || openclaw onboard --mode {mode_val} >/dev/null 2>&1 || true"],
+                            capture_output=True,
+                            timeout=8,
+                            env=get_docker_env(),
+                        )
+                        exec_logs.append(f"Applied OpenClaw CLI gateway.mode={mode_val} in {container_name}")
+                    except Exception:
+                        pass
                 if restart_if_needed:
                     r = subprocess.run(["docker", "restart", "-t", "5", container_name], capture_output=True, text=True, timeout=15, env=get_docker_env())
                     if r.returncode == 0:

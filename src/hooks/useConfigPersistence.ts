@@ -654,8 +654,17 @@ export function useConfigPersistence({
         `[handleSaveConfig] Saving configuration for ${selectedAgentId} (restart=${String(restartContainer)})`
       );
 
+      const saveTimeoutMs = 60000;
       const saveController = new AbortController();
-      const saveTimeout = setTimeout(() => saveController.abort(), 25000);
+      let saveTimedOut = false;
+      const saveTimeout = setTimeout(() => {
+        saveTimedOut = true;
+        saveController.abort(
+          new Error(
+            `Save request timed out after ${saveTimeoutMs / 1000}s while syncing or restarting ${currentAgent.name}.`
+          )
+        );
+      }, saveTimeoutMs);
       let res: Response;
       try {
         res = await fetch(`/api/agents/${selectedAgentId}/config`, {
@@ -664,6 +673,18 @@ export function useConfigPersistence({
           body: generatedJsonPayload,
           signal: saveController.signal,
         });
+      } catch (fetchErr: unknown) {
+        const rawMsg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr || '');
+        const isAbort =
+          saveTimedOut ||
+          (fetchErr instanceof Error && fetchErr.name === 'AbortError') ||
+          /aborted without reason/i.test(rawMsg);
+        if (isAbort) {
+          throw new Error(
+            `Save request timed out after ${saveTimeoutMs / 1000}s while syncing or restarting ${currentAgent.name}. The configuration file may already have been written—check container status before retrying.`
+          );
+        }
+        throw fetchErr;
       } finally {
         clearTimeout(saveTimeout);
       }
@@ -915,10 +936,11 @@ export function useConfigPersistence({
       });
     } catch (err: unknown) {
       console.error('[handleSaveConfig] Save operation error:', err);
+      const rawErrMessage = err instanceof Error ? err.message : '';
       const errMessage =
-        err instanceof Error
-          ? err.message
-          : `Failed to save configuration for ${currentAgent.name}. Please check Docker container connectivity and try again.`;
+        !rawErrMessage || /aborted without reason/i.test(rawErrMessage)
+          ? `Save request for ${currentAgent.name} was interrupted or timed out. Check container connectivity and try again.`
+          : rawErrMessage;
       addToast('error', 'Save Failed', errMessage);
       setInjectionAlertsMap((prev) => ({
         ...prev,
@@ -926,10 +948,7 @@ export function useConfigPersistence({
           status: 'error',
           agentId: selectedAgentId,
           title: 'Configuration Save Failed',
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Could not commit configuration to persistent storage or container environment.',
+          message: errMessage,
           timestamp: new Date().toLocaleTimeString(),
         },
       }));
