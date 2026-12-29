@@ -137,7 +137,7 @@ export default function App() {
                   role="tablist"
                   aria-label="Primary Workspace Hubs"
                   data-testid="workspace-hubs-tablist"
-                  className="flex items-center gap-1.5 flex-wrap"
+                  className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5"
                   onKeyDown={(e) => handleTabListKeyDown(e, c.topNavItems, c.currentTab, c.setCurrentTab, 'main-tab-')}
                 >
                   {c.topNavItems.map((tab) => {
@@ -153,7 +153,7 @@ export default function App() {
                         aria-controls="clawdock-tabpanel"
                         tabIndex={isActive ? 0 : -1}
                         onClick={() => c.setCurrentTab(tab.id as MainTab)}
-                        className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                        className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                           isActive
                             ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'

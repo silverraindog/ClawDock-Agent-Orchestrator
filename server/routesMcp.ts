@@ -199,6 +199,7 @@ const SUPPORTED_EVEROS_AGENTS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picocl
 export interface McpProbeToolInfo {
   name: string;
   description: string;
+  inputSchema?: Record<string, any> | null;
 }
 
 export interface McpProbeResult {
@@ -290,6 +291,17 @@ function parseJsonRpcPayload(text: string): Record<string, any> | null {
   return lastValid;
 }
 
+function sanitizeSchemaObject(raw: unknown, maxBytes = 32768): Record<string, any> | null {
+  if (!isPlainRecord(raw)) return null;
+  const cleaned = stripUnsafeKeys(raw);
+  try {
+    if (JSON.stringify(cleaned).length > maxBytes) return null;
+  } catch {
+    return null;
+  }
+  return cleaned;
+}
+
 function extractToolsList(payload: Record<string, any> | null): McpProbeToolInfo[] {
   const rawTools = payload?.result?.tools;
   if (!Array.isArray(rawTools)) return [];
@@ -299,7 +311,12 @@ function extractToolsList(payload: Record<string, any> | null): McpProbeToolInfo
     const name = typeof entry.name === 'string' ? entry.name.trim() : '';
     if (!name) continue;
     const description = typeof entry.description === 'string' ? entry.description.trim() : '';
-    out.push({ name: name.slice(0, 128), description: description.slice(0, 280) });
+    const inputSchema = sanitizeSchemaObject(entry.inputSchema);
+    out.push({
+      name: name.slice(0, 128),
+      description: description.slice(0, 280),
+      ...(inputSchema ? { inputSchema } : {}),
+    });
     if (out.length >= 100) break;
   }
   return out;
@@ -855,6 +872,612 @@ export function probeMcpStdioInContainer(
   }
 }
 
+const SAFE_TOOL_NAME_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+export type ValidatedMcpToolCallPayload =
+  | {
+      ok: true;
+      agentId: string;
+      transport: 'stdio' | 'http';
+      command: string;
+      args: string[];
+      url: string;
+      toolName: string;
+      toolArgs: Record<string, any>;
+      timeoutMs: number;
+      requestId: number;
+    }
+  | { ok: false; error: string };
+
+export interface McpToolCallResult {
+  success: boolean;
+  reachable: boolean;
+  isError: boolean;
+  transport: 'stdio' | 'http';
+  agentId: string;
+  containerName: string | null;
+  containerRunning: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  protocolVersion: string | null;
+  serverInfo: { name: string; version: string | null } | null;
+  rpcRequest: Record<string, any>;
+  rpcResponse: Record<string, any> | null;
+  rawStdout: string;
+  rawStderr: string;
+  message: string;
+  error: string | null;
+}
+
+export function validateMcpToolCallPayload(body: unknown): ValidatedMcpToolCallPayload {
+  if (!isPlainRecord(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+
+  const rawAgent = typeof body.agentId === 'string' ? body.agentId.trim() : 'hermes-agent';
+  if (rawAgent !== 'all' && !isSupportedAgentId(rawAgent)) {
+    return { ok: false, error: "Unsupported agentId. Use hermes-agent, zeroclaw, openclaw, picoclaw, or 'all'." };
+  }
+
+  const rawTransport = typeof body.transport === 'string' ? body.transport.trim().toLowerCase() : 'stdio';
+  const transport: 'stdio' | 'http' = rawTransport === 'http' || rawTransport === 'sse' ? 'http' : 'stdio';
+
+  const toolName = typeof body.toolName === 'string' ? body.toolName.trim() : '';
+  if (!SAFE_TOOL_NAME_RE.test(toolName) || toolName.includes('..')) {
+    return { ok: false, error: 'Invalid or missing toolName.' };
+  }
+
+  const rawArgsObj = body.arguments ?? {};
+  if (!isPlainRecord(rawArgsObj)) {
+    return { ok: false, error: 'arguments must be a JSON object.' };
+  }
+  const toolArgs = stripUnsafeKeys(rawArgsObj);
+  try {
+    if (JSON.stringify(toolArgs).length > 64000) {
+      return { ok: false, error: 'Tool arguments payload exceeds 64 KB limit.' };
+    }
+  } catch {
+    return { ok: false, error: 'Tool arguments must be JSON-serializable.' };
+  }
+
+  let command = 'everos-mcp';
+  const args: string[] = [];
+  let url = '';
+
+  if (transport === 'stdio') {
+    const rawCommand = typeof body.command === 'string' && body.command.trim() ? body.command.trim() : 'everos-mcp';
+    if (!/^[a-zA-Z0-9._:/-]+$/.test(rawCommand) || rawCommand.includes('..') || rawCommand.startsWith('-')) {
+      return { ok: false, error: 'Invalid stdio command.' };
+    }
+    command = rawCommand;
+    if (body.args !== undefined) {
+      if (!Array.isArray(body.args) || body.args.length > MAX_ARGS) {
+        return { ok: false, error: 'args must be an array of strings.' };
+      }
+      for (const item of body.args) {
+        if (typeof item !== 'string' || item.length > MAX_ARG_LEN || SHELL_META_RE.test(item)) {
+          return { ok: false, error: 'Invalid stdio argument.' };
+        }
+        args.push(item);
+      }
+    }
+  } else {
+    url = typeof body.url === 'string' ? body.url.trim() : '';
+    const urlCheck = validateMcpProbeUrl(url);
+    if (!urlCheck.ok && 'error' in urlCheck) {
+      return { ok: false, error: urlCheck.error };
+    }
+  }
+
+  const parsedTimeout = Number(body.timeoutMs ?? 6000);
+  const timeoutMs = Number.isFinite(parsedTimeout)
+    ? Math.max(1000, Math.min(15000, Math.round(parsedTimeout)))
+    : 6000;
+
+  const parsedReqId = Number(body.requestId ?? 2);
+  const requestId = Number.isInteger(parsedReqId) && parsedReqId >= 2 && parsedReqId <= 999999 ? parsedReqId : 2;
+
+  return { ok: true, agentId: rawAgent, transport, command, args, url, toolName, toolArgs, timeoutMs, requestId };
+}
+
+export function buildStdioMcpToolCallStdin(
+  toolName: string,
+  toolArgs: Record<string, any>,
+  requestId = 2
+): { stdin: string; rpcRequest: Record<string, any> } {
+  const initReq = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'clawdock-tool-inspector', version: '1.0.0' },
+    },
+  };
+  const notifyReq = { jsonrpc: '2.0', method: 'notifications/initialized' };
+  const rpcRequest = {
+    jsonrpc: '2.0',
+    id: requestId,
+    method: 'tools/call',
+    params: { name: toolName, arguments: toolArgs },
+  };
+  return {
+    stdin: `${[initReq, notifyReq, rpcRequest].map((m) => JSON.stringify(m)).join('\n')}\n`,
+    rpcRequest,
+  };
+}
+
+export function parseStdioMcpToolCallStdout(
+  rawStdout: string,
+  requestId = 2
+): {
+  reachable: boolean;
+  protocolVersion: string | null;
+  serverInfo: { name: string; version: string | null } | null;
+  rpcResponse: Record<string, any> | null;
+} {
+  let reachable = false;
+  let protocolVersion: string | null = null;
+  let serverInfo: { name: string; version: string | null } | null = null;
+  let rpcResponse: Record<string, any> | null = null;
+
+  for (const rawLine of (rawStdout || '').split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || !trimmed.startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(trimmed);
+      if (!isPlainRecord(msg)) continue;
+      if (msg.id === 1 && isPlainRecord(msg.result)) {
+        reachable = true;
+        if (typeof msg.result.protocolVersion === 'string') {
+          protocolVersion = msg.result.protocolVersion.slice(0, 64);
+        }
+        if (isPlainRecord(msg.result.serverInfo) && typeof msg.result.serverInfo.name === 'string') {
+          serverInfo = {
+            name: msg.result.serverInfo.name.slice(0, 128),
+            version: typeof msg.result.serverInfo.version === 'string' ? msg.result.serverInfo.version.slice(0, 64) : null,
+          };
+        }
+      } else if (msg.id === requestId || (msg.id !== 1 && ('result' in msg || 'error' in msg))) {
+        rpcResponse = msg;
+      }
+    } catch {
+      // ignore non-JSON noise
+    }
+  }
+
+  return { reachable, protocolVersion, serverInfo, rpcResponse };
+}
+
+export function callMcpToolStdioInContainer(
+  payload: Extract<ValidatedMcpToolCallPayload, { ok: true }>,
+  dockerEnv?: NodeJS.ProcessEnv
+): McpToolCallResult {
+  const startedAt = Date.now();
+  const { stdin, rpcRequest } = buildStdioMcpToolCallStdin(payload.toolName, payload.toolArgs, payload.requestId);
+  const socketPath = resolveDockerSocketPath();
+
+  if (!hasDockerControlChannel()) {
+    return {
+      success: false,
+      reachable: false,
+      isError: true,
+      transport: 'stdio',
+      agentId: payload.agentId,
+      containerName: null,
+      containerRunning: false,
+      httpStatus: null,
+      latencyMs: 1,
+      protocolVersion: null,
+      serverInfo: null,
+      rpcRequest,
+      rpcResponse: null,
+      rawStdout: '',
+      rawStderr: '',
+      message: `Docker control channel unavailable at ${socketPath}; cannot execute '${payload.toolName}' inside ${payload.agentId}.`,
+      error: 'Docker daemon unreachable',
+    };
+  }
+
+  const effectiveEnv = dockerEnv || getDockerExecEnv();
+  const candidates = AGENT_CONTAINER_MAPPING[payload.agentId] || [payload.agentId];
+  let targetContainer: string | null = null;
+  let containerRunning = false;
+
+  for (const cand of candidates) {
+    if (!isSafeContainerRef(cand)) continue;
+    try {
+      const insp = spawnSync('docker', ['inspect', '-f', '{{.State.Running}},{{.Name}}', cand], {
+        encoding: 'utf8',
+        timeout: 1500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: effectiveEnv,
+      });
+      if (insp.status === 0 && insp.stdout && insp.stdout.trim()) {
+        const [runningFlag = '', rawName = ''] = insp.stdout.trim().split(',');
+        targetContainer = rawName.trim().replace(/^\//, '') || cand;
+        containerRunning = runningFlag.trim().toLowerCase() === 'true';
+        if (containerRunning) break;
+      }
+    } catch {
+      // continue checking remaining container candidates
+    }
+  }
+
+  if (!targetContainer || !containerRunning || !isSafeContainerRef(targetContainer)) {
+    return {
+      success: false,
+      reachable: false,
+      isError: true,
+      transport: 'stdio',
+      agentId: payload.agentId,
+      containerName: targetContainer,
+      containerRunning: false,
+      httpStatus: null,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      protocolVersion: null,
+      serverInfo: null,
+      rpcRequest,
+      rpcResponse: null,
+      rawStdout: '',
+      rawStderr: '',
+      message: `Container for '${payload.agentId}' is not running; start it before calling '${payload.toolName}' over stdio.`,
+      error: 'Container offline',
+    };
+  }
+
+  try {
+    const execRes = spawnSync('docker', ['exec', '-i', targetContainer, payload.command, ...payload.args], {
+      input: stdin,
+      encoding: 'utf8',
+      timeout: payload.timeoutMs,
+      maxBuffer: 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: effectiveEnv,
+    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const rawStdout = (execRes.stdout || '').slice(0, 65536);
+    const rawStderr = (execRes.stderr || '').slice(0, 4096);
+
+    if ((execRes.error as any)?.code === 'ETIMEDOUT') {
+      return {
+        success: false,
+        reachable: false,
+        isError: true,
+        transport: 'stdio',
+        agentId: payload.agentId,
+        containerName: targetContainer,
+        containerRunning: true,
+        httpStatus: null,
+        latencyMs,
+        protocolVersion: null,
+        serverInfo: null,
+        rpcRequest,
+        rpcResponse: null,
+        rawStdout,
+        rawStderr,
+        message: `Timed out executing '${payload.toolName}' via '${payload.command}' inside ${targetContainer} after ${payload.timeoutMs}ms.`,
+        error: 'Timed out',
+      };
+    }
+
+    const parsed = parseStdioMcpToolCallStdout(rawStdout, payload.requestId);
+    const hasRpcError = isPlainRecord(parsed.rpcResponse?.error);
+    const hasResultIsError = Boolean(isPlainRecord(parsed.rpcResponse?.result) && parsed.rpcResponse?.result?.isError);
+    const isError = !parsed.reachable || !parsed.rpcResponse || hasRpcError || hasResultIsError;
+
+    const message = parsed.reachable && parsed.rpcResponse
+      ? hasRpcError
+        ? `MCP tool '${payload.toolName}' returned JSON-RPC error (${latencyMs}ms).`
+        : hasResultIsError
+          ? `MCP tool '${payload.toolName}' executed with isError=true (${latencyMs}ms).`
+          : `MCP tool '${payload.toolName}' succeeded inside ${targetContainer} (${latencyMs}ms).`
+      : parsed.reachable
+        ? `Handshake succeeded inside ${targetContainer}, but no JSON-RPC response was emitted for '${payload.toolName}'.`
+        : `Command '${payload.command}' inside ${targetContainer} did not complete MCP initialize handshake.`;
+
+    const error = parsed.reachable && parsed.rpcResponse
+      ? hasRpcError
+        ? String(parsed.rpcResponse.error?.message || 'JSON-RPC error').slice(0, 240)
+        : null
+      : (rawStderr.trim() || rawStdout.trim() || `Process exited with code ${execRes.status ?? 1}`).slice(0, 240);
+
+    return {
+      success: Boolean(parsed.reachable && parsed.rpcResponse),
+      reachable: parsed.reachable,
+      isError,
+      transport: 'stdio',
+      agentId: payload.agentId,
+      containerName: targetContainer,
+      containerRunning: true,
+      httpStatus: null,
+      latencyMs,
+      protocolVersion: parsed.protocolVersion,
+      serverInfo: parsed.serverInfo,
+      rpcRequest,
+      rpcResponse: parsed.rpcResponse,
+      rawStdout,
+      rawStderr,
+      message,
+      error,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      reachable: false,
+      isError: true,
+      transport: 'stdio',
+      agentId: payload.agentId,
+      containerName: targetContainer,
+      containerRunning: true,
+      httpStatus: null,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      protocolVersion: null,
+      serverInfo: null,
+      rpcRequest,
+      rpcResponse: null,
+      rawStdout: '',
+      rawStderr: '',
+      message: `Failed to execute '${payload.toolName}' inside ${targetContainer}.`,
+      error: String(err?.message || err || 'Unknown error').slice(0, 200),
+    };
+  }
+}
+
+export async function callMcpToolHttp(
+  payload: Extract<ValidatedMcpToolCallPayload, { ok: true }>
+): Promise<McpToolCallResult> {
+  const startedAt = Date.now();
+  const rpcRequest = {
+    jsonrpc: '2.0',
+    id: payload.requestId,
+    method: 'tools/call',
+    params: { name: payload.toolName, arguments: payload.toolArgs },
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), payload.timeoutMs);
+
+  try {
+    const initHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    const initRes = await fetch(payload.url, {
+      method: 'POST',
+      headers: initHeaders,
+      redirect: 'manual',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'clawdock-tool-inspector', version: '1.0.0' },
+        },
+      }),
+      signal: controller.signal,
+    });
+    const initText = await readBoundedText(initRes);
+    const initParsed = parseJsonRpcPayload(initText);
+    const sessionId = initRes.headers.get('mcp-session-id');
+
+    if (!initRes.ok || !initParsed || isPlainRecord(initParsed.error)) {
+      return {
+        success: false,
+        reachable: false,
+        isError: true,
+        transport: 'http',
+        agentId: payload.agentId,
+        containerName: null,
+        containerRunning: false,
+        httpStatus: initRes.status,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        protocolVersion: null,
+        serverInfo: null,
+        rpcRequest,
+        rpcResponse: initParsed,
+        rawStdout: initText.slice(0, 16384),
+        rawStderr: '',
+        message: `MCP initialize failed at ${payload.url} (HTTP ${initRes.status}).`,
+        error: isPlainRecord(initParsed?.error)
+          ? String(initParsed.error.message || 'Initialize RPC error').slice(0, 240)
+          : `HTTP ${initRes.status}`,
+      };
+    }
+
+    const reqHeaders: Record<string, string> = { ...initHeaders };
+    if (sessionId) reqHeaders['mcp-session-id'] = sessionId;
+    const protocolVersion =
+      typeof initParsed.result?.protocolVersion === 'string'
+        ? initParsed.result.protocolVersion.slice(0, 64)
+        : null;
+    const serverInfo =
+      isPlainRecord(initParsed.result?.serverInfo) && typeof initParsed.result.serverInfo.name === 'string'
+        ? {
+            name: initParsed.result.serverInfo.name.slice(0, 128),
+            version:
+              typeof initParsed.result.serverInfo.version === 'string'
+                ? initParsed.result.serverInfo.version.slice(0, 64)
+                : null,
+          }
+        : null;
+
+    await fetch(payload.url, {
+      method: 'POST',
+      headers: reqHeaders,
+      redirect: 'manual',
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      signal: controller.signal,
+    }).catch(() => {});
+
+    const callRes = await fetch(payload.url, {
+      method: 'POST',
+      headers: reqHeaders,
+      redirect: 'manual',
+      body: JSON.stringify(rpcRequest),
+      signal: controller.signal,
+    });
+    const callText = await readBoundedText(callRes);
+    const rpcResponse = parseJsonRpcPayload(callText);
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const hasRpcError = isPlainRecord(rpcResponse?.error);
+    const hasResultIsError = Boolean(isPlainRecord(rpcResponse?.result) && rpcResponse?.result?.isError);
+    const okResponse = callRes.ok && Boolean(rpcResponse);
+
+    return {
+      success: okResponse,
+      reachable: true,
+      isError: !okResponse || hasRpcError || hasResultIsError,
+      transport: 'http',
+      agentId: payload.agentId,
+      containerName: null,
+      containerRunning: false,
+      httpStatus: callRes.status,
+      latencyMs,
+      protocolVersion,
+      serverInfo,
+      rpcRequest,
+      rpcResponse,
+      rawStdout: callText.slice(0, 65536),
+      rawStderr: '',
+      message: okResponse
+        ? hasRpcError
+          ? `MCP tool '${payload.toolName}' returned JSON-RPC error (${latencyMs}ms).`
+          : `MCP tool '${payload.toolName}' executed via ${payload.url} (${latencyMs}ms).`
+        : `HTTP ${callRes.status} calling '${payload.toolName}' at ${payload.url}.`,
+      error: hasRpcError
+        ? String(rpcResponse?.error?.message || 'JSON-RPC error').slice(0, 240)
+        : !callRes.ok
+          ? `HTTP ${callRes.status}`
+          : null,
+    };
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      success: false,
+      reachable: false,
+      isError: true,
+      transport: 'http',
+      agentId: payload.agentId,
+      containerName: null,
+      containerRunning: false,
+      httpStatus: null,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      protocolVersion: null,
+      serverInfo: null,
+      rpcRequest,
+      rpcResponse: null,
+      rawStdout: '',
+      rawStderr: '',
+      message: isAbort
+        ? `Timed out calling '${payload.toolName}' at ${payload.url} after ${payload.timeoutMs}ms.`
+        : `Failed to call '${payload.toolName}' at ${payload.url}.`,
+      error: isAbort ? 'Timed out' : String(err?.message || err || 'Network error').slice(0, 200),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const VALID_ASSERTION_KINDS = new Set(['not_error', 'contains_text', 'max_latency_ms', 'json_key_exists']);
+
+export function validateInspectorPresetPayload(
+  body: unknown
+): { ok: true; preset: Record<string, any> } | { ok: false; error: string } {
+  if (!isPlainRecord(body)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (!name || name.length > 80) {
+    return { ok: false, error: 'Preset name must be 1-80 characters.' };
+  }
+  const toolName = typeof body.toolName === 'string' ? body.toolName.trim() : '';
+  if (!SAFE_TOOL_NAME_RE.test(toolName) || toolName.includes('..')) {
+    return { ok: false, error: 'Invalid or missing toolName.' };
+  }
+  const rawAgent = typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : 'hermes-agent';
+  if (rawAgent !== 'all' && !isSupportedAgentId(rawAgent)) {
+    return { ok: false, error: "Unsupported agentId." };
+  }
+  const rawTransport = typeof body.transport === 'string' ? body.transport.trim().toLowerCase() : 'stdio';
+  const transport: 'stdio' | 'http' = rawTransport === 'http' || rawTransport === 'sse' ? 'http' : 'stdio';
+
+  let command = 'everos-mcp';
+  const args: string[] = [];
+  let url = '';
+  if (transport === 'stdio') {
+    const rawCmd = typeof body.command === 'string' && body.command.trim() ? body.command.trim() : 'everos-mcp';
+    if (!/^[a-zA-Z0-9._:/-]+$/.test(rawCmd) || rawCmd.includes('..') || rawCmd.startsWith('-')) {
+      return { ok: false, error: 'Invalid stdio command.' };
+    }
+    command = rawCmd;
+    if (Array.isArray(body.args)) {
+      for (const item of body.args.slice(0, MAX_ARGS)) {
+        if (typeof item !== 'string' || item.length > MAX_ARG_LEN || SHELL_META_RE.test(item)) {
+          return { ok: false, error: 'Invalid stdio argument.' };
+        }
+        args.push(item);
+      }
+    }
+  } else {
+    url = typeof body.url === 'string' ? body.url.trim() : '';
+    const check = validateMcpProbeUrl(url);
+    if (!check.ok && 'error' in check) {
+      return { ok: false, error: check.error };
+    }
+  }
+
+  const rawPayloadText = typeof body.payloadText === 'string' ? body.payloadText : '{}';
+  if (rawPayloadText.length > 64000) {
+    return { ok: false, error: 'Payload text exceeds 64 KB limit.' };
+  }
+  try {
+    const parsed = JSON.parse(rawPayloadText);
+    if (!isPlainRecord(parsed)) {
+      return { ok: false, error: 'payloadText must be a JSON object string.' };
+    }
+  } catch {
+    return { ok: false, error: 'payloadText must be valid JSON.' };
+  }
+
+  const assertions: Record<string, any>[] = [];
+  if (Array.isArray(body.assertions)) {
+    for (const rawItem of body.assertions.slice(0, 12)) {
+      if (!isPlainRecord(rawItem)) continue;
+      const kind = typeof rawItem.kind === 'string' ? rawItem.kind.trim() : '';
+      if (!VALID_ASSERTION_KINDS.has(kind)) continue;
+      const value = typeof rawItem.value === 'string' ? rawItem.value.slice(0, 200) : String(rawItem.value ?? '').slice(0, 200);
+      const id =
+        typeof rawItem.id === 'string' && SAFE_NAME_RE.test(rawItem.id)
+          ? rawItem.id
+          : `a-${assertions.length + 1}`;
+      assertions.push({ id, kind, value });
+    }
+  }
+
+  const rawId = typeof body.id === 'string' ? body.id.trim() : '';
+  const id = rawId && SAFE_NAME_RE.test(rawId) ? rawId : `preset-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  return {
+    ok: true,
+    preset: {
+      id,
+      name,
+      toolName,
+      agentId: rawAgent,
+      transport,
+      command,
+      args,
+      url,
+      payloadText: rawPayloadText,
+      assertions,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
 export function createMcpRouter(deps: McpRouterDeps): Router {
   const router = express.Router();
 
@@ -961,6 +1584,110 @@ export function createMcpRouter(deps: McpRouterDeps): Router {
       results,
       checkedAt: new Date().toISOString(),
     });
+  });
+
+  router.post('/api/mcp/call-tool', async (req, res) => {
+    const check = validateMcpToolCallPayload(req.body);
+    if (!check.ok && 'error' in check) {
+      return res.status(400).json({ success: false, isError: true, error: check.error });
+    }
+    const dockerEnv = deps.getDockerEnv ? deps.getDockerEnv() : process.env;
+    const calledAt = new Date().toISOString();
+
+    if (check.agentId === 'all') {
+      const startedAt = Date.now();
+      const targets = [...SUPPORTED_EVEROS_AGENTS];
+      const results = await Promise.all(
+        targets.map((agentId) => {
+          const perAgent = { ...check, agentId };
+          return check.transport === 'http'
+            ? callMcpToolHttp(perAgent)
+            : Promise.resolve(callMcpToolStdioInContainer(perAgent, dockerEnv));
+        })
+      );
+      const anyReachable = results.some((item) => item.reachable);
+      const anyError = results.some((item) => item.isError);
+      deps.log(
+        anyError ? 'WARN' : 'INFO',
+        'mcp-inspector',
+        `tools/call ${check.toolName} (${check.transport}/all): ${results.filter((r) => !r.isError).length}/${results.length} succeeded`
+      );
+      return res.json({
+        success: results.some((item) => item.success),
+        fleetMode: true,
+        anyReachable,
+        isError: anyError,
+        transport: check.transport,
+        toolName: check.toolName,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        results,
+        calledAt,
+      });
+    }
+
+    const result =
+      check.transport === 'http'
+        ? await callMcpToolHttp(check)
+        : callMcpToolStdioInContainer(check, dockerEnv);
+    deps.log(
+      result.isError ? 'WARN' : 'INFO',
+      'mcp-inspector',
+      `tools/call ${check.toolName} (${check.transport}/${check.agentId}): ${result.message}`
+    );
+    return res.json({
+      ...result,
+      calledAt,
+    });
+  });
+
+  router.get('/api/mcp/inspector-presets', (_req, res) => {
+    try {
+      const persistence = deps.loadPersistence();
+      const list = Array.isArray(persistence.mcpInspectorPresets)
+        ? persistence.mcpInspectorPresets
+        : [];
+      return res.json({ success: true, presets: list });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to load inspector presets.' });
+    }
+  });
+
+  router.post('/api/mcp/inspector-presets', (req, res) => {
+    const validated = validateInspectorPresetPayload(req.body);
+    if (!validated.ok && 'error' in validated) {
+      return res.status(400).json({ success: false, error: validated.error });
+    }
+    try {
+      const persistence = deps.loadPersistence();
+      const existing = Array.isArray(persistence.mcpInspectorPresets)
+        ? (persistence.mcpInspectorPresets as Record<string, any>[])
+        : [];
+      const next = [validated.preset, ...existing.filter((p) => p?.id !== validated.preset.id)].slice(0, 50);
+      persistence.mcpInspectorPresets = next;
+      deps.savePersistence(persistence, 'mcp_inspector_preset_save');
+      return res.json({ success: true, preset: validated.preset, presets: next });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to save inspector preset.' });
+    }
+  });
+
+  router.delete('/api/mcp/inspector-presets/:id', (req, res) => {
+    const rawId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!SAFE_NAME_RE.test(rawId)) {
+      return res.status(400).json({ success: false, error: 'Invalid preset id.' });
+    }
+    try {
+      const persistence = deps.loadPersistence();
+      const existing = Array.isArray(persistence.mcpInspectorPresets)
+        ? (persistence.mcpInspectorPresets as Record<string, any>[])
+        : [];
+      const next = existing.filter((p) => p?.id !== rawId);
+      persistence.mcpInspectorPresets = next;
+      deps.savePersistence(persistence, 'mcp_inspector_preset_delete');
+      return res.json({ success: true, presets: next });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to delete inspector preset.' });
+    }
   });
 
   router.post('/api/mcp/sync-everos', (req, res) => {

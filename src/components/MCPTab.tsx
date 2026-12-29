@@ -560,12 +560,12 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Source Shell */}
-      <div className="bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
         {/* Header with Title and Source Selector */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80 pb-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
                 <Server className="w-4 h-4" />
               </div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-wide flex items-center gap-2">
@@ -578,22 +578,22 @@ export const MCPTab: React.FC<MCPTabProps> = ({
           </div>
 
           {/* Primary / Secondary Source Selector Tabs */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center gap-1 text-xs">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center gap-1 text-xs overflow-x-auto max-w-full">
               {/* Add from Registry tab */}
               <button
                 id="mcp-source-catalog"
                 onClick={() => setSourceMode('catalog')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   sourceMode === 'catalog'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
                 title="Browse official MCP Registry API and install servers directly into agent configs"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300" />
+                <ShieldCheck className={`w-3.5 h-3.5 ${sourceMode === 'catalog' ? 'text-white' : 'text-indigo-600 dark:text-indigo-400'}`} />
                 <span>Add from Registry</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 font-mono">
+                <span className={`text-[10px] font-mono tabular-nums ${sourceMode === 'catalog' ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
                   {catalogServers.length}
                 </span>
               </button>
@@ -602,17 +602,17 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               <button
                 id="mcp-source-installed"
                 onClick={() => setSourceMode('installed')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   sourceMode === 'installed'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
                 title="Installed MCP servers in active agent configurations"
               >
-                <Server className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <Server className={`w-3.5 h-3.5 ${sourceMode === 'installed' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
                 <span>Installed Servers</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono">
-                  {mcpServers.length} ({activeCount} online)
+                <span className={`text-[10px] font-mono tabular-nums ${sourceMode === 'installed' ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                  {mcpServers.length} ({activeCount})
                 </span>
               </button>
 
@@ -620,14 +620,14 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               <button
                 id="mcp-source-import"
                 onClick={() => setSourceMode('import')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-medium transition-all ${
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   sourceMode === 'import'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
                 title="Import MCP JSON snippet"
               >
-                <Code2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <Code2 className={`w-3.5 h-3.5 ${sourceMode === 'import' ? 'text-white' : 'text-amber-600 dark:text-amber-400'}`} />
                 <span>Import JSON</span>
               </button>
 
@@ -635,14 +635,18 @@ export const MCPTab: React.FC<MCPTabProps> = ({
               <button
                 id="mcp-source-inspector"
                 onClick={() => setSourceMode('inspector')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-semibold transition-all ${
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   sourceMode === 'inspector'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
                 title="Interactive tool schema inspector and test runner against containers"
               >
-                <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                <Terminal
+                  className={`w-3.5 h-3.5 ${
+                    sourceMode === 'inspector' ? 'text-white' : 'text-indigo-600 dark:text-indigo-400'
+                  }`}
+                />
                 <span>Tool Inspector</span>
               </button>
             </div>
@@ -650,7 +654,7 @@ export const MCPTab: React.FC<MCPTabProps> = ({
             <button
               id="add-custom-mcp-btn"
               onClick={() => setIsAddingCustom(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
               <span>Custom Server</span>
@@ -660,45 +664,45 @@ export const MCPTab: React.FC<MCPTabProps> = ({
 
         {/* Source Status & Architecture Indicator Bar */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
-            sourceMode === 'installed' 
-              ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300' 
+          <div className={`p-3 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+            sourceMode === 'installed'
+              ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
               : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/80 dark:border-slate-800/80 text-slate-600 dark:text-slate-400'
           }`}>
-            <div className="flex items-center gap-2.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <div>
-                <span className="font-bold text-slate-900 dark:text-white block">Primary Source: Agent Runtime</span>
-                <span className="text-[11px] text-slate-600 dark:text-slate-400">
-                  State: <code className="text-emerald-700 dark:text-emerald-300 font-mono">mcpServers</code> ({mcpServers.length} installed, {activeCount} active in <span className="text-slate-900 dark:text-white font-medium">{selectedAgentId}</span>)
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-semibold text-slate-900 dark:text-white block">Primary Source: Agent Runtime</span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  <code className="text-emerald-700 dark:text-emerald-300 font-mono">mcpServers</code> · {mcpServers.length} installed · {activeCount} active in <span className="text-slate-900 dark:text-white font-medium">{selectedAgentId}</span>
                 </span>
               </div>
             </div>
             <button
               onClick={() => setSourceMode('installed')}
-              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white"
+              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               View Primary
             </button>
           </div>
 
-          <div className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
-            sourceMode === 'catalog' 
-              ? 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300' 
+          <div className={`p-3 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+            sourceMode === 'catalog'
+              ? 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
               : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/80 dark:border-slate-800/80 text-slate-600 dark:text-slate-400'
           }`}>
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <div>
-                <span className="font-bold text-slate-900 dark:text-white block">Secondary Source: mcpservers.org</span>
-                <span className="text-[11px] text-slate-600 dark:text-slate-400">
-                  Official registry ({catalogServers.length} verified packages ready to install into <code className="text-indigo-700 dark:text-indigo-300 font-mono">mcpServers</code>)
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-semibold text-slate-900 dark:text-white block">Secondary Source: mcpservers.org</span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  {catalogServers.length} verified packages ready to install into <code className="text-indigo-700 dark:text-indigo-300 font-mono">mcpServers</code>
                 </span>
               </div>
             </div>
             <button
               onClick={() => setSourceMode('catalog')}
-              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white"
+              className="text-[11px] underline font-medium hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               Browse Catalog
             </button>
