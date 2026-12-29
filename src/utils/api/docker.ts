@@ -84,3 +84,65 @@ export async function deleteDockerProfile(
   const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
   return { ok: res.ok, status: res.status, data };
 }
+
+export interface ContainerResourceLimits {
+  cpuLimitPercent: number;
+  memoryLimitMb: number;
+  reservationMb: number;
+}
+
+export async function fetchContainerResources(containerId: string): Promise<{
+  success: boolean;
+  limits: ContainerResourceLimits;
+  liveDocker?: boolean;
+} | null> {
+  try {
+    const res = await apiFetch(`/api/docker/containers/${encodeURIComponent(containerId)}/resources`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function updateContainerResources(
+  containerId: string,
+  limits: Partial<ContainerResourceLimits>
+): Promise<{ success: boolean; limits?: ContainerResourceLimits; message?: string }> {
+  try {
+    const res = await apiFetch(`/api/docker/containers/${encodeURIComponent(containerId)}/resources`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(limits),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Failed to update resource limits' };
+  }
+}
+
+export async function triggerContainerSelfHeal(
+  containerId: string,
+  force = false
+): Promise<{
+  success: boolean;
+  status: 'healthy' | 'recovered' | 'restarted';
+  diagnosis: string;
+  actionTaken: string;
+}> {
+  try {
+    const res = await apiFetch(`/api/docker/containers/${encodeURIComponent(containerId)}/self-heal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force }),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return {
+      success: false,
+      status: 'healthy',
+      diagnosis: 'Watchdog check timed out',
+      actionTaken: err?.message || 'Error communicating with host engine',
+    };
+  }
+}

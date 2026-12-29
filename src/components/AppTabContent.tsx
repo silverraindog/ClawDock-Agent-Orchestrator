@@ -317,6 +317,7 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
               onResyncVersion={onResyncVersion}
               activeTenantId={activeTenantId}
               isReadOnly={isViewerOperator}
+              configs={configs}
             />
           )}
 

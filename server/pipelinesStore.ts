@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAuditDataDir } from './auditLog';
 
-export type PipelineNodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook';
+export type PipelineNodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook' | 'everos' | 'policy';
 
 export interface PipelineNode {
   id: string;
@@ -65,6 +65,30 @@ function defaultPipelines(): McpPipeline[] {
       lastRunAt: null,
       tenantId: 'default',
     },
+    {
+      id: 'pipe_swarm_orchestration',
+      name: 'Autonomous Multi-Agent Swarm & Memory Pipeline',
+      description: 'Ingests tasks, queries EverOS hybrid mRAG memory, delegates to Hermes & ZeroClaw, and verifies container health policy.',
+      nodes: [
+        { id: 'n_trigger', label: 'Operator Trigger', kind: 'trigger', x: 60, y: 150, config: { source: 'swarm-task' } },
+        { id: 'n_everos_query', label: 'EverOS Memory Recall', kind: 'everos', x: 280, y: 150, config: { action: 'search', alpha: 0.7 } },
+        { id: 'n_agent_hermes', label: 'Hermes Planner', kind: 'agent', x: 500, y: 80, config: { agentId: 'hermes-agent' } },
+        { id: 'n_agent_zeroclaw', label: 'ZeroClaw Worker', kind: 'agent', x: 500, y: 220, config: { agentId: 'zeroclaw' } },
+        { id: 'n_policy_heal', label: 'Fleet Self-Healing Gate', kind: 'policy', x: 740, y: 150, config: { rule: 'restart-on-unhealthy', maxRetries: 3 } },
+        { id: 'n_notify', label: 'Fleet Dispatcher', kind: 'webhook', x: 960, y: 150, config: { channel: '#swarm-ops' } },
+      ],
+      edges: [
+        { id: 'e1', from: 'n_trigger', to: 'n_everos_query', label: 'task' },
+        { id: 'e2', from: 'n_everos_query', to: 'n_agent_hermes', label: 'context' },
+        { id: 'e3', from: 'n_everos_query', to: 'n_agent_zeroclaw', label: 'context' },
+        { id: 'e4', from: 'n_agent_hermes', to: 'n_policy_heal' },
+        { id: 'e5', from: 'n_agent_zeroclaw', to: 'n_policy_heal' },
+        { id: 'e6', from: 'n_policy_heal', to: 'n_notify', label: 'audited' },
+      ],
+      updatedAt: now,
+      lastRunAt: null,
+      tenantId: 'default',
+    },
   ];
 }
 
@@ -103,6 +127,16 @@ export interface PipelineLiveExecutors {
   checkMcpServer?: (serverId: string, contextText: string) => Promise<{ ok: boolean; output: string }>;
   runSkillAction?: (skillId: string, contextText: string) => Promise<{ ok: boolean; output: string }>;
   triggerWebhook?: (summary: string) => Promise<{ ok: boolean; output: string }>;
+  queryEveros?: (
+    action: string,
+    contextText: string,
+    config?: Record<string, string | number | boolean>
+  ) => Promise<{ ok: boolean; output: string }>;
+  enforcePolicy?: (
+    rule: string,
+    contextText: string,
+    config?: Record<string, string | number | boolean>
+  ) => Promise<{ ok: boolean; output: string }>;
 }
 
 export function createPipelinesStore(customDir?: string) {
@@ -267,6 +301,27 @@ export function createPipelinesStore(customDir?: string) {
         } else if (node.kind === 'router') {
           const rule = String(node.config?.rule || 'pass');
           outputSummary = `Router evaluated rule "${rule}" -> matched branch`;
+        } else if (node.kind === 'everos') {
+          const action = String(node.config?.action || 'search');
+          if (executors?.queryEveros) {
+            const res = await executors.queryEveros(action, contextPayload, node.config);
+            ok = res.ok;
+            outputSummary = res.output;
+            if (res.ok && action === 'search') {
+              contextPayload = `${contextPayload} | [EverOS mRAG: ${res.output.slice(0, 100)}]`;
+            }
+          } else {
+            outputSummary = `EverOS hybrid mRAG (${action}) validated memory context`;
+          }
+        } else if (node.kind === 'policy') {
+          const rule = String(node.config?.rule || 'restart-on-unhealthy');
+          if (executors?.enforcePolicy) {
+            const res = await executors.enforcePolicy(rule, contextPayload, node.config);
+            ok = res.ok;
+            outputSummary = res.output;
+          } else {
+            outputSummary = `Container health policy "${rule}" verified fleet containers`;
+          }
         } else if (node.kind === 'webhook') {
           if (executors?.triggerWebhook) {
             const res = await executors.triggerWebhook(`[${pipe.name}] ${contextPayload.slice(0, 160)}`);

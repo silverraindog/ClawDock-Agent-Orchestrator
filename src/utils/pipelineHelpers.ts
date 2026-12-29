@@ -1,6 +1,6 @@
 import type { InspectorPreset } from './mcpSchemaHelpers';
 
-export type PipelineNodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook';
+export type PipelineNodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook' | 'everos' | 'policy';
 
 export interface PipelineNodeItem {
   id: string;
@@ -67,6 +67,8 @@ const ALLOWED_NODE_KINDS = new Set<PipelineNodeKind>([
   'skill',
   'router',
   'webhook',
+  'everos',
+  'policy',
 ]);
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_NODE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;

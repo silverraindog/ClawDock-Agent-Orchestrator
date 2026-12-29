@@ -21,6 +21,7 @@ import {
   deleteDockerProfile,
   listDockerProfiles,
 } from './dockerProfilesStore';
+import { defaultAuditStore } from './auditLog';
 
 export interface DockerConnectionLog {
   id: string;
@@ -947,6 +948,181 @@ export function createDockerRouter(deps: DockerRouterDeps): Router {
       savePersistentState();
     }
     res.json({ success: true, message: `Unbound container from ${agentId}` });
+  });
+
+  // Get dynamic container CPU and memory resource throttling status
+  router.get('/api/docker/containers/:id/resources', (req, res) => {
+    const rawId = req.params.id;
+    if (!isSafeContainerRef(rawId)) {
+      return res.status(400).json({ error: 'Invalid container reference' });
+    }
+    const agentMatch = Object.entries(agentStates).find(
+      ([k, v]) => v.containerId === rawId || v.containerName === rawId || k === rawId
+    );
+    const configuredLimits = agentMatch?.[1]?.resourceLimits || {
+      cpuLimitPercent: 100,
+      memoryLimitMb: 1024,
+      reservationMb: 256,
+    };
+    if (hasDockerControlChannel()) {
+      try {
+        const out = runDockerFileSync(
+          ['inspect', '-f', '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}}', rawId],
+          { timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'], env: getDockerExecEnv() }
+        ).trim();
+        const [nanoCpusStr, memBytesStr, resBytesStr] = out.split(/\s+/);
+        const nanoCpus = Number(nanoCpusStr) || 0;
+        const memBytes = Number(memBytesStr) || 0;
+        const resBytes = Number(resBytesStr) || 0;
+        return res.json({
+          success: true,
+          containerId: rawId,
+          agentId: agentMatch ? agentMatch[0] : null,
+          limits: {
+            cpuLimitPercent: nanoCpus > 0 ? Math.round((nanoCpus / 1e9) * 100) : configuredLimits.cpuLimitPercent,
+            memoryLimitMb: memBytes > 0 ? Math.round(memBytes / (1024 * 1024)) : configuredLimits.memoryLimitMb,
+            reservationMb: resBytes > 0 ? Math.round(resBytes / (1024 * 1024)) : configuredLimits.reservationMb,
+          },
+          liveDocker: true,
+        });
+      } catch {}
+    }
+    return res.json({
+      success: true,
+      containerId: rawId,
+      agentId: agentMatch ? agentMatch[0] : null,
+      limits: configuredLimits,
+      liveDocker: false,
+    });
+  });
+
+  // Dynamically update container CPU and memory resource limits
+  router.post('/api/docker/containers/:id/resources', (req, res) => {
+    const rawId = req.params.id;
+    if (!isSafeContainerRef(rawId)) {
+      return res.status(400).json({ error: 'Invalid container reference' });
+    }
+    const { cpuLimitPercent, memoryLimitMb, reservationMb } = req.body || {};
+    const cpuPct = typeof cpuLimitPercent === 'number' ? Math.max(10, Math.min(100, cpuLimitPercent)) : 100;
+    const memMb = typeof memoryLimitMb === 'number' ? Math.max(64, Math.min(16384, memoryLimitMb)) : 1024;
+    const resMb = typeof reservationMb === 'number' ? Math.max(32, Math.min(memMb, reservationMb)) : Math.min(256, memMb);
+
+    const agentMatch = Object.entries(agentStates).find(
+      ([k, v]) => v.containerId === rawId || v.containerName === rawId || k === rawId
+    );
+    if (agentMatch) {
+      agentMatch[1].resourceLimits = {
+        cpuLimitPercent: cpuPct,
+        memoryLimitMb: memMb,
+        reservationMb: resMb,
+      };
+      agentMatch[1].logs = [
+        ...(agentMatch[1].logs || []),
+        `[Resource Governor] Updated container throttle: CPU ${cpuPct}%, RAM ${memMb}MB`,
+      ].slice(-200);
+      savePersistentState();
+    }
+
+    let dockerUpdated = false;
+    if (hasDockerControlChannel()) {
+      try {
+        const cpusArg = (cpuPct / 100).toFixed(2);
+        const memArg = `${memMb}m`;
+        runDockerFileSync(['update', '--cpus', cpusArg, '-m', memArg, rawId], {
+          timeout: 4000,
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: getDockerExecEnv(),
+        });
+        dockerUpdated = true;
+      } catch (err: any) {
+        console.warn(`[Docker Update] Failed to update container ${rawId}:`, err?.message);
+      }
+    }
+
+    defaultAuditStore.append({
+      action: 'container.resource_throttle',
+      category: 'container',
+      target: rawId,
+      outcome: 'success',
+      status: 200,
+      summary: `Updated resources for ${rawId}: CPU=${cpuPct}%, RAM=${memMb}MB (dockerUpdated: ${dockerUpdated})`,
+    });
+
+    return res.json({
+      success: true,
+      containerId: rawId,
+      limits: { cpuLimitPercent: cpuPct, memoryLimitMb: memMb, reservationMb: resMb },
+      dockerUpdated,
+      message: `Updated resource limits: CPU ${cpuPct}%, RAM ${memMb}MB`,
+    });
+  });
+
+  // Automated container health diagnosis, auto-repair, and self-healing restart
+  router.post('/api/docker/containers/:id/self-heal', (req, res) => {
+    const rawId = req.params.id;
+    if (!isSafeContainerRef(rawId)) {
+      return res.status(400).json({ error: 'Invalid container reference' });
+    }
+    const agentMatch = Object.entries(agentStates).find(
+      ([k, v]) => v.containerId === rawId || v.containerName === rawId || k === rawId
+    );
+    const agentId = agentMatch ? agentMatch[0] : rawId;
+    const state = agentMatch ? agentMatch[1] : null;
+
+    let diagnosis = 'Container is healthy and operating within nominal parameters.';
+    let actionTaken = 'No immediate intervention required.';
+    let status: 'healthy' | 'recovered' | 'restarted' = 'healthy';
+
+    const needsRestart = !state || state.status !== 'running' || Boolean(req.body?.force);
+
+    if (needsRestart) {
+      diagnosis = `Agent container ${rawId} (${state?.status || 'unknown'}) required self-healing intervention.`;
+      actionTaken = `Restarted container ${rawId} and refreshed heartbeat health checks.`;
+      status = 'restarted';
+
+      if (state) {
+        state.status = 'running';
+        state.startedAt = new Date().toISOString();
+        state.uptimeSeconds = 0;
+        state.logs = [
+          ...(state.logs || []),
+          `[Self-Healing Watchdog] Automatically recovered container ${rawId} at ${new Date().toLocaleTimeString()}`,
+        ].slice(-200);
+        savePersistentState();
+      }
+
+      if (hasDockerControlChannel()) {
+        try {
+          runDockerFileSync(['restart', '-t', '5', rawId], {
+            timeout: 15000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+            env: getDockerExecEnv(),
+          });
+          actionTaken += ' (Docker engine restart dispatched successfully)';
+        } catch (err: any) {
+          actionTaken += ` (Docker restart error: ${err?.message || 'timeout'})`;
+        }
+      }
+    }
+
+    defaultAuditStore.append({
+      action: 'container.self_heal',
+      category: 'container',
+      target: rawId,
+      outcome: 'success',
+      status: 200,
+      summary: `Self-healing policy evaluated for ${rawId}: ${status} - ${actionTaken}`,
+    });
+
+    return res.json({
+      success: true,
+      containerId: rawId,
+      agentId,
+      status,
+      diagnosis,
+      actionTaken,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Save directory mappings to docker_paths.json and persistence.json

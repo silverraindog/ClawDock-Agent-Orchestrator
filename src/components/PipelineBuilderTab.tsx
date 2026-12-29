@@ -19,6 +19,8 @@ import {
   RefreshCw,
   Upload,
   AlertTriangle,
+  Brain,
+  ShieldCheck,
 } from 'lucide-react';
 import { opsApi } from '../utils/api/enterprise';
 import { apiFetch } from '../utils/api/core';
@@ -37,7 +39,7 @@ import {
 import { PipelineMcpPresetPicker } from './pipelines/PipelineMcpPresetPicker';
 import { PipelineRunHistoryPanel } from './pipelines/PipelineRunHistoryPanel';
 
-type NodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook';
+type NodeKind = 'trigger' | 'agent' | 'mcp' | 'skill' | 'router' | 'webhook' | 'everos' | 'policy';
 
 interface PipelineNode {
   id: string;
@@ -72,6 +74,8 @@ const NODE_STYLE: Record<NodeKind, { icon: React.ComponentType<{ className?: str
   skill: { icon: Boxes, badge: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', border: 'border-emerald-500/40' },
   router: { icon: GitBranch, badge: 'bg-violet-500/15 text-violet-700 dark:text-violet-300', border: 'border-violet-500/40' },
   webhook: { icon: Webhook, badge: 'bg-rose-500/15 text-rose-700 dark:text-rose-300', border: 'border-rose-500/40' },
+  everos: { icon: Brain, badge: 'bg-purple-500/15 text-purple-700 dark:text-purple-300', border: 'border-purple-500/40' },
+  policy: { icon: ShieldCheck, badge: 'bg-teal-500/15 text-teal-700 dark:text-teal-300', border: 'border-teal-500/40' },
 };
 
 const NODE_W = 164;
@@ -580,7 +584,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white w-64"
         />
         <span className="text-[11px] text-slate-500 font-medium ml-2">Add Node:</span>
-        {(['trigger', 'agent', 'mcp', 'skill', 'router', 'webhook'] as NodeKind[]).map((kind) => {
+        {(['trigger', 'agent', 'mcp', 'skill', 'router', 'webhook', 'everos', 'policy'] as NodeKind[]).map((kind) => {
           const Icon = NODE_STYLE[kind].icon;
           return (
             <button
@@ -673,7 +677,7 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
                   }}
                   className={`absolute rounded-xl border bg-white dark:bg-slate-900 p-2.5 shadow-sm cursor-grab active:cursor-grabbing transition-shadow ${
                     isActive
-                      ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-emerald-500/20'
+                      ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-lg shadow-emerald-500/25 scale-[1.03] animate-pulse z-10'
                       : isSelected
                         ? 'ring-2 ring-indigo-500 border-indigo-500'
                         : isLinkSource
@@ -686,6 +690,12 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
                       <Icon className="w-2.5 h-2.5" />
                       {node.kind}
                     </span>
+                    {isActive && (
+                      <span className="flex h-2 w-2 relative">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                      </span>
+                    )}
                     <button
                       type="button"
                       title={connectFromId ? 'Connect to this node' : 'Start connection from this node'}
@@ -835,6 +845,165 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
                   )}
                 </div>
               )}
+
+              {selectedNode.kind === 'everos' && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-purple-700 dark:text-purple-300">
+                    <Brain className="w-3.5 h-3.5" />
+                    EverOS Memory Configuration
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Memory Action</label>
+                    <select
+                      aria-label="EverOS action"
+                      value={String(selectedNode.config?.action || 'search')}
+                      onChange={(e) =>
+                        setNodes((prev) =>
+                          prev.map((n) =>
+                            n.id === selectedNode.id
+                              ? { ...n, config: { ...n.config, action: e.target.value } }
+                              : n
+                          )
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="search">search (Hybrid mRAG Recall)</option>
+                      <option value="store">store (Save Context Memory)</option>
+                      <option value="consolidate">consolidate (LanceDB Index & Re-rank)</option>
+                      <option value="sync">sync (Cross-Agent Memory Matrix)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
+                      <span>Hybrid Alpha (BM25 vs Vector)</span>
+                      <span className="font-mono">{Number(selectedNode.config?.alpha ?? 0.7).toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      aria-label="EverOS hybrid alpha"
+                      value={Number(selectedNode.config?.alpha ?? 0.7)}
+                      onChange={(e) =>
+                        setNodes((prev) =>
+                          prev.map((n) =>
+                            n.id === selectedNode.id
+                              ? { ...n, config: { ...n.config, alpha: parseFloat(e.target.value) } }
+                              : n
+                          )
+                        )
+                      }
+                      className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-purple-600"
+                    />
+                    <div className="flex justify-between text-[9px] text-slate-400">
+                      <span>0.0 (BM25 Keyword)</span>
+                      <span>1.0 (Dense Vector)</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Target Agent Namespace</label>
+                    <select
+                      aria-label="EverOS target agent"
+                      value={String(selectedNode.config?.agentId || 'openclaw')}
+                      onChange={(e) =>
+                        setNodes((prev) =>
+                          prev.map((n) =>
+                            n.id === selectedNode.id
+                              ? { ...n, config: { ...n.config, agentId: e.target.value } }
+                              : n
+                          )
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="openclaw">openclaw (Default Agent)</option>
+                      <option value="hermes-agent">hermes-agent</option>
+                      <option value="zeroclaw">zeroclaw</option>
+                      <option value="picoclaw">picoclaw</option>
+                      <option value="all">all (Cross-Agent Blackboard)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {selectedNode.kind === 'policy' && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Self-Healing & Health Policy Gate
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Policy Enforcement Rule</label>
+                    <select
+                      aria-label="Container policy rule"
+                      value={String(selectedNode.config?.rule || 'restart-on-unhealthy')}
+                      onChange={(e) =>
+                        setNodes((prev) =>
+                          prev.map((n) =>
+                            n.id === selectedNode.id
+                              ? { ...n, config: { ...n.config, rule: e.target.value } }
+                              : n
+                          )
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="restart-on-unhealthy">restart-on-unhealthy (Self-Healing Restart)</option>
+                      <option value="limit-memory-spike">limit-memory-spike (Dynamic Throttle)</option>
+                      <option value="cpu-throttle-on-anomaly">cpu-throttle-on-anomaly (Cap CPU Quota)</option>
+                      <option value="strict-mcp-whitelist">strict-mcp-whitelist (Isolate Network)</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Max Retries</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        aria-label="Policy max retries"
+                        value={Number(selectedNode.config?.maxRetries ?? 3)}
+                        onChange={(e) =>
+                          setNodes((prev) =>
+                            prev.map((n) =>
+                              n.id === selectedNode.id
+                                ? { ...n, config: { ...n.config, maxRetries: parseInt(e.target.value) || 1 } }
+                                : n
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-500 mb-0.5">Target Scope</label>
+                      <select
+                        aria-label="Policy target scope"
+                        value={String(selectedNode.config?.targetScope || 'all-agents')}
+                        onChange={(e) =>
+                          setNodes((prev) =>
+                            prev.map((n) =>
+                              n.id === selectedNode.id
+                                ? { ...n, config: { ...n.config, targetScope: e.target.value } }
+                                : n
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                      >
+                        <option value="all-agents">all-agents</option>
+                        <option value="hermes-agent">hermes-agent</option>
+                        <option value="zeroclaw">zeroclaw</option>
+                        <option value="openclaw">openclaw</option>
+                        <option value="picoclaw">picoclaw</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
