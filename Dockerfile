@@ -22,12 +22,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json package-lock.json* ./
 
 # Install frontend build dependencies reproducibly and clear npm cache
-RUN if [ -f package-lock.json ]; then \
-        npm ci --include=optional --legacy-peer-deps; \
+RUN set -eu; \
+    if [ -f package-lock.json ]; then \
+        if npm ci --include=optional --legacy-peer-deps >/tmp/npm-ci.log 2>&1; then \
+            cat /tmp/npm-ci.log; \
+        elif grep -qE 'code EUSAGE|must be in sync|are in sync|from lock file' /tmp/npm-ci.log; then \
+            cat /tmp/npm-ci.log >&2; \
+            echo "WARNING: package-lock.json is out of sync with npm $(npm -v); falling back to npm install"; \
+            npm install --include=optional --legacy-peer-deps; \
+        else \
+            cat /tmp/npm-ci.log >&2; \
+            exit 1; \
+        fi; \
+        rm -f /tmp/npm-ci.log; \
     else \
         npm install --include=optional --legacy-peer-deps; \
-    fi \
-    && npm cache clean --force
+    fi; \
+    npm cache clean --force
 
 # Copy frontend source and schema assets required by Vite build
 COPY tsconfig.json vite.config.ts index.html ./
