@@ -351,14 +351,14 @@ def _parse_json_rpc_payload(text: str) -> Optional[Dict[str, Any]]:
     return last_valid
 
 
-def _extract_tools_list(payload: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
+def _extract_tools_list(payload: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not isinstance(payload, dict):
         return []
     result = payload.get("result")
     raw_tools = result.get("tools") if isinstance(result, dict) else None
     if not isinstance(raw_tools, list):
         return []
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, Any]] = []
     for entry in raw_tools:
         if not isinstance(entry, dict):
             continue
@@ -366,7 +366,16 @@ def _extract_tools_list(payload: Optional[Dict[str, Any]]) -> List[Dict[str, str
         if not name:
             continue
         desc = entry.get("description").strip() if isinstance(entry.get("description"), str) else ""
-        out.append({"name": name[:128], "description": desc[:280]})
+        item: Dict[str, Any] = {"name": name[:128], "description": desc[:280]}
+        raw_schema = entry.get("inputSchema")
+        if isinstance(raw_schema, dict):
+            cleaned_schema = _strip_unsafe_keys(raw_schema)
+            try:
+                if len(json.dumps(cleaned_schema)) <= 32768:
+                    item["inputSchema"] = cleaned_schema
+            except Exception:
+                pass
+        out.append(item)
         if len(out) >= 100:
             break
     return out
@@ -545,8 +554,33 @@ def _build_everos_mcp_entry(url: str) -> Dict[str, Any]:
     }
 
 
-def _build_everos_stdio_mcp_entry(command: str = "everos-mcp", args: Optional[List[str]] = None) -> Dict[str, Any]:
-    base_url = (os.environ.get("EVEROS_BASE_URL") or os.environ.get("EVEROS_URL") or "http://everos:8888").strip() or "http://everos:8888"
+_EVEROS_USER_ID_BY_AGENT: Dict[str, str] = {
+    "hermes-agent": "hermes",
+    "hermes": "hermes",
+    "zeroclaw": "zeroclaw",
+    "openclaw": "openclaw",
+    "picoclaw": "picoclaw",
+}
+
+
+def _build_everos_stdio_mcp_entry(
+    command: str = "everos-mcp",
+    args: Optional[List[str]] = None,
+    agent_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    base_url = (
+        os.environ.get("EVEROS_BASE_URL")
+        or os.environ.get("EVEROS_URL")
+        or os.environ.get("EVEROS_ENDPOINT")
+        or "http://everos:8888"
+    ).strip() or "http://everos:8888"
+    user_id = _EVEROS_USER_ID_BY_AGENT.get(str(agent_id or "").strip().lower(), "")
+    env_map: Dict[str, str] = {
+        "EVEROS_BASE_URL": base_url,
+        "EVEROS_MCP_TRANSPORT": "stdio",
+    }
+    if user_id:
+        env_map["EVEROS_USER_ID"] = user_id
     return {
         "id": "mcp-everos",
         "name": "everos",
@@ -554,10 +588,7 @@ def _build_everos_stdio_mcp_entry(command: str = "everos-mcp", args: Optional[Li
         "transport": "stdio",
         "command": command,
         "args": list(args or []),
-        "env": {
-            "EVEROS_BASE_URL": base_url,
-            "EVEROS_MCP_TRANSPORT": "stdio",
-        },
+        "env": env_map,
         "enabled": True,
         "category": "Memory & Knowledge",
     }
@@ -819,6 +850,590 @@ async def probe_mcp_stdio(request: Request) -> Any:
     }
 
 
+_SAFE_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+
+def validate_mcp_tool_call_payload(body: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if not isinstance(body, dict):
+        return None, "Request body must be a JSON object."
+
+    raw_agent = body.get("agentId")
+    agent_id = raw_agent.strip() if isinstance(raw_agent, str) and raw_agent.strip() else "hermes-agent"
+    if agent_id != "all" and not is_supported_agent_id(agent_id):
+        return None, "Unsupported agentId. Use hermes-agent, zeroclaw, openclaw, picoclaw, or 'all'."
+
+    raw_transport = body.get("transport").strip().lower() if isinstance(body.get("transport"), str) else "stdio"
+    transport = "http" if raw_transport in ("http", "sse") else "stdio"
+
+    tool_name = body.get("toolName").strip() if isinstance(body.get("toolName"), str) else ""
+    if not _SAFE_TOOL_NAME_RE.match(tool_name) or ".." in tool_name:
+        return None, "Invalid or missing toolName."
+
+    raw_args_obj = body.get("arguments") if "arguments" in body and body.get("arguments") is not None else {}
+    if not isinstance(raw_args_obj, dict):
+        return None, "arguments must be a JSON object."
+    tool_args = _strip_unsafe_keys(raw_args_obj)
+    try:
+        if len(json.dumps(tool_args)) > 64000:
+            return None, "Tool arguments payload exceeds 64 KB limit."
+    except Exception:
+        return None, "Tool arguments must be JSON-serializable."
+
+    command = "everos-mcp"
+    args: List[str] = []
+    url = ""
+    if transport == "stdio":
+        raw_cmd = body.get("command")
+        command = raw_cmd.strip() if isinstance(raw_cmd, str) and raw_cmd.strip() else "everos-mcp"
+        if not re.match(r"^[a-zA-Z0-9._:/-]+$", command) or ".." in command or command.startswith("-"):
+            return None, "Invalid stdio command."
+        raw_args = body.get("args")
+        if raw_args is not None:
+            if not isinstance(raw_args, list) or len(raw_args) > _MAX_ARGS:
+                return None, "args must be an array of strings."
+            for item in raw_args:
+                if not isinstance(item, str) or len(item) > _MAX_ARG_LEN or _SHELL_META_RE.search(item):
+                    return None, "Invalid stdio argument."
+                args.append(item)
+    else:
+        url = body.get("url").strip() if isinstance(body.get("url"), str) else ""
+        ok, err = _validate_mcp_probe_url(url)
+        if not ok:
+            return None, err
+
+    try:
+        timeout_ms = int(body.get("timeoutMs", 6000))
+    except Exception:
+        timeout_ms = 6000
+    timeout_ms = max(1000, min(15000, timeout_ms))
+
+    try:
+        request_id = int(body.get("requestId", 2))
+    except Exception:
+        request_id = 2
+    if request_id < 2 or request_id > 999999:
+        request_id = 2
+
+    return {
+        "agentId": agent_id,
+        "transport": transport,
+        "command": command,
+        "args": args,
+        "url": url,
+        "toolName": tool_name,
+        "arguments": tool_args,
+        "timeoutMs": timeout_ms,
+        "requestId": request_id,
+    }, None
+
+
+def call_mcp_tool_stdio_in_container(payload: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        from .config_diff import build_stdio_mcp_tool_call_stdin, parse_stdio_mcp_tool_call_output
+        from .docker_manager import resolve_docker_socket_path
+    except ImportError:
+        from config_diff import build_stdio_mcp_tool_call_stdin, parse_stdio_mcp_tool_call_output
+        from docker_manager import resolve_docker_socket_path
+
+    started_at = time.monotonic()
+    agent_id = payload["agentId"]
+    command = payload["command"]
+    args = payload["args"]
+    tool_name = payload["toolName"]
+    request_id = payload["requestId"]
+    timeout_ms = payload["timeoutMs"]
+    stdin_payload, rpc_request = build_stdio_mcp_tool_call_stdin(tool_name, payload["arguments"], request_id)
+    socket_path = resolve_docker_socket_path()
+    has_socket = os.path.exists(socket_path) or os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+
+    if not has_socket:
+        return {
+            "success": False,
+            "reachable": False,
+            "isError": True,
+            "transport": "stdio",
+            "agentId": agent_id,
+            "containerName": None,
+            "containerRunning": False,
+            "httpStatus": None,
+            "latencyMs": 1,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "rpcRequest": rpc_request,
+            "rpcResponse": None,
+            "rawStdout": "",
+            "rawStderr": "",
+            "message": f"Docker control channel unavailable at {socket_path}; cannot execute '{tool_name}' inside {agent_id}.",
+            "error": "Docker daemon unreachable",
+        }
+
+    env = get_docker_env()
+    target_container: Optional[str] = None
+    container_running = False
+    for c_name in _STDIO_CANDIDATES.get(agent_id, (agent_id,)):
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", c_name):
+            continue
+        try:
+            insp = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}},{{.Name}}", c_name],
+                shell=False,
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=env,
+                check=False,
+            )
+            if insp.returncode == 0 and insp.stdout.strip():
+                running_flag, raw_name = insp.stdout.strip().split(",", 1)
+                target_container = raw_name.strip().lstrip("/") or c_name
+                container_running = running_flag.strip().lower() == "true"
+                if container_running:
+                    break
+        except Exception:
+            continue
+
+    if not target_container or not container_running:
+        return {
+            "success": False,
+            "reachable": False,
+            "isError": True,
+            "transport": "stdio",
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": False,
+            "httpStatus": None,
+            "latencyMs": max(1, int((time.monotonic() - started_at) * 1000)),
+            "protocolVersion": None,
+            "serverInfo": None,
+            "rpcRequest": rpc_request,
+            "rpcResponse": None,
+            "rawStdout": "",
+            "rawStderr": "",
+            "message": f"Container for '{agent_id}' is not running; start it before calling '{tool_name}' over stdio.",
+            "error": "Container offline",
+        }
+
+    try:
+        proc = subprocess.run(
+            ["docker", "exec", "-i", target_container, command, *args],
+            shell=False,
+            input=stdin_payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_ms / 1000.0,
+            env=env,
+            check=False,
+        )
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        raw_stdout = (proc.stdout or "")[:65536]
+        raw_stderr = (proc.stderr or "")[:4096]
+        parsed = parse_stdio_mcp_tool_call_output(raw_stdout, request_id)
+        rpc_response = parsed["rpcResponse"]
+        has_rpc_error = isinstance(rpc_response, dict) and isinstance(rpc_response.get("error"), dict)
+        has_result_error = (
+            isinstance(rpc_response, dict)
+            and isinstance(rpc_response.get("result"), dict)
+            and bool(rpc_response["result"].get("isError"))
+        )
+        ok_resp = bool(parsed["reachable"] and rpc_response is not None)
+        return {
+            "success": ok_resp,
+            "reachable": parsed["reachable"],
+            "isError": (not ok_resp) or has_rpc_error or has_result_error,
+            "transport": "stdio",
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "httpStatus": None,
+            "latencyMs": latency_ms,
+            "protocolVersion": parsed["protocolVersion"],
+            "serverInfo": parsed["serverInfo"],
+            "rpcRequest": rpc_request,
+            "rpcResponse": rpc_response,
+            "rawStdout": raw_stdout,
+            "rawStderr": raw_stderr,
+            "message": (
+                f"MCP tool '{tool_name}' returned JSON-RPC error ({latency_ms}ms)."
+                if ok_resp and has_rpc_error
+                else f"MCP tool '{tool_name}' executed with isError=true ({latency_ms}ms)."
+                if ok_resp and has_result_error
+                else f"MCP tool '{tool_name}' succeeded inside {target_container} ({latency_ms}ms)."
+                if ok_resp
+                else f"Handshake succeeded inside {target_container}, but no JSON-RPC response was emitted for '{tool_name}'."
+                if parsed["reachable"]
+                else f"Command '{command}' inside {target_container} did not complete MCP initialize handshake."
+            ),
+            "error": (
+                str(rpc_response["error"].get("message") or "JSON-RPC error")[:240]
+                if ok_resp and has_rpc_error
+                else None
+                if ok_resp
+                else (raw_stderr.strip() or raw_stdout.strip() or f"Process exited with code {proc.returncode}")[:240]
+            ),
+        }
+    except subprocess.TimeoutExpired:
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        return {
+            "success": False,
+            "reachable": False,
+            "isError": True,
+            "transport": "stdio",
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "httpStatus": None,
+            "latencyMs": latency_ms,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "rpcRequest": rpc_request,
+            "rpcResponse": None,
+            "rawStdout": "",
+            "rawStderr": "",
+            "message": f"Timed out executing '{tool_name}' via '{command}' inside {target_container} after {timeout_ms}ms.",
+            "error": "Timed out",
+        }
+    except Exception as exc:
+        latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+        return {
+            "success": False,
+            "reachable": False,
+            "isError": True,
+            "transport": "stdio",
+            "agentId": agent_id,
+            "containerName": target_container,
+            "containerRunning": True,
+            "httpStatus": None,
+            "latencyMs": latency_ms,
+            "protocolVersion": None,
+            "serverInfo": None,
+            "rpcRequest": rpc_request,
+            "rpcResponse": None,
+            "rawStdout": "",
+            "rawStderr": "",
+            "message": f"Failed to execute '{tool_name}' inside {target_container}.",
+            "error": str(exc)[:200],
+        }
+
+
+async def _call_mcp_tool_http(payload: Dict[str, Any]) -> Dict[str, Any]:
+    import httpx
+
+    started_at = time.monotonic()
+    url = payload["url"]
+    tool_name = payload["toolName"]
+    timeout_sec = payload["timeoutMs"] / 1000.0
+    rpc_request = {
+        "jsonrpc": "2.0",
+        "id": payload["requestId"],
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": payload["arguments"]},
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
+            init_resp = await client.post(
+                url,
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "clawdock-tool-inspector", "version": "1.0.0"},
+                    },
+                },
+            )
+            init_text = init_resp.text[:16384]
+            init_parsed = _parse_json_rpc_payload(init_text)
+            if init_resp.status_code >= 400 or not isinstance(init_parsed, dict) or isinstance(init_parsed.get("error"), dict):
+                return {
+                    "success": False,
+                    "reachable": False,
+                    "isError": True,
+                    "transport": "http",
+                    "agentId": payload["agentId"],
+                    "containerName": None,
+                    "containerRunning": False,
+                    "httpStatus": init_resp.status_code,
+                    "latencyMs": max(1, int((time.monotonic() - started_at) * 1000)),
+                    "protocolVersion": None,
+                    "serverInfo": None,
+                    "rpcRequest": rpc_request,
+                    "rpcResponse": init_parsed,
+                    "rawStdout": init_text,
+                    "rawStderr": "",
+                    "message": f"MCP initialize failed at {url} (HTTP {init_resp.status_code}).",
+                    "error": (
+                        str(init_parsed["error"].get("message") or "Initialize RPC error")[:240]
+                        if isinstance(init_parsed, dict) and isinstance(init_parsed.get("error"), dict)
+                        else f"HTTP {init_resp.status_code}"
+                    ),
+                }
+
+            session_id = init_resp.headers.get("mcp-session-id")
+            if session_id:
+                headers["mcp-session-id"] = session_id
+            result_obj = init_parsed.get("result") if isinstance(init_parsed.get("result"), dict) else {}
+            protocol_version = result_obj.get("protocolVersion")[:64] if isinstance(result_obj.get("protocolVersion"), str) else None
+            raw_info = result_obj.get("serverInfo")
+            server_info = (
+                {
+                    "name": raw_info["name"][:128],
+                    "version": raw_info["version"][:64] if isinstance(raw_info.get("version"), str) else None,
+                }
+                if isinstance(raw_info, dict) and isinstance(raw_info.get("name"), str)
+                else None
+            )
+
+            try:
+                await client.post(url, headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+            except Exception:
+                pass
+
+            call_resp = await client.post(url, headers=headers, json=rpc_request)
+            call_text = call_resp.text[:65536]
+            rpc_response = _parse_json_rpc_payload(call_text)
+            latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
+            has_rpc_error = isinstance(rpc_response, dict) and isinstance(rpc_response.get("error"), dict)
+            has_result_error = (
+                isinstance(rpc_response, dict)
+                and isinstance(rpc_response.get("result"), dict)
+                and bool(rpc_response["result"].get("isError"))
+            )
+            ok_resp = call_resp.status_code < 400 and rpc_response is not None
+            return {
+                "success": ok_resp,
+                "reachable": True,
+                "isError": (not ok_resp) or has_rpc_error or has_result_error,
+                "transport": "http",
+                "agentId": payload["agentId"],
+                "containerName": None,
+                "containerRunning": False,
+                "httpStatus": call_resp.status_code,
+                "latencyMs": latency_ms,
+                "protocolVersion": protocol_version,
+                "serverInfo": server_info,
+                "rpcRequest": rpc_request,
+                "rpcResponse": rpc_response,
+                "rawStdout": call_text,
+                "rawStderr": "",
+                "message": (
+                    f"MCP tool '{tool_name}' returned JSON-RPC error ({latency_ms}ms)."
+                    if ok_resp and has_rpc_error
+                    else f"MCP tool '{tool_name}' executed via {url} ({latency_ms}ms)."
+                    if ok_resp
+                    else f"HTTP {call_resp.status_code} calling '{tool_name}' at {url}."
+                ),
+                "error": (
+                    str(rpc_response["error"].get("message") or "JSON-RPC error")[:240]
+                    if has_rpc_error and isinstance(rpc_response, dict)
+                    else f"HTTP {call_resp.status_code}"
+                    if call_resp.status_code >= 400
+                    else None
+                ),
+            }
+    except Exception as exc:
+        return {
+            "success": False,
+            "reachable": False,
+            "isError": True,
+            "transport": "http",
+            "agentId": payload["agentId"],
+            "containerName": None,
+            "containerRunning": False,
+            "httpStatus": None,
+            "latencyMs": max(1, int((time.monotonic() - started_at) * 1000)),
+            "protocolVersion": None,
+            "serverInfo": None,
+            "rpcRequest": rpc_request,
+            "rpcResponse": None,
+            "rawStdout": "",
+            "rawStderr": "",
+            "message": f"Failed to call '{tool_name}' at {url}.",
+            "error": str(exc)[:200],
+        }
+
+
+_VALID_ASSERTION_KINDS = {"not_error", "contains_text", "max_latency_ms", "json_key_exists"}
+_SAFE_PRESET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def validate_inspector_preset_payload(body: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if not isinstance(body, dict):
+        return None, "Request body must be a JSON object."
+    name = body.get("name").strip() if isinstance(body.get("name"), str) else ""
+    if not name or len(name) > 80:
+        return None, "Preset name must be 1-80 characters."
+    tool_name = body.get("toolName").strip() if isinstance(body.get("toolName"), str) else ""
+    if not _SAFE_TOOL_NAME_RE.match(tool_name) or ".." in tool_name:
+        return None, "Invalid or missing toolName."
+    raw_agent = body.get("agentId")
+    agent_id = raw_agent.strip() if isinstance(raw_agent, str) and raw_agent.strip() else "hermes-agent"
+    if agent_id != "all" and not is_supported_agent_id(agent_id):
+        return None, "Unsupported agentId."
+    raw_transport = body.get("transport").strip().lower() if isinstance(body.get("transport"), str) else "stdio"
+    transport = "http" if raw_transport in ("http", "sse") else "stdio"
+
+    command = "everos-mcp"
+    args: List[str] = []
+    url = ""
+    if transport == "stdio":
+        raw_cmd = body.get("command")
+        command = raw_cmd.strip() if isinstance(raw_cmd, str) and raw_cmd.strip() else "everos-mcp"
+        if not re.match(r"^[a-zA-Z0-9._:/-]+$", command) or ".." in command or command.startswith("-"):
+            return None, "Invalid stdio command."
+        raw_args = body.get("args")
+        if isinstance(raw_args, list):
+            for item in raw_args[:_MAX_ARGS]:
+                if not isinstance(item, str) or len(item) > _MAX_ARG_LEN or _SHELL_META_RE.search(item):
+                    return None, "Invalid stdio argument."
+                args.append(item)
+    else:
+        url = body.get("url").strip() if isinstance(body.get("url"), str) else ""
+        ok, err = _validate_mcp_probe_url(url)
+        if not ok:
+            return None, err
+
+    raw_payload_text = body.get("payloadText") if isinstance(body.get("payloadText"), str) else "{}"
+    if len(raw_payload_text) > 64000:
+        return None, "Payload text exceeds 64 KB limit."
+    try:
+        parsed_payload = json.loads(raw_payload_text)
+        if not isinstance(parsed_payload, dict):
+            return None, "payloadText must be a JSON object string."
+    except Exception:
+        return None, "payloadText must be valid JSON."
+
+    assertions: List[Dict[str, str]] = []
+    if isinstance(body.get("assertions"), list):
+        for idx, raw_item in enumerate(body["assertions"][:12]):
+            if not isinstance(raw_item, dict):
+                continue
+            kind = raw_item.get("kind").strip() if isinstance(raw_item.get("kind"), str) else ""
+            if kind not in _VALID_ASSERTION_KINDS:
+                continue
+            val = str(raw_item.get("value") if raw_item.get("value") is not None else "")[:200]
+            raw_aid = raw_item.get("id")
+            aid = raw_aid if isinstance(raw_aid, str) and _SAFE_PRESET_ID_RE.match(raw_aid) else f"a-{idx + 1}"
+            assertions.append({"id": aid, "kind": kind, "value": val})
+
+    raw_id = body.get("id").strip() if isinstance(body.get("id"), str) else ""
+    preset_id = raw_id if raw_id and _SAFE_PRESET_ID_RE.match(raw_id) else f"preset-{int(time.time() * 1000)}"
+
+    return {
+        "id": preset_id,
+        "name": name,
+        "toolName": tool_name,
+        "agentId": agent_id,
+        "transport": transport,
+        "command": command,
+        "args": args,
+        "url": url,
+        "payloadText": raw_payload_text,
+        "assertions": assertions,
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }, None
+
+
+@router.post("/api/mcp/call-tool")
+async def call_mcp_tool(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    payload, error = validate_mcp_tool_call_payload(body)
+    if error or payload is None:
+        return JSONResponse(status_code=400, content={"success": False, "isError": True, "error": error or "Invalid request"})
+
+    called_at = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    if payload["agentId"] == "all":
+        started_at = time.monotonic()
+        results: List[Dict[str, Any]] = []
+        for aid in _SUPPORTED_EVEROS_AGENTS:
+            per_agent = {**payload, "agentId": aid}
+            res_item = (
+                await _call_mcp_tool_http(per_agent)
+                if payload["transport"] == "http"
+                else call_mcp_tool_stdio_in_container(per_agent)
+            )
+            results.append(res_item)
+        return {
+            "success": any(r.get("success") for r in results),
+            "fleetMode": True,
+            "anyReachable": any(r.get("reachable") for r in results),
+            "isError": any(r.get("isError") for r in results),
+            "transport": payload["transport"],
+            "toolName": payload["toolName"],
+            "latencyMs": max(1, int((time.monotonic() - started_at) * 1000)),
+            "results": results,
+            "calledAt": called_at,
+        }
+
+    result = (
+        await _call_mcp_tool_http(payload)
+        if payload["transport"] == "http"
+        else call_mcp_tool_stdio_in_container(payload)
+    )
+    return {
+        **result,
+        "calledAt": called_at,
+    }
+
+
+@router.get("/api/mcp/inspector-presets")
+async def list_mcp_inspector_presets(request: Request) -> Any:
+    try:
+        persistence = _load_persistence(request)
+        presets = persistence.get("mcpInspectorPresets")
+        return {"success": True, "presets": presets if isinstance(presets, list) else []}
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
+
+
+@router.post("/api/mcp/inspector-presets")
+async def save_mcp_inspector_preset(request: Request) -> Any:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    preset, error = validate_inspector_preset_payload(body)
+    if error or preset is None:
+        return JSONResponse(status_code=400, content={"success": False, "error": error or "Invalid preset"})
+    try:
+        persistence = _load_persistence(request)
+        existing = persistence.get("mcpInspectorPresets")
+        existing_list = existing if isinstance(existing, list) else []
+        updated = [preset] + [p for p in existing_list if isinstance(p, dict) and p.get("id") != preset["id"]]
+        updated = updated[:50]
+        persistence["mcpInspectorPresets"] = updated
+        _save_persistence(request, persistence, "mcp_inspector_preset_save")
+        return {"success": True, "preset": preset, "presets": updated}
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
+
+
+@router.delete("/api/mcp/inspector-presets/{preset_id}")
+async def delete_mcp_inspector_preset(preset_id: str, request: Request) -> Any:
+    raw_id = preset_id.strip()
+    if not _SAFE_PRESET_ID_RE.match(raw_id):
+        return JSONResponse(status_code=400, content={"success": False, "error": "Invalid preset id."})
+    try:
+        persistence = _load_persistence(request)
+        existing = persistence.get("mcpInspectorPresets")
+        existing_list = existing if isinstance(existing, list) else []
+        updated = [p for p in existing_list if isinstance(p, dict) and p.get("id") != raw_id]
+        persistence["mcpInspectorPresets"] = updated
+        _save_persistence(request, persistence, "mcp_inspector_preset_delete")
+        return {"success": True, "presets": updated}
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(exc)})
+
+
 @router.post("/api/mcp/sync-everos")
 async def sync_everos_mcp_to_all_agents(request: Request) -> Any:
     try:
@@ -843,13 +1458,13 @@ async def sync_everos_mcp_to_all_agents(request: Request) -> Any:
             persistence = _load_persistence(request)
             if not isinstance(persistence.get("configs"), dict):
                 persistence["configs"] = {}
-            entry = _build_everos_stdio_mcp_entry(command, args)
             updated_agents: List[str] = []
             for agent_id in _SUPPORTED_EVEROS_AGENTS:
                 if not isinstance(persistence["configs"].get(agent_id), dict):
                     persistence["configs"][agent_id] = {"mcpServers": []}
                 existing = persistence["configs"][agent_id].get("mcpServers")
                 existing_list = existing if isinstance(existing, list) else []
+                entry = _build_everos_stdio_mcp_entry(command, args, agent_id=agent_id)
                 entry_copy = {**entry, "args": list(entry["args"]), "env": dict(entry["env"])}
                 persistence["configs"][agent_id]["mcpServers"] = _upsert_everos_mcp_server(existing_list, entry_copy)
                 updated_agents.append(agent_id)

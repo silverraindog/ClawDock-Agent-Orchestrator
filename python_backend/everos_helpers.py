@@ -49,13 +49,27 @@ class _MainLoggerProxy:
 logger = _MainLoggerProxy()
 
 _EVEROS_AGENT_IDS = ("hermes-agent", "zeroclaw", "openclaw", "picoclaw")
+_EVEROS_USER_ID_BY_AGENT: Dict[str, str] = {
+    "hermes-agent": "hermes",
+    "hermes": "hermes",
+    "zeroclaw": "zeroclaw",
+    "openclaw": "openclaw",
+    "picoclaw": "picoclaw",
+}
 _DEFAULT_EVEROS_PORT = 8888
 _DEFAULT_EVEROS_STORAGE_ROOT = "/data/everos"
 _LEGACY_EVEROS_URLS = {"http://everos:8080", "http://everos:8080/"}
 
 
+def _resolve_everos_user_id_py(agent_id: str) -> str:
+    normalized = str(agent_id or "").strip().lower()
+    if normalized in _EVEROS_USER_ID_BY_AGENT:
+        return _EVEROS_USER_ID_BY_AGENT[normalized]
+    return normalized.removesuffix("-agent") or "hermes"
+
+
 def _resolve_default_everos_url_py() -> str:
-    for env_key in ("EVEROS_URL", "EVEROS_ENDPOINT"):
+    for env_key in ("EVEROS_BASE_URL", "EVEROS_URL", "EVEROS_ENDPOINT"):
         raw = os.environ.get(env_key, "").strip()
         if raw:
             parsed = urlsplit(raw)
@@ -161,6 +175,7 @@ def _sync_agent_everos_env_vars_py(agent_id: str, storage: Dict[str, Any], only_
     db_path = str(storage.get("dbPath") or f"{_DEFAULT_EVEROS_STORAGE_ROOT}/memories/{agent_id}").strip()
     alpha = storage.get("hybridAlpha", 0.6)
 
+    everos_user_id = _resolve_everos_user_id_py(agent_id)
     upserts: List[Dict[str, Any]] = [
         {"key": "MEMORY_BACKEND", "value": backend, "enabled": True, "onlyIfMissing": only_if_missing},
     ]
@@ -168,6 +183,8 @@ def _sync_agent_everos_env_vars_py(agent_id: str, storage: Dict[str, Any], only_
         upserts.extend([
             {"key": "EVEROS_URL", "value": resolved_url, "enabled": True, "onlyIfMissing": only_if_missing},
             {"key": "EVEROS_ENDPOINT", "value": resolved_url, "enabled": True, "onlyIfMissing": only_if_missing},
+            {"key": "EVEROS_BASE_URL", "value": resolved_url, "enabled": True, "onlyIfMissing": only_if_missing},
+            {"key": "EVEROS_USER_ID", "value": everos_user_id, "enabled": True, "onlyIfMissing": only_if_missing},
             {"key": "EVEROS_STORAGE_DIR", "value": db_path, "enabled": True, "onlyIfMissing": only_if_missing},
             {"key": "EVEROS_HYBRID_MRAG_ALPHA", "value": str(alpha), "enabled": True, "onlyIfMissing": only_if_missing},
         ])
@@ -182,7 +199,12 @@ def _sync_agent_everos_env_vars_py(agent_id: str, storage: Dict[str, Any], only_
     if only_if_missing and sync_everos:
         try:
             catalog = env_files.catalog()
-            has_legacy_or_blank: Dict[str, bool] = {"EVEROS_URL": False, "EVEROS_ENDPOINT": False}
+            has_legacy_or_blank: Dict[str, bool] = {
+                "EVEROS_URL": False,
+                "EVEROS_ENDPOINT": False,
+                "EVEROS_BASE_URL": False,
+                "EVEROS_USER_ID": False,
+            }
             for file_id in _get_agent_env_file_ids_py(agent_id):
                 entry = catalog.get(file_id)
                 if not entry:

@@ -3,6 +3,7 @@ import { RefreshCw, Save, Play } from 'lucide-react';
 import { AgentFullConfig, AgentId, AgentInfo, StorageConfig } from '../types';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
 import { fetchMemoryBackendState } from '../utils/apiBridge';
+import { apiFetch } from '../utils/api/core';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import { ZeroClawRepair } from './ZeroClawRepair';
@@ -284,7 +285,7 @@ function handleTabArrowKeys<T extends string>(
 }
 
 async function request<T>(init?: RequestInit): Promise<T> {
-  const response = await fetch('/api/zeroclaw/repair/form', { ...init, cache: 'no-store' });
+  const response = await apiFetch('/api/zeroclaw/repair/form', { ...init, cache: 'no-store' });
   const body = await response.json();
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'ZeroClaw configuration request failed.');
   return body as T;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import {
   Activity,
   AlertTriangle,
@@ -186,7 +187,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     if (!silent) setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/agentgateway/status', { cache: 'no-store' });
+      const res = await apiFetch('/api/agentgateway/status', { cache: 'no-store' });
       const data = (await res.json()) as AgentGatewayStatusResponse;
       if (!res.ok || !data.success) {
         throw new Error(data.error || `HTTP ${res.status} loading AgentGateway state`);
@@ -261,7 +262,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     setErrorMsg(null);
     setStatusNote(null);
     try {
-      const res = await fetch('/api/agentgateway/config', {
+      const res = await apiFetch('/api/agentgateway/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings, configYaml }),
@@ -288,7 +289,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     setErrorMsg(null);
     setStatusNote(null);
     try {
-      const res = await fetch('/api/agentgateway/compose-sync', {
+      const res = await apiFetch('/api/agentgateway/compose-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings, configYaml }),
@@ -323,7 +324,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     setLastBlockedAction(null);
     setStatusNote(null);
     try {
-      const res = await fetch(`/api/agentgateway/container/${action}`, {
+      const res = await apiFetch(`/api/agentgateway/container/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings, configYaml, dryRun: Boolean(options?.dryRun) }),
@@ -355,7 +356,7 @@ export const AgentGatewayDockerSetup: React.FC<AgentGatewayDockerSetupProps> = (
     setProbing(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/agentgateway/probe', { cache: 'no-store' });
+      const res = await apiFetch('/api/agentgateway/probe', { cache: 'no-store' });
       const data = (await res.json()) as ProbeResult;
       setProbeResult(data);
       if (data.reachable) {

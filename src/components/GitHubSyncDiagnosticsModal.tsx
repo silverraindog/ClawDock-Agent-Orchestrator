@@ -1,5 +1,6 @@
 import React, { useState, useId, useRef } from 'react';
 import { useModalEscape } from '../utils/useModalEscape';
+import { apiFetch } from '../utils/api/core';
 import { 
   GitBranch, 
   GitCommit, 
@@ -169,7 +170,7 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
         { timestamp: now(), level: 'info', message: 'Executing git sync command on backend container...' }
       ]);
 
-      const res = await fetch('/api/github/sync', {
+      const res = await apiFetch('/api/github/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

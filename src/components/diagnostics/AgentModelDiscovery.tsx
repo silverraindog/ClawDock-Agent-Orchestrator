@@ -6,6 +6,7 @@ import {
   CheckCircle2, Network, ShieldCheck,
 } from 'lucide-react';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { apiFetch } from '../../utils/api/core';
 
 type DiscoveredModelEntry =
   | string
@@ -26,7 +27,7 @@ export const AgentModelDiscovery: React.FC<{ currentAgentId?: string }> = ({ cur
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/agents/${agentId}/models`);
+      const res = await apiFetch(`/api/agents/${agentId}/models`);
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       const data = await res.json();
       const models = (data.models || data.data || []) as DiscoveredModelEntry[];

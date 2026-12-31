@@ -16,6 +16,7 @@ import type {
 } from '../types';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from '../data/defaults';
 import {
+  apiFetch,
   saveLocalPersistence,
   getLocalAgentStates,
   type AgentExecResult,
@@ -125,7 +126,7 @@ export function useClawDockController() {
   );
 
   useEffect(() => {
-    fetch('/api/app/version')
+    apiFetch('/api/app/version')
       .then((res) => res.json())
       .then((data) => {
         if (data && data.version) {

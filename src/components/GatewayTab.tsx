@@ -13,6 +13,7 @@ import {
 import { AgentId, AgentFullConfig, GatewayOnboardingStatus } from '../types';
 import { AgentGatewayDockerSetup } from './AgentGatewayDockerSetup';
 import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
+import { apiFetch } from '../utils/api/core';
 
 interface GatewayTabProps {
   selectedAgentId: AgentId;
@@ -99,7 +100,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
     }
 
     try {
-      const res = await fetch('/api/persistence');
+      const res = await apiFetch('/api/persistence', { timeoutMs: 10000 });
       if (res.ok) {
         const payload = await res.json();
         const topGw = payload?.data?.gateway;
@@ -154,7 +155,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           auto: false
         });
       } else {
-        await fetch('/api/gateway/onboard', {
+        const onboardRes = await apiFetch('/api/gateway/onboard', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -162,8 +163,12 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             port: nextPort,
             bind: nextBind,
             auth: { mode: 'token', token: authToken || '' }
-          })
+          }),
+          timeoutMs: 12000,
         });
+        if (!onboardRes.ok) {
+          throw new Error(`HTTP ${onboardRes.status}: Failed to onboard gateway`);
+        }
         const updated: AgentFullConfig = {
           ...config,
           gateway: {
@@ -215,7 +220,7 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
           auto: false
         });
       } else {
-        const res = await fetch('/api/gateway/onboard', {
+        const res = await apiFetch('/api/gateway/onboard', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -223,7 +228,8 @@ export const GatewayTab: React.FC<GatewayTabProps> = ({
             port: nextPort,
             bind: nextBind,
             auth: nextAuth
-          })
+          }),
+          timeoutMs: 12000,
         });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}: Failed to persist gateway configuration`);

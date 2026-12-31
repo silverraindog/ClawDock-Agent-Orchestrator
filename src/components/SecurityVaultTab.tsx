@@ -201,8 +201,16 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
               <button
                 type="button"
                 onClick={async () => {
-                  await rbacApi.logout();
-                  await loadAll();
+                  try {
+                    await rbacApi.logout();
+                    await loadAll();
+                  } catch (err: unknown) {
+                    onAddToast?.(
+                      'error',
+                      'Sign Out Failed',
+                      err instanceof Error ? err.message : 'Unable to end operator session.'
+                    );
+                  }
                 }}
                 className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
               >
@@ -249,9 +257,17 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
               <button
                 type="button"
                 onClick={async () => {
-                  await vaultApi.lock();
-                  setRevealedMap({});
-                  await loadAll();
+                  try {
+                    await vaultApi.lock();
+                    setRevealedMap({});
+                    await loadAll();
+                  } catch (err: unknown) {
+                    onAddToast?.(
+                      'error',
+                      'Lock Vault Failed',
+                      err instanceof Error ? err.message : 'Unable to lock vault.'
+                    );
+                  }
                 }}
                 className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-amber-500/40 text-amber-600 dark:text-amber-300"
               >

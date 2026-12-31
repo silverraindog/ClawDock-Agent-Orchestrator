@@ -951,12 +951,75 @@ def sanitize_openclaw_native_obj(input_obj: Any, fallback_gateway: Optional[Dict
             "workspace": prev_oc.get("workspace") or "/home/openclaw/.openclaw/workspace",
         }
 
-    # Map customEnv -> env.vars
-    if isinstance(src.get("customEnv"), dict):
-        env_obj = cleaned.setdefault("env", {"shellEnv": {"enabled": True, "timeoutMs": 5000}, "vars": {}})
-        vars_obj = env_obj.setdefault("vars", {})
-        for k, v in src["customEnv"].items():
-            vars_obj[k] = str(v if v is not None else "")
+    # Map customEnv & EverOS env/MCP defaults -> env.vars & mcp.servers.everos
+    env_obj = cleaned.get("env")
+    if not isinstance(env_obj, dict):
+        env_obj = {"shellEnv": {"enabled": True, "timeoutMs": 5000}, "vars": {}}
+        cleaned["env"] = env_obj
+    vars_obj = env_obj.get("vars")
+    if not isinstance(vars_obj, dict):
+        vars_obj = {}
+        env_obj["vars"] = vars_obj
+    incoming_env = (
+        {str(k): str(v if v is not None else "") for k, v in src["customEnv"].items()}
+        if isinstance(src.get("customEnv"), dict)
+        else {}
+    )
+    sto_oc = src.get("storage") if isinstance(src.get("storage"), dict) else None
+    everos_active_oc = (sto_oc.get("memoryBackend") == "everos" or bool(sto_oc.get("syncWithEverOS"))) if sto_oc else True
+    raw_stor_url_oc = str(sto_oc.get("vectorDbUrl") or "").strip().rstrip("/") if sto_oc else ""
+    raw_in_url_oc = str(incoming_env.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
+    everos_url_oc = (
+        raw_stor_url_oc
+        if (raw_stor_url_oc and raw_stor_url_oc != "http://everos:8888")
+        else (
+            raw_in_url_oc
+            or raw_stor_url_oc
+            or str(vars_obj.get("EVEROS_BASE_URL") or vars_obj.get("EVEROS_ENDPOINT") or "http://everos:8888").strip().rstrip("/")
+        )
+    ) or "http://everos:8888"
+    everos_user_id_oc = str(incoming_env.get("EVEROS_USER_ID") or vars_obj.get("EVEROS_USER_ID") or "openclaw").strip() or "openclaw"
+    everos_transport_oc = str(incoming_env.get("EVEROS_MCP_TRANSPORT") or vars_obj.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+
+    vars_obj.update(incoming_env)
+    if everos_active_oc:
+        vars_obj["EVEROS_BASE_URL"] = everos_url_oc
+        vars_obj["EVEROS_ENDPOINT"] = everos_url_oc
+        vars_obj["EVEROS_USER_ID"] = everos_user_id_oc
+        vars_obj["EVEROS_MCP_TRANSPORT"] = everos_transport_oc
+
+        mcp_obj = cleaned.get("mcp")
+        if not isinstance(mcp_obj, dict):
+            mcp_obj = {}
+            cleaned["mcp"] = mcp_obj
+        servers_obj = mcp_obj.get("servers")
+        if not isinstance(servers_obj, dict):
+            servers_obj = {}
+            mcp_obj["servers"] = servers_obj
+        prev_everos = servers_obj.get("everos") if isinstance(servers_obj.get("everos"), dict) else None
+        is_http_everos = bool(prev_everos and (prev_everos.get("transport") == "http" or (prev_everos.get("url") and not prev_everos.get("command"))))
+        if is_http_everos and prev_everos:
+            prev_ev_env = dict(prev_everos.get("env")) if isinstance(prev_everos.get("env"), dict) else {}
+            prev_ev_env["EVEROS_BASE_URL"] = everos_url_oc
+            prev_ev_env["EVEROS_USER_ID"] = everos_user_id_oc
+            servers_obj["everos"] = {
+                **prev_everos,
+                "enabled": prev_everos.get("enabled", True) is not False,
+                "env": prev_ev_env,
+            }
+        else:
+            prev_ev_env = dict(prev_everos.get("env")) if isinstance(prev_everos, dict) and isinstance(prev_everos.get("env"), dict) else {}
+            prev_ev_env["EVEROS_BASE_URL"] = everos_url_oc
+            prev_ev_env["EVEROS_USER_ID"] = everos_user_id_oc
+            prev_ev_env["EVEROS_MCP_TRANSPORT"] = everos_transport_oc
+            servers_obj["everos"] = {
+                **(prev_everos or {}),
+                "enabled": (prev_everos.get("enabled", True) is not False) if prev_everos else True,
+                "transport": "stdio",
+                "command": (prev_everos.get("command") if prev_everos else None) or "everos-mcp",
+                "args": prev_everos["args"] if (prev_everos and isinstance(prev_everos.get("args"), list)) else [],
+                "env": prev_ev_env,
+            }
 
     # Sanitize channels to strict OpenClaw v2 schema (strip/convert ClawDock UI channel keys)
     channels = cleaned.get("channels")
@@ -1265,6 +1328,8 @@ def sync_openclaw_gateway_config(
     override_obj: Optional[Dict[str, Any]] = None,
     runtime_overrides: Optional[Dict[str, str]] = None,
     discord_input: Optional[Dict[str, Any]] = None,
+    skip_container_sync: bool = False,
+    run_cli_onboard: bool = True,
 ) -> Dict[str, Any]:
     mode_val = str(mode or "local").strip() or "local"
     bind_val = str(bind or "lan").strip() or "lan"
@@ -1348,6 +1413,14 @@ def sync_openclaw_gateway_config(
     container_onboarded = False
     container_restarted = False
     container_name = ""
+
+    if skip_container_sync and not restart_if_needed:
+        return {
+            "execLogs": exec_logs,
+            "containerOnboarded": False,
+            "containerRestarted": False,
+            "containerName": "",
+        }
 
     for c in _discover_openclaw_containers():
         container_name = c["name"]
@@ -1439,23 +1512,31 @@ def sync_openclaw_gateway_config(
                         exec_logs.append(f'Wrote gateway.mode="{mode_val}" to running container {container_name}')
                 except Exception:
                     pass
-                for extra in list(dict.fromkeys([*env_targets, "/home/openclaw/.openclaw/openclaw.json"])):
+                extra_cp_targets = list(
+                    dict.fromkeys(
+                        p for p in env_targets if not container_onboarded or p != "/home/openclaw/.openclaw/openclaw.json"
+                    )
+                )
+                if not container_onboarded and "/home/openclaw/.openclaw/openclaw.json" not in extra_cp_targets:
+                    extra_cp_targets.append("/home/openclaw/.openclaw/openclaw.json")
+                for extra in extra_cp_targets:
                     try:
                         cp_extra = subprocess.run(["docker", "cp", tmp_stage, f"{container_name}:{extra}"], capture_output=True, timeout=3, env=get_docker_env())
                         if cp_extra.returncode == 0:
                             container_onboarded = True
                     except Exception:
                         pass
-                try:
-                    subprocess.run(
-                        ["docker", "exec", container_name, "sh", "-c", f"openclaw config set gateway.mode {mode_val} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode {mode_val} >/dev/null 2>&1 || openclaw onboard --mode {mode_val} >/dev/null 2>&1 || true"],
-                        capture_output=True,
-                        timeout=8,
-                        env=get_docker_env(),
-                    )
-                    exec_logs.append(f"Applied OpenClaw CLI gateway.mode={mode_val} in {container_name}")
-                except Exception:
-                    pass
+                if run_cli_onboard:
+                    try:
+                        subprocess.run(
+                            ["docker", "exec", container_name, "sh", "-c", f"openclaw config set gateway.mode {mode_val} >/dev/null 2>&1 || openclaw onboard --non-interactive --mode {mode_val} >/dev/null 2>&1 || openclaw onboard --mode {mode_val} >/dev/null 2>&1 || true"],
+                            capture_output=True,
+                            timeout=8,
+                            env=get_docker_env(),
+                        )
+                        exec_logs.append(f"Applied OpenClaw CLI gateway.mode={mode_val} in {container_name}")
+                    except Exception:
+                        pass
                 if restart_if_needed:
                     r = subprocess.run(["docker", "restart", "-t", "5", container_name], capture_output=True, text=True, timeout=15, env=get_docker_env())
                     if r.returncode == 0:

@@ -9,6 +9,7 @@ import {
 import { applyAgentUpdate } from '../utils/agentUpdate';
 import type { AgentId } from '../types';
 import { ConfirmActionModal, useConfirmDialog } from './ConfirmActionModal';
+import { apiFetch } from '../utils/api/core';
 
 type UpdateAgentKey = 'hermes' | 'zeroclaw' | 'openclaw' | 'picoclaw';
 
@@ -106,10 +107,11 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
     setCheckingRegistry(true);
     setRegistryError(null);
     try {
-      const res = await fetch('/api/updates/check', {
+      const res = await apiFetch('/api/updates/check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({}),
+        timeoutMs: 20000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+import yaml
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from starlette.responses import JSONResponse, StreamingResponse
@@ -465,13 +466,50 @@ def docker_exec_config(agent_id: str):
 
     if not native_content:
         if ffmt == "yaml":
-            native_content = (
-                f'version: "1.0.0"\nagent_id: "{agent_id}"\nagent_name: "{schema.get("system", {}).get("agentName", agent_id)}"\n'
-                f'model:\n  provider: "{schema.get("model", {}).get("provider", "anthropic")}"\n'
-                f'  model: "{schema.get("model", {}).get("model", "claude-3-7-sonnet")}"\n'
-                f'  temperature: {schema.get("model", {}).get("temperature", 0.3)}\n'
-                f'system_prompt: "{schema.get("system", {}).get("systemPrompt", "You are an autonomous AI.")}"\n'
-            )
+            sto = schema.get("storage") if isinstance(schema.get("storage"), dict) else {}
+            cenv = schema.get("customEnv") if isinstance(schema.get("customEnv"), dict) else {}
+            everos_url = str(sto.get("vectorDbUrl") or cenv.get("EVEROS_BASE_URL") or m._resolve_default_everos_url_py()).strip().rstrip("/") or "http://everos:8888"
+            everos_user_id = str(cenv.get("EVEROS_USER_ID") or m._resolve_everos_user_id_py(agent_id)).strip() or "hermes"
+            everos_transport = str(cenv.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+            fallback_yaml_doc: Dict[str, Any] = {
+                "version": "1.0.0",
+                "agent_id": agent_id,
+                "agent_name": schema.get("system", {}).get("agentName", agent_id),
+                "system_prompt": schema.get("system", {}).get("systemPrompt", "You are an autonomous AI."),
+                "model": {
+                    "provider": schema.get("model", {}).get("provider", "anthropic"),
+                    "model": schema.get("model", {}).get("model", "claude-3-7-sonnet"),
+                    "temperature": schema.get("model", {}).get("temperature", 0.3),
+                },
+                "storage": {
+                    "memory_backend": sto.get("memoryBackend", "everos"),
+                    "db_path": sto.get("dbPath", "/data/everos/memories"),
+                    "vector_db_url": everos_url,
+                },
+                "mcp_servers": {
+                    "everos": {
+                        "enabled": True,
+                        "transport": "stdio",
+                        "command": "everos-mcp",
+                        "args": [],
+                        "env": {
+                            "EVEROS_BASE_URL": everos_url,
+                            "EVEROS_USER_ID": everos_user_id,
+                            "EVEROS_MCP_TRANSPORT": everos_transport,
+                        },
+                    }
+                },
+                "env": {
+                    "HERMES_LOG_LEVEL": "INFO",
+                    "PYTHONUNBUFFERED": "1",
+                    "WORKSPACE_ROOT": "/workspace",
+                    **cenv,
+                    "EVEROS_BASE_URL": everos_url,
+                    "EVEROS_USER_ID": everos_user_id,
+                    "EVEROS_MCP_TRANSPORT": everos_transport,
+                },
+            }
+            native_content = yaml.safe_dump(fallback_yaml_doc, sort_keys=False)
         elif ffmt == "toml":
             native_content = zeroclaw_v4.build_default_zeroclaw_v4_toml(schema)
         else:
@@ -735,6 +773,101 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                     continue
         native_content = zeroclaw_v4.merge_zeroclaw_toml_config(base_zeroclaw, cfg, preserve_secrets=True)
         has_native_content = True
+    elif agent_id == "hermes-agent" and not has_native_content and isinstance(cfg, dict):
+        base_hermes_doc: Dict[str, Any] = {}
+        for hcand in (
+            "/home/hermes-agent/config.yaml",
+            "/opt/bots/home/hermes-agent/config.yaml",
+            "/data/clawdock/config.yaml",
+            os.path.join("data", "clawdock", "config.yaml"),
+        ):
+            if os.path.isfile(hcand):
+                try:
+                    loaded_h = yaml.safe_load(Path(hcand).read_text(encoding="utf-8"))
+                    if isinstance(loaded_h, dict):
+                        base_hermes_doc = loaded_h
+                        break
+                except Exception:
+                    continue
+        h_doc = dict(base_hermes_doc)
+        h_doc.setdefault("version", "1.0.0")
+        h_doc["agent_id"] = cfg.get("agentId") or h_doc.get("agent_id") or "hermes-agent"
+        sys_cfg = cfg.get("system") if isinstance(cfg.get("system"), dict) else {}
+        if sys_cfg:
+            h_doc["agent_name"] = sys_cfg.get("agentName") or h_doc.get("agent_name") or "Hermes Code Assistant"
+            h_doc["persona"] = sys_cfg.get("personaName") or h_doc.get("persona") or "Hermes Prime"
+            h_doc["system_preset"] = sys_cfg.get("preset") or h_doc.get("system_preset") or "engineer"
+            if sys_cfg.get("systemPrompt") is not None:
+                h_doc["system_prompt"] = sys_cfg["systemPrompt"]
+        m_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+        if m_cfg:
+            h_model = dict(h_doc.get("model")) if isinstance(h_doc.get("model"), dict) else {}
+            mod_name = m_cfg.get("model") or m_cfg.get("default") or h_model.get("model") or "gemma4-soul:latest"
+            h_model["provider"] = "custom" if m_cfg.get("provider") == "ollama" else (m_cfg.get("provider") or h_model.get("provider") or "custom")
+            h_model["model"] = mod_name
+            h_model["default"] = mod_name
+            if m_cfg.get("temperature") is not None:
+                h_model["temperature"] = m_cfg["temperature"]
+            if m_cfg.get("maxTokens") is not None:
+                h_model["maxTokens"] = m_cfg["maxTokens"]
+            if m_cfg.get("contextWindow") is not None:
+                h_model["contextWindow"] = m_cfg["contextWindow"]
+            if m_cfg.get("baseUrl"):
+                h_model["baseUrl"] = m_cfg["baseUrl"]
+                burl = str(m_cfg["baseUrl"]).rstrip("/")
+                h_model["base_url"] = burl if burl.endswith("/v1") else f"{burl}/v1"
+            h_doc["model"] = h_model
+        sto_cfg = cfg.get("storage") if isinstance(cfg.get("storage"), dict) else {}
+        cenv_cfg = cfg.get("customEnv") if isinstance(cfg.get("customEnv"), dict) else {}
+        existing_h_sto = h_doc.get("storage") if isinstance(h_doc.get("storage"), dict) else {}
+        existing_h_env = h_doc.get("env") if isinstance(h_doc.get("env"), dict) else {}
+        active_backend = str(sto_cfg.get("memoryBackend") or existing_h_sto.get("memory_backend") or "everos").strip() or "everos"
+        everos_active = active_backend == "everos" or bool(sto_cfg.get("syncWithEverOS"))
+        raw_stor_url = str(sto_cfg.get("vectorDbUrl") or "").strip().rstrip("/")
+        raw_env_url = str(cenv_cfg.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
+        everos_url = (
+            raw_stor_url
+            if (raw_stor_url and raw_stor_url != "http://everos:8888")
+            else (raw_env_url or raw_stor_url or str(existing_h_env.get("EVEROS_BASE_URL") or m._resolve_default_everos_url_py()).strip().rstrip("/"))
+        ) or "http://everos:8888"
+        everos_user_id = str(cenv_cfg.get("EVEROS_USER_ID") or existing_h_env.get("EVEROS_USER_ID") or m._resolve_everos_user_id_py("hermes-agent")).strip() or "hermes"
+        everos_transport = str(cenv_cfg.get("EVEROS_MCP_TRANSPORT") or existing_h_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+        h_doc["storage"] = {
+            **existing_h_sto,
+            "memory_backend": active_backend,
+            "db_path": sto_cfg.get("dbPath") or existing_h_sto.get("db_path") or "/data/everos/memories",
+            "vector_db_url": everos_url,
+        }
+        merged_h_env: Dict[str, str] = {
+            **{str(k): str(v if v is not None else "") for k, v in existing_h_env.items()},
+            **{str(k): str(v if v is not None else "") for k, v in cenv_cfg.items()},
+        }
+        if everos_active:
+            merged_h_env["EVEROS_BASE_URL"] = everos_url
+            merged_h_env["EVEROS_USER_ID"] = everos_user_id
+            merged_h_env["EVEROS_MCP_TRANSPORT"] = everos_transport
+            mcp_doc = dict(h_doc.get("mcp_servers")) if isinstance(h_doc.get("mcp_servers"), dict) else {}
+            prev_ev = mcp_doc.get("everos") if isinstance(mcp_doc.get("everos"), dict) else {}
+            is_http = prev_ev.get("transport") == "http" or (bool(prev_ev.get("url")) and not prev_ev.get("command"))
+            ev_env = dict(prev_ev.get("env")) if isinstance(prev_ev.get("env"), dict) else {}
+            ev_env["EVEROS_BASE_URL"] = everos_url
+            ev_env["EVEROS_USER_ID"] = everos_user_id
+            if is_http:
+                mcp_doc["everos"] = {**prev_ev, "enabled": prev_ev.get("enabled", True) is not False, "env": ev_env}
+            else:
+                ev_env["EVEROS_MCP_TRANSPORT"] = everos_transport
+                mcp_doc["everos"] = {
+                    **prev_ev,
+                    "enabled": prev_ev.get("enabled", True) is not False,
+                    "transport": "stdio",
+                    "command": prev_ev.get("command") or "everos-mcp",
+                    "args": prev_ev["args"] if isinstance(prev_ev.get("args"), list) else [],
+                    "env": ev_env,
+                }
+            h_doc["mcp_servers"] = mcp_doc
+        h_doc["env"] = merged_h_env
+        native_content = yaml.safe_dump(h_doc, sort_keys=False)
+        has_native_content = True
 
     sync_logs: List[str] = []
     synced_paths: List[str] = []
@@ -952,6 +1085,8 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 override_obj=parsed_saved_oc,
                 runtime_overrides=runtime_secret_overrides,
                 discord_input=raw_discord_input,
+                skip_container_sync=container_synced,
+                run_cli_onboard=False,
             )
 
     raw_restart = payload.get("restartContainer")

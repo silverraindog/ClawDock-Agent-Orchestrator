@@ -23,6 +23,7 @@ jobs:
   sync:
     name: Sync package-lock.json & Version Tags
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
@@ -45,8 +46,17 @@ jobs:
 
       - name: Sync package-lock.json with package.json
         run: |
-          npm install --package-lock-only --include=optional --legacy-peer-deps
-          npm ci --dry-run --include=optional --legacy-peer-deps
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          LOCK_VERSION=$(node -p "require('./package-lock.json').version || ''" 2>/dev/null || true)
+          LOCK_ROOT_VERSION=$(node -p "(require('./package-lock.json').packages?.['']?.version) || ''" 2>/dev/null || true)
+          if [ "$LOCK_VERSION" != "$PKG_VERSION" ] || [ "$LOCK_ROOT_VERSION" != "$PKG_VERSION" ] || ! npm ci --dry-run --include=optional --legacy-peer-deps; then
+            echo "package-lock.json is out of sync with package.json (${PKG_VERSION}) or npm $(npm -v); syncing..."
+            npm version "$PKG_VERSION" --no-git-tag-version --package-lock-only --allow-same-version --legacy-peer-deps || {
+              rm -f package-lock.json
+              npm install --package-lock-only --include=optional --legacy-peer-deps
+            }
+            npm ci --dry-run --include=optional --legacy-peer-deps
+          fi
 
       - name: Sync Dockerfile and docker-compose.yml versions with package.json
         run: |

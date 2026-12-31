@@ -1,5 +1,5 @@
 import type { AgentId } from '../../types';
-import { getApiAuthHeaders } from './core';
+import { apiFetch } from './core';
 
 export interface DiscordGatewayStatusResponse {
   success: boolean;
@@ -35,7 +35,7 @@ export async function fetchDiscordGatewayStatus(
   agentId: AgentId
 ): Promise<DiscordGatewayStatusResponse | null> {
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/status`, {
+    const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/discord/status`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return null;
@@ -50,9 +50,9 @@ export async function testDiscordBotToken(
   botToken?: string
 ): Promise<DiscordBotTestResponse> {
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-bot`, {
+    const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/discord/test-bot`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ botToken: botToken || '' }),
     });
     const data = await res.json().catch(() => ({}));
@@ -113,11 +113,11 @@ export async function checkDiscordWebhookHandshake(
   const checkedAt = new Date().toISOString();
   try {
     const trimmed = (webhookUrl || '').trim();
-    const res = await fetch(
+    const res = await apiFetch(
       `/api/agents/${encodeURIComponent(agentId)}/discord/webhook-health`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ webhookUrl: trimmed }),
         signal,
       }
@@ -216,9 +216,9 @@ export async function syncAgentDiscordEnvVars(
   }
 ): Promise<DiscordSyncEnvResponse> {
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discord/sync-env`, {
+    const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/discord/sync-env`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(discord),
     });
     const data = await res.json().catch(() => ({}));

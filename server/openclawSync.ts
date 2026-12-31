@@ -256,14 +256,85 @@ export function createOpenClawSyncHelpers(deps: OpenClawSyncDeps) {
       };
     }
 
-    if (src.customEnv && typeof src.customEnv === 'object') {
-      if (!cleaned.env || typeof cleaned.env !== 'object') {
-        cleaned.env = baselineTemplate.env ? JSON.parse(JSON.stringify(baselineTemplate.env)) : { vars: {} };
+    const baseEnvVars = baselineTemplate?.env?.vars && typeof baselineTemplate.env.vars === 'object' ? baselineTemplate.env.vars : {};
+    if (!cleaned.env || typeof cleaned.env !== 'object') {
+      cleaned.env = baselineTemplate.env ? JSON.parse(JSON.stringify(baselineTemplate.env)) : { vars: {} };
+    }
+    const existingVars = cleaned.env.vars && typeof cleaned.env.vars === 'object' ? cleaned.env.vars : {};
+    const incomingEnvVars =
+      src.customEnv && typeof src.customEnv === 'object'
+        ? Object.fromEntries(Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')]))
+        : {};
+    const sto = src.storage && typeof src.storage === 'object' ? src.storage : null;
+    const everosActive = sto ? sto.memoryBackend === 'everos' || Boolean(sto.syncWithEverOS) : true;
+    const rawStorageUrl = sto && typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+    const rawIncomingUrl = typeof incomingEnvVars.EVEROS_BASE_URL === 'string' ? incomingEnvVars.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
+    const everosUrl =
+      (rawStorageUrl && rawStorageUrl !== 'http://everos:8888'
+        ? rawStorageUrl
+        : rawIncomingUrl ||
+          rawStorageUrl ||
+          String(existingVars.EVEROS_BASE_URL || existingVars.EVEROS_ENDPOINT || baseEnvVars.EVEROS_BASE_URL || 'http://everos:8888').trim().replace(/\/+$/, '')) ||
+      'http://everos:8888';
+    const everosUserId =
+      String(incomingEnvVars.EVEROS_USER_ID || existingVars.EVEROS_USER_ID || baseEnvVars.EVEROS_USER_ID || 'openclaw').trim() ||
+      'openclaw';
+    const everosTransport =
+      String(incomingEnvVars.EVEROS_MCP_TRANSPORT || existingVars.EVEROS_MCP_TRANSPORT || baseEnvVars.EVEROS_MCP_TRANSPORT || 'stdio').trim() ||
+      'stdio';
+
+    cleaned.env.vars = {
+      ...baseEnvVars,
+      ...existingVars,
+      ...incomingEnvVars,
+      ...(everosActive
+        ? {
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_ENDPOINT: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+            EVEROS_MCP_TRANSPORT: everosTransport,
+          }
+        : {}),
+    };
+
+    if (everosActive) {
+      if (!cleaned.mcp || typeof cleaned.mcp !== 'object' || Array.isArray(cleaned.mcp)) {
+        cleaned.mcp = {};
       }
-      cleaned.env.vars = {
-        ...(cleaned.env.vars || {}),
-        ...Object.fromEntries(Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')])),
-      };
+      if (!cleaned.mcp.servers || typeof cleaned.mcp.servers !== 'object' || Array.isArray(cleaned.mcp.servers)) {
+        cleaned.mcp.servers = {};
+      }
+      const prevEveros =
+        cleaned.mcp.servers.everos && typeof cleaned.mcp.servers.everos === 'object' ? cleaned.mcp.servers.everos : null;
+      const isHttpEveros = prevEveros?.transport === 'http' || (Boolean(prevEveros?.url) && !prevEveros?.command);
+      if (isHttpEveros && prevEveros) {
+        cleaned.mcp.servers.everos = {
+          ...prevEveros,
+          enabled: prevEveros.enabled !== false,
+          env: {
+            ...(prevEveros.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+          },
+        };
+      } else {
+        const baselineEveros = baselineTemplate?.mcp?.servers?.everos || {};
+        cleaned.mcp.servers.everos = {
+          ...baselineEveros,
+          ...(prevEveros || {}),
+          enabled: prevEveros?.enabled !== false,
+          transport: 'stdio',
+          command: prevEveros?.command || baselineEveros.command || 'everos-mcp',
+          args: Array.isArray(prevEveros?.args) ? prevEveros.args : (baselineEveros.args || []),
+          env: {
+            ...(baselineEveros.env && typeof baselineEveros.env === 'object' ? baselineEveros.env : {}),
+            ...(prevEveros?.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+            EVEROS_MCP_TRANSPORT: everosTransport,
+          },
+        };
+      }
     }
 
     if (cleaned.channels && typeof cleaned.channels === 'object') {

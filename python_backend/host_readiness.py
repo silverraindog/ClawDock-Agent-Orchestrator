@@ -17,6 +17,7 @@ AGENT_HOME_SPECS: Tuple[Tuple[str, str, Tuple[str, ...], str], ...] = (
 TRACKED_ENV_KEYS: Tuple[Tuple[str, str], ...] = (
     ("OPENCLAW_GATEWAY_TOKEN", "OpenClaw gateway authentication & ClawDock WS control"),
     ("EVEROS_BASE_URL", "EverOS memory API URL reached by in-container stdio everos-mcp"),
+    ("EVEROS_USER_ID", "Per-agent EverOS memory namespace identifier (hermes/zeroclaw/openclaw/picoclaw)"),
     ("HERMES_GATEWAY_TOKEN", "Hermes Agent gateway/bot runtime"),
     ("ZEROCLAW_GATEWAY_TOKEN", "ZeroClaw daemon gateway runtime"),
     ("PICOCLAW_GATEWAY_TOKEN", "PicoClaw edge gateway runtime"),

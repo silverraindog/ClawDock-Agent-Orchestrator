@@ -1,5 +1,5 @@
 import type { AgentId, AgentStatus } from '../../types';
-import { getApiAuthHeaders, logApiFailure, type AgentExecResult } from './core';
+import { apiFetch, logApiFailure, type AgentExecResult } from './core';
 
 export interface RuntimeAgentStateEntry {
   status?: AgentStatus;
@@ -16,7 +16,7 @@ export interface RuntimeAgentStateEntry {
 
 export async function fetchRuntimeAgentStates(): Promise<Record<string, RuntimeAgentStateEntry>> {
   try {
-    const res = await fetch('/api/state', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/state', { headers: { Accept: 'application/json' } });
     if (!res.ok) return {};
     const data = await res.json();
     return (data?.agentStates || {}) as Record<string, RuntimeAgentStateEntry>;
@@ -44,9 +44,9 @@ export async function startAgentContainer(
   agentId: AgentId,
   options: { dryRun?: boolean } = {}
 ): Promise<AgentLifecycleActionResult> {
-  const res = await fetch(`/api/agents/${agentId}/start`, {
+  const res = await apiFetch(`/api/agents/${agentId}/start`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dryRun: Boolean(options.dryRun) }),
   });
   const data = (await res.json().catch(() => null)) as AgentLifecycleActionResult & { detail?: string } | null;
@@ -67,9 +67,9 @@ export async function stopAgentContainer(
   agentId: AgentId,
   options: { dryRun?: boolean } = {}
 ): Promise<AgentLifecycleActionResult> {
-  const res = await fetch(`/api/agents/${agentId}/stop`, {
+  const res = await apiFetch(`/api/agents/${agentId}/stop`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dryRun: Boolean(options.dryRun) }),
   });
   const data = (await res.json().catch(() => null)) as AgentLifecycleActionResult & { detail?: string } | null;
@@ -90,9 +90,9 @@ export async function restartAgentContainer(
   agentId: AgentId,
   options: { dryRun?: boolean } = {}
 ): Promise<AgentLifecycleActionResult> {
-  const res = await fetch(`/api/agents/${agentId}/restart`, {
+  const res = await apiFetch(`/api/agents/${agentId}/restart`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dryRun: Boolean(options.dryRun) }),
   });
   const data = (await res.json().catch(() => null)) as AgentLifecycleActionResult & { detail?: string } | null;
@@ -116,9 +116,9 @@ export async function restartAllAgentContainers(): Promise<{
   error?: string;
   results?: Array<{ agentId: AgentId; success: boolean; status?: string; error?: string }>;
 }> {
-  const res = await fetch('/api/containers/restart-all', {
+  const res = await apiFetch('/api/containers/restart-all', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() }
+    headers: { 'Content-Type': 'application/json' }
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.detail || data?.error || `Restart request failed (HTTP ${res.status})`);
@@ -132,9 +132,9 @@ export async function executeAgentCommand(
   command: string,
   options: { dryRun?: boolean } = {}
 ): Promise<AgentExecResult> {
-  const res = await fetch(`/api/agents/${agentId}/exec`, {
+  const res = await apiFetch(`/api/agents/${agentId}/exec`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ command, ...(options.dryRun ? { dryRun: true } : {}) })
   });
   const data = await res.json().catch(() => null) as Record<string, unknown> | null;

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import { 
   ShieldAlert, 
   Play, 
@@ -106,10 +107,11 @@ export const RequestInterceptor: React.FC<RequestInterceptorProps> = ({ currentA
         headers['X-Simulate-Mismatch'] = 'true';
       }
 
-      const res = await fetch('/api/persistence/commit', {
+      const res = await apiFetch('/api/persistence/commit', {
         method: testMethod,
         headers,
-        body: testMethod !== 'GET' ? JSON.stringify(parsedBody) : undefined
+        body: testMethod !== 'GET' ? JSON.stringify(parsedBody) : undefined,
+        timeoutMs: 12000,
       });
 
       const responseData = await res.json().catch(() => null);

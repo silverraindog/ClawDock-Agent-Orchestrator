@@ -10,9 +10,9 @@ import type {
 import { DEFAULT_NATIVE_FILES } from '../data/defaults';
 import {
   AgentExecResult,
+  apiFetch,
   deleteLocalCheckpointSnapshot,
   executeAgentCommand,
-  getApiAuthHeaders,
   getLocalPersistence,
   saveLocalLastKnownGoodConfig,
 } from '../utils/apiBridge';
@@ -152,9 +152,9 @@ export function useAgentConsoleAndActions({
         const nextList = (prev[agentId] || []).filter((s) => s.id !== checkpointId);
         const nextMap = { ...prev, [agentId]: nextList };
         try {
-          fetch('/api/persistence', {
+          apiFetch('/api/persistence', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ key: 'checkpointHistory', value: nextMap }),
           }).catch(() => {});
         } catch {}
@@ -208,9 +208,9 @@ export function useAgentConsoleAndActions({
           persistData.checkpointHistory = nextMap;
           persistData.lastKnownGoodConfigs = { ...(persistData.lastKnownGoodConfigs || {}), [agentId]: lkgcSnapshot };
           localStorage.setItem('clawdock_persistence_v2', JSON.stringify(persistData));
-          fetch('/api/persistence', {
+          apiFetch('/api/persistence', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ key: 'checkpointHistory', value: nextMap }),
           }).catch(() => {});
         } catch {}
@@ -321,9 +321,9 @@ export function useAgentConsoleAndActions({
       setIsThinking(true);
 
       try {
-        const res = await fetch('/api/chat', {
+        const res = await apiFetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agentId: selectedAgentId, message: text }),
         });
         const data = await res.json();

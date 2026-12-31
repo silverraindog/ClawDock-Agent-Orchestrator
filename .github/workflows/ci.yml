@@ -39,7 +39,7 @@ permissions:
 
 concurrency:
   group: ci-cd-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
 
 env:
   REPO_LOWER: ""
@@ -54,13 +54,15 @@ jobs:
   auto-pr:
     name: Auto Pull Request
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.event_name == 'push' &&
       github.ref != 'refs/heads/main' &&
       github.ref != 'refs/heads/master' &&
       github.ref != 'refs/heads/ai-studio-sync' &&
       !startsWith(github.ref, 'refs/heads/automation/release-version-') &&
-      !startsWith(github.ref, 'refs/heads/automation/sync-files-')
+      !startsWith(github.ref, 'refs/heads/automation/sync-files-') &&
+      !contains(github.event.head_commit.message, '[skip ci]')
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
@@ -82,12 +84,14 @@ jobs:
   build-and-test:
     name: Test & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
-      github.ref == 'refs/heads/main' ||
-      github.ref == 'refs/heads/master' ||
-      github.ref == 'refs/heads/dev'
+      (
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev') &&
+        !contains(github.event.head_commit.message, '[skip ci]')
+      )
     strategy:
       matrix:
         node-version: [22.x]
@@ -102,7 +106,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci --include=optional --legacy-peer-deps
+        run: npm ci --include=optional --legacy-peer-deps --ignore-scripts
 
       - name: Run Type Check & Linter
         run: npm run lint
@@ -114,9 +118,11 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'python_backend/requirements.txt'
 
       - name: Install Python Test Dependencies
-        run: pip install -r python_backend/requirements.txt pytest
+        run: pip install --prefer-binary -r python_backend/requirements.txt pytest
 
       - name: Run Python Tests
         run: python -m pytest -q python_backend
@@ -126,12 +132,30 @@ jobs:
   sonarqube:
     name: Build and Analyze (SonarQube)
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      !contains(github.event.head_commit.message, '[skip ci]')
     steps:
+      - name: Check SonarQube Configuration
+        id: sonar-config
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SonarQube secrets not configured; skipping scan."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v5
+        if: steps.sonar-config.outputs.enabled == 'true'
         with:
           fetch-depth: 0
       - uses: SonarSource/sonarqube-scan-action@7006c4492b2e0ee0f816d36501671557c97f5995 # v8.1.0
+        if: steps.sonar-config.outputs.enabled == 'true'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -139,16 +163,18 @@ jobs:
   docker-pr-build:
     name: Build Docker Containers for PR
     needs: build-and-test
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: >-
+      github.event_name == 'pull_request' &&
+      !startsWith(github.head_ref, 'automation/release-version-') &&
+      !startsWith(github.head_ref, 'automation/sync-files-') &&
+      !contains(github.event.pull_request.title, '[skip ci]')
     permissions:
       contents: read
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -166,7 +192,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.get-version.outputs.version }}
           cache-from: type=gha,scope=orchestrator
-          cache-to: type=gha,scope=orchestrator,mode=max
+          cache-to: type=gha,scope=orchestrator,mode=min
 
       - name: Build EverOS Image
         uses: docker/build-push-action@v6
@@ -175,7 +201,7 @@ jobs:
           file: ./Dockerfile.evermind
           push: false
           cache-from: type=gha,scope=everos
-          cache-to: type=gha,scope=everos,mode=max
+          cache-to: type=gha,scope=everos,mode=min
 
       - name: Build EverOS MCP Image
         uses: docker/build-push-action@v6
@@ -184,7 +210,7 @@ jobs:
           file: ./docker/Dockerfile.everos-mcp
           push: false
           cache-from: type=gha,scope=everos-mcp
-          cache-to: type=gha,scope=everos-mcp,mode=max
+          cache-to: type=gha,scope=everos-mcp,mode=min
 
       - name: Build Hermes Bot Image
         uses: docker/build-push-action@v6
@@ -193,7 +219,7 @@ jobs:
           file: ./docker/Dockerfile.hermes
           push: false
           cache-from: type=gha,scope=hermes
-          cache-to: type=gha,scope=hermes,mode=max
+          cache-to: type=gha,scope=hermes,mode=min
 
       - name: Build ZeroClaw Bot Image
         uses: docker/build-push-action@v6
@@ -202,7 +228,7 @@ jobs:
           file: ./docker/Dockerfile.zeroclaw
           push: false
           cache-from: type=gha,scope=zeroclaw
-          cache-to: type=gha,scope=zeroclaw,mode=max
+          cache-to: type=gha,scope=zeroclaw,mode=min
 
       - name: Build OpenClaw Bot Image
         uses: docker/build-push-action@v6
@@ -211,7 +237,7 @@ jobs:
           file: ./docker/Dockerfile.openclaw
           push: false
           cache-from: type=gha,scope=openclaw
-          cache-to: type=gha,scope=openclaw,mode=max
+          cache-to: type=gha,scope=openclaw,mode=min
 
       - name: Build PicoClaw Bot Image
         uses: docker/build-push-action@v6
@@ -220,11 +246,12 @@ jobs:
           file: ./docker/Dockerfile.picoclaw
           push: false
           cache-from: type=gha,scope=picoclaw
-          cache-to: type=gha,scope=picoclaw,mode=max
+          cache-to: type=gha,scope=picoclaw,mode=min
 
   release-guard:
     name: Detect release metadata merge
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
@@ -274,7 +301,11 @@ jobs:
               esac
             done <<< "$CHANGED_FILES"
           fi
-          if [ "$MATCHES" -gt 0 ] && [ "$METADATA_ONLY" = true ]; then
+          COMMIT_MSG=$(git log -1 --pretty=%s "$COMMIT_SHA" 2>/dev/null || true)
+          if [ "$METADATA_ONLY" = true ] && {
+            [ "$MATCHES" -gt 0 ] ||
+            printf '%s\n' "$COMMIT_MSG" | grep -qE '^chore: (update release metadata to |bump version to |sync lockfile and version metadata)'
+          }; then
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
@@ -282,6 +313,7 @@ jobs:
   release:
     name: Build, Tag & Publish to GHCR
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: [build-and-test, sonarqube, release-guard]
     if: >-
       always() &&
@@ -380,9 +412,6 @@ jobs:
           git add package.json package-lock.json Dockerfile docker-compose.yml
           git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml"
           git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 

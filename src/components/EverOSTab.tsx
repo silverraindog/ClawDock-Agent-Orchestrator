@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import {
   Search,
   Sparkles,
@@ -98,10 +99,11 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
     setIsProbingEndpoints(true);
     setProbeError(null);
     try {
-      const res = await fetch('/api/everos/verify-endpoints', {
+      const res = await apiFetch('/api/everos/verify-endpoints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(overrideUrl ? { serverUrl: overrideUrl } : {}),
+        timeoutMs: 12000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.success === false) {
@@ -126,7 +128,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
 
   const loadEverOSHubData = useCallback(() => {
     setSyncStatus('Syncing...');
-    fetch('/api/everos/config')
+    apiFetch('/api/everos/config', { timeoutMs: 8000 })
       .then((res) => res.json())
       .then((cfgData) => {
         if (cfgData && typeof cfgData === 'object' && typeof cfgData.serverUrl === 'string') {
@@ -144,7 +146,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       })
       .catch(() => {});
 
-    fetch('/api/everos/status')
+    apiFetch('/api/everos/status', { timeoutMs: 8000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.status) {
@@ -168,7 +170,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
         setSyncStatus('Offline');
       });
 
-    fetch('/api/everos/memories')
+    apiFetch('/api/everos/memories', { timeoutMs: 8000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.memories) {
@@ -178,7 +180,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       })
       .catch(() => { /* fallback to defaults */ });
 
-    fetch('/api/everos/skills')
+    apiFetch('/api/everos/skills', { timeoutMs: 8000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.skills) {
@@ -187,7 +189,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       })
       .catch(() => { /* fallback to defaults */ });
 
-    fetch('/api/everos/tasks')
+    apiFetch('/api/everos/tasks', { timeoutMs: 8000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.tasks) {
@@ -196,7 +198,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       })
       .catch(() => { /* fallback */ });
 
-    fetch('/api/everos/relationships')
+    apiFetch('/api/everos/relationships', { timeoutMs: 8000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.relationships) {
@@ -223,13 +225,14 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   const handleSaveConfig = () => {
     setIsSavingConfig(true);
     setSaveConfigNotice(null);
-    fetch('/api/everos/config', {
+    apiFetch('/api/everos/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         serverUrl: config.serverUrl,
         storagePath: config.storagePath,
       }),
+      timeoutMs: 12000,
     })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
@@ -259,28 +262,25 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
     setConsolidationSuccess(null);
     setSyncStatus('Syncing...');
 
-    fetch('/api/everos/sync-memory', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
-        if (data.success) {
-          const isLive = Boolean(data.live);
-          setDaemonReachable(isLive);
-          setSyncStatus(isLive ? 'Synced' : 'Offline');
-          setStats(prev => ({
-            ...prev,
-            lastSyncTime: data.timestamp || 'Just now',
-            vectorEmbeddings: data.syncState?.vectorDb?.vectorEmbeddings || prev.vectorEmbeddings
-          }));
-          setConsolidationSuccess(data.message || 'Vector database memory sync completed.');
-          setTimeout(() => setConsolidationSuccess(null), 7000);
-        } else {
-          setDaemonReachable(false);
-          setSyncStatus('Offline');
-          console.error('Failed to sync vector memory:', data.error);
+    apiFetch('/api/everos/sync-memory', { method: 'POST', timeoutMs: 15000 })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || `Sync failed (HTTP ${res.status})`);
         }
+        const isLive = Boolean(data.live);
+        setDaemonReachable(isLive);
+        setSyncStatus(isLive ? 'Synced' : 'Offline');
+        setStats(prev => ({
+          ...prev,
+          lastSyncTime: data.timestamp || 'Just now',
+          vectorEmbeddings: data.syncState?.vectorDb?.vectorEmbeddings || prev.vectorEmbeddings
+        }));
+        setConsolidationSuccess(data.message || 'Vector database memory sync completed.');
+        setTimeout(() => setConsolidationSuccess(null), 7000);
       })
       .catch(err => {
-        console.error('Sync vector memory error:', err);
+        setProbeError(err?.message || 'Failed to sync vector memory.');
         setDaemonReachable(false);
         setSyncStatus('Offline');
       })
@@ -289,21 +289,24 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
 
   const handleTakeSnapshot = () => {
     setIsTakingSnapshot(true);
-    fetch('/api/everos/snapshot', {
+    setProbeError(null);
+    apiFetch('/api/everos/snapshot', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memories })
+      body: JSON.stringify({ memories }),
+      timeoutMs: 15000,
     })
-      .then(res => res.json())
-      .then(data => {
-        if (data.success) {
-          setConsolidationSuccess(data.message);
-          setTimeout(() => setConsolidationSuccess(null), 5000);
-        } else {
-          console.error('Failed to take snapshot:', data.error);
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          throw new Error(data.error || `Snapshot failed (HTTP ${res.status})`);
         }
+        setConsolidationSuccess(data.message);
+        setTimeout(() => setConsolidationSuccess(null), 5000);
       })
-      .catch(console.error)
+      .catch((err) => {
+        setProbeError(err?.message || 'Failed to take EverOS memory snapshot.');
+      })
       .finally(() => setIsTakingSnapshot(false));
   };
 
@@ -311,10 +314,11 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   const handleSearch = (queryText?: string) => {
     const q = queryText !== undefined ? queryText : searchQuery;
     setIsSearching(true);
-    fetch('/api/everos/search', {
+    apiFetch('/api/everos/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: q, alpha: mragAlpha })
+      body: JSON.stringify({ query: q, alpha: mragAlpha }),
+      timeoutMs: 12000,
     })
       .then(res => res.json())
       .then(data => {
@@ -355,11 +359,19 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       }
     }));
 
-    fetch('/api/everos/sync-bots', {
+    apiFetch('/api/everos/sync-bots', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ botId: agentId, enabled: next })
-    }).catch(err => console.error(err));
+      body: JSON.stringify({ botId: agentId, enabled: next }),
+      timeoutMs: 10000,
+    }).then(async (res) => {
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setProbeError(data?.error || `Failed to update bot sync toggle (HTTP ${res.status}).`);
+      }
+    }).catch((err) => {
+      setProbeError(err?.message || 'Failed to update bot sync toggle.');
+    });
   };
 
   // Autonomous Case-to-Skill Consolidation
@@ -367,7 +379,7 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
     setIsConsolidating(true);
     setConsolidationSuccess(null);
 
-    fetch('/api/everos/consolidate', { method: 'POST' })
+    apiFetch('/api/everos/consolidate', { method: 'POST', timeoutMs: 20000 })
       .then(res => res.json())
       .then(data => {
         if (data && data.newSkill) {
@@ -402,10 +414,11 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
       tags: newTags.split(',').map(t => t.trim()).filter(Boolean)
     };
 
-    fetch('/api/everos/memories', {
+    apiFetch('/api/everos/memories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      timeoutMs: 12000,
     })
       .then(res => res.json())
       .then(data => {
@@ -445,7 +458,17 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
 
   // Delete Memory
   const handleDeleteMemory = (id: string) => {
-    fetch(`/api/everos/memories/${id}`, { method: 'DELETE' }).catch(() => {});
+    apiFetch(`/api/everos/memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      timeoutMs: 10000,
+    }).then(async (res) => {
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setProbeError(data?.error || `Failed to delete memory (HTTP ${res.status}).`);
+      }
+    }).catch((err) => {
+      setProbeError(err?.message || 'Failed to delete memory on server.');
+    });
     setMemories(prev => prev.filter(m => m.id !== id));
     setSearchResults(prev => prev.filter(m => m.id !== id));
     if (selectedMemory?.id === id) {
@@ -497,6 +520,22 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
         onOpenAddMemory={() => setIsAddModalOpen(true)}
         onTriggerConsolidation={triggerConsolidation}
       />
+
+      {probeError && (
+        <div
+          role="alert"
+          className="px-4 py-2.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3"
+        >
+          <span>{probeError}</span>
+          <button
+            type="button"
+            onClick={() => setProbeError(null)}
+            className="text-[11px] font-semibold underline shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* ==================================================================== */}
       {/* 2. SUB-NAVIGATION PILLS                                              */}

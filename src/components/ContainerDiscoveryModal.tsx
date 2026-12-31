@@ -23,6 +23,7 @@ import {
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';
 import { buildAgentSelectionMap, normalizeDiscoveredContainers } from '../utils/containerDiscovery';
+import { apiFetch } from '../utils/api/core';
 import { useModalEscape } from '../utils/useModalEscape';
 
 interface ContainerDiscoveryModalProps {
@@ -108,7 +109,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
       : `/api/docker/containers/search?pattern=${encodeURIComponent(p)}`;
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         endpoint,
         isManual
           ? {
@@ -176,7 +177,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
   const runSocketDiagnostics = async () => {
     setLoadingDiagnostics(true);
     try {
-      const res = await fetch('/api/docker/socket-diagnostic');
+      const res = await apiFetch('/api/docker/socket-diagnostic');
       if (res.ok) {
         const data = await res.json();
         setDiagnosticData(data);
@@ -245,7 +246,7 @@ export const ContainerDiscoveryModal: React.FC<ContainerDiscoveryModalProps> = (
     setPingResult(null);
 
     try {
-      const pingRes = await fetch('/api/docker/containers/ping', {
+      const pingRes = await apiFetch('/api/docker/containers/ping', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

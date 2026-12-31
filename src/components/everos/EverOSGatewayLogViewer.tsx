@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { EverosGatewayLogEntry } from '../../types';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { apiFetch } from '../../utils/api/core';
 
 export interface EverOSGatewayLogViewerProps {
   apiBase?: string;
@@ -39,7 +40,7 @@ export const EverOSGatewayLogViewer: React.FC<EverOSGatewayLogViewerProps> = ({
 
   const fetchLogsSnapshot = useCallback(async () => {
     try {
-      const res = await fetch('/api/everos/gateway-logs?limit=120');
+      const res = await apiFetch('/api/everos/gateway-logs?limit=120', { timeoutMs: 10000 });
       const data = await res.json();
       if (!res.ok || data?.success === false) {
         setFetchError(data?.error || `Failed to load gateway logs (HTTP ${res.status})`);
@@ -121,7 +122,12 @@ export const EverOSGatewayLogViewer: React.FC<EverOSGatewayLogViewerProps> = ({
 
   const handleClearLogs = async () => {
     try {
-      await fetch('/api/everos/gateway-logs', { method: 'DELETE' });
+      const res = await apiFetch('/api/everos/gateway-logs', { method: 'DELETE', timeoutMs: 10000 });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setFetchError(data?.error || `Failed to clear gateway logs (HTTP ${res.status})`);
+        return;
+      }
       setLogs([]);
       setTotalCount(0);
       setSelectedId(null);

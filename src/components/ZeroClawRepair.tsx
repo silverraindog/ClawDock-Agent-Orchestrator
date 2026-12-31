@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
 import { ConfirmActionModal, useConfirmDialog } from './ConfirmActionModal';
+import { apiFetch } from '../utils/api/core';
 
 interface Preview {
   token: string | null;
@@ -16,7 +17,7 @@ interface DoctorPreview {
 }
 
 async function repairRequest<T>(agent: 'zeroclaw' | 'openclaw', path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/${agent}/repair/${path}`, { ...init, cache: 'no-store' });
+  const response = await apiFetch(`/api/${agent}/repair/${path}`, { ...init, cache: 'no-store' });
   const body = await response.json();
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Repair request failed.');
   return body as T;

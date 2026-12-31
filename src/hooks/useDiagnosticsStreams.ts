@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LLMHealthReport } from '../types';
 import { fetchLLMHealth } from '../utils/apiBridge';
-import { getApiAuthHeaders } from '../utils/api/core';
+import { apiFetch } from '../utils/api/core';
 
 export interface StreamedRequestLog {
   id: string;
@@ -191,7 +191,7 @@ export function useServerRequestLogsStream() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/diagnostics/request-logs', { cache: 'no-store' });
+      const res = await apiFetch('/api/diagnostics/request-logs', { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       const data = await res.json();
       const nextLogs: StreamedRequestLog[] = Array.isArray(data?.logs) ? data.logs : [];
@@ -207,9 +207,8 @@ export function useServerRequestLogsStream() {
 
   const clearLogs = useCallback(async () => {
     try {
-      const res = await fetch('/api/diagnostics/clear', {
+      const res = await apiFetch('/api/diagnostics/clear', {
         method: 'POST',
-        headers: { ...getApiAuthHeaders() },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       setLogs([]);
@@ -270,7 +269,7 @@ export function useDockerSocketLogsStream(limit = 50) {
       else setLoading(true);
       setError(null);
       try {
-        const res = await fetch(probe ? '/api/docker/socket-logs?probe=1' : '/api/docker/socket-logs', {
+        const res = await apiFetch(probe ? '/api/docker/socket-logs?probe=1' : '/api/docker/socket-logs', {
           cache: 'no-store',
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -391,7 +390,7 @@ export function useAgentLogStream(agentId: string | undefined, enabled: boolean,
 
     const fetchInitial = async () => {
       try {
-        const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=${tail}`, {
+        const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/logs?tail=${tail}`, {
           headers: { Accept: 'application/json' },
           cache: 'no-store',
         });

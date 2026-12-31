@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../utils/api/core';
 
 type Value = string | number | boolean | null | unknown[];
 interface Field {
@@ -32,7 +33,7 @@ interface Provider {
 }
 
 async function request<T>(body?: object): Promise<T> {
-  const response = await fetch('/api/hermes/config', {
+  const response = await apiFetch('/api/hermes/config', {
     method: body ? 'POST' : 'GET',
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,

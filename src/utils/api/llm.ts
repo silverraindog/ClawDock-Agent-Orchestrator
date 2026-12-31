@@ -1,5 +1,5 @@
 import type { LLMHealthReport } from '../../types';
-import { DEFAULT_LOCAL_MODELS, DEFAULT_PROVIDER_MODELS, getApiAuthHeaders, type ModelOptionItem } from './core';
+import { apiFetch, DEFAULT_LOCAL_MODELS, DEFAULT_PROVIDER_MODELS, type ModelOptionItem } from './core';
 import { fetchOfficialMcpCatalog } from './catalog';
 
 export async function fetchProxyModels(
@@ -17,9 +17,9 @@ export async function fetchProxyModels(
   const cleanProvider = (provider || 'ollama').toLowerCase();
   const fallback = DEFAULT_PROVIDER_MODELS[cleanProvider] || DEFAULT_LOCAL_MODELS;
   try {
-    const res = await fetch('/api/proxy/models', {
+    const res = await apiFetch('/api/proxy/models', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ baseUrl, provider: cleanProvider, apiKey, agentId })
     });
     if (!res.ok) {
@@ -81,9 +81,9 @@ export async function testLLMConnection(
   baseUrl?: string
 ): Promise<{ success: boolean; message?: string; error?: string; errorType?: string }> {
   try {
-    const res = await fetch('/api/test-conn-v2', {
+    const res = await apiFetch('/api/test-conn-v2', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ provider, apiKey, baseUrl })
     });
     const data = await res.json();
@@ -107,7 +107,7 @@ export async function testLLMConnection(
 
 export async function fetchLLMHealth(forceRefresh: boolean = false): Promise<LLMHealthReport> {
   const qs = forceRefresh ? '?refresh=true' : '';
-  const result = await fetch(`/api/llm-health${qs}`, {
+  const result = await apiFetch(`/api/llm-health${qs}`, {
     method: 'GET',
     headers: { 'Content-Type': 'application/json' }
   });

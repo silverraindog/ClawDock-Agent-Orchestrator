@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useId, useCallback, useRef } from 'react';
 import { useModalEscape } from '../../utils/useModalEscape';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { apiFetch } from '../../utils/api/core';
 import {
   RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock,
   ChevronDown, ChevronUp, Copy, Check, Activity, Info,
@@ -127,14 +128,15 @@ export const APIRequestInterceptor: React.FC<{ currentAgentId?: string }> = ({ c
     }
 
     try {
-      const res = await fetch('/api/persistence/commit', {
+      const res = await apiFetch('/api/persistence/commit', {
         method: probeMethod,
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'X-Clawdock-Probe': 'request-interceptor-diagnostics'
         },
-        body: probeMethod !== 'GET' ? JSON.stringify(parsedBody) : undefined
+        body: probeMethod !== 'GET' ? JSON.stringify(parsedBody) : undefined,
+        timeoutMs: 12000,
       });
 
       const data = await res.json().catch(() => null);

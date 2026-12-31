@@ -23,7 +23,9 @@ import {
 import { AgentInfo, ChatMessage } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { AgentExecResult } from '../utils/apiBridge';
+import { apiFetch } from '../utils/api/core';
 import { WebSocketShellConsole } from './terminal/WebSocketShellConsole';
+import { SwarmCollaborationConsole } from './terminal/SwarmCollaborationConsole';
 import { useAgentLogStream } from '../hooks/useDiagnosticsStreams';
 import type { BulkOperationLog } from '../hooks/useContainerLifecycle';
 
@@ -68,12 +70,12 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
   const [isBulkExpanded, setIsBulkExpanded] = useState(false);
   const [isCiExpanded, setIsCiExpanded] = useState(true);
   const [ciStatus, setCiStatus] = useState<CiStatusPayload | null>(null);
-  const [consoleMode, setConsoleMode] = useState<'sandbox' | 'ws-shell'>('sandbox');
+  const [consoleMode, setConsoleMode] = useState<'sandbox' | 'swarm' | 'ws-shell'>('sandbox');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch('/api/ci/status')
+    apiFetch('/api/ci/status')
       .then(res => res.json())
       .then(data => {
         if (data && data.success) {
@@ -164,6 +166,17 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
               }`}
             >
               Agent Sandbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setConsoleMode('swarm')}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                consoleMode === 'swarm'
+                  ? 'bg-purple-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Swarm Collaboration
             </button>
             <button
               type="button"
@@ -412,7 +425,9 @@ export const ConsoleTab: React.FC<ConsoleTabProps> = ({
         )}
       </div>
 
-      {consoleMode === 'ws-shell' ? (
+      {consoleMode === 'swarm' ? (
+        <SwarmCollaborationConsole />
+      ) : consoleMode === 'ws-shell' ? (
         <WebSocketShellConsole agentId={agent?.id || 'hermes-agent'} agentName={agent?.name || 'Agent'} />
       ) : (
       /* Chat / Terminal Window */

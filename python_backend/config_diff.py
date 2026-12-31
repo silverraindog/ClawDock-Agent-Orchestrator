@@ -327,11 +327,97 @@ def build_stdio_mcp_probe_stdin() -> str:
     return f"{init_req}\n{notify_req}\n{tools_req}\n"
 
 
+def _sanitize_tool_schema(raw: Any, max_bytes: int = 32768) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    unsafe = {"__proto__", "constructor", "prototype"}
+
+    def _strip(val: Any) -> Any:
+        if isinstance(val, dict):
+            return {k: _strip(v) for k, v in val.items() if k not in unsafe}
+        if isinstance(val, list):
+            return [_strip(v) for v in val]
+        return val
+
+    cleaned = _strip(raw)
+    try:
+        if len(json.dumps(cleaned)) > max_bytes:
+            return None
+    except Exception:
+        return None
+    return cleaned
+
+
+def build_stdio_mcp_tool_call_stdin(
+    tool_name: str, tool_args: Dict[str, Any], request_id: int = 2
+) -> Tuple[str, Dict[str, Any]]:
+    """Return newline-delimited JSON-RPC 2.0 initialize + initialized + tools/call frames."""
+    init_req = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "clawdock-tool-inspector", "version": "1.0.0"},
+        },
+    }
+    notify_req = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    rpc_request = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": tool_args},
+    }
+    stdin_text = "\n".join(json.dumps(m) for m in (init_req, notify_req, rpc_request)) + "\n"
+    return stdin_text, rpc_request
+
+
+def parse_stdio_mcp_tool_call_output(stdout_text: str, request_id: int = 2) -> Dict[str, Any]:
+    """Parse initialize + tools/call JSON-RPC 2.0 frames emitted by a stdio MCP server."""
+    protocol_version: Optional[str] = None
+    server_info: Optional[Dict[str, Optional[str]]] = None
+    rpc_response: Optional[Dict[str, Any]] = None
+    init_ok = False
+
+    for raw_line in (stdout_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        msg_id = msg.get("id")
+        if msg_id == 1 and isinstance(msg.get("result"), dict):
+            init_ok = True
+            res = msg["result"]
+            if isinstance(res.get("protocolVersion"), str):
+                protocol_version = res["protocolVersion"][:64]
+            raw_info = res.get("serverInfo")
+            if isinstance(raw_info, dict) and isinstance(raw_info.get("name"), str):
+                server_info = {
+                    "name": raw_info["name"][:128],
+                    "version": raw_info["version"][:64] if isinstance(raw_info.get("version"), str) else None,
+                }
+        elif msg_id == request_id or (msg_id != 1 and ("result" in msg or "error" in msg)):
+            rpc_response = msg
+
+    return {
+        "reachable": init_ok,
+        "protocolVersion": protocol_version,
+        "serverInfo": server_info,
+        "rpcResponse": rpc_response,
+    }
+
+
 def parse_stdio_mcp_probe_output(stdout_text: str) -> Dict[str, Any]:
     """Parse initialize + tools/list JSON-RPC 2.0 frames emitted by a stdio MCP server."""
     protocol_version: Optional[str] = None
     server_info: Optional[Dict[str, Optional[str]]] = None
-    tools: List[Dict[str, str]] = []
+    tools: List[Dict[str, Any]] = []
     tools_error: Optional[str] = None
     init_ok = False
 
@@ -369,7 +455,11 @@ def parse_stdio_mcp_probe_output(stdout_text: str) -> Dict[str, Any]:
                     if not name:
                         continue
                     desc = entry.get("description").strip() if isinstance(entry.get("description"), str) else ""
-                    tools.append({"name": name[:128], "description": desc[:280]})
+                    item: Dict[str, Any] = {"name": name[:128], "description": desc[:280]}
+                    schema = _sanitize_tool_schema(entry.get("inputSchema"))
+                    if schema is not None:
+                        item["inputSchema"] = schema
+                    tools.append(item)
 
     return {
         "reachable": init_ok,

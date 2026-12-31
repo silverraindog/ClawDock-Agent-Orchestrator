@@ -30,6 +30,7 @@ import {
   useAgentTelemetryStream,
   usePersistedTelemetryThresholds,
 } from '../../hooks/useAgentTelemetryStream';
+import { apiFetch } from '../../utils/api/core';
 
 export interface ContainerMetricPoint {
   time: string;
@@ -140,7 +141,7 @@ export const SelectedContainerMetricsDrawer: React.FC<SelectedContainerMetricsDr
     if (!agent?.id) return;
     setLogsLoading(true);
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/logs?tail=12`, {
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(agent.id)}/logs?tail=12`, {
         cache: 'no-store',
       });
       if (!res.ok) return;

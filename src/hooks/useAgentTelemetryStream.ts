@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { apiFetch } from '../utils/api/core';
 import { opsApi } from '../utils/api/enterprise';
 
 export interface TelemetryHistoryPoint {
@@ -216,7 +217,7 @@ export function useAgentTelemetryStream(
     if (!agentId || agentId === 'undefined') return;
     setRefreshing(true);
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/metrics`, { cache: 'no-store' });
+      const res = await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/metrics`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const norm = normalizeMetricsSnapshot(data, agentId);

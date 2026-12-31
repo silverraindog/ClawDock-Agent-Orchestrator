@@ -1,9 +1,9 @@
 import type { AgentFullConfig, AgentId, LastKnownGoodConfigSnapshot } from '../../types';
-import { getApiAuthHeaders, getLocalCheckpointHistory, getLocalLastKnownGoodConfigs, logApiFailure } from './core';
+import { apiFetch, getLocalCheckpointHistory, getLocalLastKnownGoodConfigs, logApiFailure } from './core';
 
 export async function fetchAllAgentConfigs(): Promise<Record<string, AgentFullConfig>> {
   try {
-    const res = await fetch('/api/agents/all/configs', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/agents/all/configs', { headers: { Accept: 'application/json' } });
     if (!res.ok) return {};
     const data = await res.json();
     const rawConfigs = (data?.configs || {}) as Record<
@@ -38,7 +38,7 @@ export async function fetchAgentLiveConfig(
 }> {
   try {
     const query = formatVersion ? `?formatVersion=${encodeURIComponent(formatVersion)}` : '';
-    const res = await fetch(`/api/agents/${agentId}/config${query}`, {
+    const res = await apiFetch(`/api/agents/${agentId}/config${query}`, {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
@@ -59,9 +59,9 @@ export async function saveAgentConfigToBackend(
   restartContainer: boolean = false
 ): Promise<{ success: boolean; message?: string; error?: string; execLogs?: string[] }> {
   try {
-    const res = await fetch(`/api/agents/${agentId}/config`, {
+    const res = await apiFetch(`/api/agents/${agentId}/config`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config, nativeContent, restartContainer })
     });
     const data = await res.json();
@@ -83,9 +83,9 @@ export async function commitState(
   const httpMethod = options?.method || 'POST';
 
   try {
-    const res = await fetch('/api/persistence/commit', {
+    const res = await apiFetch('/api/persistence/commit', {
       method: httpMethod,
-      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agentId,
         config,
@@ -107,7 +107,7 @@ export async function commitState(
 
 export async function fetchLastKnownGoodConfigs(): Promise<Record<string, LastKnownGoodConfigSnapshot>> {
   try {
-    const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/persistence', { headers: { Accept: 'application/json' } });
     if (!res.ok) return getLocalLastKnownGoodConfigs();
     const payload = await res.json();
     const lkgc = payload?.data?.lastKnownGoodConfigs;
@@ -122,7 +122,7 @@ export async function fetchLastKnownGoodConfigs(): Promise<Record<string, LastKn
 
 export async function fetchCheckpointHistory(): Promise<Record<string, LastKnownGoodConfigSnapshot[]>> {
   try {
-    const res = await fetch('/api/persistence', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/persistence', { headers: { Accept: 'application/json' } });
     if (!res.ok) return getLocalCheckpointHistory();
     const payload = await res.json();
     const history = payload?.data?.checkpointHistory;

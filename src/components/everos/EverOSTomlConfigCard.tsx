@@ -23,6 +23,7 @@ import type {
   EverOSTomlLogLevel,
   EverOSTomlStorageEngine,
 } from '../../types';
+import { apiFetch } from '../../utils/api/core';
 
 type ConfigSectionKey = 'server' | 'llm' | 'embedding' | 'rerank' | 'multimodal' | 'raw';
 
@@ -183,7 +184,7 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
     setNotice(null);
     setDiffResult(null);
     try {
-      const res = await fetch('/api/everos/toml-config');
+      const res = await apiFetch('/api/everos/toml-config', { timeoutMs: 10000 });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.config) {
         setNotice({ ok: false, text: formatGuardError(res.status, data?.error || `Failed to load everos.toml (HTTP ${res.status}).`) });
@@ -205,10 +206,11 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
     setIsDiffing(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/everos/toml-config/diff', {
+      const res = await apiFetch('/api/everos/toml-config/diff', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload()),
+        timeoutMs: 12000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
@@ -229,10 +231,11 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
     setIsSaving(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/everos/toml-config', {
+      const res = await apiFetch('/api/everos/toml-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload()),
+        timeoutMs: 15000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
@@ -257,10 +260,11 @@ export const EverOSTomlConfigCard: React.FC<EverOSTomlConfigCardProps> = ({
     setIsRestarting(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/everos/restart', {
+      const res = await apiFetch('/api/everos/restart', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dryRun }),
+        timeoutMs: 25000,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {

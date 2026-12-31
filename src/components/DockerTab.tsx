@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import { 
   AreaChart, 
   Area, 
@@ -146,6 +147,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const [isCleaningUp, setIsCleaningUp] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<{
     success: boolean;
+    dryRun?: boolean;
     reclaimedSpace?: string;
     output: string;
     message?: string;
@@ -187,7 +189,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const runDiscoveryScan = async () => {
     setIsDiscoveryScanning(true);
     try {
-      const res = await fetch('/api/docker/containers');
+      const res = await apiFetch('/api/docker/containers', { timeoutMs: 12000 });
       if (res.ok) {
         const data = await res.json();
         const found = data.containers || [];
@@ -195,9 +197,12 @@ export const DockerTab: React.FC<DockerTabProps> = ({
         setLastDiscoveryScan(new Date().toLocaleTimeString());
         onRefreshDetect();
         onAddToast('success', 'Container Discovery Scan', `Background host scan completed: detected Hermes-Agent, ZeroClaw, and OpenClaw containers (${found.length} active).`);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        onAddToast('error', 'Discovery Scan Failed', errData?.error || `HTTP ${res.status}`);
       }
     } catch (e: any) {
-      console.warn('[ContainerDiscovery] Background scan error:', e);
+      onAddToast('error', 'Discovery Scan Failed', e?.message || 'Unable to reach /api/docker/containers');
     } finally {
       setIsDiscoveryScanning(false);
     }
@@ -217,7 +222,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   const handleHealthCheck = async () => {
     setIsCheckingHealth(true);
     try {
-      const res = await fetch('/api/health');
+      const res = await apiFetch('/api/health', { timeoutMs: 8000 });
       const data = await res.json();
       if (res.ok && data.status === 'ok') {
         onAddToast('success', 'Backend Healthy', `API responding correctly (Uptime: ${Math.round(data.uptime)}s)`);
@@ -231,46 +236,53 @@ export const DockerTab: React.FC<DockerTabProps> = ({
     }
   };
 
-  const handleDockerCleanup = async () => {
+  const handleDockerCleanup = async (dryRun = false) => {
     setIsCleaningUp(true);
     try {
-      const res = await fetch('/api/docker/cleanup', {
+      const res = await apiFetch('/api/docker/cleanup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun }),
+        timeoutMs: 30000,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setCleanupResult({
           success: true,
+          dryRun,
           reclaimedSpace: data.reclaimedSpace,
-          output: data.output || data.message || 'docker system prune -f completed.',
+          output: data.output || data.message || (dryRun ? 'Dry-run preview completed.' : 'docker system prune -f completed.'),
           message: data.message,
           timestamp: new Date().toLocaleTimeString()
         });
         onAddToast(
-          'success',
-          'Docker Cleanup Complete',
-          data.message || `Reclaimed ${data.reclaimedSpace || '0B'} from unused containers, networks, and dangling images.`
+          dryRun ? 'info' : 'success',
+          dryRun ? 'Cleanup Preview Ready' : 'Docker Cleanup Complete',
+          data.message || (dryRun ? 'Previewed reclaimable Docker resources without deleting anything.' : `Reclaimed ${data.reclaimedSpace || '0B'} from unused containers, networks, and dangling images.`)
         );
-        onRefreshDetect();
+        if (!dryRun) {
+          onRefreshDetect();
+        }
       } else {
         const errMsg = data?.error || data?.detail || data?.message || `HTTP ${res.status}`;
         setCleanupResult({
           success: false,
+          dryRun,
           output: data?.output || errMsg,
           message: errMsg,
           timestamp: new Date().toLocaleTimeString()
         });
-        onAddToast('error', 'Docker Cleanup Failed', errMsg);
+        onAddToast('error', dryRun ? 'Cleanup Preview Failed' : 'Docker Cleanup Failed', errMsg);
       }
     } catch (e: any) {
       setCleanupResult({
         success: false,
+        dryRun,
         output: e.message || 'Network error while executing docker system prune -f',
         message: e.message,
         timestamp: new Date().toLocaleTimeString()
       });
-      onAddToast('error', 'Docker Cleanup Failed', e.message);
+      onAddToast('error', dryRun ? 'Cleanup Preview Failed' : 'Docker Cleanup Failed', e.message);
     } finally {
       setIsCleaningUp(false);
     }
@@ -403,14 +415,24 @@ volumes:
               </button>
             )}
             <button
+              id="docker-tab-cleanup-preview-btn"
+              onClick={() => void handleDockerCleanup(true)}
+              disabled={isCleaningUp || isReadOnly}
+              title={isReadOnly ? 'Read-only viewer role cannot preview cleanup' : 'Preview Docker disk usage before pruning'}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Preview Cleanup</span>
+            </button>
+            <button
               id="docker-tab-cleanup-btn"
-              onClick={handleDockerCleanup}
+              onClick={() => void handleDockerCleanup(false)}
               disabled={isCleaningUp || isReadOnly}
               title={isReadOnly ? 'Read-only viewer role cannot prune Docker resources' : "Execute 'docker system prune -f' to reclaim space from unused containers, networks, and dangling images"}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
-              <Trash2 className={`w-3.5 h-3.5 text-rose-600 dark:text-rose-400 ${isCleaningUp ? 'animate-pulse' : ''}`} />
-              <span>{isCleaningUp ? 'Pruning...' : 'Cleanup'}</span>
+              <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+              <span>{isCleaningUp ? 'Working...' : 'Cleanup'}</span>
             </button>
             <button
               id="docker-tab-health-btn"
@@ -476,9 +498,11 @@ volumes:
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold">
                 <Trash2 className={`w-3.5 h-3.5 ${cleanupResult.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`} />
-                <span>docker system prune -f ({cleanupResult.timestamp})</span>
+                <span>
+                  {cleanupResult.dryRun ? 'Dry-run preview' : 'docker system prune -f'} ({cleanupResult.timestamp})
+                </span>
                 {cleanupResult.reclaimedSpace && (
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px]">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] tabular-nums">
                     Reclaimed: {cleanupResult.reclaimedSpace}
                   </span>
                 )}

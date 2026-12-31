@@ -12,12 +12,27 @@ import { sanitizeRawConfigContentPreSave } from '../src/utils/backendConfigMigra
 import { mergeZeroClawTomlConfig } from '../src/utils/configParser';
 
 export const EVEROS_AGENT_IDS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
+export const EVEROS_USER_ID_BY_AGENT: Record<string, string> = {
+  'hermes-agent': 'hermes',
+  hermes: 'hermes',
+  zeroclaw: 'zeroclaw',
+  openclaw: 'openclaw',
+  picoclaw: 'picoclaw',
+};
 export const DEFAULT_EVEROS_PORT = 8888;
 export const DEFAULT_EVEROS_STORAGE_ROOT = '/data/everos';
 export const LEGACY_EVEROS_URLS = new Set(['http://everos:8080', 'http://everos:8080/']);
 
+export function resolveEverosUserId(agentId: string): string {
+  const normalized = String(agentId || '').trim().toLowerCase();
+  if (EVEROS_USER_ID_BY_AGENT[normalized]) {
+    return EVEROS_USER_ID_BY_AGENT[normalized];
+  }
+  return normalized.replace(/-agent$/, '') || 'hermes';
+}
+
 export function resolveDefaultEverosUrl(): string {
-  for (const key of ['EVEROS_URL', 'EVEROS_ENDPOINT']) {
+  for (const key of ['EVEROS_BASE_URL', 'EVEROS_URL', 'EVEROS_ENDPOINT']) {
     const raw = String(process.env[key] || '').trim();
     if (raw) {
       try {
@@ -139,6 +154,7 @@ export function syncAgentEverosEnvVarsServer(
   const dbPath = String(storage.dbPath || `${DEFAULT_EVEROS_STORAGE_ROOT}/memories/${agentId}`).trim();
   const alpha = storage.hybridAlpha !== undefined ? storage.hybridAlpha : 0.6;
 
+  const everosUserId = resolveEverosUserId(agentId);
   const upserts: Array<{ key: string; value: string; enabled: boolean; onlyIfMissing?: boolean }> = [
     { key: 'MEMORY_BACKEND', value: backend, enabled: true, onlyIfMissing },
   ];
@@ -146,6 +162,8 @@ export function syncAgentEverosEnvVarsServer(
     upserts.push(
       { key: 'EVEROS_URL', value: resolvedUrl, enabled: true, onlyIfMissing },
       { key: 'EVEROS_ENDPOINT', value: resolvedUrl, enabled: true, onlyIfMissing },
+      { key: 'EVEROS_BASE_URL', value: resolvedUrl, enabled: true, onlyIfMissing },
+      { key: 'EVEROS_USER_ID', value: everosUserId, enabled: true, onlyIfMissing },
       { key: 'EVEROS_STORAGE_DIR', value: dbPath, enabled: true, onlyIfMissing },
       { key: 'EVEROS_HYBRID_MRAG_ALPHA', value: String(alpha), enabled: true, onlyIfMissing },
     );
@@ -162,7 +180,12 @@ export function syncAgentEverosEnvVarsServer(
   if (onlyIfMissing && syncEveros) {
     try {
       const catalog = getEnvCatalog();
-      const shouldUpgrade: Record<string, boolean> = { EVEROS_URL: false, EVEROS_ENDPOINT: false };
+      const shouldUpgrade: Record<string, boolean> = {
+        EVEROS_URL: false,
+        EVEROS_ENDPOINT: false,
+        EVEROS_BASE_URL: false,
+        EVEROS_USER_ID: false,
+      };
       for (const fileId of getAgentEnvFileIds(agentId)) {
         const entry = catalog[fileId];
         if (!entry) continue;
@@ -563,6 +586,58 @@ export function createEverosHelpers(deps: {
         try { fs.writeFileSync('/data/clawdock/config.yaml', nextHermes, 'utf8'); } catch {}
         try { fs.writeFileSync(path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'), nextHermes, 'utf8'); } catch {}
       } catch {}
+    } else if (targetId === 'openclaw') {
+      const storage = fullCfg?.storage;
+      if (storage && typeof storage === 'object') {
+        const everosActive = storage.memoryBackend === 'everos' || Boolean(storage.syncWithEverOS);
+        const everosUrl = normalizeEverosUrlServer(storage.vectorDbUrl, storage.memoryBackend || 'everos') || resolveDefaultEverosUrl();
+        const everosUserId = resolveEverosUserId('openclaw');
+        const ocCandidates = [
+          '/data/clawdock/openclaw.json',
+          path.join(process.cwd(), 'data', 'clawdock', 'openclaw.json'),
+          '/home/openclaw/.openclaw/openclaw.json',
+          '/opt/bots/home/openclaw/.openclaw/openclaw.json',
+        ];
+        for (const ocPath of ocCandidates) {
+          try {
+            if (!fs.existsSync(ocPath)) continue;
+            const parsed = JSON.parse(fs.readFileSync(ocPath, 'utf8'));
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+            if (!parsed.env || typeof parsed.env !== 'object') parsed.env = { shellEnv: { enabled: true, timeoutMs: 5000 }, vars: {} };
+            if (!parsed.env.vars || typeof parsed.env.vars !== 'object') parsed.env.vars = {};
+            if (everosActive) {
+              parsed.env.vars.EVEROS_BASE_URL = everosUrl;
+              parsed.env.vars.EVEROS_ENDPOINT = everosUrl;
+              parsed.env.vars.EVEROS_USER_ID = everosUserId;
+              parsed.env.vars.EVEROS_MCP_TRANSPORT = parsed.env.vars.EVEROS_MCP_TRANSPORT || 'stdio';
+              if (!parsed.mcp || typeof parsed.mcp !== 'object') parsed.mcp = {};
+              if (!parsed.mcp.servers || typeof parsed.mcp.servers !== 'object') parsed.mcp.servers = {};
+              const prevEveros = parsed.mcp.servers.everos && typeof parsed.mcp.servers.everos === 'object' ? parsed.mcp.servers.everos : null;
+              const isHttp = prevEveros?.transport === 'http' || (Boolean(prevEveros?.url) && !prevEveros?.command);
+              parsed.mcp.servers.everos = isHttp && prevEveros
+                ? {
+                    ...prevEveros,
+                    enabled: prevEveros.enabled !== false,
+                    env: { ...(prevEveros.env || {}), EVEROS_BASE_URL: everosUrl, EVEROS_USER_ID: everosUserId },
+                  }
+                : {
+                    ...(prevEveros || {}),
+                    enabled: prevEveros?.enabled !== false,
+                    transport: 'stdio',
+                    command: prevEveros?.command || 'everos-mcp',
+                    args: Array.isArray(prevEveros?.args) ? prevEveros.args : [],
+                    env: {
+                      ...(prevEveros?.env || {}),
+                      EVEROS_BASE_URL: everosUrl,
+                      EVEROS_USER_ID: everosUserId,
+                      EVEROS_MCP_TRANSPORT: parsed.env.vars.EVEROS_MCP_TRANSPORT || 'stdio',
+                    },
+                  };
+            }
+            fs.writeFileSync(ocPath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+          } catch {}
+        }
+      }
     }
   }
 

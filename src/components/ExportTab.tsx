@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import { 
   FolderTree, 
   FileCode, 
@@ -35,8 +36,11 @@ export const ExportTab: React.FC<ExportTabProps> = ({ onOpenConfigBackup }) => {
   const [showSyncDiagnostics, setShowSyncDiagnostics] = useState(false);
 
   useEffect(() => {
-    fetch('/api/export/code')
-      .then(res => res.json())
+    apiFetch('/api/export/code', { timeoutMs: 12000 })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Failed to load export bundle (HTTP ${res.status})`);
+        return res.json();
+      })
       .then(data => {
         if (data && data.files) {
           setFiles(data.files);

@@ -304,6 +304,18 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
               <span>Run Pre-flight All</span>
             </button>
 
+            {onNavigateTab && (
+              <button
+                type="button"
+                data-testid="fleet-open-mcp-btn"
+                onClick={() => onNavigateTab('mcp')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wrench className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>MCP Tools</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="fleet-export-backup-btn"

@@ -48,6 +48,7 @@ import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDo
 import { AgentHealthWidget, AgentControlHub } from './dashboard/AgentHealthAndControl';
 import { ResourceMonitorWidget, AgentResourceTrendChart, AgentUptimeLatencyTrendChart } from './dashboard/TelemetryCharts';
 import { SystemHealthStatusIndicatorWidget, LLMHealthMonitorWidget } from './dashboard/HealthMonitors';
+import { SwarmFleetCommandWidget } from './dashboard/SwarmFleetCommandWidget';
 
 export {
   AgentHealthWidget,
@@ -57,6 +58,7 @@ export {
   AgentUptimeLatencyTrendChart,
   SystemHealthStatusIndicatorWidget,
   LLMHealthMonitorWidget,
+  SwarmFleetCommandWidget,
 };
 
 
@@ -81,6 +83,7 @@ interface DashboardTabProps {
   onResyncVersion?: (agentId?: string) => void;
   activeTenantId?: string;
   isReadOnly?: boolean;
+  configs?: Record<string, AgentFullConfig>;
 }
 
 
@@ -105,6 +108,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onResyncVersion,
   activeTenantId,
   isReadOnly = false,
+  configs = {},
 }) => {
   const runningAgents = React.useMemo(
     () => allAgents.filter(a => a.status === 'running'),
@@ -177,6 +181,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <SwarmFleetCommandWidget
+        agents={allAgents}
+        configs={configs}
+        onNavigateTab={onNavigateTab}
+        onAddToast={onAddToast}
+      />
+
       {/* DashboardTab Header Agent Swarm List with Color-Coded Status Badges */}
       {allAgents && allAgents.length > 0 && (
         <div className="p-3 sm:p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">

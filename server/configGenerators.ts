@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import YAML from 'yaml';
 
 export interface ConfigGeneratorDeps {
   resolveDefaultEverosUrl: () => string;
@@ -101,7 +102,25 @@ export function resolvePicoClawIntVersionServer(existingVersion: unknown, cfgVer
 }
 
 export function createConfigGenerators(deps: ConfigGeneratorDeps) {
-  function generateHermesYaml(cfg: any): string {
+  function readExistingHermesYamlServer(): string {
+    const candidates = [
+      '/home/hermes-agent/config.yaml',
+      '/opt/bots/home/hermes-agent/config.yaml',
+      '/data/clawdock/config.yaml',
+      path.join(process.cwd(), 'data', 'clawdock', 'config.yaml'),
+    ];
+    for (const cand of candidates) {
+      try {
+        if (cand && fs.existsSync(cand)) {
+          const content = fs.readFileSync(cand, 'utf8');
+          if (content.trim().length > 0) return content;
+        }
+      } catch {}
+    }
+    return '';
+  }
+
+  function generateHermesYaml(cfg: any, existingYaml?: string): string {
     const m = cfg?.model || {};
     const sys = cfg?.system || {};
     const moa = cfg?.moa || {};
@@ -229,6 +248,87 @@ export function createConfigGenerators(deps: ConfigGeneratorDeps) {
       .map(([k, v]) => `    ${k}: "${v}"`)
       .join('\n');
 
+    const rawHermesYaml = typeof existingYaml === 'string' ? existingYaml : readExistingHermesYamlServer();
+    let existingDoc: Record<string, any> | null = null;
+    if (rawHermesYaml.trim()) {
+      try {
+        const parsedYaml = YAML.parse(rawHermesYaml);
+        if (parsedYaml && typeof parsedYaml === 'object' && !Array.isArray(parsedYaml)) {
+          existingDoc = parsedYaml as Record<string, any>;
+        }
+      } catch {}
+    }
+    const existingEnv = existingDoc?.env && typeof existingDoc.env === 'object' && !Array.isArray(existingDoc.env)
+      ? existingDoc.env as Record<string, unknown>
+      : {};
+    const existingMcpServers =
+      existingDoc?.mcp_servers && typeof existingDoc.mcp_servers === 'object' && !Array.isArray(existingDoc.mcp_servers)
+        ? { ...(existingDoc.mcp_servers as Record<string, any>) }
+        : {};
+
+    const everosActive = (sto?.memoryBackend ?? 'everos') === 'everos' || Boolean(sto?.syncWithEverOS);
+    const defaultEverosUrl = deps.resolveDefaultEverosUrl();
+    const rawStorageUrl = typeof sto?.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+    const rawCustomUrl = typeof env?.EVEROS_BASE_URL === 'string' ? env.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
+    const rawExistingUrl = typeof existingEnv?.EVEROS_BASE_URL === 'string' ? String(existingEnv.EVEROS_BASE_URL).trim().replace(/\/+$/, '') : '';
+    const everosUrl = (rawStorageUrl && rawStorageUrl !== 'http://everos:8888'
+      ? rawStorageUrl
+      : rawCustomUrl || rawStorageUrl || rawExistingUrl || defaultEverosUrl) || 'http://everos:8888';
+    const everosUserId = String(env?.EVEROS_USER_ID || existingEnv?.EVEROS_USER_ID || 'hermes').trim() || 'hermes';
+    const everosTransport = String(env?.EVEROS_MCP_TRANSPORT || existingEnv?.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+
+    const mergedEnv: Record<string, unknown> = {
+      ...existingEnv,
+      ...env,
+      ...(everosActive
+        ? {
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+            EVEROS_MCP_TRANSPORT: everosTransport,
+          }
+        : {}),
+    };
+    const envLines = Object.entries(mergedEnv)
+      .map(([k, v]) => `  ${k}: "${String(v ?? '').replace(/"/g, '\\"')}"`)
+      .join('\n');
+
+    if (everosActive) {
+      const prevEveros =
+        existingMcpServers.everos && typeof existingMcpServers.everos === 'object' && !Array.isArray(existingMcpServers.everos)
+          ? existingMcpServers.everos
+          : null;
+      const isHttpEveros = prevEveros?.transport === 'http' || (Boolean(prevEveros?.url) && !prevEveros?.command);
+      if (isHttpEveros && prevEveros) {
+        existingMcpServers.everos = {
+          ...prevEveros,
+          enabled: prevEveros.enabled !== false,
+          env: {
+            ...(prevEveros.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+          },
+        };
+      } else {
+        existingMcpServers.everos = {
+          ...(prevEveros || {}),
+          enabled: prevEveros?.enabled !== false,
+          transport: 'stdio',
+          command: prevEveros?.command || 'everos-mcp',
+          args: Array.isArray(prevEveros?.args) ? prevEveros.args : [],
+          env: {
+            ...(prevEveros?.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+            EVEROS_BASE_URL: everosUrl,
+            EVEROS_USER_ID: everosUserId,
+            EVEROS_MCP_TRANSPORT: everosTransport,
+          },
+        };
+      }
+    }
+    const mcpServersBlock =
+      Object.keys(existingMcpServers).length > 0
+        ? `\n${YAML.stringify({ mcp_servers: existingMcpServers }, { lineWidth: 0 }).trimEnd()}\n`
+        : '';
+
     return `version: "1.0.0"
 agent_id: "${cfg?.agentId || 'hermes-agent'}"
 agent_name: "${sys?.agentName || 'Hermes Code Assistant'}"
@@ -298,7 +398,7 @@ storage:
   db_path: "${sto?.dbPath || '/data/everos/memories'}"
   auto_summarize_interval: ${sto?.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto?.maxHistoryTurns ?? 100}
-  vector_db_url: "${sto?.vectorDbUrl || deps.resolveDefaultEverosUrl()}"
+  vector_db_url: "${everosUrl}"
   embedding_cache_size_mb: ${sto?.embeddingCacheSizeMb ?? 256}
 
 moa:
@@ -335,9 +435,9 @@ ${referenceModelsList}
   rounds: ${moa?.rounds ?? 2}
   temperature_spread: ${moa?.temperatureSpread ?? 0.3}
   consensus_threshold: ${moa?.consensusThreshold ?? 0.85}
-
+${mcpServersBlock}
 env:
-${Object.entries(env).map(([k, v]) => `  ${k}: "${v}"`).join('\n')}
+${envLines || '  HERMES_LOG_LEVEL: "INFO"'}
 `;
   }
 

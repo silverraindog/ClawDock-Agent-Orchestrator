@@ -869,8 +869,53 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any, existing
   const fbModel = fb.model || fb.fallbackModel || 'anthropic/claude-3.7-sonnet';
   const fbBaseUrl = fb.baseUrl || 'https://openrouter.ai/api/v1';
 
-  const envLines = Object.entries(env)
-    .map(([k, v]) => `  ${k}: "${String(v).replace(/"/g, '\\"')}"`)
+  let existingDoc: Record<string, any> | null = null;
+  if (existingYaml && existingYaml.trim()) {
+    try {
+      const parsedDoc = YAML.load(existingYaml);
+      if (parsedDoc && typeof parsedDoc === 'object' && !Array.isArray(parsedDoc)) {
+        existingDoc = parsedDoc as Record<string, any>;
+      }
+    } catch {
+      // Ignore unparseable existing YAML when regenerating from structured state
+    }
+  }
+  const existingEnv =
+    existingDoc?.env && typeof existingDoc.env === 'object' && !Array.isArray(existingDoc.env)
+      ? (existingDoc.env as Record<string, unknown>)
+      : {};
+  const existingMcpServers =
+    existingDoc?.mcp_servers && typeof existingDoc.mcp_servers === 'object' && !Array.isArray(existingDoc.mcp_servers)
+      ? { ...(existingDoc.mcp_servers as Record<string, any>) }
+      : {};
+
+  const everosActive = (sto.memoryBackend ?? 'everos') === 'everos' || Boolean(sto.syncWithEverOS);
+  const rawStorageUrl = typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+  const rawCustomUrl = typeof env.EVEROS_BASE_URL === 'string' ? String(env.EVEROS_BASE_URL).trim().replace(/\/+$/, '') : '';
+  const rawExistingUrl =
+    typeof existingEnv.EVEROS_BASE_URL === 'string' ? existingEnv.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
+  const everosUrl =
+    (rawStorageUrl && rawStorageUrl !== 'http://everos:8888'
+      ? rawStorageUrl
+      : rawCustomUrl || rawStorageUrl || rawExistingUrl || 'http://everos:8888') || 'http://everos:8888';
+  const everosUserId = String(env.EVEROS_USER_ID || existingEnv.EVEROS_USER_ID || 'hermes').trim() || 'hermes';
+  const everosTransport =
+    String(env.EVEROS_MCP_TRANSPORT || existingEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+
+  const mergedEnv: Record<string, unknown> = {
+    ...existingEnv,
+    ...env,
+    ...(everosActive
+      ? {
+          EVEROS_BASE_URL: everosUrl,
+          EVEROS_USER_ID: everosUserId,
+          EVEROS_MCP_TRANSPORT: everosTransport,
+        }
+      : {}),
+  };
+
+  const envLines = Object.entries(mergedEnv)
+    .map(([k, v]) => `  ${k}: "${String(v ?? '').replace(/"/g, '\\"')}"`)
     .join('\n');
 
   const discord = cfg?.channels?.discord || {};
@@ -891,26 +936,44 @@ export function generateHermesYaml(cfg: Partial<AgentFullConfig> | any, existing
   ignore_no_mention: ${discord.ignoreNoMention !== false}${discord.allowAllUsers ? `\n  allow_all_users: true` : ''}${discord.homeChannel ? `\n  home_channel: "${String(discord.homeChannel).trim().replace(/"/g, '\\"')}"` : ''}${discord.commandSyncPolicy ? `\n  command_sync_policy: "${String(discord.commandSyncPolicy).trim().replace(/"/g, '\\"')}"` : ''}${discord.webhookUrl ? `\n  webhook_url: "${String(discord.webhookUrl).trim().replace(/"/g, '\\"')}"` : ''}
 ${formatYamlList('allowed_users', splitIds(discord.allowedUsers))}${formatYamlList('allowed_channels', splitIds(discord.allowedChannels))}${formatYamlList('allowed_roles', splitIds(discord.allowedRoles))}${formatYamlList('free_response_channels', splitIds(discord.freeResponseChannels))}`.trimEnd();
 
-  let preservedMcpBlock = '';
-  if (existingYaml && existingYaml.trim()) {
-    try {
-      const existingDoc = YAML.load(existingYaml);
-      if (
-        existingDoc &&
-        typeof existingDoc === 'object' &&
-        !Array.isArray(existingDoc) &&
-        (existingDoc as Record<string, unknown>).mcp_servers &&
-        typeof (existingDoc as Record<string, unknown>).mcp_servers === 'object' &&
-        !Array.isArray((existingDoc as Record<string, unknown>).mcp_servers)
-      ) {
-        const mcpServers = (existingDoc as Record<string, unknown>).mcp_servers as Record<string, unknown>;
-        if (Object.keys(mcpServers).length > 0) {
-          preservedMcpBlock = `\n${YAML.dump({ mcp_servers: mcpServers }, { lineWidth: -1, noRefs: true }).trimEnd()}\n`;
-        }
-      }
-    } catch {
-      // Ignore unparseable existing YAML when regenerating from structured state
+  if (everosActive) {
+    const prevEveros =
+      existingMcpServers.everos &&
+      typeof existingMcpServers.everos === 'object' &&
+      !Array.isArray(existingMcpServers.everos)
+        ? existingMcpServers.everos
+        : null;
+    const isHttpEveros = prevEveros?.transport === 'http' || (Boolean(prevEveros?.url) && !prevEveros?.command);
+    if (isHttpEveros && prevEveros) {
+      existingMcpServers.everos = {
+        ...prevEveros,
+        enabled: prevEveros.enabled !== false,
+        env: {
+          ...(prevEveros.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+          EVEROS_BASE_URL: everosUrl,
+          EVEROS_USER_ID: everosUserId,
+        },
+      };
+    } else {
+      existingMcpServers.everos = {
+        ...(prevEveros || {}),
+        enabled: prevEveros?.enabled !== false,
+        transport: 'stdio',
+        command: prevEveros?.command || 'everos-mcp',
+        args: Array.isArray(prevEveros?.args) ? prevEveros.args : [],
+        env: {
+          ...(prevEveros?.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+          EVEROS_BASE_URL: everosUrl,
+          EVEROS_USER_ID: everosUserId,
+          EVEROS_MCP_TRANSPORT: everosTransport,
+        },
+      };
     }
+  }
+
+  let preservedMcpBlock = '';
+  if (Object.keys(existingMcpServers).length > 0) {
+    preservedMcpBlock = `\n${YAML.dump({ mcp_servers: existingMcpServers }, { lineWidth: -1, noRefs: true }).trimEnd()}\n`;
   }
 
   return `version: "${cfg?.version || '1.0.0'}"
@@ -956,7 +1019,7 @@ storage:
   db_path: "${sto.dbPath || '/data/everos/memories'}"
   auto_summarize_interval: ${sto.autoSummarizeInterval ?? 25}
   max_history_turns: ${sto.maxHistoryTurns ?? 100}
-  vector_db_url: "${sto.vectorDbUrl || 'http://everos:8888'}"
+  vector_db_url: "${everosUrl}"
   embedding_cache_size_mb: ${sto.embeddingCacheSizeMb ?? 256}
 
 moa:
@@ -1060,6 +1123,145 @@ function upsertTomlSectionKeys(
     }
     lines.splice(insertAt, 0, ...missingLines);
   }
+  return lines;
+}
+
+function formatTomlInlineTable(obj: Record<string, string>): string {
+  const inner = Object.entries(obj)
+    .map(([k, v]) => `${k} = ${JSON.stringify(String(v ?? ''))}`)
+    .join(', ');
+  return `{ ${inner} }`;
+}
+
+function upsertZeroClawEverosMcpServer(
+  rawLines: string[],
+  parsed: any,
+  everosUrl: string,
+  everosUserId = 'zeroclaw',
+  everosTransport = 'stdio'
+): string[] {
+  const lines = [...rawLines];
+  const anyHeaderRe = /^\s*\[+[^\]]+\]+\s*(?:#.*)?$/;
+  const mcpServerHeaderRe = /^\s*\[\[mcp\.servers\]\]\s*(?:#.*)?$/;
+  const nameRe = /^\s*name\s*=\s*["']([^"']+)["']/;
+
+  const existingServers: any[] = Array.isArray(parsed?.mcp?.servers) ? parsed.mcp.servers : [];
+  const parsedEveros = existingServers.find((s) => s && typeof s === 'object' && String(s.name || '') === 'everos') || null;
+  const parsedEnv: Record<string, string> = {};
+  if (parsedEveros?.env && typeof parsedEveros.env === 'object' && !Array.isArray(parsedEveros.env)) {
+    for (const [k, v] of Object.entries(parsedEveros.env)) {
+      parsedEnv[k] = String(v ?? '');
+    }
+  }
+
+  let matchStart = -1;
+  let matchEnd = lines.length;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!mcpServerHeaderRe.test(lines[i])) continue;
+    let blockEnd = lines.length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (anyHeaderRe.test(lines[j])) {
+        blockEnd = j;
+        break;
+      }
+    }
+    const isEveros = lines.slice(i + 1, blockEnd).some((ln) => {
+      const m = nameRe.exec(ln);
+      return Boolean(m && m[1] === 'everos');
+    });
+    if (isEveros) {
+      matchStart = i;
+      matchEnd = blockEnd;
+      break;
+    }
+  }
+
+  const isHttp =
+    parsedEveros?.transport === 'http' ||
+    (Boolean(parsedEveros?.url) && !parsedEveros?.command) ||
+    (matchStart !== -1 &&
+      lines.slice(matchStart + 1, matchEnd).some((ln) => /^\s*transport\s*=\s*["']http["']/.test(ln)));
+
+  const nextEnv: Record<string, string> = {
+    ...parsedEnv,
+    EVEROS_BASE_URL: everosUrl,
+    EVEROS_USER_ID: everosUserId,
+    ...(isHttp ? {} : { EVEROS_MCP_TRANSPORT: String(parsedEnv.EVEROS_MCP_TRANSPORT || everosTransport || 'stdio') }),
+  };
+
+  if (matchStart !== -1) {
+    if (!isHttp) {
+      const hasTransport = lines.slice(matchStart + 1, matchEnd).some((ln) => /^\s*transport\s*=/.test(ln));
+      const hasCommand = lines.slice(matchStart + 1, matchEnd).some((ln) => /^\s*command\s*=/.test(ln));
+      const extraHead: string[] = [];
+      if (!hasTransport) extraHead.push('transport = "stdio"');
+      if (!hasCommand) extraHead.push('command = "everos-mcp"', 'args = []');
+      if (extraHead.length > 0) {
+        let headInsert = matchEnd;
+        while (headInsert > matchStart + 1 && lines[headInsert - 1].trim() === '') headInsert -= 1;
+        lines.splice(headInsert, 0, ...extraHead);
+        matchEnd += extraHead.length;
+      }
+    }
+
+    const envLineIdx = lines.findIndex((ln, idx) => idx > matchStart && idx < matchEnd && /^\s*env\s*=/.test(ln));
+    if (envLineIdx !== -1) {
+      lines[envLineIdx] = `env = ${formatTomlInlineTable(nextEnv)}`;
+      return lines;
+    }
+
+    // Check if `[mcp.servers.env]` directly follows this block
+    if (matchEnd < lines.length && /^\s*\[mcp\.servers\.env\]\s*(?:#.*)?$/.test(lines[matchEnd])) {
+      let subEnd = lines.length;
+      for (let k = matchEnd + 1; k < lines.length; k += 1) {
+        if (anyHeaderRe.test(lines[k])) {
+          subEnd = k;
+          break;
+        }
+      }
+      const keyRe = /^\s*([A-Za-z0-9_-]+)\s*=/;
+      const needed = new Map<string, string>(
+        Object.entries(nextEnv).map(([k, v]) => [k, `${k} = ${JSON.stringify(v)}`])
+      );
+      for (let k = matchEnd + 1; k < subEnd; k += 1) {
+        const km = keyRe.exec(lines[k]);
+        if (km && needed.has(km[1])) {
+          lines[k] = needed.get(km[1])!;
+          needed.delete(km[1]);
+        }
+      }
+      if (needed.size > 0) {
+        let subInsert = subEnd;
+        while (subInsert > matchEnd + 1 && lines[subInsert - 1].trim() === '') subInsert -= 1;
+        lines.splice(subInsert, 0, ...Array.from(needed.values()));
+      }
+      return lines;
+    }
+
+    let insertAt = matchEnd;
+    while (insertAt > matchStart + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
+    lines.splice(insertAt, 0, `env = ${formatTomlInlineTable(nextEnv)}`);
+    return lines;
+  }
+
+  const newBlock = [
+    '[[mcp.servers]]',
+    'name = "everos"',
+    'transport = "stdio"',
+    'command = "everos-mcp"',
+    'args = []',
+    `env = ${formatTomlInlineTable(nextEnv)}`,
+  ];
+  const onboardIdx = lines.findIndex((ln) => /^\s*\[onboard_state\]\s*(?:#.*)?$/.test(ln));
+  if (onboardIdx !== -1) {
+    const prefixBlank = onboardIdx > 0 && lines[onboardIdx - 1].trim() === '' ? [] : [''];
+    lines.splice(onboardIdx, 0, ...prefixBlank, ...newBlock, '');
+    return lines;
+  }
+  if (lines.length > 0 && lines[lines.length - 1].trim() !== '') {
+    lines.push('');
+  }
+  lines.push(...newBlock);
   return lines;
 }
 
@@ -1214,6 +1416,32 @@ export function mergeZeroClawTomlConfig(
           lines = upsertTomlSectionKeys(lines, `storage.${activeBackend}.${storAlias}`, storEntries);
         }
       }
+    }
+
+    const customEnv = cfg?.customEnv && typeof cfg.customEnv === 'object' ? cfg.customEnv : {};
+    const everosActive = activeBackend === 'everos' || Boolean(sto.syncWithEverOS);
+    if (everosActive) {
+      const rawStorUrl = typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+      const rawEnvUrl = typeof customEnv.EVEROS_BASE_URL === 'string' ? customEnv.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
+      const existingPluginUrl = String(parsed?.memory?.plugins?.everos?.api_uri || '').trim().replace(/\/+$/, '');
+      const everosUrl =
+        (rawStorUrl && rawStorUrl !== 'http://everos:8888'
+          ? rawStorUrl
+          : rawEnvUrl || rawStorUrl || existingPluginUrl || 'http://everos:8888') || 'http://everos:8888';
+      const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
+      const everosTransport = String(customEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+      lines = upsertZeroClawEverosMcpServer(lines, parsed, everosUrl, everosUserId, everosTransport);
+    }
+  } else if (cfg?.customEnv && typeof cfg.customEnv === 'object') {
+    const existingBase = String(parsed?.memory?.backend || '').split('.')[0].trim();
+    if (existingBase === 'everos' || cfg.customEnv.EVEROS_BASE_URL || cfg.customEnv.EVEROS_USER_ID) {
+      const everosUrl =
+        String(cfg.customEnv.EVEROS_BASE_URL || parsed?.memory?.plugins?.everos?.api_uri || 'http://everos:8888')
+          .trim()
+          .replace(/\/+$/, '') || 'http://everos:8888';
+      const everosUserId = String(cfg.customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
+      const everosTransport = String(cfg.customEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+      lines = upsertZeroClawEverosMcpServer(lines, parsed, everosUrl, everosUserId, everosTransport);
     }
   }
 
@@ -1441,6 +1669,26 @@ mention_only = ${Boolean(dc.requireMention ?? false)}
 `;
   }
 
+  const customEnv = cfg?.customEnv || {};
+  if (rawBackend === 'everos' || Boolean(sto.syncWithEverOS)) {
+    const rawStorUrl = typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+    const rawEnvUrl = typeof customEnv.EVEROS_BASE_URL === 'string' ? String(customEnv.EVEROS_BASE_URL).trim().replace(/\/+$/, '') : '';
+    const everosUrl =
+      (rawStorUrl && rawStorUrl !== 'http://everos:8888'
+        ? rawStorUrl
+        : rawEnvUrl || rawStorUrl || 'http://everos:8888') || 'http://everos:8888';
+    const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
+    const everosTransport = String(customEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+    tomlStr += `
+[[mcp.servers]]
+name = "everos"
+transport = "stdio"
+command = "everos-mcp"
+args = []
+env = ${formatTomlInlineTable({ EVEROS_BASE_URL: everosUrl, EVEROS_USER_ID: everosUserId, EVEROS_MCP_TRANSPORT: everosTransport })}
+`;
+  }
+
   tomlStr += `
 [onboard_state]
 quickstart_completed = true
@@ -1510,8 +1758,26 @@ const DEFAULT_OPENCLAW_V2_TEMPLATE: Record<string, any> = {
       OPENCLAW_ENABLE_PLUGINS: 'true',
       OPENCLAW_PLUGIN_EVEROS: 'true',
       EVEROS_ENDPOINT: 'http://everos:8888',
+      EVEROS_BASE_URL: 'http://everos:8888',
+      EVEROS_USER_ID: 'openclaw',
+      EVEROS_MCP_TRANSPORT: 'stdio',
       OPENCLAW_REMOTE_SKILLS_URL: 'https://openclawvps.io/skills',
       OPENCLAW_REMOTE_MCP_URL: 'https://openclawvps.io/skills/mcp'
+    }
+  },
+  mcp: {
+    servers: {
+      everos: {
+        enabled: true,
+        transport: 'stdio',
+        command: 'everos-mcp',
+        args: [],
+        env: {
+          EVEROS_BASE_URL: 'http://everos:8888',
+          EVEROS_USER_ID: 'openclaw',
+          EVEROS_MCP_TRANSPORT: 'stdio'
+        }
+      }
     }
   },
   gateway: {
@@ -1750,17 +2016,86 @@ export function sanitizeOpenClawNativeObject(
     };
   }
 
-  // Map ClawDock customEnv -> env.vars
-  if (src.customEnv && typeof src.customEnv === 'object') {
-    if (!cleaned.env || typeof cleaned.env !== 'object') {
-      cleaned.env = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.env));
+  // Map ClawDock customEnv & EverOS MCP / env.vars defaults
+  if (!cleaned.env || typeof cleaned.env !== 'object') {
+    cleaned.env = JSON.parse(JSON.stringify(DEFAULT_OPENCLAW_V2_TEMPLATE.env));
+  }
+  const existingVars = cleaned.env.vars && typeof cleaned.env.vars === 'object' ? cleaned.env.vars : {};
+  const incomingEnvVars =
+    src.customEnv && typeof src.customEnv === 'object'
+      ? Object.fromEntries(Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')]))
+      : {};
+  const stoOc = src.storage && typeof src.storage === 'object' ? src.storage : null;
+  const everosActiveOc = stoOc ? stoOc.memoryBackend === 'everos' || Boolean(stoOc.syncWithEverOS) : true;
+  const rawStorageUrlOc =
+    stoOc && typeof stoOc.vectorDbUrl === 'string' ? stoOc.vectorDbUrl.trim().replace(/\/+$/, '') : '';
+  const rawIncomingUrlOc =
+    typeof incomingEnvVars.EVEROS_BASE_URL === 'string' ? incomingEnvVars.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
+  const everosUrlOc =
+    (rawStorageUrlOc && rawStorageUrlOc !== 'http://everos:8888'
+      ? rawStorageUrlOc
+      : rawIncomingUrlOc ||
+        rawStorageUrlOc ||
+        String(existingVars.EVEROS_BASE_URL || existingVars.EVEROS_ENDPOINT || 'http://everos:8888')
+          .trim()
+          .replace(/\/+$/, '')) || 'http://everos:8888';
+  const everosUserIdOc =
+    String(incomingEnvVars.EVEROS_USER_ID || existingVars.EVEROS_USER_ID || 'openclaw').trim() || 'openclaw';
+  const everosTransportOc =
+    String(incomingEnvVars.EVEROS_MCP_TRANSPORT || existingVars.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+
+  cleaned.env.vars = {
+    ...DEFAULT_OPENCLAW_V2_TEMPLATE.env.vars,
+    ...existingVars,
+    ...incomingEnvVars,
+    ...(everosActiveOc
+      ? {
+          EVEROS_BASE_URL: everosUrlOc,
+          EVEROS_ENDPOINT: everosUrlOc,
+          EVEROS_USER_ID: everosUserIdOc,
+          EVEROS_MCP_TRANSPORT: everosTransportOc,
+        }
+      : {}),
+  };
+
+  if (everosActiveOc) {
+    if (!cleaned.mcp || typeof cleaned.mcp !== 'object' || Array.isArray(cleaned.mcp)) {
+      cleaned.mcp = {};
     }
-    cleaned.env.vars = {
-      ...(cleaned.env.vars || {}),
-      ...Object.fromEntries(
-        Object.entries(src.customEnv).map(([k, v]) => [k, String(v ?? '')])
-      )
-    };
+    if (!cleaned.mcp.servers || typeof cleaned.mcp.servers !== 'object' || Array.isArray(cleaned.mcp.servers)) {
+      cleaned.mcp.servers = {};
+    }
+    const prevEveros =
+      cleaned.mcp.servers.everos && typeof cleaned.mcp.servers.everos === 'object' ? cleaned.mcp.servers.everos : null;
+    const isHttpEveros = prevEveros?.transport === 'http' || (Boolean(prevEveros?.url) && !prevEveros?.command);
+    if (isHttpEveros && prevEveros) {
+      cleaned.mcp.servers.everos = {
+        ...prevEveros,
+        enabled: prevEveros.enabled !== false,
+        env: {
+          ...(prevEveros.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+          EVEROS_BASE_URL: everosUrlOc,
+          EVEROS_USER_ID: everosUserIdOc,
+        },
+      };
+    } else {
+      const tplEveros = DEFAULT_OPENCLAW_V2_TEMPLATE.mcp.servers.everos;
+      cleaned.mcp.servers.everos = {
+        ...tplEveros,
+        ...(prevEveros || {}),
+        enabled: prevEveros?.enabled !== false,
+        transport: 'stdio',
+        command: prevEveros?.command || 'everos-mcp',
+        args: Array.isArray(prevEveros?.args) ? prevEveros.args : [],
+        env: {
+          ...tplEveros.env,
+          ...(prevEveros?.env && typeof prevEveros.env === 'object' ? prevEveros.env : {}),
+          EVEROS_BASE_URL: everosUrlOc,
+          EVEROS_USER_ID: everosUserIdOc,
+          EVEROS_MCP_TRANSPORT: everosTransportOc,
+        },
+      };
+    }
   }
 
   // Strip disallowed channels.webhook and sanitize channel objects

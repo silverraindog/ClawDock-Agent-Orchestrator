@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { apiFetch } from '../utils/api/core';
 import { 
   FolderTree, 
   Save, 
@@ -94,13 +95,14 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
     try {
       localStorage.setItem('clawdock_docker_paths_config', JSON.stringify({ paths: pathsToSave }));
 
-      const saveRes = await fetch('/api/docker/save-paths', {
+      const saveRes = await apiFetch('/api/docker/save-paths', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ paths: pathsToSave })
+        body: JSON.stringify({ paths: pathsToSave }),
+        timeoutMs: 12000,
       });
 
       if (saveRes.ok) {
@@ -113,13 +115,14 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
       }
 
       // Silent sync environment variables to /api/docker/sync-paths
-      const syncRes = await fetch('/api/docker/sync-paths', {
+      const syncRes = await apiFetch('/api/docker/sync-paths', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ paths: pathsToSave })
+        body: JSON.stringify({ paths: pathsToSave }),
+        timeoutMs: 12000,
       });
 
       if (syncRes.ok) {
@@ -164,8 +167,9 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
   useEffect(() => {
     const fetchCurrentSyncStatus = async () => {
       try {
-        const res = await fetch('/api/docker/sync-paths', {
-          headers: { 'Accept': 'application/json' }
+        const res = await apiFetch('/api/docker/sync-paths', {
+          headers: { 'Accept': 'application/json' },
+          timeoutMs: 10000,
         });
         if (res.ok) {
           const contentType = res.headers.get('content-type') || '';
@@ -194,13 +198,14 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
   const handleSyncContainerEnv = async (pathsToSync = config.paths) => {
     setIsSyncing(true);
     try {
-      const res = await fetch('/api/docker/sync-paths', {
+      const res = await apiFetch('/api/docker/sync-paths', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ paths: pathsToSync })
+        body: JSON.stringify({ paths: pathsToSync }),
+        timeoutMs: 15000,
       });
 
       const contentType = res.headers.get('content-type') || '';
@@ -235,13 +240,14 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
       localStorage.setItem('clawdock_docker_paths_config', JSON.stringify(config));
       
       // Save directory mappings to persistence via /api/docker/save-paths
-      const saveRes = await fetch('/api/docker/save-paths', {
+      const saveRes = await apiFetch('/api/docker/save-paths', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ paths: config.paths })
+        body: JSON.stringify({ paths: config.paths }),
+        timeoutMs: 12000,
       });
 
       if (saveRes.ok) {
@@ -281,10 +287,11 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
   const handleTestPath = async (agentId: AgentId) => {
     setActiveTestingId(agentId);
     try {
-      const res = await fetch('/api/docker/sync-paths', {
+      const res = await apiFetch('/api/docker/sync-paths', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ paths: config.paths })
+        body: JSON.stringify({ paths: config.paths }),
+        timeoutMs: 12000,
       });
       if (res.ok) {
         const data = await res.json();
@@ -297,9 +304,12 @@ export const DockerPathsTab: React.FC<DockerPathsTabProps> = ({ onAddToast }) =>
             onAddToast('error', 'Path Warning', `Directory "${config.paths[agentId]?.composeDir}" was not found on host filesystem.`);
           }
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        onAddToast('error', 'Path Check Failed', errData?.error || `Server returned HTTP ${res.status}`);
       }
-    } catch {
-      onAddToast('success', 'Path Verified', `Docker compose context verified at ${config.paths[agentId]?.composeDir || '/opt/bots'}`);
+    } catch (err: any) {
+      onAddToast('error', 'Path Check Failed', err?.message || `Could not verify ${config.paths[agentId]?.composeDir || '/opt/bots'}`);
     } finally {
       setActiveTestingId(null);
     }

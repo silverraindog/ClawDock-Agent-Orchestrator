@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AgentFullConfig, AgentId, AgentInfo, StorageConfig } from '../types';
 import { DEFAULT_CONFIGS, INITIAL_AGENTS } from '../data/defaults';
-import { fetchMemoryBackendState } from '../utils/apiBridge';
+import { apiFetch, fetchMemoryBackendState } from '../utils/apiBridge';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import { NativeSchemaEditor } from './NativeSchemaEditor';
@@ -49,7 +49,7 @@ export function configPatch(before: unknown, after: unknown): unknown {
 }
 
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`${BASE}/${path}`, {
+  const response = await apiFetch(`${BASE}/${path}`, {
     method,
     cache: 'no-store',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

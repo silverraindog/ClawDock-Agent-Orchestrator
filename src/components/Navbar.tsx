@@ -28,6 +28,7 @@ import {
 import { AgentId, AgentInfo, DockerSystemInfo, SystemUpdateItem } from '../types';
 import { ApiHealthIndicator } from './ApiHealthIndicator';
 import { ContainerHealthBadge, ContainerHealthDot } from './ContainerHealthDot';
+import { apiFetch } from '../utils/api/core';
 
 interface ContainerMetadataBadgeProps {
   agentId: string;
@@ -42,7 +43,7 @@ export const ContainerMetadataBadge: React.FC<ContainerMetadataBadgeProps> = ({ 
     const fetchMetadata = async () => {
       setIsLoading(true);
       try {
-        const res = await fetch(`/api/agents/${agentId}/metadata`);
+        const res = await apiFetch(`/api/agents/${agentId}/metadata`);
         if (res.ok) {
           const data = await res.json();
           if (active && data.success && data.version) {

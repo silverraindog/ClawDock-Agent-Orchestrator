@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Standalone EverOS MCP server built from https://github.com/EverMind-AI/EverOS/tree/main/plugins/mcp
 ARG EVEROS_REF=main
 
@@ -21,13 +22,30 @@ WORKDIR /app
 COPY --from=source /repo/plugins/mcp ./
 
 # Install locked dependencies when uv.lock is present in plugins/mcp; otherwise install from pyproject.toml.
-RUN if [ -f uv.lock ]; then \
+# Resolve pkg-config & Python C headers during build, purge build deps, and verify runtime binary after cleanup.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    set -eu; \
+    export UV_LINK_MODE=copy \
+           UV_CACHE_DIR=/root/.cache/uv \
+           PKG_CONFIG_PATH="/usr/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig:${PKG_CONFIG_PATH:-}"; \
+    apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        pkg-config \
+        python3-dev \
+        libffi-dev \
+        libssl-dev; \
+    pkg-config --version; \
+    if [ -f uv.lock ]; then \
         uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt \
-        && uv pip install --system --no-cache -r /tmp/requirements.txt . \
+        && uv pip install --system -r /tmp/requirements.txt . \
         && rm -f /tmp/requirements.txt; \
     else \
-        uv pip install --system --no-cache .; \
-    fi
+        uv pip install --system .; \
+    fi; \
+    apt-get purge -y --auto-remove build-essential pkg-config python3-dev libffi-dev libssl-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    test -x /usr/local/bin/everos-mcp; \
+    python -c "import ssl, ctypes, socket"
 
 ENV EVEROS_BASE_URL=http://everos:8888 \
     EVEROS_MCP_TRANSPORT=http \

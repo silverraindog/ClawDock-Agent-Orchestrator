@@ -1,5 +1,5 @@
 import type { MCPServerConfig, ModelPresetSnapshot, SkillItem } from '../../types';
-import { getApiAuthHeaders, getLocalPresets, logApiFailure, saveLocalPresets } from './core';
+import { apiFetch, getLocalPresets, logApiFailure, saveLocalPresets } from './core';
 
 export interface OfficialCatalogModelRef {
   id?: string;
@@ -10,7 +10,7 @@ export interface OfficialCatalogModelRef {
 
 export async function fetchPresets(): Promise<ModelPresetSnapshot[]> {
   try {
-    const res = await fetch('/api/presets', { headers: { Accept: 'application/json' } });
+    const res = await apiFetch('/api/presets', { headers: { Accept: 'application/json' } });
     if (!res.ok) return getLocalPresets();
     const data = await res.json();
     if (Array.isArray(data?.presets) && data.presets.length > 0) {
@@ -26,9 +26,9 @@ export async function fetchPresets(): Promise<ModelPresetSnapshot[]> {
 export async function persistPresetsToBackend(presets: ModelPresetSnapshot[]): Promise<boolean> {
   saveLocalPresets(presets);
   try {
-    const res = await fetch('/api/presets', {
+    const res = await apiFetch('/api/presets', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ presets })
     });
     return res.ok;
@@ -53,7 +53,7 @@ export async function fetchOpenClawSkillsSync(): Promise<{
 
   for (const endpoint of candidateEndpoints) {
     try {
-      const result = await fetch(endpoint, {
+      const result = await apiFetch(endpoint, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -96,7 +96,7 @@ export async function fetchOfficialMcpCatalog(): Promise<{
   statusMessage: string;
 }> {
   try {
-    const result = await fetch('/api/mcp/official-catalog', {
+    const result = await apiFetch('/api/mcp/official-catalog', {
       method: 'GET',
       headers: { 'Content-Type': 'application/json' }
     });
