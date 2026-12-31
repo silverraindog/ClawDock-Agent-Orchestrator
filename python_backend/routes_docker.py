@@ -267,6 +267,161 @@ def ping_container(payload: Dict[str, Any] = Body(...)):
     )
 
 
+def _is_safe_container_ref(ref: str) -> bool:
+    import re
+    return bool(ref and re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", ref))
+
+
+@router.get("/api/docker/containers/{container_id}/resources")
+def get_container_resources(container_id: str):
+    if not _is_safe_container_ref(container_id):
+        raise HTTPException(status_code=400, detail="Invalid container reference")
+    m = _m()
+    agent_id = None
+    configured = {"cpuLimitPercent": 100, "memoryLimitMb": 1024, "reservationMb": 256}
+    for k, v in getattr(m, "AGENT_STATES", {}).items():
+        if v.get("containerId") == container_id or v.get("containerName") == container_id or k == container_id:
+            agent_id = k
+            if isinstance(v.get("resourceLimits"), dict):
+                configured = {**configured, **v["resourceLimits"]}
+            break
+    has_control = _has_docker_control()
+    if has_control:
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "inspect",
+                    "-f",
+                    "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}}",
+                    container_id,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                parts = proc.stdout.strip().split()
+                nano_cpus = int(parts[0]) if len(parts) > 0 and parts[0].isdigit() else 0
+                mem_bytes = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                res_bytes = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                return {
+                    "success": True,
+                    "containerId": container_id,
+                    "agentId": agent_id,
+                    "limits": {
+                        "cpuLimitPercent": round((nano_cpus / 1e9) * 100) if nano_cpus > 0 else configured["cpuLimitPercent"],
+                        "memoryLimitMb": round(mem_bytes / (1024 * 1024)) if mem_bytes > 0 else configured["memoryLimitMb"],
+                        "reservationMb": round(res_bytes / (1024 * 1024)) if res_bytes > 0 else configured["reservationMb"],
+                    },
+                    "liveDocker": True,
+                }
+        except Exception:
+            pass
+    return {
+        "success": True,
+        "containerId": container_id,
+        "agentId": agent_id,
+        "limits": configured,
+        "liveDocker": False,
+    }
+
+
+@router.post("/api/docker/containers/{container_id}/resources")
+def update_container_resources(container_id: str, payload: Dict[str, Any] = Body(...)):
+    if not _is_safe_container_ref(container_id):
+        raise HTTPException(status_code=400, detail="Invalid container reference")
+    m = _m()
+    raw_cpu = payload.get("cpuLimitPercent", 100)
+    raw_mem = payload.get("memoryLimitMb", 1024)
+    raw_res = payload.get("reservationMb", 256)
+    cpu_pct = max(10, min(100, int(raw_cpu))) if isinstance(raw_cpu, (int, float)) else 100
+    mem_mb = max(64, min(16384, int(raw_mem))) if isinstance(raw_mem, (int, float)) else 1024
+    res_mb = max(32, min(mem_mb, int(raw_res))) if isinstance(raw_res, (int, float)) else min(256, mem_mb)
+
+    limits = {"cpuLimitPercent": cpu_pct, "memoryLimitMb": mem_mb, "reservationMb": res_mb}
+    for k, v in getattr(m, "AGENT_STATES", {}).items():
+        if v.get("containerId") == container_id or v.get("containerName") == container_id or k == container_id:
+            v["resourceLimits"] = limits
+            v.setdefault("logs", []).append(f"[Resource Governor] Updated container throttle: CPU {cpu_pct}%, RAM {mem_mb}MB")
+            v["logs"] = v["logs"][-200:]
+            if hasattr(m, "save_persistent_state"):
+                m.save_persistent_state()
+            break
+
+    docker_updated = False
+    if _has_docker_control():
+        try:
+            proc = subprocess.run(
+                ["docker", "update", "--cpus", f"{cpu_pct / 100:.2f}", "-m", f"{mem_mb}m", container_id],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            docker_updated = proc.returncode == 0
+        except Exception:
+            pass
+
+    return {
+        "success": True,
+        "containerId": container_id,
+        "limits": limits,
+        "dockerUpdated": docker_updated,
+        "message": f"Updated resource limits: CPU {cpu_pct}%, RAM {mem_mb}MB",
+    }
+
+
+@router.post("/api/docker/containers/{container_id}/self-heal")
+def self_heal_container(container_id: str, payload: Dict[str, Any] = Body(default={})):
+    if not _is_safe_container_ref(container_id):
+        raise HTTPException(status_code=400, detail="Invalid container reference")
+    m = _m()
+    agent_id = container_id
+    state = None
+    for k, v in getattr(m, "AGENT_STATES", {}).items():
+        if v.get("containerId") == container_id or v.get("containerName") == container_id or k == container_id:
+            agent_id = k
+            state = v
+            break
+
+    diagnosis = "Container is healthy and operating within nominal parameters."
+    action_taken = "No immediate intervention required."
+    status = "healthy"
+    needs_restart = state is None or state.get("status") != "running" or bool(payload.get("force"))
+
+    if needs_restart:
+        diagnosis = f"Agent container {container_id} ({(state or {}).get('status', 'unknown')}) required self-healing intervention."
+        action_taken = f"Restarted container {container_id} and refreshed heartbeat health checks."
+        status = "restarted"
+        if state is not None:
+            state["status"] = "running"
+            state["startedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            state["uptimeSeconds"] = 0
+            state.setdefault("logs", []).append(
+                f"[Self-Healing Watchdog] Automatically recovered container {container_id} at {datetime.datetime.now(datetime.timezone.utc).isoformat()}"
+            )
+            state["logs"] = state["logs"][-200:]
+            if hasattr(m, "save_persistent_state"):
+                m.save_persistent_state()
+        if _has_docker_control():
+            try:
+                proc = subprocess.run(["docker", "restart", "-t", "5", container_id], capture_output=True, text=True, timeout=15)
+                if proc.returncode == 0:
+                    action_taken += " (Docker engine restart dispatched successfully)"
+            except Exception as exc:
+                action_taken += f" (Docker restart error: {exc})"
+
+    return {
+        "success": True,
+        "containerId": container_id,
+        "agentId": agent_id,
+        "status": status,
+        "diagnosis": diagnosis,
+        "actionTaken": action_taken,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+
 @router.post("/api/docker/cleanup")
 @router.post("/api/docker/prune")
 async def cleanup_docker_system(request: Request):

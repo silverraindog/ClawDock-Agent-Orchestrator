@@ -116,8 +116,11 @@ export async function updateContainerResources(
       body: JSON.stringify(limits),
     });
     return await res.json();
-  } catch (err: any) {
-    return { success: false, message: err?.message || 'Failed to update resource limits' };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Failed to update resource limits',
+    };
   }
 }
 
@@ -137,12 +140,12 @@ export async function triggerContainerSelfHeal(
       body: JSON.stringify({ force }),
     });
     return await res.json();
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
       status: 'healthy',
       diagnosis: 'Watchdog check timed out',
-      actionTaken: err?.message || 'Error communicating with host engine',
+      actionTaken: err instanceof Error ? err.message : 'Error communicating with host engine',
     };
   }
 }
