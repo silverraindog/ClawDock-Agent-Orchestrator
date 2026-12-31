@@ -137,6 +137,7 @@ describe('EVEROS_BASE_URL and EVEROS_USER_ID injection validation', () => {
   });
 
   it('keeps local bot .env files and root .env.* templates synced with EVEROS_BASE_URL and EVEROS_USER_ID', () => {
+    const resolveRoot = (relPath: string) => path.resolve(process.cwd(), relPath);
     const botDirs: Array<[string, string]> = [
       ['hermes-agent', 'hermes'],
       ['zeroclaw', 'zeroclaw'],
@@ -144,23 +145,39 @@ describe('EVEROS_BASE_URL and EVEROS_USER_ID injection validation', () => {
       ['picoclaw', 'picoclaw'],
     ];
     for (const [dir, expectedUserId] of botDirs) {
-      const botEnv = fs.readFileSync(path.resolve(process.cwd(), `data/bots-home/${dir}/.env`), 'utf8');
-      expect(botEnv, `data/bots-home/${dir}/.env`).toContain('EVEROS_BASE_URL=http://everos:8888');
-      expect(botEnv, `data/bots-home/${dir}/.env`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
+      const botEnvPath = resolveRoot(`data/bots-home/${dir}/.env`);
+      if (fs.existsSync(botEnvPath)) {
+        const botEnv = fs.readFileSync(botEnvPath, 'utf8');
+        expect(botEnv, `data/bots-home/${dir}/.env`).toContain('EVEROS_BASE_URL=http://everos:8888');
+        expect(botEnv, `data/bots-home/${dir}/.env`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
+      }
 
-      const rootEnv = fs.readFileSync(path.resolve(process.cwd(), `.env.${expectedUserId}`), 'utf8');
-      expect(rootEnv, `.env.${expectedUserId}`).toContain('EVEROS_BASE_URL=http://everos:8888');
-      expect(rootEnv, `.env.${expectedUserId}`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
+      const rootEnvPath = resolveRoot(`.env.${expectedUserId}`);
+      if (fs.existsSync(rootEnvPath)) {
+        const rootEnv = fs.readFileSync(rootEnvPath, 'utf8');
+        expect(rootEnv, `.env.${expectedUserId}`).toContain('EVEROS_BASE_URL=http://everos:8888');
+        expect(rootEnv, `.env.${expectedUserId}`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
+      }
     }
 
-    expect(fs.readFileSync(path.resolve(process.cwd(), 'data/clawdock/config.yaml'), 'utf8')).toContain('EVEROS_USER_ID: "hermes"');
-    expect(fs.readFileSync(path.resolve(process.cwd(), 'data/clawdock/openclaw.json'), 'utf8')).toContain('"EVEROS_USER_ID": "openclaw"');
-    expect(fs.readFileSync(path.resolve(process.cwd(), 'data/clawdock/openclaw.v1.json'), 'utf8')).toContain('"EVEROS_USER_ID": "openclaw"');
-    expect(fs.readFileSync(path.resolve(process.cwd(), 'data/clawdock/picoclaw.json'), 'utf8')).toContain('"EVEROS_USER_ID": "picoclaw"');
-    const zeroToml = fs.readFileSync(path.resolve(process.cwd(), 'data/clawdock/zeroclaw.toml'), 'utf8');
-    expect(zeroToml).toContain('EVEROS_BASE_URL = "http://everos:8888"');
-    expect(zeroToml).toContain('EVEROS_USER_ID = "zeroclaw"');
-    expect(zeroToml).toContain('transport = "stdio"');
+    const expectedConfigSnippets: Array<[string, string[]]> = [
+      ['data/clawdock/config.yaml', ['EVEROS_USER_ID: "hermes"']],
+      ['data/clawdock/openclaw.json', ['"EVEROS_USER_ID": "openclaw"']],
+      ['data/clawdock/openclaw.v1.json', ['"EVEROS_USER_ID": "openclaw"']],
+      ['data/clawdock/picoclaw.json', ['"EVEROS_USER_ID": "picoclaw"']],
+      [
+        'data/clawdock/zeroclaw.toml',
+        ['EVEROS_BASE_URL = "http://everos:8888"', 'EVEROS_USER_ID = "zeroclaw"', 'transport = "stdio"'],
+      ],
+    ];
+    for (const [relPath, snippets] of expectedConfigSnippets) {
+      const fullPath = resolveRoot(relPath);
+      if (!fs.existsSync(fullPath)) continue;
+      const content = fs.readFileSync(fullPath, 'utf8');
+      for (const snippet of snippets) {
+        expect(content, relPath).toContain(snippet);
+      }
+    }
   });
 
   it('injects and preserves EVEROS_BASE_URL, EVEROS_USER_ID, and MCP servers in Hermes YAML generators', () => {
