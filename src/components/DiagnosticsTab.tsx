@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useModalEscape } from '../utils/useModalEscape';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { BackendParityPanel } from './BackendParityPanel';
 import {

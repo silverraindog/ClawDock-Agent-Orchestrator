@@ -171,5 +171,97 @@ describe('PicoClaw unified configuration interface', () => {
     expect(configPatch(undefined, { enabled: true, interval: 30 })).toEqual({ enabled: true, interval: 30 });
     expect(() => configPatch({ accounts: [{ token: '[NOT_HERE]' }] }, { accounts: [] })).toThrow('masked secrets');
   });
+
+  it('preserves ollama provider, api_base, and existing tools/channels without overwriting restrict_to_workspace or injecting fake api_keys', async () => {
+    const { sanitizePicoClawNativeObjectServer } = await import('../utils/backendConfigMigration');
+    const existingNative = JSON.stringify({
+      version: 2,
+      agents: {
+        defaults: {
+          workspace: '/home/sipeed/.picoclaw',
+          restrict_to_workspace: true,
+          model_name: 'qwen2.5-coder:7b',
+          max_tokens: 2048,
+          context_window: 32000,
+          temperature: 0.4,
+        },
+        list: [],
+        dispatch: { rules: [] },
+      },
+      model_list: [
+        {
+          model_name: 'qwen2.5-coder:7b',
+          provider: 'ollama',
+          model: 'qwen2.5-coder:7b',
+          api_base: 'http://localhost:11434',
+        },
+      ],
+      tools: {
+        mcp: {
+          enabled: true,
+          servers: {
+            everos: {
+              enabled: true,
+              transport: 'stdio',
+              command: 'everos-mcp',
+              args: [],
+              env: {
+                EVEROS_BASE_URL: 'http://everos:8888',
+                EVEROS_USER_ID: 'picoclaw',
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const updatedFrontend = JSON.parse(
+      generatePicoClawJson(
+        {
+          ...DEFAULT_CONFIGS.picoclaw,
+          model: {
+            ...DEFAULT_CONFIGS.picoclaw.model,
+            provider: 'ollama',
+            model: 'qwen2.5-coder:7b',
+            baseUrl: 'http://localhost:11434',
+            apiKey: '',
+            temperature: 0.65,
+            maxTokens: 4096,
+          },
+          security: {
+            ...DEFAULT_CONFIGS.picoclaw.security,
+            sandboxMode: 'unrestricted',
+          },
+        },
+        existingNative
+      )
+    );
+    expect(updatedFrontend.agents.defaults.restrict_to_workspace).toBe(false);
+    expect(updatedFrontend.agents.defaults.temperature).toBe(0.65);
+    expect(updatedFrontend.agents.defaults.max_tokens).toBe(4096);
+    expect(updatedFrontend.model_list[0].provider).toBe('ollama');
+    expect(updatedFrontend.model_list[0].api_base).toBe('http://localhost:11434');
+    expect(updatedFrontend.model_list[0].api_keys).toBeUndefined();
+    expect(updatedFrontend.tools.mcp.servers.everos.env.EVEROS_USER_ID).toBe('picoclaw');
+
+    const { sanitized: updatedServer } = sanitizePicoClawNativeObjectServer(
+      {
+        model: { provider: 'ollama', model: 'qwen2.5-coder:7b', baseUrl: 'http://127.0.0.1:11434' },
+        security: { sandboxMode: 'unrestricted' },
+      },
+      JSON.parse(existingNative)
+    );
+    expect(updatedServer.agents.defaults.restrict_to_workspace).toBe(false);
+    expect(updatedServer.model_list[0].model_name).toBe('qwen2.5-coder:7b');
+    expect(updatedServer.model_list[0].api_base).toBe('http://127.0.0.1:11434');
+    expect(updatedServer.tools.mcp.servers.everos.env.EVEROS_USER_ID).toBe('picoclaw');
+
+    const { sanitized: restoredSandbox } = sanitizePicoClawNativeObjectServer(
+      { security: { sandboxMode: 'docker_isolated' } },
+      updatedServer
+    );
+    expect(restoredSandbox.agents.defaults.restrict_to_workspace).toBe(true);
+  });
 });
+
 

@@ -18,7 +18,6 @@ import {
   FileText,
   Trash2,
 } from 'lucide-react';
-import { initGlobalRequestInterceptor } from '../../utils/requestInterceptorStore';
 import { useServerRequestLogsStream } from '../../hooks/useDiagnosticsStreams';
 
 export interface ServerRequestLog {

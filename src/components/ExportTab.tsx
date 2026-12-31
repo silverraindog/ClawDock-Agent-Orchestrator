@@ -29,7 +29,6 @@ export const ExportTab: React.FC<ExportTabProps> = ({ onOpenConfigBackup }) => {
   const [files, setFiles] = useState<ExportFile[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('python_backend/main.py');
   const [copied, setCopied] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [showSyncDiagnostics, setShowSyncDiagnostics] = useState(false);
 
   useEffect(() => {
@@ -46,8 +45,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ onOpenConfigBackup }) => {
           }
         }
       })
-      .catch(err => console.error('Export fetch error:', err))
-      .finally(() => setLoading(false));
+      .catch(err => console.error('Export fetch error:', err));
   }, []);
 
   const currentFile = files.find(f => f.path === selectedPath) || files[0];

@@ -187,6 +187,50 @@ export interface AgentConfigRuntimeDeps {
   generatePicoClawJsonServer: (cfg: any, paths: string[]) => string;
 }
 
+const DEFAULT_AGENT_EVEROS_USER_IDS: ReadonlyArray<readonly [string, string]> = [
+  ['hermes-agent', 'hermes'],
+  ['zeroclaw', 'zeroclaw'],
+  ['openclaw', 'openclaw'],
+  ['picoclaw', 'picoclaw'],
+];
+
+export function ensureDefaultAgentEnvFilesServer(opts?: {
+  homeRoot?: string;
+  defaultUrl?: string;
+}): string[] {
+  const homeRoot = opts?.homeRoot
+    ? path.resolve(opts.homeRoot)
+    : process.env.CLAWDOCK_HOME_ROOT
+      ? path.resolve(process.env.CLAWDOCK_HOME_ROOT)
+      : fs.existsSync('/opt/bots/home')
+        ? '/opt/bots/home'
+        : path.resolve(process.cwd(), 'data', 'bots-home');
+  const defaultUrl = (opts?.defaultUrl || process.env.EVEROS_BASE_URL || process.env.EVEROS_URL || 'http://everos:8888')
+    .trim()
+    .replace(/\/+$/, '') || 'http://everos:8888';
+
+  const created: string[] = [];
+  for (const [agentDir, userId] of DEFAULT_AGENT_EVEROS_USER_IDS) {
+    const envPath = path.join(homeRoot, agentDir, '.env');
+    try {
+      if (fs.existsSync(envPath)) continue;
+      fs.mkdirSync(path.dirname(envPath), { recursive: true, mode: 0o750 });
+      const lines = [
+        'MEMORY_BACKEND=everos',
+        `EVEROS_URL=${defaultUrl}`,
+        `EVEROS_ENDPOINT=${defaultUrl}`,
+        `EVEROS_BASE_URL=${defaultUrl}`,
+        `EVEROS_USER_ID=${userId}`,
+        `EVEROS_STORAGE_DIR=/data/everos/memories/${agentDir}`,
+        'EVEROS_HYBRID_MRAG_ALPHA=0.6',
+      ];
+      fs.writeFileSync(envPath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      created.push(envPath);
+    } catch {}
+  }
+  return created;
+}
+
 export function ensureNativeConfigFiles(): void {
   const baseDir = path.join(process.cwd(), 'data', 'clawdock');
   try {
@@ -222,6 +266,8 @@ export function ensureNativeConfigFiles(): void {
       }
     } catch {}
   }
+
+  ensureDefaultAgentEnvFilesServer();
 }
 
 export interface HermesConfigPaths {

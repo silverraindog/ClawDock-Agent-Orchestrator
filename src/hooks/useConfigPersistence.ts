@@ -637,7 +637,9 @@ export function useConfigPersistence({
 
       const payloadObject = {
         config: normalizedConfig,
-        ...(selectedAgentId === 'zeroclaw' && !effectiveManualNative ? {} : { nativeContent }),
+        ...((selectedAgentId === 'zeroclaw' || selectedAgentId === 'picoclaw') && !effectiveManualNative
+          ? {}
+          : { nativeContent }),
         restartContainer,
       };
 
@@ -673,6 +675,7 @@ export function useConfigPersistence({
         success?: boolean;
         error?: string;
         message?: string;
+        nativeContent?: string;
         containerRestarted?: boolean;
         restarted?: boolean;
         simulated?: boolean;
@@ -691,6 +694,20 @@ export function useConfigPersistence({
 
       if (!res.ok || (data && data.success === false)) {
         throw new Error(data?.error || `Failed to commit configuration to container (HTTP ${res.status})`);
+      }
+
+      const persistedNativeContent =
+        typeof data.nativeContent === 'string' && data.nativeContent.trim().length > 0
+          ? data.nativeContent
+          : nativeContent;
+      if (persistedNativeContent !== nativeContent) {
+        nativeContent = persistedNativeContent;
+        try {
+          const current = getLocalPersistence();
+          if (!current.nativeFiles) current.nativeFiles = {};
+          current.nativeFiles[selectedAgentId] = persistedNativeContent;
+          localStorage.setItem('clawdock_persistence_v2', JSON.stringify(current));
+        } catch {}
       }
 
       try {

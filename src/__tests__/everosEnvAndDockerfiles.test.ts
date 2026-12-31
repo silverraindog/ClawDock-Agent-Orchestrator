@@ -180,6 +180,34 @@ describe('EVEROS_BASE_URL and EVEROS_USER_ID injection validation', () => {
     }
   });
 
+  it('auto-initializes missing agent .env files (including hermes-agent/.env) with default EverOS vars without overwriting existing files', async () => {
+    const os = await import('node:os');
+    const { ensureDefaultAgentEnvFilesServer } = await import('../../server/agentRuntimeDefaults');
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'clawdock-env-init-'));
+    try {
+      const customOpenClawDir = path.join(tmpRoot, 'openclaw');
+      fs.mkdirSync(customOpenClawDir, { recursive: true });
+      const customOpenClawEnv = path.join(customOpenClawDir, '.env');
+      fs.writeFileSync(customOpenClawEnv, 'EVEROS_BASE_URL=http://custom-everos:9999\nEVEROS_USER_ID=custom-oc\n', 'utf8');
+
+      const created = ensureDefaultAgentEnvFilesServer({ homeRoot: tmpRoot, defaultUrl: 'http://everos:8888' });
+      expect(created).toHaveLength(3);
+
+      const hermesEnv = fs.readFileSync(path.join(tmpRoot, 'hermes-agent', '.env'), 'utf8');
+      expect(hermesEnv).toContain('EVEROS_BASE_URL=http://everos:8888');
+      expect(hermesEnv).toContain('EVEROS_USER_ID=hermes');
+
+      const preservedOpenClaw = fs.readFileSync(customOpenClawEnv, 'utf8');
+      expect(preservedOpenClaw).toContain('EVEROS_BASE_URL=http://custom-everos:9999');
+      expect(preservedOpenClaw).toContain('EVEROS_USER_ID=custom-oc');
+
+      const secondRun = ensureDefaultAgentEnvFilesServer({ homeRoot: tmpRoot, defaultUrl: 'http://everos:8888' });
+      expect(secondRun).toHaveLength(0);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('injects and preserves EVEROS_BASE_URL, EVEROS_USER_ID, and MCP servers in Hermes YAML generators', () => {
     const generated = generateHermesYaml({
       storage: { memoryBackend: 'everos', vectorDbUrl: 'http://everos-custom:8888' },

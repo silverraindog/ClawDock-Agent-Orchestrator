@@ -252,13 +252,28 @@ export function createAgentConfigRuntime(deps: AgentConfigRuntimeDeps): {
           if (parsedJson.model?.model) parsedModelName = parsedJson.model.model;
           if (parsedJson.model?.temperature !== undefined) parsedTemperature = Number(parsedJson.model.temperature);
           if (agentId === 'picoclaw' && parsedJson.agents?.defaults) {
-            if (parsedJson.agents.defaults.model_name) parsedModelName = parsedJson.agents.defaults.model_name;
-            if (parsedJson.agents.defaults.temperature !== undefined)
-              parsedTemperature = Number(parsedJson.agents.defaults.temperature);
+            const pDef = parsedJson.agents.defaults;
+            if (pDef.model_name) parsedModelName = pDef.model_name;
+            if (pDef.temperature !== undefined) parsedTemperature = Number(pDef.temperature);
+            if (pDef.max_tokens !== undefined) parsedMaxTokens = Number(pDef.max_tokens);
+            if (pDef.context_window !== undefined) parsedContextWindow = Number(pDef.context_window);
+            if (pDef.restrict_to_workspace !== undefined) {
+              parsedSandboxMode = pDef.restrict_to_workspace ? 'docker_isolated' : 'unrestricted';
+            }
+            if (pDef.summarize_message_threshold !== undefined && Number(pDef.summarize_message_threshold) > 0) {
+              parsedNativeStorage = {
+                ...(parsedNativeStorage || {}),
+                autoSummarizeInterval: Number(pDef.summarize_message_threshold),
+              };
+            }
           }
-          if (agentId === 'picoclaw' && Array.isArray(parsedJson.model_list) && parsedJson.model_list[0]) {
-            if (parsedJson.model_list[0].provider) parsedModelProvider = parsedJson.model_list[0].provider;
-            if (parsedJson.model_list[0].api_base) parsedModelBaseUrl = parsedJson.model_list[0].api_base;
+          if (agentId === 'picoclaw' && Array.isArray(parsedJson.model_list) && parsedJson.model_list.length > 0) {
+            const matchedModel =
+              parsedJson.model_list.find(
+                (m: any) => m && typeof m === 'object' && (m.model_name === parsedModelName || m.model === parsedModelName)
+              ) || parsedJson.model_list[0];
+            if (matchedModel?.provider) parsedModelProvider = matchedModel.provider;
+            if (matchedModel?.api_base) parsedModelBaseUrl = matchedModel.api_base;
           }
           if (parsedJson.security?.sandboxMode || parsedJson.security?.sandbox_mode) {
             parsedSandboxMode = parsedJson.security.sandboxMode || parsedJson.security.sandbox_mode;

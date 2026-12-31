@@ -8,7 +8,6 @@ import {
   ShieldAlert,
   ExternalLink,
 } from 'lucide-react';
-import { copyTextToClipboard } from '../../utils/clipboard';
 import { apiFetch } from '../../utils/api/core';
 
 export const DockerSocketReadOnlyDiagnostic: React.FC = () => {

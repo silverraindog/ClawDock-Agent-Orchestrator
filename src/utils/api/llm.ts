@@ -75,32 +75,6 @@ export async function fetchProxyModels(
   }
 }
 
-export async function testLLMConnection(
-  provider: string,
-  apiKey?: string,
-  baseUrl?: string
-): Promise<{ success: boolean; message?: string; error?: string; errorType?: string }> {
-  try {
-    const res = await apiFetch('/api/test-conn-v2', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, apiKey, baseUrl })
-    });
-    const data = await res.json();
-    return {
-      success: Boolean(data?.success),
-      message: data?.message,
-      error: data?.error || (data?.success ? undefined : data?.message),
-      errorType: data?.errorType
-    };
-  } catch (err: unknown) {
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : 'Connection test failed',
-    };
-  }
-}
-
 /**
  * Synchronize skills and MCP server registry from /api/openclaw/skills-sync.
  */

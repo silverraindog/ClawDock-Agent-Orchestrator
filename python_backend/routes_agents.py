@@ -516,9 +516,8 @@ def docker_exec_config(agent_id: str):
             if agent_id == "openclaw":
                 native_content = json.dumps(m.sanitize_openclaw_native_obj(schema), indent=2)
             elif agent_id == "picoclaw":
-                pico_schema = dict(schema)
-                pico_schema["version"] = 2
-                native_content = json.dumps(pico_schema, indent=2)
+                cleaned_pico, _ = sanitize_picoclaw_native_object(schema)
+                native_content = json.dumps(cleaned_pico, indent=2)
             else:
                 native_content = json.dumps(schema, indent=2)
 
@@ -733,6 +732,14 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
                 f"POST/PUT /api/agents/{agent_id}/config",
             )
             m.write_persistence_all(merged_persist, f"POST/PUT /api/agents/{agent_id}/config", force_gateway_audit=True)
+        elif agent_id == "picoclaw":
+            persist_before = m.read_persistence_all()
+            merged_persist, is_gw_write, _ = m.merge_persistence_safely(
+                persist_before,
+                {"configs": {"picoclaw": cfg}},
+                f"POST/PUT /api/agents/{agent_id}/config",
+            )
+            m.write_persistence_all(merged_persist, f"POST/PUT /api/agents/{agent_id}/config", force_gateway_audit=is_gw_write)
         config_file = os.path.join(m.CONFIG_STORE_DIR, f"{agent_id}_config.json")
         try:
             with open(config_file, "w") as f:
@@ -1145,6 +1152,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
     return {
         "success": True,
         "agentId": agent_id,
+        **({"nativeContent": native_content} if has_native_content and isinstance(native_content, str) else {}),
         "restarted": should_restart and container_restarted,
         "containerRestarted": container_restarted,
         "containerSynced": container_synced,

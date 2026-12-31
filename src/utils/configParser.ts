@@ -2328,21 +2328,46 @@ export function sanitizePicoClawNativeObject(
     ? existingAgents.defaults
     : {};
 
-  const rawModelId = String(modelObj?.model || existingDefaults.model_name || 'bonsai-2:9b-65k').trim();
-  const modelId = rawModelId.includes('/') ? rawModelId.split('/').pop() || rawModelId : rawModelId;
-  const rawApiBase = String(modelObj?.baseUrl || modelObj?.base_url || '').trim() || 'http://192.168.1.49:11434/v1';
-  const apiBase = rawApiBase.endsWith('/v1') ? rawApiBase : `${rawApiBase.replace(/\/+$/, '')}/v1`;
-  const rawApiKey = String(modelObj?.apiKey || modelObj?.api_key || '').trim();
-  const apiKey = rawApiKey || 'env:PICOCLAW_MODEL_API_KEY';
-  const apiKeys = [apiKey];
+  const existingModelList = Array.isArray(next.model_list) ? next.model_list : [];
+  const matchedExistingModel = existingModelList.find(
+    (m: any) => m && typeof m === 'object' && (m.model_name === (modelObj?.model || existingDefaults.model_name) || m.model === (modelObj?.model || existingDefaults.model_name))
+  ) || existingModelList[0] || {};
 
+  const rawModelId = String(modelObj?.model || existingDefaults.model_name || matchedExistingModel.model_name || 'qwen2.5-coder:7b').trim();
+  const modelId = rawModelId.includes('/') ? rawModelId.split('/').pop() || rawModelId : rawModelId;
+  const resolvedProvider = String(modelObj?.provider || matchedExistingModel.provider || 'ollama').trim().toLowerCase();
+  const rawApiBase = String(
+    modelObj?.baseUrl || modelObj?.base_url || matchedExistingModel.api_base || ''
+  ).trim();
+  const needsV1Suffix =
+    Boolean(rawApiBase) &&
+    resolvedProvider === 'openai' &&
+    !/\/v1\/?$/i.test(rawApiBase);
+  const apiBase = rawApiBase
+    ? (needsV1Suffix ? `${rawApiBase.replace(/\/+$/, '')}/v1` : rawApiBase.replace(/\/+$/, ''))
+    : '';
+  const rawApiKey = String(modelObj?.apiKey || modelObj?.api_key || '').trim();
+  const existingApiKeys = Array.isArray(matchedExistingModel.api_keys)
+    ? matchedExistingModel.api_keys.filter((k: unknown) => typeof k === 'string' && k.trim().length > 0)
+    : [];
+  const apiKeys = rawApiKey ? [rawApiKey] : existingApiKeys;
+
+  const explicitAllowedDir =
+    Array.isArray(securityObj?.allowedDirectories) && typeof securityObj.allowedDirectories[0] === 'string'
+      ? securityObj.allowedDirectories[0].trim()
+      : '';
   let workspaceDir =
     existingDefaults.workspace ||
-    (Array.isArray(securityObj?.allowedDirectories) && securityObj.allowedDirectories[0]) ||
+    explicitAllowedDir ||
     '/home/picoclaw/workspace';
   if (workspaceDir === '/workspace' || workspaceDir === '~/.picoclaw/workspace' || workspaceDir === '~/workspace') {
     workspaceDir = '/home/picoclaw/workspace';
   }
+
+  const nextRestrictToWorkspace =
+    securityObj?.sandboxMode !== undefined
+      ? securityObj.sandboxMode !== 'unrestricted'
+      : (existingDefaults.restrict_to_workspace ?? true);
 
   next.agents = {
     list: Array.isArray(existingAgents.list) ? existingAgents.list : [],
@@ -2351,8 +2376,6 @@ export function sanitizePicoClawNativeObject(
       : { rules: [] },
     ...existingAgents,
     defaults: {
-      restrict_to_workspace:
-        existingDefaults.restrict_to_workspace ?? (securityObj?.sandboxMode !== 'unrestricted'),
       model_name: modelId,
       max_tokens:
         modelObj?.maxTokens !== undefined
@@ -2368,6 +2391,7 @@ export function sanitizePicoClawNativeObject(
           : (existingDefaults.temperature ?? 0.4),
       ...existingDefaults,
       workspace: workspaceDir,
+      restrict_to_workspace: nextRestrictToWorkspace,
       ...(modelObj?.model ? { model_name: modelId } : {}),
       ...(modelObj?.maxTokens !== undefined ? { max_tokens: Number(modelObj.maxTokens) || 2048 } : {}),
       ...(modelObj?.contextWindow !== undefined ? { context_window: Number(modelObj.contextWindow) || 32000 } : {}),
@@ -2376,29 +2400,32 @@ export function sanitizePicoClawNativeObject(
   };
 
   const currentModelList = Array.isArray(next.model_list) ? [...next.model_list] : [];
-  if (modelId) {
-    const entry = {
-      model_name: modelId,
-      provider: 'openai',
-      model: modelId,
-      api_base: apiBase,
-      api_keys: apiKeys,
-    };
+  if (modelId && (modelObj || currentModelList.length === 0)) {
     const existingIdx = currentModelList.findIndex(
       (m: any) => m && (m.model_name === modelId || m.model === modelId)
     );
+    const updatedFields: Record<string, any> = {
+      model_name: modelId,
+      provider: resolvedProvider || 'ollama',
+      model: modelId,
+      ...(apiBase ? { api_base: apiBase } : {}),
+      ...(apiKeys.length > 0 ? { api_keys: apiKeys } : {}),
+    };
     if (existingIdx >= 0) {
       currentModelList[existingIdx] = {
         ...currentModelList[existingIdx],
-        ...entry,
+        ...updatedFields,
       };
     } else if (currentModelList.length > 0) {
       currentModelList[0] = {
         ...currentModelList[0],
-        ...entry,
+        ...updatedFields,
       };
     } else {
-      currentModelList.push(entry);
+      currentModelList.push({
+        ...updatedFields,
+        ...(apiBase ? {} : { api_base: 'http://localhost:11434' }),
+      });
     }
   }
   next.model_list = currentModelList;

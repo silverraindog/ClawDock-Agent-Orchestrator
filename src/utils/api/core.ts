@@ -5,7 +5,6 @@ import {
   LastKnownGoodConfigSnapshot,
 } from '../../types';
 import { MODEL_OPTIONS } from '../../data/defaults';
-import { DEFAULT_AGENT_INSTALLED_SKILLS } from '../../data/agentDefaultSkills';
 import { INITIAL_PRESETS } from '../../data/presetsData';
 import { INITIAL_UPDATES } from '../../data/updatesData';
 import { sanitizeConfigString } from '../configParser';
@@ -22,10 +21,6 @@ let inMemoryOperatorToken = '';
 
 export function setApiClientToken(token: string): void {
   inMemoryApiToken = typeof token === 'string' ? token.trim() : '';
-}
-
-export function getApiClientToken(): string {
-  return inMemoryApiToken;
 }
 
 export function setOperatorSessionToken(token: string): void {

@@ -273,15 +273,15 @@ def sanitize_picoclaw_native_object(
 
     merged_defaults: Dict[str, Any] = {
         "workspace": workspace_dir,
-        "restrict_to_workspace": existing_defaults.get(
-            "restrict_to_workspace", (security_obj or {}).get("sandboxMode") != "unrestricted"
-        ),
+        "restrict_to_workspace": existing_defaults.get("restrict_to_workspace", True),
         "model_name": model_id,
         "max_tokens": existing_defaults.get("max_tokens", 2048),
         "context_window": existing_defaults.get("context_window", 32000),
         "temperature": existing_defaults.get("temperature", 0.4),
         **existing_defaults,
     }
+    if security_obj and security_obj.get("sandboxMode") is not None:
+        merged_defaults["restrict_to_workspace"] = security_obj.get("sandboxMode") != "unrestricted"
     if model_obj:
         if model_obj.get("model"):
             merged_defaults["model_name"] = model_id
@@ -307,6 +307,7 @@ def sanitize_picoclaw_native_object(
         )
         if idx >= 0:
             entry = dict(current_model_list[idx])
+            entry["model_name"] = entry.get("model_name") or model_id
             if provider:
                 entry["provider"] = provider
             entry["model"] = model_id

@@ -345,9 +345,6 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
     const leaves = root.leaves() as d3.HierarchyRectangularNode<TreemapDatum>[];
     const groups = root.children as d3.HierarchyRectangularNode<TreemapDatum>[] || [];
 
-    // Defs for gradients & filters
-    const defs = svg.append('defs');
-    
     // Background groups with headers
     const groupSel = svg.selectAll('g.category-group')
       .data(groups)
@@ -391,13 +388,13 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
       .append('g')
       .attr('class', 'leaf-node cursor-pointer')
       .attr('transform', d => `translate(${d.x0},${d.y0})`)
-      .on('mouseenter', (event, d) => {
+      .on('mouseenter', (_event, d) => {
         setHoveredNode(d.data);
       })
       .on('mouseleave', () => {
         setHoveredNode(null);
       })
-      .on('click', (event, d) => {
+      .on('click', (_event, d) => {
         setSelectedNode(d.data);
         if (d.data.agentId && onSelectAgent) {
           onSelectAgent(d.data.agentId);
@@ -410,10 +407,7 @@ export const DockerPathsTreemap: React.FC<DockerPathsTreemapProps> = ({
       .attr('height', d => Math.max(0, d.y1 - d.y0))
       .attr('rx', 5)
       .attr('ry', 5)
-      .attr('fill', d => {
-        const baseColor = d.data.color || '#6366f1';
-        return d.data.isSecure ? '#064e3b' : '#1e1b4b'; // emerald-950 or indigo-950
-      })
+      .attr('fill', d => d.data.isSecure ? '#064e3b' : '#1e1b4b')
       .attr('stroke', d => {
         if (selectedNode?.path === d.data.path) return '#f8fafc';
         return d.data.isSecure ? '#10b981' : d.data.color || '#6366f1';

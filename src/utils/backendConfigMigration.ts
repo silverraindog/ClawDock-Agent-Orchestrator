@@ -315,6 +315,11 @@ export function sanitizePicoClawNativeObjectServer(
     (Array.isArray(securityObj?.allowedDirectories) && securityObj.allowedDirectories[0]) ||
     '~/.picoclaw/workspace';
 
+  const nextRestrictToWorkspace =
+    securityObj?.sandboxMode !== undefined
+      ? securityObj.sandboxMode !== 'unrestricted'
+      : (existingDefaults.restrict_to_workspace ?? true);
+
   next.agents = {
     list: Array.isArray(existingAgents.list) ? existingAgents.list : [],
     dispatch: existingAgents.dispatch && typeof existingAgents.dispatch === 'object'
@@ -323,8 +328,6 @@ export function sanitizePicoClawNativeObjectServer(
     ...existingAgents,
     defaults: {
       workspace: workspaceDir,
-      restrict_to_workspace:
-        existingDefaults.restrict_to_workspace ?? (securityObj?.sandboxMode !== 'unrestricted'),
       model_name: modelId,
       max_tokens:
         modelObj?.maxTokens !== undefined
@@ -339,6 +342,7 @@ export function sanitizePicoClawNativeObjectServer(
           ? Number(modelObj.temperature)
           : (existingDefaults.temperature ?? 0.4),
       ...existingDefaults,
+      restrict_to_workspace: nextRestrictToWorkspace,
       ...(modelObj?.model ? { model_name: modelId } : {}),
       ...(modelObj?.maxTokens !== undefined ? { max_tokens: Number(modelObj.maxTokens) || 2048 } : {}),
       ...(modelObj?.contextWindow !== undefined ? { context_window: Number(modelObj.contextWindow) || 32000 } : {}),
@@ -354,6 +358,7 @@ export function sanitizePicoClawNativeObjectServer(
     if (existingIdx >= 0) {
       currentModelList[existingIdx] = {
         ...currentModelList[existingIdx],
+        model_name: currentModelList[existingIdx].model_name || modelId,
         ...(provider ? { provider } : {}),
         model: modelId,
         ...(apiBase ? { api_base: apiBase } : {}),

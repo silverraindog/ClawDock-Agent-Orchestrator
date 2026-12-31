@@ -18,7 +18,7 @@ interface PingHistoryItem {
 }
 
 export const EverOSMcpLiveMonitorCard: React.FC = () => {
-  const [isMonitoring, setIsMonitoring] = useState<boolean>(true);
+  const isMonitoring = true;
   const [pollIntervalSec, setPollIntervalSec] = useState<number>(5);
   const [isPinging, setIsPinging] = useState<boolean>(false);
   const [currentLatency, setCurrentLatency] = useState<number>(0);

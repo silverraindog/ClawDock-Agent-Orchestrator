@@ -1,26 +1,11 @@
 import type { MCPServerConfig, ModelPresetSnapshot, SkillItem } from '../../types';
-import { apiFetch, getLocalPresets, saveLocalPresets } from './core';
+import { apiFetch, saveLocalPresets } from './core';
 
 export interface OfficialCatalogModelRef {
   id?: string;
   value?: string;
   name?: string;
   label?: string;
-}
-
-export async function fetchPresets(): Promise<ModelPresetSnapshot[]> {
-  try {
-    const res = await apiFetch('/api/presets', { headers: { Accept: 'application/json' } });
-    if (!res.ok) return getLocalPresets();
-    const data = await res.json();
-    if (Array.isArray(data?.presets) && data.presets.length > 0) {
-      saveLocalPresets(data.presets);
-      return data.presets;
-    }
-    return getLocalPresets();
-  } catch {
-    return getLocalPresets();
-  }
 }
 
 export async function persistPresetsToBackend(presets: ModelPresetSnapshot[]): Promise<boolean> {

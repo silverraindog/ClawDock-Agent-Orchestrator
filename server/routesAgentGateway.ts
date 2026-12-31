@@ -18,7 +18,6 @@ import {
   getAgentGatewayAdminUiUrl,
   normalizeAgentGatewaySettings,
 } from '../src/utils/agentGatewayTemplates';
-import { isSafeContainerRef } from './dockerExec';
 
 export interface AgentGatewayRouterDeps {
   getAgentStates: () => Record<string, any>;

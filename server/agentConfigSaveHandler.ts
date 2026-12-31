@@ -249,12 +249,25 @@ export function createAgentConfigSaveHandler(
         fs.mkdirSync(path.dirname(relPath), { recursive: true });
       } catch {}
 
+      let wroteStoreFile = false;
+      let lastStoreWriteError: unknown = null;
       try {
         fs.writeFileSync(absPath, nativeContent, 'utf8');
-      } catch {}
+        wroteStoreFile = true;
+      } catch (err) {
+        lastStoreWriteError = err;
+      }
       try {
         fs.writeFileSync(relPath, nativeContent, 'utf8');
-      } catch {}
+        wroteStoreFile = true;
+      } catch (err) {
+        lastStoreWriteError = err;
+      }
+      if (!wroteStoreFile) {
+        throw new Error(
+          `Failed to write ${nativeFileName} to disk: ${lastStoreWriteError instanceof Error ? lastStoreWriteError.message : 'permission denied or read-only filesystem'}`
+        );
+      }
 
       let runtimeZeroClawContent = nativeContent;
       let runtimePicoContent = nativeContent;

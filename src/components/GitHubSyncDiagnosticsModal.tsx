@@ -54,7 +54,6 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
   const [isPushing, setIsPushing] = useState<boolean>(false);
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLogItem[]>([]);
-  const [syncState, setSyncState] = useState<'idle' | 'validating' | 'success' | 'error'>('idle');
   const [errorCode, setErrorCode] = useState<string | null>(null);
 
   const titleId = useId();
@@ -138,10 +137,8 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
     const valid = runPreFlightValidation();
     setIsAnalyzing(false);
     if (!valid) {
-      setSyncState('error');
       setErrorCode('400_VALIDATION_ERROR');
     } else {
-      setSyncState('success');
       setErrorCode(null);
     }
   };
@@ -150,13 +147,11 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
     handleSaveSettings();
     const isValid = runPreFlightValidation();
     if (!isValid) {
-      setSyncState('error');
       setErrorCode('400_VALIDATION_ERROR');
       return;
     }
 
     setIsPushing(true);
-    setSyncState('validating');
     const now = () => new Date().toLocaleTimeString();
 
     try {
@@ -193,14 +188,12 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
       }
 
       if (data.success) {
-        setSyncState('success');
         setErrorCode(null);
         setSyncLogs(prev => [
           ...prev,
           { timestamp: now(), level: 'success', message: 'SUCCESS: Successfully pushed all changes to GitHub repository!' }
         ]);
       } else {
-        setSyncState('error');
         setErrorCode('400_GIT_PUSH_FAILED');
         setSyncLogs(prev => [
           ...prev,
@@ -208,7 +201,6 @@ export const GitHubSyncDiagnosticsModal: React.FC<GitHubSyncDiagnosticsModalProp
         ]);
       }
     } catch (err: any) {
-      setSyncState('error');
       setErrorCode('500_NETWORK_ERROR');
       setSyncLogs(prev => [
         ...prev,

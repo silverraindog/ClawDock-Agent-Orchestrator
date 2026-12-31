@@ -33,14 +33,11 @@ import {
 } from '../utils/apiBridge';
 import { ConfigInjectionAlert, InjectionStatusInfo } from './ConfigInjectionAlert';
 import { VerboseLogInspector, VerboseLogData } from './VerboseLogInspector';
-import { InlineDiagnosticsEditor } from './InlineDiagnosticsEditor';
-import { ZeroClawRepair } from './ZeroClawRepair';
 import { ZeroClawSettings } from './ZeroClawSettings';
 import { PicoClawSettings } from './PicoClawSettings';
 import { HermesSettings } from './HermesSettings';
 import { EnvFilesEditor } from './EnvFilesEditor';
 import { HermesDiscordSetup } from './HermesDiscordSetup';
-import { DiscordGatewayCard } from './DiscordGatewayCard';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import {
   validateDeepLinkSchema,
@@ -65,7 +62,6 @@ import {
   KeyContext,
   ModelKeyStatus
 } from '../utils/moaSuggestions';
-import { YamlEditor } from './YamlEditor';
 import { ConfigHeaderToolbar } from './config/ConfigHeaderToolbar';
 import { ConfigNativeSubTab } from './config/ConfigNativeSubTab';
 import { ConfigChannelsSubTab } from './config/ConfigChannelsSubTab';

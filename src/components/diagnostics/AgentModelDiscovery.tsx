@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Layers,
 } from 'lucide-react';
-import { copyTextToClipboard } from '../../utils/clipboard';
 import { apiFetch } from '../../utils/api/core';
 
 type DiscoveredModelEntry =
