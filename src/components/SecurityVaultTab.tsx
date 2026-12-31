@@ -13,8 +13,11 @@ import {
   Trash2,
   Unlock,
   Users,
+  Search,
+  RefreshCw,
 } from 'lucide-react';
 import { backupsApi, complianceApi, rbacApi, vaultApi } from '../utils/api/enterprise';
+import { fetchAuditLogs, type AuditLogEntry } from '../utils/api/audit';
 
 type SecuritySubTab = 'vault' | 'rbac' | 'backups' | 'compliance';
 
@@ -56,9 +59,14 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
   const [snapshots, setSnapshots] = useState<any[]>([]);
   const [backupLabel, setBackupLabel] = useState('');
 
-  // Compliance state
+  // Compliance & Audit Timeline state
   const [framework, setFramework] = useState('ALL');
   const [report, setReport] = useState<any>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditCategory, setAuditCategory] = useState<string>('all');
+  const [auditOutcome, setAuditOutcome] = useState<string>('all');
+  const [auditQuery, setAuditQuery] = useState('');
+  const [loadingAudit, setLoadingAudit] = useState(false);
 
   const effectiveTenantId = showAllTenants ? 'all' : (activeTenantId || rbacStatus?.session?.activeTenantId || 'default');
   const sessionPermissions: string[] = Array.isArray(rbacStatus?.session?.permissions) ? rbacStatus.session.permissions : [];
@@ -73,15 +81,30 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
   const canManageRbac = hasPerm('rbac:manage');
   const canManageBackups = hasPerm('backups:restore');
 
+  const loadAuditTimeline = async (category = auditCategory, tenantScope = effectiveTenantId) => {
+    setLoadingAudit(true);
+    try {
+      const res = await fetchAuditLogs({
+        category,
+        tenantId: tenantScope === 'all' ? undefined : tenantScope,
+        limit: 80,
+      });
+      setAuditLogs(res.logs || []);
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
+
   const loadAll = async (fw = framework, tenantScope = effectiveTenantId) => {
     const apiScope = tenantScope === 'all' ? undefined : tenantScope;
     try {
-      const [vs, rs, ops, bk, cmp] = await Promise.all([
+      const [vs, rs, ops, bk, cmp, aud] = await Promise.all([
         vaultApi.list(apiScope),
         rbacApi.status(),
         rbacApi.operators(),
         backupsApi.list(tenantScope),
         complianceApi.report(fw, apiScope),
+        fetchAuditLogs({ category: auditCategory, tenantId: apiScope, limit: 80 }),
       ]);
       setVaultStatus(vs.status || null);
       setSecrets(vs.secrets || []);
@@ -91,6 +114,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
       setBackupSchedule(bk.schedule || null);
       setSnapshots(bk.snapshots || []);
       setReport(cmp.report || null);
+      setAuditLogs(aud.logs || []);
     } catch (err: any) {
       onAddToast?.('error', 'Security Sync Warning', err?.message);
     }
@@ -810,6 +834,119 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 )}
               </div>
             ))}
+          </div>
+
+          {/* Filterable Audit Timeline Explorer */}
+          <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Filterable Audit Timeline Explorer</h3>
+                <p className="text-[11px] text-slate-500">Immutable cryptographic trail across vault, RBAC, Docker, pipeline, and watchdog mutations.</p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingAudit}
+                onClick={() => void loadAuditTimeline(auditCategory, effectiveTenantId)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
+                Refresh Logs
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                  placeholder="Filter audit events by action, actor, or summary..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+              <select
+                aria-label="Audit category filter"
+                value={auditCategory}
+                onChange={(e) => {
+                  setAuditCategory(e.target.value);
+                  void loadAuditTimeline(e.target.value, effectiveTenantId);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              >
+                <option value="all">All Categories</option>
+                <option value="security">security</option>
+                <option value="container">container</option>
+                <option value="config">config</option>
+                <option value="gateway">gateway</option>
+                <option value="system">system</option>
+              </select>
+              <select
+                aria-label="Audit outcome filter"
+                value={auditOutcome}
+                onChange={(e) => setAuditOutcome(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              >
+                <option value="all">All Outcomes</option>
+                <option value="success">success</option>
+                <option value="rejected">rejected</option>
+                <option value="error">error</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5 max-h-80 overflow-y-auto">
+              {(() => {
+                const q = auditQuery.toLowerCase().trim();
+                const filtered = auditLogs.filter((entry) => {
+                  if (auditOutcome !== 'all' && entry.outcome !== auditOutcome) return false;
+                  if (
+                    q &&
+                    !entry.action.toLowerCase().includes(q) &&
+                    !entry.summary.toLowerCase().includes(q) &&
+                    !entry.target.toLowerCase().includes(q) &&
+                    !entry.actor.toLowerCase().includes(q)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+                if (filtered.length === 0) {
+                  return <div className="p-4 text-center text-slate-500 italic">No matching audit log events recorded.</div>;
+                }
+                return filtered.slice(0, 50).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-bold ${
+                            entry.outcome === 'success'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : entry.outcome === 'rejected'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {entry.outcome}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[9px] uppercase">
+                          {entry.category}
+                        </span>
+                        <span className="font-bold text-slate-900 dark:text-white">{entry.action}</span>
+                        <span className="text-slate-500">→ {entry.target}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">{entry.summary}</div>
+                    </div>
+                    <div className="text-right font-mono text-[10px] text-slate-500 shrink-0">
+                      <div>{new Date(entry.timestamp).toLocaleString()}</div>
+                      <div>actor: {entry.actor}</div>
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
           </div>
         </div>
       )}

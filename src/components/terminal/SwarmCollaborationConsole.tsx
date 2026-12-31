@@ -1,40 +1,47 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Bot, 
-  Send, 
-  Sparkles, 
-  Brain, 
-  ShieldCheck, 
-  Zap, 
-  CheckCircle2, 
-  Play, 
-  RotateCcw, 
-  Copy, 
-  Download, 
-  Layers, 
+import {
+  Bot,
+  Send,
+  Brain,
+  ShieldCheck,
+  Zap,
+  CheckCircle2,
+  Play,
+  RotateCcw,
+  Copy,
+  Download,
+  Layers,
   ChevronRight,
-  Terminal,
-  Clock,
   Radio,
-  FileText
+  History,
+  Trash2,
+  Braces,
 } from 'lucide-react';
 import { apiFetch } from '../../utils/api/core';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import {
+  opsApi,
+  type SwarmAgentKey,
+  type SwarmMcpEnvelope,
+  type SwarmSessionRecord,
+  type SwarmTurnCheckpoint,
+} from '../../utils/api/enterprise';
 
 export interface SwarmTurn {
   id: string;
-  agentId: 'hermes' | 'openclaw' | 'zeroclaw' | 'picoclaw';
+  agentId: SwarmAgentKey;
   agentName: string;
   role: string;
   timestamp: string;
   content: string;
   status: 'pending' | 'in_progress' | 'completed' | 'failed';
   memoryContext?: string;
+  mcpEnvelope?: SwarmMcpEnvelope;
   durationMs?: number;
 }
 
 const AGENT_CONFIGS: Record<
-  SwarmTurn['agentId'],
+  SwarmAgentKey,
   { name: string; role: string; color: string; badge: string; border: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   hermes: {
@@ -71,6 +78,8 @@ const AGENT_CONFIGS: Record<
   },
 };
 
+const ALL_AGENTS: SwarmAgentKey[] = ['hermes', 'openclaw', 'zeroclaw', 'picoclaw'];
+
 const SWARM_PRESETS = [
   {
     title: 'Self-Healing Audit & Memory Sync',
@@ -86,144 +95,189 @@ const SWARM_PRESETS = [
   },
 ];
 
+function mapTurnCheckpoint(t: SwarmTurnCheckpoint): SwarmTurn {
+  return {
+    id: t.id,
+    agentId: t.agentId,
+    agentName: t.agentName,
+    role: t.role,
+    timestamp: new Date(t.timestamp).toLocaleTimeString(),
+    content: t.content,
+    status: t.status,
+    memoryContext: t.memoryContext,
+    mcpEnvelope: t.mcpEnvelope,
+    durationMs: t.durationMs,
+  };
+}
+
 export const SwarmCollaborationConsole: React.FC = () => {
   const [inputPrompt, setInputPrompt] = useState('');
   const [turns, setTurns] = useState<SwarmTurn[]>([]);
+  const [participants, setParticipants] = useState<SwarmAgentKey[]>(ALL_AGENTS);
+  const [sessions, setSessions] = useState<SwarmSessionRecord[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [expandedRpcTurnId, setExpandedRpcTurnId] = useState<string | null>(null);
   const [activeStage, setActiveStage] = useState<number>(-1);
   const [isCoordinating, setIsCoordinating] = useState(false);
-  const [autoAdvance, setAutoAdvance] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [blackboardContext, setBlackboardContext] = useState<string>('Shared Swarm Blackboard initialized with EverOS cluster v0.29.0.');
+  const [handoffNote, setHandoffNote] = useState('');
+  const [blackboardContext, setBlackboardContext] = useState<string>(
+    'Shared Swarm Blackboard initialized with EverOS cluster v0.29.0.'
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const loadPersistedSessions = async () => {
+    try {
+      const res = await opsApi.swarmSessions();
+      if (Array.isArray(res.sessions)) {
+        setSessions(res.sessions);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    void loadPersistedSessions();
+  }, []);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [turns, activeStage]);
+
+  const toggleParticipant = (key: SwarmAgentKey) => {
+    if (isCoordinating) return;
+    setParticipants((prev) => {
+      if (prev.includes(key)) {
+        return prev.length > 1 ? prev.filter((item) => item !== key) : prev;
+      }
+      return ALL_AGENTS.filter((item) => item === key || prev.includes(item));
+    });
+  };
+
+  const applySessionRecord = (session: SwarmSessionRecord) => {
+    setActiveSessionId(session.id);
+    setParticipants(session.participants.length > 0 ? session.participants : ALL_AGENTS);
+    setBlackboardContext(session.blackboardContext);
+    setTurns(session.turns.map(mapTurnCheckpoint));
+    setActiveStage(session.participants.length);
+    setShowHistoryDrawer(false);
+  };
 
   const handleStartSwarmSession = async (promptText: string) => {
     const text = promptText.trim();
     if (!text || isCoordinating) return;
 
     setIsCoordinating(true);
-    setTurns([]);
+    setActiveSessionId(null);
     setActiveStage(0);
 
-    const initialTurns: SwarmTurn[] = [
-      {
-        id: `turn-1-${Date.now()}`,
-        agentId: 'hermes',
-        agentName: AGENT_CONFIGS.hermes.name,
-        role: AGENT_CONFIGS.hermes.role,
-        timestamp: new Date().toLocaleTimeString(),
-        content: `Decomposing directive: "${text}".\n[Plan]: 1) Dispatch memory lookup to OpenClaw; 2) Delegate execution sandboxing to ZeroClaw; 3) Seal with PicoClaw watchdog audit.`,
-        status: 'in_progress',
-        durationMs: 45,
-      },
-      {
-        id: `turn-2-${Date.now()}`,
-        agentId: 'openclaw',
-        agentName: AGENT_CONFIGS.openclaw.name,
-        role: AGENT_CONFIGS.openclaw.role,
-        timestamp: new Date().toLocaleTimeString(),
-        content: 'Querying EverOS hybrid mRAG memory backend (alpha=0.7, LanceDB 384-dim dense vectors + BM25 keyword index)...',
-        status: 'pending',
-      },
-      {
-        id: `turn-3-${Date.now()}`,
-        agentId: 'zeroclaw',
-        agentName: AGENT_CONFIGS.zeroclaw.name,
-        role: AGENT_CONFIGS.zeroclaw.role,
-        timestamp: new Date().toLocaleTimeString(),
-        content: 'Awaiting memory context to execute Docker container sandbox operations...',
-        status: 'pending',
-      },
-      {
-        id: `turn-4-${Date.now()}`,
-        agentId: 'picoclaw',
-        agentName: AGENT_CONFIGS.picoclaw.name,
-        role: AGENT_CONFIGS.picoclaw.role,
-        timestamp: new Date().toLocaleTimeString(),
-        content: 'Awaiting execution trace to perform security rule enforcement and health policy certification...',
-        status: 'pending',
-      },
-    ];
+    const pendingTurns: SwarmTurn[] = participants.map((key, idx) => ({
+      id: `pending-${key}-${Date.now()}`,
+      agentId: key,
+      agentName: AGENT_CONFIGS[key].name,
+      role: AGENT_CONFIGS[key].role,
+      timestamp: new Date().toLocaleTimeString(),
+      content: idx === 0 ? `Dispatching directive "${text}" across swarm runtime...` : `Queued step ${idx + 1} (${AGENT_CONFIGS[key].role})...`,
+      status: idx === 0 ? 'in_progress' : 'pending',
+    }));
+    setTurns(pendingTurns);
 
-    setTurns(initialTurns);
+    try {
+      const res = await opsApi.createSwarmSession({ prompt: text, participants });
+      if (res.session) {
+        applySessionRecord(res.session);
+        await loadPersistedSessions();
+        setIsCoordinating(false);
+        return;
+      }
+    } catch {
+      // Fallback gracefully if running unauthenticated or offline preview
+    }
 
-    // Turn 1 completes
-    await new Promise((r) => setTimeout(r, 800));
-    setTurns((prev) =>
-      prev.map((t, idx) => (idx === 0 ? { ...t, status: 'completed' } : idx === 1 ? { ...t, status: 'in_progress' } : t))
-    );
-    setActiveStage(1);
-
-    // Turn 2: Query EverOS memory
     let memoryResult = 'EverOS LanceDB vector snapshot resolved: 4 agent memories matched score >= 0.82';
     try {
       const res = await apiFetch('/api/everos/memories?limit=3');
       if (res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as { memories?: Array<{ id?: string; title?: string }> };
         if (Array.isArray(data?.memories) && data.memories.length > 0) {
-          memoryResult = `Retrieved ${data.memories.length} EverOS memories for cross-agent contextualization: [${data.memories.map((m: any) => m.title || m.id).join(', ')}]`;
+          memoryResult = `Retrieved ${data.memories.length} EverOS memories: [${data.memories.map((m) => m.title || m.id || 'chunk').join(', ')}]`;
         }
       }
     } catch {}
 
     setBlackboardContext(`[EverOS Blackboard]: ${memoryResult}`);
-    await new Promise((r) => setTimeout(r, 900));
-    setTurns((prev) =>
-      prev.map((t, idx) =>
-        idx === 1
-          ? {
-              ...t,
-              status: 'completed',
-              content: `Recalled EverOS memory matrix.\n${memoryResult}`,
-              memoryContext: memoryResult,
-              durationMs: 78,
-            }
-          : idx === 2
-          ? { ...t, status: 'in_progress' }
-          : t
-      )
-    );
-    setActiveStage(2);
 
-    // Turn 3: ZeroClaw Sandboxed execution
-    await new Promise((r) => setTimeout(r, 1000));
-    const executionOutput = `Sandboxed task dispatched within container isolation. Container status: 4/4 nodes operating within nominal CPU & RAM thresholds. Live health heartbeat verified.`;
-    setTurns((prev) =>
-      prev.map((t, idx) =>
-        idx === 2
-          ? {
-              ...t,
-              status: 'completed',
-              content: executionOutput,
-              durationMs: 124,
-            }
-          : idx === 3
-          ? { ...t, status: 'in_progress' }
-          : t
-      )
-    );
-    setActiveStage(3);
+    for (let i = 0; i < participants.length; i++) {
+      setActiveStage(i);
+      await new Promise((r) => setTimeout(r, 450));
+      const key = participants[i];
+      const stepContent =
+        key === 'hermes'
+          ? `Decomposed directive: "${text}".\n[Plan]: Coordinated [${participants.join(' -> ')}].`
+          : key === 'openclaw'
+          ? `Recalled EverOS memory matrix.\n${memoryResult}`
+          : key === 'zeroclaw'
+          ? 'Sandboxed task verified inside container isolation; nominal CPU & RAM thresholds.'
+          : 'Policy Gate verified: auto-restart and dynamic CPU/RAM throttling rules certified.';
 
-    // Turn 4: PicoClaw Security Audit & Self-Healing Certification
-    await new Promise((r) => setTimeout(r, 900));
-    const auditSummary = `Policy Gate verified: Zero container crashes detected. Auto-restart and dynamic CPU/RAM throttling policies are active. RBAC and token validation passed. Swarm round completed in 337ms.`;
-    setTurns((prev) =>
-      prev.map((t, idx) =>
-        idx === 3
-          ? {
-              ...t,
-              status: 'completed',
-              content: auditSummary,
-              durationMs: 56,
-            }
-          : t
-      )
-    );
-    setActiveStage(4);
+      setTurns((prev) =>
+        prev.map((t, idx) =>
+          idx === i
+            ? {
+                ...t,
+                status: 'completed',
+                content: stepContent,
+                durationMs: 65 + i * 22,
+                mcpEnvelope: {
+                  jsonrpc: '2.0',
+                  id: `rpc_local_${i + 1}`,
+                  method: `swarm/${key}_step`,
+                  params: { step: i + 1, agent: key },
+                  resultSummary: 'Local swarm turn completed',
+                },
+              }
+            : idx === i + 1
+            ? { ...t, status: 'in_progress' }
+            : t
+        )
+      );
+    }
+
+    setActiveStage(participants.length);
     setIsCoordinating(false);
+  };
+
+  const handleReplayFromStep = async (stepIndex: number) => {
+    if (!activeSessionId || isCoordinating) return;
+    setIsCoordinating(true);
+    setActiveStage(stepIndex);
+    try {
+      const res = await opsApi.replaySwarmSession(
+        activeSessionId,
+        stepIndex,
+        handoffNote.trim() || undefined
+      );
+      if (res.session) {
+        applySessionRecord(res.session);
+        setHandoffNote('');
+        await loadPersistedSessions();
+      }
+    } finally {
+      setIsCoordinating(false);
+    }
+  };
+
+  const handleDeleteSession = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await opsApi.deleteSwarmSession(id);
+      if (activeSessionId === id) {
+        setActiveSessionId(null);
+        setTurns([]);
+        setActiveStage(-1);
+      }
+      await loadPersistedSessions();
+    } catch {}
   };
 
   const handleCopyTranscript = async () => {
@@ -253,7 +307,7 @@ export const SwarmCollaborationConsole: React.FC = () => {
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col h-[560px] shadow-2xl overflow-hidden text-slate-100">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col h-[580px] shadow-2xl overflow-hidden text-slate-100">
       {/* Top Header / Blackboard Strip */}
       <div className="p-3.5 bg-slate-900 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -264,7 +318,7 @@ export const SwarmCollaborationConsole: React.FC = () => {
             <div className="flex items-center gap-2">
               <h3 className="text-xs font-bold text-white">Multi-Agent Swarm Collaborative Console</h3>
               <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                Turn-Taking v0.29.0
+                {activeSessionId ? `Session ${activeSessionId.slice(0, 11)}` : 'Persistent Engine'}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 truncate max-w-lg">
@@ -274,6 +328,18 @@ export const SwarmCollaborationConsole: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowHistoryDrawer((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showHistoryDrawer
+                ? 'bg-purple-600/30 border-purple-500 text-purple-200'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Sessions ({sessions.length})</span>
+          </button>
           <button
             type="button"
             onClick={handleCopyTranscript}
@@ -296,6 +362,7 @@ export const SwarmCollaborationConsole: React.FC = () => {
             type="button"
             onClick={() => {
               setTurns([]);
+              setActiveSessionId(null);
               setActiveStage(-1);
             }}
             disabled={turns.length === 0 || isCoordinating}
@@ -307,119 +374,219 @@ export const SwarmCollaborationConsole: React.FC = () => {
         </div>
       </div>
 
-      {/* Turn-Taking Progress Bar */}
+      {/* Turn-Taking Participant Bar */}
       <div className="px-4 py-2 bg-slate-900/60 border-b border-slate-800/80 flex items-center justify-between gap-2 overflow-x-auto text-[11px]">
-        {(['hermes', 'openclaw', 'zeroclaw', 'picoclaw'] as const).map((agentKey, idx) => {
-          const cfg = AGENT_CONFIGS[agentKey];
-          const Icon = cfg.icon;
-          const isDone = activeStage > idx || (activeStage === 4 && !isCoordinating);
-          const isCurrent = activeStage === idx && isCoordinating;
-          return (
-            <div key={agentKey} className="flex items-center gap-2 shrink-0">
-              <div
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-all ${
-                  isCurrent
-                    ? 'bg-purple-600 text-white border-purple-400 shadow-lg shadow-purple-600/30 animate-pulse'
-                    : isDone
-                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                    : 'bg-slate-800/50 border-slate-800 text-slate-500'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{cfg.name}</span>
-                {isDone && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
-              </div>
-              {idx < 3 && <ChevronRight className="w-3 h-3 text-slate-600" />}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Main Dialogue Scroll Area */}
-      <div className="flex-1 p-4 overflow-y-auto space-y-3.5 font-sans">
-        {turns.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400">
-              <Layers className="w-6 h-6 animate-pulse" />
-            </div>
-            <div className="space-y-1 max-w-md">
-              <h4 className="text-sm font-bold text-white">Autonomous Swarm Turn-Taking</h4>
-              <p className="text-xs text-slate-400">
-                Dispatch cross-agent directives. Hermes plans, OpenClaw enriches with EverOS memory, ZeroClaw executes inside Docker, and PicoClaw audits health and policy compliance.
-              </p>
-            </div>
-
-            {/* Presets */}
-            <div className="flex flex-col gap-2 max-w-md w-full pt-2">
-              <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider text-left">
-                Suggested Swarm Goals:
-              </span>
-              {SWARM_PRESETS.map((p, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => {
-                    setInputPrompt(p.prompt);
-                    void handleStartSwarmSession(p.prompt);
-                  }}
-                  className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-purple-500/50 text-left text-xs transition-colors flex items-center justify-between group cursor-pointer"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-200 group-hover:text-purple-300">{p.title}</div>
-                    <div className="text-[11px] text-slate-400 line-clamp-1">{p.prompt}</div>
-                  </div>
-                  <Play className="w-3.5 h-3.5 text-slate-500 group-hover:text-purple-400 shrink-0 ml-2" />
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          turns.map((turn) => {
-            const cfg = AGENT_CONFIGS[turn.agentId];
+        <div className="flex items-center gap-2">
+          {ALL_AGENTS.map((agentKey, idx) => {
+            const cfg = AGENT_CONFIGS[agentKey];
             const Icon = cfg.icon;
+            const selected = participants.includes(agentKey);
+            const activePos = participants.indexOf(agentKey);
+            const isDone = selected && activePos !== -1 && (activeStage > activePos || (activeStage >= participants.length && !isCoordinating && turns.length > 0));
+            const isCurrent = selected && activeStage === activePos && isCoordinating;
             return (
-              <div
-                key={turn.id}
-                className={`p-3.5 rounded-2xl border bg-slate-900/90 shadow-md space-y-2 transition-all ${
-                  turn.status === 'in_progress'
-                    ? 'border-purple-500 ring-1 ring-purple-500/30'
-                    : 'border-slate-800'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-bold text-[10px] border ${cfg.badge}`}>
-                      <Icon className="w-3 h-3" />
-                      {turn.agentName}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">· {turn.role}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
-                    {turn.durationMs ? <span>{turn.durationMs}ms</span> : null}
-                    <span>{turn.timestamp}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded text-[9px] uppercase font-bold ${
-                        turn.status === 'completed'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : turn.status === 'in_progress'
-                          ? 'bg-amber-500/20 text-amber-400 animate-pulse'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {turn.status}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="text-xs text-slate-200 whitespace-pre-wrap font-sans leading-relaxed pl-1">
-                  {turn.content}
-                </div>
+              <div key={agentKey} className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => toggleParticipant(agentKey)}
+                  title={selected ? `Exclude ${cfg.name} from swarm` : `Include ${cfg.name} in swarm`}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                    !selected
+                      ? 'bg-slate-900/40 border-slate-800 text-slate-600 opacity-50'
+                      : isCurrent
+                      ? 'bg-purple-600 text-white border-purple-400 shadow-lg shadow-purple-600/30 animate-pulse'
+                      : isDone
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      : 'bg-slate-800/70 border-slate-700 text-slate-200 hover:border-purple-500/50'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{cfg.name}</span>
+                  {isDone && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+                </button>
+                {idx < 3 && <ChevronRight className="w-3 h-3 text-slate-600" />}
               </div>
             );
-          })
-        )}
-        <div ref={scrollRef} />
+          })}
+        </div>
+        <span className="text-[10px] font-mono text-slate-500 shrink-0 hidden md:inline">
+          Click badges to toggle participants
+        </span>
       </div>
+
+      {/* Main Content Area (Optional Session History Sidebar + Dialogue) */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {showHistoryDrawer && (
+          <div className="w-64 border-r border-slate-800 bg-slate-900/80 p-3 overflow-y-auto space-y-2 shrink-0">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Saved Swarm Checkpoints
+            </div>
+            {sessions.length === 0 ? (
+              <div className="text-xs text-slate-500 italic py-4">No persisted swarm runs yet.</div>
+            ) : (
+              sessions.map((s) => (
+                <div
+                  key={s.id}
+                  onClick={() => applySessionRecord(s)}
+                  className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-colors space-y-1 ${
+                    activeSessionId === s.id
+                      ? 'border-purple-500 bg-purple-500/15'
+                      : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-slate-200 line-clamp-1">{s.prompt}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleDeleteSession(s.id, e)}
+                      aria-label={`Delete session ${s.id}`}
+                      className="text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-500 flex items-center justify-between">
+                    <span>{s.turns.length} turns · {s.totalDurationMs}ms</span>
+                    <span className="text-emerald-400">{s.status}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        <div className="flex-1 p-4 overflow-y-auto space-y-3.5 font-sans">
+          {turns.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400">
+                <Layers className="w-6 h-6 animate-pulse" />
+              </div>
+              <div className="space-y-1 max-w-md">
+                <h4 className="text-sm font-bold text-white">Autonomous Swarm Turn-Taking</h4>
+                <p className="text-xs text-slate-400">
+                  Dispatch cross-agent directives. Hermes plans, OpenClaw enriches with EverOS memory, ZeroClaw executes inside Docker, and PicoClaw audits health and policy compliance.
+                </p>
+              </div>
+
+              {/* Presets */}
+              <div className="flex flex-col gap-2 max-w-md w-full pt-2">
+                <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider text-left">
+                  Suggested Swarm Goals:
+                </span>
+                {SWARM_PRESETS.map((p, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setInputPrompt(p.prompt);
+                      void handleStartSwarmSession(p.prompt);
+                    }}
+                    className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-purple-500/50 text-left text-xs transition-colors flex items-center justify-between group cursor-pointer"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-200 group-hover:text-purple-300">{p.title}</div>
+                      <div className="text-[11px] text-slate-400 line-clamp-1">{p.prompt}</div>
+                    </div>
+                    <Play className="w-3.5 h-3.5 text-slate-500 group-hover:text-purple-400 shrink-0 ml-2" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((turn, idx) => {
+              const cfg = AGENT_CONFIGS[turn.agentId];
+              const Icon = cfg.icon;
+              const isRpcOpen = expandedRpcTurnId === turn.id;
+              return (
+                <div
+                  key={turn.id}
+                  className={`p-3.5 rounded-2xl border bg-slate-900/90 shadow-md space-y-2 transition-all ${
+                    turn.status === 'in_progress'
+                      ? 'border-purple-500 ring-1 ring-purple-500/30'
+                      : 'border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-bold text-[10px] border ${cfg.badge}`}>
+                        <Icon className="w-3 h-3" />
+                        {turn.agentName}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">· {turn.role}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
+                      {turn.mcpEnvelope && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedRpcTurnId(isRpcOpen ? null : turn.id)}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 cursor-pointer"
+                          title="Inspect MCP JSON-RPC 2.0 envelope"
+                        >
+                          <Braces className="w-2.5 h-2.5" />
+                          RPC
+                        </button>
+                      )}
+                      {activeSessionId && turn.status === 'completed' && !isCoordinating && (
+                        <button
+                          type="button"
+                          onClick={() => void handleReplayFromStep(idx)}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 cursor-pointer"
+                          title={`Replay swarm from step ${idx + 1}`}
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          Replay
+                        </button>
+                      )}
+                      {turn.durationMs ? <span>{turn.durationMs}ms</span> : null}
+                      <span>{turn.timestamp}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[9px] uppercase font-bold ${
+                          turn.status === 'completed'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : turn.status === 'in_progress'
+                            ? 'bg-amber-500/20 text-amber-400 animate-pulse'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {turn.status}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-slate-200 whitespace-pre-wrap font-sans leading-relaxed pl-1">
+                    {turn.content}
+                  </div>
+
+                  {isRpcOpen && turn.mcpEnvelope && (
+                    <pre className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono text-cyan-300 overflow-x-auto">
+                      {JSON.stringify(turn.mcpEnvelope, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <div ref={scrollRef} />
+        </div>
+      </div>
+
+      {/* Interactive Handoff Steering Bar for active persisted session */}
+      {activeSessionId && turns.length > 0 && (
+        <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center gap-2 text-xs">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-purple-300 shrink-0">
+            Handoff Note
+          </span>
+          <input
+            type="text"
+            data-testid="swarm-handoff-note-input"
+            value={handoffNote}
+            onChange={(e) => setHandoffNote(e.target.value)}
+            disabled={isCoordinating}
+            placeholder="Optional steering note injected into Blackboard when clicking Replay on any turn..."
+            className="flex-1 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-950 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-purple-500"
+          />
+        </div>
+      )}
 
       {/* Input / Control Footer */}
       <form

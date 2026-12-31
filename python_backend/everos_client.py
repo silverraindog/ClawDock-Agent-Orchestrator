@@ -265,6 +265,10 @@ def subscribe_everos_gateway_logs(listener: Callable[[Dict[str, Any]], None]) ->
     return _unsub
 
 
+def get_everos_gateway_stream_subscriber_count() -> int:
+    return len(_gateway_log_listeners)
+
+
 async def call_everos_http(
     url: str,
     method: str = "GET",
@@ -272,9 +276,10 @@ async def call_everos_http(
     timeout_sec: float = 4.0,
     operation: Optional[str] = None,
     skip_gateway_log: bool = False,
+    extra_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     started = time.monotonic()
-    headers = {"Accept": "application/json"}
+    headers: Dict[str, str] = {**(extra_headers or {}), "Accept": "application/json"}
     try:
         endpoint_path = urlsplit(url).path or "/"
     except Exception:

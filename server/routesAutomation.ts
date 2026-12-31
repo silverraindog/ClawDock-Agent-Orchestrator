@@ -13,6 +13,7 @@ import type { createWebhooksStore } from './webhooksStore';
 import type { createMetricsStore, MetricsRange } from './metricsStore';
 import type { createPipelinesStore, PipelineLiveExecutors } from './pipelinesStore';
 import type { createDashboardLayoutStore } from './dashboardPresetsStore';
+import { createSwarmStore, type SwarmExecutionHooks } from './swarmStore';
 import { createRbacStore, defaultRbacStore } from './rbacStore';
 import {
   createTelemetryThresholdsStore,
@@ -34,6 +35,8 @@ export interface AutomationRouterDeps {
   rbacStore?: ReturnType<typeof createRbacStore>;
   auditStore?: ReturnType<typeof createAuditStore>;
   telemetryThresholdsStore?: ReturnType<typeof createTelemetryThresholdsStore>;
+  swarmStore?: ReturnType<typeof createSwarmStore>;
+  swarmHooks?: SwarmExecutionHooks;
 }
 
 export function createAutomationRouter(deps: AutomationRouterDeps) {
@@ -41,6 +44,7 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
   const rbacStore = deps.rbacStore ?? defaultRbacStore;
   const auditStore = deps.auditStore ?? defaultAuditStore;
   const telemetryThresholdsStore = deps.telemetryThresholdsStore ?? defaultTelemetryThresholdsStore;
+  const swarmStore = deps.swarmStore ?? createSwarmStore();
 
   // ==========================
   // Statistical Anomaly Detection
@@ -245,6 +249,100 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
     const result = await deps.pipelinesStore.runLive(req.params.id, inputText, deps.pipelineExecutors);
     if (!result.ok) return res.status(400).json({ success: false, error: result.error });
     res.json({ success: true, ...result });
+  });
+
+  router.post('/api/pipelines/:id/webhook', async (req, res) => {
+    const pipe = deps.pipelinesStore.list('all').find((p) => p.id === req.params.id);
+    if (!pipe) return res.status(404).json({ success: false, error: 'Pipeline not found.' });
+    const providedToken = String(
+      req.headers['x-clawdock-webhook-token'] || req.query.token || req.body?.token || ''
+    ).trim();
+    if (pipe.webhookToken && providedToken && providedToken !== pipe.webhookToken) {
+      return res.status(401).json({ success: false, error: 'Invalid pipeline webhook token.' });
+    }
+    const payloadText = typeof req.body?.payload === 'string'
+      ? req.body.payload
+      : JSON.stringify(req.body || {}).slice(0, 400);
+    const result = await deps.pipelinesStore.runLive(pipe.id, `Webhook: ${payloadText}`, deps.pipelineExecutors);
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    auditStore.append({
+      action: 'pipeline.webhook_trigger',
+      category: 'system',
+      target: pipe.id,
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Webhook triggered pipeline "${pipe.name}" (${result.steps.length} steps)`,
+      tenantId: pipe.tenantId || 'default',
+    });
+    res.json({ success: true, ...result });
+  });
+
+  // ==========================
+  // Persistent Multi-Agent Swarm Sessions
+  // ==========================
+  router.get('/api/swarm/sessions', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string'
+      ? req.query.tenantId
+      : rbacStore.getSessionFromRequest(req)?.activeTenantId;
+    res.json({ success: true, sessions: swarmStore.list(tenantId) });
+  });
+
+  router.post('/api/swarm/sessions', rbacStore.requirePermission('config:write'), async (req, res) => {
+    const sess = rbacStore.getSessionFromRequest(req);
+    const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : (sess?.activeTenantId || 'default');
+    const result = await swarmStore.createAndRun(
+      {
+        prompt: String(req.body?.prompt || ''),
+        participants: Array.isArray(req.body?.participants) ? req.body.participants : undefined,
+        tenantId,
+      },
+      deps.swarmHooks
+    );
+    if (!result.ok && 'error' in result) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    if (result.ok) {
+      auditStore.append({
+        action: 'swarm.session_run',
+        category: 'system',
+        target: result.session.id,
+        outcome: result.session.status === 'completed' ? 'success' : 'error',
+        status: 201,
+        requestId: getRequestId(req),
+        summary: `Swarm session "${result.session.prompt.slice(0, 60)}" ran across ${result.session.turns.length} turns`,
+        tenantId,
+      });
+      return res.status(201).json({ success: true, session: result.session });
+    }
+  });
+
+  router.post('/api/swarm/sessions/:id/replay', rbacStore.requirePermission('config:write'), async (req, res) => {
+    const fromStep = typeof req.body?.fromStep === 'number' ? req.body.fromStep : 0;
+    const handoffNote = typeof req.body?.handoffNote === 'string' ? req.body.handoffNote : undefined;
+    const result = await swarmStore.replayFromCheckpoint(req.params.id, fromStep, deps.swarmHooks, handoffNote);
+    if (!result.ok && 'error' in result) {
+      return res.status(404).json({ success: false, error: result.error });
+    }
+    if (result.ok) {
+      auditStore.append({
+        action: 'swarm.session_replay',
+        category: 'system',
+        target: result.session.id,
+        outcome: result.session.status === 'completed' ? 'success' : 'error',
+        status: 200,
+        requestId: getRequestId(req),
+        summary: `Replayed swarm session ${result.session.id} from step ${fromStep + 1}${handoffNote ? ' with handoff note' : ''}`,
+        tenantId: result.session.tenantId || 'default',
+      });
+      return res.json({ success: true, session: result.session });
+    }
+  });
+
+  router.delete('/api/swarm/sessions/:id', rbacStore.requirePermission('config:write'), (req, res) => {
+    const deleted = swarmStore.remove(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Swarm session not found.' });
+    res.json({ success: true });
   });
 
   // ==========================

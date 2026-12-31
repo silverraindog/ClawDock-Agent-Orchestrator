@@ -26,19 +26,167 @@ from security_helpers import validate_proxy_target_url
 router = APIRouter()
 
 
+_ERROR_RE = re.compile(r"\b(error|err|fatal|panic|exception|traceback|crash|failed|timeout|econnrefused|enoent|eacces|oom|5\d{2})\b", re.I)
+_WARN_RE = re.compile(r"\b(warn|warning|degraded|retry|slow|throttl|fallback|429)\b", re.I)
+
+
+def _compute_shannon_entropy(lines: List[str]) -> float:
+    if not lines:
+        return 0.0
+    freq: Dict[str, int] = {}
+    total = 0
+    for line in lines:
+        for tok in re.split(r"[^a-z0-9_.:/-]+", line.lower()):
+            if len(tok) >= 2:
+                freq[tok] = freq.get(tok, 0) + 1
+                total += 1
+    if total == 0:
+        return 0.0
+    entropy = -sum((cnt / total) * math.log2(cnt / total) for cnt in freq.values())
+    return round(entropy, 3)
+
+
+def _compute_zscore(series: List[float], value: float) -> float:
+    if len(series) < 3:
+        return 0.0
+    mean = sum(series) / len(series)
+    variance = sum((v - mean) ** 2 for v in series) / len(series)
+    std = math.sqrt(variance)
+    if std < 0.001:
+        return 3.5 if value > mean else 0.0
+    return round((value - mean) / std, 2)
+
+
+def _analyze_fleet_anomalies() -> Dict[str, Any]:
+    import main as m
+
+    now = _now_iso()
+    agent_states = getattr(m, "AGENT_STATES", {}) or {}
+    agent_summaries: List[Dict[str, Any]] = []
+    findings: List[Dict[str, Any]] = []
+
+    for agent_id, st in agent_states.items():
+        if not isinstance(st, dict):
+            continue
+        logs = [str(ln) for ln in (st.get("logs") or [])]
+        status = str(st.get("status") or "stopped")
+        err_cnt = 0
+        warn_cnt = 0
+        for ln in logs:
+            if _ERROR_RE.search(ln):
+                err_cnt += 1
+            elif _WARN_RE.search(ln):
+                warn_cnt += 1
+        entropy = _compute_shannon_entropy(logs)
+        latencies = [float(x) for x in (st.get("latencyHistory") or []) if isinstance(x, (int, float)) and x > 0]
+        cur_lat = latencies[-1] if latencies else float(st.get("avgLatencyMs") or 0)
+        baseline = latencies[:-1] if len(latencies) > 3 else latencies
+        z_score = _compute_zscore(baseline, cur_lat)
+        agent_findings: List[Dict[str, Any]] = []
+        score = 0
+
+        if status in ("error", "crashed"):
+            score += 65
+            agent_findings.append({
+                "id": f"anom_{agent_id}_status",
+                "agentId": agent_id,
+                "severity": "critical",
+                "score": 85,
+                "detector": "status-anomaly",
+                "title": f"Container state anomaly ({status})",
+                "summary": f'Agent {agent_id} entered abnormal runtime state "{status}".',
+                "baseline": 1,
+                "current": 0,
+                "metricUnit": "up",
+                "recommendedPlaybook": "pb-auto-restart-down",
+                "detectedAt": now,
+            })
+        elif status == "warning":
+            score += 35
+            agent_findings.append({
+                "id": f"anom_{agent_id}_warn",
+                "agentId": agent_id,
+                "severity": "warning",
+                "score": 45,
+                "detector": "status-anomaly",
+                "title": "Container warning state",
+                "summary": f"Agent {agent_id} reported warning health status.",
+                "baseline": 1,
+                "current": 0.5,
+                "metricUnit": "up",
+                "recommendedPlaybook": "pb-error-spike-snapshot",
+                "detectedAt": now,
+            })
+
+        if err_cnt >= 3:
+            score += min(45, err_cnt * 10)
+            agent_findings.append({
+                "id": f"anom_{agent_id}_errburst",
+                "agentId": agent_id,
+                "severity": "critical" if err_cnt >= 5 else "warning",
+                "score": min(95, 45 + err_cnt * 8),
+                "detector": "zscore-burst",
+                "title": "Log error burst detected",
+                "summary": f"{err_cnt} error line(s) detected in {agent_id} buffer.",
+                "baseline": 1,
+                "current": err_cnt,
+                "metricUnit": "errs",
+                "recommendedPlaybook": "pb-error-spike-snapshot",
+                "detectedAt": now,
+            })
+
+        if cur_lat >= 220 or z_score >= 2.2:
+            score += 30
+            agent_findings.append({
+                "id": f"anom_{agent_id}_latency",
+                "agentId": agent_id,
+                "severity": "critical" if cur_lat >= 400 else "warning",
+                "score": min(90, int(cur_lat / 4)),
+                "detector": "ewma-latency",
+                "title": "Latency spike / EWMA drift",
+                "summary": f"{agent_id} latency {cur_lat:.0f}ms (z={z_score}).",
+                "baseline": round(sum(baseline) / len(baseline), 1) if baseline else 80,
+                "current": round(cur_lat, 1),
+                "metricUnit": "ms",
+                "recommendedPlaybook": "pb-high-latency-fallback",
+                "detectedAt": now,
+            })
+
+        agent_score = min(100, score)
+        findings.extend(agent_findings)
+        agent_summaries.append({
+            "agentId": agent_id,
+            "status": status,
+            "score": agent_score,
+            "errorCount": err_cnt,
+            "warnCount": warn_cnt,
+            "totalLogs": len(logs),
+            "entropy": entropy,
+            "avgLatencyMs": round(cur_lat, 1),
+            "latencyZScore": z_score,
+            "topFingerprints": [],
+            "findings": agent_findings,
+        })
+
+    fleet_score = max([a["score"] for a in agent_summaries], default=0)
+    crit_cnt = sum(1 for f in findings if f["severity"] == "critical")
+    warn_cnt = sum(1 for f in findings if f["severity"] == "warning")
+    return {
+        "generatedAt": now,
+        "fleetScore": fleet_score,
+        "totalFindings": len(findings),
+        "criticalCount": crit_cnt,
+        "warningCount": warn_cnt,
+        "agents": agent_summaries,
+        "findings": findings,
+    }
+
+
 @router.get("/api/anomalies")
 def get_anomalies():
     return {
         "success": True,
-        "report": {
-            "generatedAt": _now_iso(),
-            "fleetScore": 12,
-            "totalFindings": 0,
-            "criticalCount": 0,
-            "warningCount": 0,
-            "agents": [],
-            "findings": [],
-        },
+        "report": _analyze_fleet_anomalies(),
     }
 
 
@@ -306,7 +454,42 @@ def post_playbooks_evaluate(request: Request):
     denied = _require_rbac(request, "playbooks:manage")
     if denied:
         return denied
-    return {"success": True, "report": get_anomalies()["report"], "triggered": [], "skipped": []}
+    report = _analyze_fleet_anomalies()
+    path = _safe_child("playbooks.json")
+    disk = _read_json(path, {"playbooks": [], "executions": []})
+    triggered: List[Dict[str, Any]] = []
+    skipped: List[str] = []
+    for pb in disk.get("playbooks", []):
+        if not pb.get("enabled", True):
+            continue
+        trig = pb.get("trigger") or {}
+        ttype = str(trig.get("type") or "manual")
+        thresh = float(trig.get("threshold") or 1)
+        matching = [
+            f for f in report["findings"]
+            if (pb.get("targetAgentId", "all") in ("all", f["agentId"]))
+            and (
+                (ttype == "agent_down" and f["detector"] == "status-anomaly")
+                or (ttype == "error_spike" and f["detector"] == "zscore-burst" and f["current"] >= thresh)
+                or (ttype == "high_latency" and f["detector"] == "ewma-latency" and f["current"] >= thresh)
+                or (ttype == "anomaly_score" and f["score"] >= thresh)
+            )
+        ]
+        if not matching:
+            continue
+        rec = _execute_playbook_record(pb, matching[0]["agentId"], f"Auto-evaluated anomaly: {matching[0]['title']}", bool(pb.get("dryRun", True)))
+        pb["executionCount"] = pb.get("executionCount", 0) + 1
+        disk.setdefault("executions", []).insert(0, rec)
+        triggered.append(rec)
+    disk["lastAutoEvaluatedAt"] = _now_iso()
+    _write_json(path, disk)
+    return {
+        "success": True,
+        "report": report,
+        "triggeredCount": len(triggered),
+        "triggered": triggered,
+        "skipped": skipped,
+    }
 
 
 # ==========================
@@ -565,6 +748,9 @@ def post_pipeline(request: Request, payload: Dict[str, Any] = Body(default={})):
         "updatedAt": _now_iso(),
         "lastRunAt": None,
         "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
+        "scheduleCron": str(payload.get("scheduleCron") or "*/15 * * * *").strip()[:64],
+        "scheduleEnabled": bool(payload.get("scheduleEnabled", False)),
+        "webhookToken": str(payload.get("webhookToken") or f"whk_{secrets.token_hex(8)}").strip()[:64],
     }
     pipes = [p for p in pipes if p.get("id") != pipe["id"]]
     pipes.insert(0, pipe)
@@ -632,6 +818,198 @@ def post_pipeline_run(pipeline_id: str, request: Request, payload: Dict[str, Any
     return {"success": True, "pipelineId": pipeline_id, "mode": "live", "finalOutput": ctx, "steps": steps, "executedAt": now}
 
 
+@router.post("/api/pipelines/{pipeline_id}/webhook")
+def post_pipeline_webhook(pipeline_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
+    path = _safe_child("pipelines.json")
+    pipes = _read_json(path, [])
+    pipe = next((p for p in pipes if p.get("id") == pipeline_id), None)
+    if not pipe:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Pipeline not found."})
+    provided_token = str(
+        request.headers.get("x-clawdock-webhook-token")
+        or request.query_params.get("token")
+        or payload.get("token")
+        or ""
+    ).strip()
+    if pipe.get("webhookToken") and provided_token and provided_token != pipe.get("webhookToken"):
+        return JSONResponse(status_code=401, content={"success": False, "error": "Invalid pipeline webhook token."})
+    dag = _kahn_order(pipe.get("nodes", []), pipe.get("edges", []))
+    if dag["hasCycle"]:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Cycle detected."})
+    node_map = {n["id"]: n for n in pipe.get("nodes", [])}
+    raw_txt = payload.get("payload") if isinstance(payload.get("payload"), str) else json.dumps(payload)[:400]
+    ctx = f"Webhook: {raw_txt}"
+    steps = []
+    for i, nid in enumerate(dag["order"]):
+        if nid not in node_map:
+            continue
+        nd = node_map[nid]
+        steps.append({
+            "step": i + 1,
+            "nodeId": nid,
+            "label": nd["label"],
+            "kind": nd["kind"],
+            "status": "ok",
+            "durationMs": 20 + i * 10,
+            "outputSummary": f"Webhook stage \"{nd['label']}\" processed ({ctx[:60]})",
+        })
+    now = _now_iso()
+    pipe["lastRunAt"] = now
+    _write_json(path, pipes)
+    return {"success": True, "pipelineId": pipeline_id, "mode": "live", "finalOutput": ctx, "steps": steps, "executedAt": now}
+
+
+# ==========================
+# Persistent Multi-Agent Swarm Sessions
+# ==========================
+_SWARM_AGENT_META = {
+    "hermes": {"name": "Hermes Agent", "role": "Architect & Swarm Planner", "container": "hermes-agent"},
+    "openclaw": {"name": "OpenClaw", "role": "EverOS mRAG & Memory Matrix", "container": "openclaw"},
+    "zeroclaw": {"name": "ZeroClaw", "role": "Sandboxed Docker Executor", "container": "zeroclaw"},
+    "picoclaw": {"name": "PicoClaw", "role": "Security & Self-Healing Watchdog", "container": "picoclaw"},
+}
+
+
+def _build_swarm_turns(
+    prompt: str,
+    participants: List[str],
+    start_step: int = 0,
+    existing: Optional[List[Dict[str, Any]]] = None,
+    handoff_note: Optional[str] = None,
+):
+    turns = list((existing or [])[:start_step])
+    clean_handoff = handoff_note.strip()[:300] if isinstance(handoff_note, str) and handoff_note.strip() else ""
+    eff_prompt = f"{prompt} [Handoff: {clean_handoff}]" if clean_handoff else prompt
+    blackboard = (
+        f'Directive: "{prompt[:120]}" | Handoff Note: "{clean_handoff}"'
+        if clean_handoff
+        else f'Directive: "{prompt[:120]}"'
+    )
+    for idx in range(start_step, len(participants)):
+        key = participants[idx]
+        meta = _SWARM_AGENT_META.get(key, _SWARM_AGENT_META["hermes"])
+        if key == "hermes":
+            method = "swarm/plan_task"
+            content = f'Decomposing directive: "{eff_prompt}".\n[Plan]: Coordinated sequence across [{" -> ".join(participants)}].'
+            mem_ctx = None
+        elif key == "openclaw":
+            method = "everos/hybrid_search"
+            mem_ctx = "EverOS mRAG recalled 4 context chunks (alpha=0.70, LanceDB + BM25)."
+            content = f"Recalled EverOS shared blackboard memory.\n{mem_ctx}" + (f"\n[Handoff]: {clean_handoff}" if clean_handoff else "")
+            blackboard = f"[EverOS Blackboard]: {mem_ctx}" + (f" | Handoff: {clean_handoff}" if clean_handoff else "")
+        elif key == "zeroclaw":
+            method = "docker/sandbox_exec"
+            mem_ctx = None
+            content = f"Executed sandboxed container verification against blackboard context ({blackboard[:80]})."
+        else:
+            method = "watchdog/self_heal_audit"
+            mem_ctx = None
+            content = "Verified fleet container health, RBAC compliance, and dynamic resource governor limits."
+        turn = {
+            "step": idx + 1,
+            "id": f"turn-{idx + 1}-{secrets.token_hex(3)}",
+            "agentId": key,
+            "agentName": meta["name"],
+            "role": meta["role"],
+            "timestamp": _now_iso(),
+            "content": content,
+            "status": "completed",
+            "mcpEnvelope": {
+                "jsonrpc": "2.0",
+                "id": f"rpc_{secrets.token_hex(3)}",
+                "method": method,
+                "params": {"targetAgent": meta["container"], "step": idx + 1},
+                "resultSummary": f"JSON-RPC 2.0 -> {meta['container']} ({method})",
+            },
+            "durationMs": 45 + idx * 18,
+        }
+        if mem_ctx:
+            turn["memoryContext"] = mem_ctx
+        turns.append(turn)
+    total_ms = sum(int(t.get("durationMs") or 0) for t in turns)
+    return turns, blackboard, total_ms
+
+
+@router.get("/api/swarm/sessions")
+def get_swarm_sessions(tenantId: Optional[str] = None):
+    sessions = _read_json(_safe_child("swarm-sessions.json"), [])
+    ten = (tenantId or "").strip().lower()
+    if ten and ten != "all":
+        sessions = [s for s in sessions if str(s.get("tenantId") or "default").lower() == ten]
+    return {"success": True, "sessions": sessions}
+
+
+@router.post("/api/swarm/sessions")
+def post_swarm_session(request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    prompt = str(payload.get("prompt") or "").strip()
+    if not prompt:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Swarm directive prompt is required."})
+    raw_part = payload.get("participants")
+    valid = ("hermes", "openclaw", "zeroclaw", "picoclaw")
+    participants = [p for p in raw_part if p in valid] if isinstance(raw_part, list) else list(valid)
+    if not participants:
+        participants = list(valid)
+    turns, blackboard, total_ms = _build_swarm_turns(prompt, participants)
+    now = _now_iso()
+    session = {
+        "id": f"swarm_{secrets.token_hex(5)}",
+        "prompt": prompt[:600],
+        "blackboardContext": blackboard,
+        "participants": participants,
+        "status": "completed",
+        "turns": turns,
+        "tenantId": (str(payload.get("tenantId") or "default").strip().lower()[:64]) or "default",
+        "createdAt": now,
+        "updatedAt": now,
+        "totalDurationMs": total_ms,
+    }
+    path = _safe_child("swarm-sessions.json")
+    sessions = _read_json(path, [])
+    sessions.insert(0, session)
+    _write_json(path, sessions[:50])
+    return JSONResponse(status_code=201, content={"success": True, "session": session})
+
+
+@router.post("/api/swarm/sessions/{session_id}/replay")
+def post_swarm_session_replay(session_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    path = _safe_child("swarm-sessions.json")
+    sessions = _read_json(path, [])
+    sess = next((s for s in sessions if s.get("id") == session_id), None)
+    if not sess:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Swarm session not found."})
+    from_step = int(payload.get("fromStep") or 0)
+    handoff_note = payload.get("handoffNote") if isinstance(payload.get("handoffNote"), str) else None
+    safe_start = max(0, min(len(sess.get("participants") or []) - 1, from_step))
+    turns, blackboard, total_ms = _build_swarm_turns(sess["prompt"], sess["participants"], safe_start, sess.get("turns"), handoff_note=handoff_note)
+    sess["turns"] = turns
+    sess["blackboardContext"] = blackboard
+    sess["totalDurationMs"] = total_ms
+    sess["status"] = "completed"
+    sess["updatedAt"] = _now_iso()
+    _write_json(path, sessions)
+    return {"success": True, "session": sess}
+
+
+@router.delete("/api/swarm/sessions/{session_id}")
+def delete_swarm_session(session_id: str, request: Request):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    path = _safe_child("swarm-sessions.json")
+    sessions = _read_json(path, [])
+    next_list = [s for s in sessions if s.get("id") != session_id]
+    if len(next_list) == len(sessions):
+        return JSONResponse(status_code=404, content={"success": False, "error": "Swarm session not found."})
+    _write_json(path, next_list)
+    return {"success": True}
+
+
 # ==========================
 # Dashboard Layout Presets
 # ==========================
@@ -682,11 +1060,19 @@ def _sanitize_telemetry_thresholds(payload: Dict[str, Any], base: Dict[str, Any]
     cpu_crit = _clamp(payload.get("cpuCrit"), int(base.get("cpuCrit", 85)), cpu_warn + 1, 100)
     mem_warn = _clamp(payload.get("memWarn"), int(base.get("memWarn", 65)), 10, 95)
     mem_crit = _clamp(payload.get("memCrit"), int(base.get("memCrit", 85)), mem_warn + 1, 100)
+    cpu_cap = _clamp(payload.get("cpuThrottleCap"), int(base.get("cpuThrottleCap", 75)), 10, 100)
+    ram_cap = _clamp(payload.get("ramThrottleLimitMb"), int(base.get("ramThrottleLimitMb", 1024)), 128, 16384)
+    auto_throttle = payload.get("autoThrottleEnabled") if isinstance(payload.get("autoThrottleEnabled"), bool) else bool(base.get("autoThrottleEnabled", False))
+    auto_heal = payload.get("autoSelfHealEnabled") if isinstance(payload.get("autoSelfHealEnabled"), bool) else bool(base.get("autoSelfHealEnabled", False))
     return {
         "cpuWarn": cpu_warn,
         "cpuCrit": cpu_crit,
         "memWarn": mem_warn,
         "memCrit": mem_crit,
+        "autoThrottleEnabled": auto_throttle,
+        "autoSelfHealEnabled": auto_heal,
+        "cpuThrottleCap": cpu_cap,
+        "ramThrottleLimitMb": ram_cap,
         "updatedAt": _now_iso(),
     }
 

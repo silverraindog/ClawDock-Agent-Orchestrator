@@ -21,9 +21,9 @@ export interface UnifiedDiffSummary {
 }
 
 const SECRET_KEY_VALUE_RE =
-  /^(\s*(?:["']?)(?:api[_-]?key|apikey|bot[_-]?token|access[_-]?token|auth[_-]?token|signing[_-]?secret|app[_-]?token|secret[_-]?key|password|token|authorization)(?:["']?)\s*[:=]\s*)(.+)$/i;
+  /^(\s*(?:export\s+)?(?:["']?)[A-Za-z0-9_-]*(?:api[_-]?key|apikey|bot[_-]?token|access[_-]?token|auth[_-]?token|bearer[_-]?token|signing[_-]?secret|app[_-]?token|secret[_-]?key|password|passwd|secret|token|authorization)(?:["']?)\s*[:=]\s*)(.+)$/i;
 const BEARER_OR_TOKEN_RE =
-  /\b(sk-(?:or-|ant-|proj-)?[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9]{10,}|xox[baop]-[A-Za-z0-9-]{10,}|[MN][A-Za-z\d_-]{20,}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{25,}|\d{8,12}:[A-Za-z0-9_-]{30,})\b/g;
+  /\b(sk-(?:or-|ant-|proj-)?[A-Za-z0-9_-]{10,}|evk[-_][A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9]{10,}|xox[baop]-[A-Za-z0-9-]{10,}|[MN][A-Za-z\d_-]{20,}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{25,}|\d{8,12}:[A-Za-z0-9_-]{30,})\b/g;
 
 function isPlaceholderOrEnvRef(rawVal: string): boolean {
   const cleaned = rawVal.trim().replace(/^["']|["'],?$/g, '').trim();

@@ -43,6 +43,7 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
 
   // Anomalies
   const [anomalyReport, setAnomalyReport] = useState<any>(null);
+  const [remediatingFindingId, setRemediatingFindingId] = useState<string | null>(null);
 
   // Playbooks
   const [playbooks, setPlaybooks] = useState<any[]>([]);
@@ -74,6 +75,19 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
   const [newWhSeverity, setNewWhSeverity] = useState<'info' | 'warning' | 'critical'>('warning');
   const [newWhSecretRef, setNewWhSecretRef] = useState('');
 
+  // Watchdog & Telemetry Thresholds
+  const [watchdogPolicy, setWatchdogPolicy] = useState({
+    cpuWarn: 65,
+    cpuCrit: 85,
+    memWarn: 65,
+    memCrit: 85,
+    autoThrottleEnabled: false,
+    autoSelfHealEnabled: false,
+    cpuThrottleCap: 75,
+    ramThrottleLimitMb: 1024,
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
   // Metrics
   const [metricsRange, setMetricsRange] = useState<'15m' | '1h' | '6h' | '24h' | '7d'>('24h');
   const [metricsData, setMetricsData] = useState<any>(null);
@@ -83,12 +97,13 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
   const loadAll = async (range = metricsRange, tenantScope = effectiveTenantId) => {
     setLoading(true);
     try {
-      const [anom, pb, fed, wh, ts] = await Promise.all([
+      const [anom, pb, fed, wh, ts, thresh] = await Promise.all([
         opsApi.anomalies(),
         opsApi.playbooks(tenantScope),
         opsApi.federationNodes(tenantScope),
         opsApi.webhooks(tenantScope),
         opsApi.timeseries(range),
+        opsApi.getTelemetryThresholds(tenantScope).catch(() => ({ thresholds: undefined })),
       ]);
       setAnomalyReport(anom.report || null);
       setPlaybooks(pb.playbooks || []);
@@ -98,10 +113,49 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
       setWebhooks(wh.integrations || []);
       setDeliveries(wh.deliveries || []);
       setMetricsData(ts);
+      if (thresh?.thresholds) {
+        setWatchdogPolicy((prev) => ({
+          ...prev,
+          cpuWarn: Number(thresh.thresholds?.cpuWarn ?? prev.cpuWarn),
+          cpuCrit: Number(thresh.thresholds?.cpuCrit ?? prev.cpuCrit),
+          memWarn: Number(thresh.thresholds?.memWarn ?? prev.memWarn),
+          memCrit: Number(thresh.thresholds?.memCrit ?? prev.memCrit),
+          autoThrottleEnabled: Boolean(thresh.thresholds?.autoThrottleEnabled),
+          autoSelfHealEnabled: Boolean(thresh.thresholds?.autoSelfHealEnabled),
+          cpuThrottleCap: Number(thresh.thresholds?.cpuThrottleCap ?? prev.cpuThrottleCap),
+          ramThrottleLimitMb: Number(thresh.thresholds?.ramThrottleLimitMb ?? prev.ramThrottleLimitMb),
+        }));
+      }
     } catch (err: any) {
       onAddToast?.('error', 'Operations Load Failed', err?.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveWatchdogPolicy = async () => {
+    setSavingPolicy(true);
+    try {
+      const res = await opsApi.saveTelemetryThresholds({
+        ...watchdogPolicy,
+        tenantId: activeTenantId || 'default',
+      });
+      if (res?.thresholds) {
+        setWatchdogPolicy((prev) => ({ ...prev, ...res.thresholds }));
+      }
+      onAddToast?.(
+        'success',
+        'Watchdog Policy Saved',
+        `Auto-Throttle: ${watchdogPolicy.autoThrottleEnabled ? 'ON' : 'OFF'} · Self-Heal: ${watchdogPolicy.autoSelfHealEnabled ? 'ON' : 'OFF'}`
+      );
+    } catch (err: unknown) {
+      onAddToast?.(
+        'error',
+        'Policy Save Failed',
+        err instanceof Error ? err.message : 'Unable to save watchdog policy.'
+      );
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -331,8 +385,40 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">{f.summary}</p>
-                      <div className="text-[10px] font-mono text-slate-500">
-                        Baseline: {f.baseline}{f.metricUnit} → Current: {f.current}{f.metricUnit}
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="text-[10px] font-mono text-slate-500">
+                          Baseline: {f.baseline}{f.metricUnit} → Current: {f.current}{f.metricUnit}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`ops-heal-anomaly-${f.id}`}
+                          disabled={isReadOnly || remediatingFindingId === f.id}
+                          onClick={async () => {
+                            const pbId = String(f.recommendedPlaybook || 'pb-auto-restart-down');
+                            setRemediatingFindingId(f.id);
+                            try {
+                              await opsApi.runPlaybook(pbId, {
+                                targetAgentId: f.agentId,
+                                reason: f.title,
+                                dryRun: false,
+                              });
+                              onAddToast?.('success', 'Playbook Executed', `Executed ${pbId} for ${f.agentId}.`);
+                              await loadAll();
+                            } catch (err: unknown) {
+                              onAddToast?.(
+                                'error',
+                                'Remediation Failed',
+                                err instanceof Error ? err.message : 'Unable to run remediation playbook.'
+                              );
+                            } finally {
+                              setRemediatingFindingId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white cursor-pointer"
+                        >
+                          <Zap className="w-3 h-3" />
+                          <span>{remediatingFindingId === f.id ? 'Healing...' : 'Heal via Playbook'}</span>
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -357,6 +443,141 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Watchdog Auto-Throttling & Self-Healing Policy */}
+          <div className="p-4 rounded-2xl border border-indigo-500/30 bg-white dark:bg-slate-900 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  Live Anomaly Auto-Throttling &amp; Self-Healing Watchdog
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Automatically enforce CPU/RAM cgroup caps or heal unhealthy containers during 30s anomaly scans.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isReadOnly || savingPolicy}
+                onClick={() => void handleSaveWatchdogPolicy()}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white font-semibold cursor-pointer"
+              >
+                {savingPolicy ? 'Saving…' : 'Save Watchdog Policy'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">Auto-Throttle CPU/RAM</div>
+                  <div className="text-[10px] text-slate-500">Apply container cgroup limits on spike</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={isReadOnly}
+                  checked={watchdogPolicy.autoThrottleEnabled}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, autoThrottleEnabled: e.target.checked }))}
+                />
+              </label>
+
+              <label className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">Auto Self-Heal Crashes</div>
+                  <div className="text-[10px] text-slate-500">Restart critical anomaly targets</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={isReadOnly}
+                  checked={watchdogPolicy.autoSelfHealEnabled}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, autoSelfHealEnabled: e.target.checked }))}
+                />
+              </label>
+
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1">
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span className="text-slate-600 dark:text-slate-300">CPU Throttle Cap</span>
+                  <span className="font-bold text-indigo-600 dark:text-indigo-400">{watchdogPolicy.cpuThrottleCap}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={100}
+                  step={5}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.cpuThrottleCap}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, cpuThrottleCap: Number(e.target.value) }))}
+                  className="w-full accent-indigo-600 cursor-pointer"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1">
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span className="text-slate-600 dark:text-slate-300">RAM Throttle Limit</span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{watchdogPolicy.ramThrottleLimitMb} MB</span>
+                </div>
+                <input
+                  type="range"
+                  min={256}
+                  max={8192}
+                  step={128}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.ramThrottleLimitMb}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, ramThrottleLimitMb: Number(e.target.value) }))}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 font-mono text-[11px]">
+              <label className="space-y-1">
+                <span className="text-slate-500 block">CPU Warn (%)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={95}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.cpuWarn}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, cpuWarn: Number(e.target.value) || 65 }))}
+                  className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500 block">CPU Critical (%)</span>
+                <input
+                  type="number"
+                  min={15}
+                  max={100}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.cpuCrit}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, cpuCrit: Number(e.target.value) || 85 }))}
+                  className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500 block">RAM Warn (%)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={95}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.memWarn}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, memWarn: Number(e.target.value) || 65 }))}
+                  className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500 block">RAM Critical (%)</span>
+                <input
+                  type="number"
+                  min={15}
+                  max={100}
+                  disabled={isReadOnly}
+                  value={watchdogPolicy.memCrit}
+                  onChange={(e) => setWatchdogPolicy((p) => ({ ...p, memCrit: Number(e.target.value) || 85 }))}
+                  className="w-full px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </label>
             </div>
           </div>
         </div>

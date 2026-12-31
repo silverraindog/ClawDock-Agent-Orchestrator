@@ -17,6 +17,16 @@ import {
   verifyEverosEndpoints,
 } from './everosClient';
 import {
+  healEverosStdioStreams,
+  inspectEverosStdioAndStreams,
+  probeEverosStdioStreams,
+  rotateEverosAuthAndAlign,
+  verifyEverosAuthAndTokens,
+} from './everosDiagnostics';
+import { defaultAuditStore } from './auditLog';
+import { getRequestId } from './middleware';
+import { validateMcpStdioProbePayload } from './routesMcp';
+import {
   createInitialConfig,
   createInitialMemories,
   createInitialRelationships,
@@ -70,6 +80,7 @@ function resolveInsideRoot(rootDir: string, ...segments: string[]): string {
 
 export interface EverOSRouterOptions {
   dataDir?: string;
+  getAgentStates?: () => Record<string, any>;
 }
 
 function stripUnsafeKeysRecord<T extends Record<string, any>>(input: T): T {
@@ -433,6 +444,127 @@ export function createEverOSRouter(
     return res.json(report);
   });
 
+  const handleVerifyAuth: express.RequestHandler = async (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const overrideUrl = typeof body.serverUrl === 'string' && body.serverUrl.trim() ? body.serverUrl.trim() : undefined;
+    if (overrideUrl) {
+      const check = resolveEverosApiTargets(overrideUrl);
+      if ('error' in check) {
+        return res.status(400).json({
+          success: false,
+          overallStatus: 'failed',
+          error: check.error,
+        });
+      }
+    }
+    const overrideUserId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : undefined;
+    const rawTimeout = Number(body.timeoutMs ?? 2500);
+    const report = await verifyEverosAuthAndTokens({
+      configServerUrl: configStore.serverUrl,
+      overrideServerUrl: overrideUrl,
+      overrideUserId,
+      timeoutMs: rawTimeout,
+    });
+    return res.setHeader('Cache-Control', 'no-store').json(report);
+  };
+
+  router.get('/api/everos/verify-auth', handleVerifyAuth);
+  router.post('/api/everos/verify-auth', handleVerifyAuth);
+
+  router.post('/api/everos/rotate-auth', async (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const out = await rotateEverosAuthAndAlign({
+      configServerUrl: configStore.serverUrl,
+      serverUrl: typeof body.serverUrl === 'string' ? body.serverUrl : undefined,
+      userId: typeof body.userId === 'string' ? body.userId : undefined,
+      apiToken: typeof body.apiToken === 'string' ? body.apiToken : undefined,
+      generateNewToken: typeof body.generateNewToken === 'boolean' ? body.generateNewToken : undefined,
+      alignNamespaces: typeof body.alignNamespaces === 'boolean' ? body.alignNamespaces : undefined,
+      agents: Array.isArray(body.agents) ? body.agents.map((a) => String(a)) : undefined,
+      dryRun: Boolean(body.dryRun),
+      restartContainers: Boolean(body.restartContainers),
+      timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
+    });
+    if (!out.ok && 'error' in out) {
+      return res.status(out.status).json({ success: false, error: out.error });
+    }
+    if (out.ok) {
+      if (!out.result.dryRun) {
+        defaultAuditStore.append({
+          action: 'everos.auth_rotate',
+          category: 'security',
+          target: out.result.targetBaseUrl,
+          outcome: 'success',
+          status: 200,
+          requestId: getRequestId(req),
+          summary: out.result.message,
+        });
+      }
+      return res.setHeader('Cache-Control', 'no-store').json(out.result);
+    }
+  });
+
+  router.get('/api/everos/stdio-streams', (_req, res) => {
+    const snapshot = inspectEverosStdioAndStreams({
+      configServerUrl: configStore.serverUrl,
+      agentStates: options.getAgentStates ? options.getAgentStates() : undefined,
+    });
+    return res.setHeader('Cache-Control', 'no-store').json(snapshot);
+  });
+
+  router.post('/api/everos/stdio-streams/probe', (req, res) => {
+    const validated = validateMcpStdioProbePayload(req.body ?? {});
+    if (!validated.ok && 'error' in validated) {
+      return res.status(400).json({ success: false, error: validated.error });
+    }
+    if (!validated.ok) {
+      return res.status(400).json({ success: false, error: 'Invalid stdio probe request.' });
+    }
+    const out = probeEverosStdioStreams({
+      agentId: validated.agentId,
+      command: validated.command,
+      args: validated.args,
+      timeoutMs: validated.timeoutMs,
+      configServerUrl: configStore.serverUrl,
+      agentStates: options.getAgentStates ? options.getAgentStates() : undefined,
+    });
+    return res.setHeader('Cache-Control', 'no-store').json({
+      success: true,
+      anyReachable: out.results.some((r) => r.reachable),
+      results: out.results,
+      ...out.snapshot,
+    });
+  });
+
+  router.post('/api/everos/stdio-streams/heal', (req, res) => {
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const rawAgentId = typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : 'all';
+    if (
+      rawAgentId !== 'all' &&
+      !['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'].includes(rawAgentId)
+    ) {
+      return res.status(400).json({ success: false, error: `Unknown agentId "${rawAgentId}".` });
+    }
+    const out = healEverosStdioStreams({
+      agentId: rawAgentId,
+      dryRun: Boolean(body.dryRun),
+      configServerUrl: configStore.serverUrl,
+      agentStates: options.getAgentStates ? options.getAgentStates() : undefined,
+    });
+    if (!out.dryRun) {
+      defaultAuditStore.append({
+        action: 'everos.stdio_heal',
+        category: 'container',
+        target: rawAgentId,
+        outcome: out.actions.some((a) => a.restartStatus === 'error') ? 'error' : 'success',
+        status: 200,
+        requestId: getRequestId(req),
+        summary: out.message,
+      });
+    }
+    return res.setHeader('Cache-Control', 'no-store').json(out);
+  });
+
   router.get('/api/everos/gateway-logs', (req, res) => {
     const method = typeof req.query.method === 'string' ? req.query.method : '';
     const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : '';
@@ -751,6 +883,40 @@ export function createEverOSRouter(
       remoteEndpoint: remoteRes.url,
       upstreamError: remoteRes.ok ? null : remoteRes.error,
     });
+  });
+
+  router.put('/api/everos/memories/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const body = isPlainRecord(req.body) ? req.body : {};
+    const target = memoriesStore.find((m) => m.id === id);
+    if (!target) {
+      return res.status(404).json({ error: 'Memory chunk not found.' });
+    }
+    if (typeof body.title === 'string' && body.title.trim()) {
+      target.title = body.title.trim().slice(0, 140);
+    }
+    if (typeof body.content === 'string') {
+      target.content = body.content.trim().slice(0, 4000);
+    }
+    if (typeof body.type === 'string' && body.type.trim()) {
+      const normalizedType = body.type.trim().toLowerCase();
+      const allowedTypes = new Set(['fact', 'case', 'skill', 'preference', 'code_snippet']);
+      if (allowedTypes.has(normalizedType)) {
+        target.type = normalizedType as EverOSMemoryItem['type'];
+      }
+    }
+    if (Array.isArray(body.tags)) {
+      target.tags = body.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 12);
+    }
+    if (body.relevanceScore !== undefined) {
+      const parsedScore = Number(body.relevanceScore);
+      if (Number.isFinite(parsedScore)) {
+        target.relevanceScore = Math.max(0.05, Math.min(1.0, parseFloat(parsedScore.toFixed(2))));
+      }
+    }
+    target.lastAccessed = 'Just now';
+    persistState();
+    return res.json({ success: true, memory: target });
   });
 
   router.post('/api/everos/search', async (req, res) => {
@@ -1083,6 +1249,17 @@ export function createEverOSRouter(
       }
       return r;
     });
+    persistState();
+    return res.json({ success: true, relationships: relationshipsStore });
+  });
+
+  router.delete('/api/everos/relationships/:id', (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const before = relationshipsStore.length;
+    relationshipsStore = relationshipsStore.filter((r) => r.id !== id);
+    if (relationshipsStore.length === before) {
+      return res.status(404).json({ error: 'Relationship not found.' });
+    }
     persistState();
     return res.json({ success: true, relationships: relationshipsStore });
   });

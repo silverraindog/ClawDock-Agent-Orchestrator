@@ -8,6 +8,7 @@ import {
   Download,
   FileJson,
   GitCompare,
+  KeyRound,
   Play,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import { deriveFleetHealthAlerts, type FleetHealthAlert } from '../utils/healthA
 import { ContainerHealthBadge } from './ContainerHealthDot';
 import { ConfigDiffViewer } from './ConfigDiffViewer';
 import { HealthAlertsBanner } from './HealthAlertsBanner';
+import { EverosAuthCheckCard } from './fleet/EverosAuthCheckCard';
 
 export type FleetFilter = 'all' | 'running' | 'stopped' | 'issues' | 'unsaved';
 
@@ -93,6 +95,7 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
   const [confirmRestartAll, setConfirmRestartAll] = useState(false);
   const [confirmAutoFix, setConfirmAutoFix] = useState(false);
   const [preflightNonce, setPreflightNonce] = useState(0);
+  const [authRefreshNonce, setAuthRefreshNonce] = useState(0);
   const [lastCheckedLabel, setLastCheckedLabel] = useState<string>('Live');
 
   const rows = useMemo(() => {
@@ -302,6 +305,16 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
             >
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Run Pre-flight All</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="fleet-verify-everos-auth-btn"
+              onClick={() => setAuthRefreshNonce((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Verify EverOS Auth</span>
             </button>
 
             {onNavigateTab && (
@@ -569,6 +582,12 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
           </div>
         </div>
       </div>
+
+      <EverosAuthCheckCard
+        refreshTrigger={authRefreshNonce}
+        onOpenAgentConfig={(agentId) => onOpenAgentTab(agentId, 'config')}
+        onOpenEverosHub={onNavigateTab ? () => onNavigateTab('everos') : undefined}
+      />
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

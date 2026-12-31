@@ -253,11 +253,16 @@ export function subscribeEverosGatewayLogs(listener: (entry: EverosGatewayLogEnt
   };
 }
 
+export function getEverosGatewayStreamSubscriberCount(): number {
+  return gatewayLogListeners.size;
+}
+
 export async function callEverosHttp(
   url: string,
   init: {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     body?: unknown;
+    headers?: Record<string, string>;
     timeoutMs?: number;
     operation?: string;
     skipGatewayLog?: boolean;
@@ -277,7 +282,10 @@ export async function callEverosHttp(
   const operation = inferOperationName(method, endpointPath, init.operation);
 
   try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = {
+      ...(init.headers || {}),
+      Accept: 'application/json',
+    };
     let serializedBody: string | undefined;
     if (init.body !== undefined) {
       headers['Content-Type'] = 'application/json';

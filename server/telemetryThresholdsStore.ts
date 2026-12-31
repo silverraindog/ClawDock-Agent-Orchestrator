@@ -11,6 +11,10 @@ export interface TelemetryThresholds {
   cpuCrit: number;
   memWarn: number;
   memCrit: number;
+  autoThrottleEnabled?: boolean;
+  autoSelfHealEnabled?: boolean;
+  cpuThrottleCap?: number;
+  ramThrottleLimitMb?: number;
   updatedAt?: string;
 }
 
@@ -19,6 +23,10 @@ export const DEFAULT_TELEMETRY_THRESHOLDS: TelemetryThresholds = {
   cpuCrit: 85,
   memWarn: 65,
   memCrit: 85,
+  autoThrottleEnabled: false,
+  autoSelfHealEnabled: false,
+  cpuThrottleCap: 75,
+  ramThrottleLimitMb: 1024,
 };
 
 interface TelemetryPrefsDisk {
@@ -38,11 +46,22 @@ function sanitizeThresholds(input: Partial<TelemetryThresholds> | undefined, bas
   const cpuCrit = clampPct(input?.cpuCrit, base.cpuCrit, cpuWarn + 1, 100);
   const memWarn = clampPct(input?.memWarn, base.memWarn, 10, 95);
   const memCrit = clampPct(input?.memCrit, base.memCrit, memWarn + 1, 100);
+  const cpuThrottleCap = clampPct(input?.cpuThrottleCap, base.cpuThrottleCap ?? 75, 10, 100);
+  const ramThrottleLimitMb = clampPct(input?.ramThrottleLimitMb, base.ramThrottleLimitMb ?? 1024, 128, 16384);
+  const autoThrottleEnabled =
+    typeof input?.autoThrottleEnabled === 'boolean' ? input.autoThrottleEnabled : Boolean(base.autoThrottleEnabled);
+  const autoSelfHealEnabled =
+    typeof input?.autoSelfHealEnabled === 'boolean' ? input.autoSelfHealEnabled : Boolean(base.autoSelfHealEnabled);
+
   return {
     cpuWarn,
     cpuCrit,
     memWarn,
     memCrit,
+    autoThrottleEnabled,
+    autoSelfHealEnabled,
+    cpuThrottleCap,
+    ramThrottleLimitMb,
     updatedAt: new Date().toISOString(),
   };
 }

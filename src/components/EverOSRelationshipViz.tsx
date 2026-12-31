@@ -22,6 +22,8 @@ interface EverOSRelationshipVizProps {
   relationships?: MemoryTaskRelationship[];
   onSelectMemory?: (memory: EverOSMemoryItem) => void;
   onSelectTask?: (task: AgentTaskItem) => void;
+  onUpdateRelationships?: (relationships: MemoryTaskRelationship[]) => void;
+  onUpdateMemory?: (memory: EverOSMemoryItem) => void;
 }
 
 import {
@@ -41,13 +43,16 @@ import {
 import { EverOSNodeDetailsDrawer } from './everos/EverOSNodeDetailsDrawer';
 import { EverOSVizControlsBar } from './everos/EverOSVizControlsBar';
 import { EverOSAffinityMatrixTable } from './everos/EverOSAffinityMatrixTable';
+import { everosGraphApi } from '../utils/api/enterprise';
 
 export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
   memories = INITIAL_EVEROS_MEMORIES,
   tasks = INITIAL_AGENT_TASKS,
   relationships = INITIAL_MEMORY_TASK_RELATIONSHIPS,
   onSelectMemory,
-  onSelectTask
+  onSelectTask,
+  onUpdateRelationships,
+  onUpdateMemory,
 }) => {
   const [vizMode, setVizMode] = useState<VizMode>('graph');
   const [activeRelationships, setActiveRelationships] = useState<MemoryTaskRelationship[]>(relationships);
@@ -742,30 +747,132 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
     }
   };
 
-  // Trigger simulated memory reinforcement test
-  const handleSimulateReinforcement = () => {
+  // Trigger simulated or persisted memory reinforcement
+  const handleSimulateReinforcement = async () => {
     setIsSimulating(true);
     setSimulationToast(null);
-
-    setTimeout(() => {
-      // Pick a random relationship and boost weight or add a new link
-      const updated = activeRelationships.map(r => {
+    const ids = ['rel-05', 'rel-01', 'rel-07'].filter((id) => activeRelationships.some((r) => r.id === id));
+    try {
+      const res = await everosGraphApi.reinforceRelationships({ ids: ids.length > 0 ? ids : undefined, delta: 0.05 });
+      if (Array.isArray(res.relationships)) {
+        const nextRels = res.relationships as unknown as MemoryTaskRelationship[];
+        setActiveRelationships(nextRels);
+        onUpdateRelationships?.(nextRels);
+      }
+      setSimulationToast('mRAG memory recall persisted: Reinforced relationship weights (+5%) in EverOS graph!');
+    } catch {
+      const updated = activeRelationships.map((r) => {
         if (r.id === 'rel-05' || r.id === 'rel-01' || r.id === 'rel-07') {
           return {
             ...r,
             weight: Math.min(0.99, parseFloat((r.weight + 0.05).toFixed(2))),
             accessFrequency: r.accessFrequency + 5,
-            lastReinforced: 'Just now (mRAG trigger)'
+            lastReinforced: 'Just now (mRAG trigger)',
           };
         }
         return r;
       });
-
       setActiveRelationships(updated);
+      onUpdateRelationships?.(updated);
+      setSimulationToast('Simulated real-time mRAG memory recall: Reinforced relationship links (+5% weight affinity)!');
+    } finally {
       setIsSimulating(false);
-      setSimulationToast('Simulated real-time mRAG memory recall: Reinforced 3 relationship links (+5% weight affinity)!');
       setTimeout(() => setSimulationToast(null), 5000);
-    }, 800);
+    }
+  };
+
+  const handleDrawerUpdateMemory = async (
+    id: string,
+    patch: { title: string; content: string; type: EverOSMemoryItem['type']; tags: string[] }
+  ) => {
+    try {
+      const res = await everosGraphApi.updateMemory(id, patch);
+      const updatedMem = (res.memory as unknown as EverOSMemoryItem) || {
+        ...(activeMemories.find((m) => m.id === id) as EverOSMemoryItem),
+        ...patch,
+      };
+      setActiveMemories((prev) => prev.map((m) => (m.id === id ? updatedMem : m)));
+      onUpdateMemory?.(updatedMem);
+      setSelectedNode((prev) =>
+        prev && prev.id === id
+          ? {
+              ...prev,
+              title: updatedMem.title,
+              categoryOrType: updatedMem.type,
+              subtitle: `By ${updatedMem.sourceBot} • ${updatedMem.type}`,
+              data: updatedMem,
+            }
+          : prev
+      );
+      setSimulationToast(`Updated memory chunk "${updatedMem.title}" in EverOS graph.`);
+      setTimeout(() => setSimulationToast(null), 4000);
+    } catch (err: unknown) {
+      setSimulationToast(err instanceof Error ? err.message : 'Failed to update memory chunk.');
+    }
+  };
+
+  const handleDrawerReinforceRel = async (relId: string, delta: number) => {
+    try {
+      const res = await everosGraphApi.reinforceRelationships({ ids: [relId], delta });
+      if (Array.isArray(res.relationships)) {
+        const nextRels = res.relationships as unknown as MemoryTaskRelationship[];
+        setActiveRelationships(nextRels);
+        onUpdateRelationships?.(nextRels);
+      }
+    } catch {
+      const nextRels = activeRelationships.map((r) =>
+        r.id === relId
+          ? { ...r, weight: Math.max(0.05, Math.min(0.99, parseFloat((r.weight + delta).toFixed(2)))) }
+          : r
+      );
+      setActiveRelationships(nextRels);
+      onUpdateRelationships?.(nextRels);
+    }
+  };
+
+  const handleDrawerDeleteRel = async (relId: string) => {
+    try {
+      const res = await everosGraphApi.deleteRelationship(relId);
+      if (Array.isArray(res.relationships)) {
+        const nextRels = res.relationships as unknown as MemoryTaskRelationship[];
+        setActiveRelationships(nextRels);
+        onUpdateRelationships?.(nextRels);
+        return;
+      }
+    } catch {}
+    const filtered = activeRelationships.filter((r) => r.id !== relId);
+    setActiveRelationships(filtered);
+    onUpdateRelationships?.(filtered);
+  };
+
+  const handleDrawerLinkRel = async (payload: {
+    memoryId: string;
+    taskId: string;
+    weight: number;
+    reason: string;
+  }) => {
+    try {
+      const res = await everosGraphApi.linkRelationship(payload);
+      if (res.relationship) {
+        const rel = res.relationship as unknown as MemoryTaskRelationship;
+        const nextRels = [rel, ...activeRelationships.filter((r) => r.id !== rel.id)];
+        setActiveRelationships(nextRels);
+        onUpdateRelationships?.(nextRels);
+        return;
+      }
+    } catch {}
+    const fallback: MemoryTaskRelationship = {
+      id: `rel-${Date.now().toString(36)}`,
+      memoryId: payload.memoryId,
+      taskId: payload.taskId,
+      weight: payload.weight,
+      reason: payload.reason,
+      accessFrequency: 1,
+      lastReinforced: 'Just now',
+    };
+    const nextRels = [fallback, ...activeRelationships];
+    setActiveRelationships(nextRels);
+    onUpdateRelationships?.(nextRels);
   };
 
   return (
@@ -923,6 +1030,10 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
             activeTasks={activeTasks}
             activeMemories={activeMemories}
             onClose={() => setSelectedNode(null)}
+            onUpdateMemory={handleDrawerUpdateMemory}
+            onReinforceRelationship={handleDrawerReinforceRel}
+            onDeleteRelationship={handleDrawerDeleteRel}
+            onLinkRelationship={handleDrawerLinkRel}
           />
         )}
       </div>

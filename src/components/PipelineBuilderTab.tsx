@@ -21,9 +21,12 @@ import {
   AlertTriangle,
   Brain,
   ShieldCheck,
+  Clock,
+  Copy,
 } from 'lucide-react';
 import { opsApi } from '../utils/api/enterprise';
 import { apiFetch } from '../utils/api/core';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { useModalEscape } from '../utils/useModalEscape';
 import type { InspectorPreset } from '../utils/mcpSchemaHelpers';
 import {
@@ -65,6 +68,9 @@ interface PipelineRecord {
   edges: PipelineEdge[];
   updatedAt: string;
   lastRunAt: string | null;
+  scheduleCron?: string;
+  scheduleEnabled?: boolean;
+  webhookToken?: string;
 }
 
 const NODE_STYLE: Record<NodeKind, { icon: React.ComponentType<{ className?: string }>; badge: string; border: string }> = {
@@ -106,6 +112,12 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
   const [showHelmModal, setShowHelmModal] = useState(false);
   const [showProfilerModal, setShowProfilerModal] = useState(false);
   const [showPresetPicker, setShowPresetPicker] = useState(false);
+  const [showTriggersPanel, setShowTriggersPanel] = useState(false);
+  const [scheduleCron, setScheduleCron] = useState('*/15 * * * *');
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [webhookToken, setWebhookToken] = useState('');
+  const [triggeringWebhook, setTriggeringWebhook] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [topologyResult, setTopologyResult] = useState<PipelineTopologyAnalysis | null>(null);
   const [runHistory, setRunHistory] = useState<PipelineRunRecord[]>(() => loadPipelineRunHistory());
   const [nodeTestResult, setNodeTestResult] = useState<{
@@ -143,6 +155,9 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
         setDescription('Scoped agent workflow');
         setNodes([]);
         setEdges([]);
+        setScheduleCron('*/15 * * * *');
+        setScheduleEnabled(false);
+        setWebhookToken('');
       }
     } catch (err: any) {
       onAddToast?.('error', 'Pipeline Load Failed', err?.message);
@@ -155,6 +170,9 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
     setDescription(p.description);
     setNodes(p.nodes);
     setEdges(p.edges);
+    setScheduleCron(p.scheduleCron || '*/15 * * * *');
+    setScheduleEnabled(Boolean(p.scheduleEnabled));
+    setWebhookToken(p.webhookToken || '');
     setSelectedNodeId(null);
     setConnectFromId(null);
     setDryRunSteps([]);
@@ -217,6 +235,9 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
         description,
         nodes,
         edges,
+        scheduleCron: scheduleCron.trim(),
+        scheduleEnabled,
+        webhookToken: webhookToken.trim(),
         tenantId: activeTenantId || 'default',
       });
       onAddToast?.('success', 'Pipeline Saved', `Validated ${nodes.length} nodes and ${edges.length} links.`);
@@ -226,6 +247,34 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
       onAddToast?.('error', 'Save Blocked', err?.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    if (!activeId) return;
+    setTriggeringWebhook(true);
+    try {
+      await opsApi.savePipeline({
+        id: activeId,
+        name,
+        description,
+        nodes,
+        edges,
+        scheduleCron: scheduleCron.trim(),
+        scheduleEnabled,
+        webhookToken: webhookToken.trim(),
+        tenantId: activeTenantId || 'default',
+      });
+      const res = await opsApi.triggerPipelineWebhook(activeId, runInputText, webhookToken.trim() || undefined);
+      const steps = Array.isArray(res.steps) ? res.steps : [];
+      setExecutionMode('live');
+      setDryRunSteps(steps);
+      recordRun('live', steps);
+      onAddToast?.('success', 'Webhook Triggered', `Pipeline ran ${steps.length} stages via webhook ingress.`);
+    } catch (err: unknown) {
+      onAddToast?.('error', 'Webhook Failed', err instanceof Error ? err.message : 'Unable to trigger pipeline webhook.');
+    } finally {
+      setTriggeringWebhook(false);
     }
   };
 
@@ -246,7 +295,17 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
   const handleDryRun = async () => {
     if (!activeId) return;
     try {
-      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges, tenantId: activeTenantId || 'default' });
+      await opsApi.savePipeline({
+        id: activeId,
+        name,
+        description,
+        nodes,
+        edges,
+        scheduleCron: scheduleCron.trim(),
+        scheduleEnabled,
+        webhookToken: webhookToken.trim(),
+        tenantId: activeTenantId || 'default',
+      });
       const res = await opsApi.dryRunPipeline(activeId);
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('dry-run');
@@ -266,7 +325,17 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
     if (!activeId) return;
     setRunningLive(true);
     try {
-      await opsApi.savePipeline({ id: activeId, name, description, nodes, edges, tenantId: activeTenantId || 'default' });
+      await opsApi.savePipeline({
+        id: activeId,
+        name,
+        description,
+        nodes,
+        edges,
+        scheduleCron: scheduleCron.trim(),
+        scheduleEnabled,
+        webhookToken: webhookToken.trim(),
+        tenantId: activeTenantId || 'default',
+      });
       const res = await opsApi.runPipeline(activeId, runInputText);
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('live');
@@ -554,6 +623,18 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           </button>
           <button
             type="button"
+            onClick={() => setShowTriggersPanel((v) => !v)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+              showTriggersPanel || scheduleEnabled
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            {scheduleEnabled ? 'Scheduled' : 'Triggers'}
+          </button>
+          <button
+            type="button"
             onClick={handleSave}
             disabled={saving || isReadOnly}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
@@ -563,6 +644,100 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           </button>
         </div>
       </div>
+
+      {showTriggersPanel && (
+        <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-50/70 dark:bg-slate-900/90 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-amber-500" />
+                Cron Schedule Trigger
+              </span>
+              <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={isReadOnly}
+                  checked={scheduleEnabled}
+                  onChange={(e) => setScheduleEnabled(e.target.checked)}
+                />
+                <span>{scheduleEnabled ? 'Enabled' : 'Paused'}</span>
+              </label>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Cron preset"
+                disabled={isReadOnly}
+                value={['*/5 * * * *', '*/15 * * * *', '0 * * * *', '0 0 * * *'].includes(scheduleCron) ? scheduleCron : 'custom'}
+                onChange={(e) => {
+                  if (e.target.value !== 'custom') setScheduleCron(e.target.value);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              >
+                <option value="*/5 * * * *">Every 5 mins</option>
+                <option value="*/15 * * * *">Every 15 mins</option>
+                <option value="0 * * * *">Hourly</option>
+                <option value="0 0 * * *">Daily</option>
+                <option value="custom">Custom Cron</option>
+              </select>
+              <input
+                type="text"
+                disabled={isReadOnly}
+                value={scheduleCron}
+                onChange={(e) => setScheduleCron(e.target.value)}
+                placeholder="*/15 * * * *"
+                className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Webhook className="w-3.5 h-3.5 text-rose-500" />
+              Webhook Ingress Endpoint
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[11px] truncate border border-slate-800">
+                /api/pipelines/{activeId || '<save-first>'}/webhook
+              </code>
+              <button
+                type="button"
+                disabled={!activeId}
+                onClick={() => {
+                  const url = `${window.location.origin}/api/pipelines/${activeId}/webhook`;
+                  void copyTextToClipboard(url).then((ok) => {
+                    if (ok) {
+                      setCopiedWebhook(true);
+                      window.setTimeout(() => setCopiedWebhook(false), 1800);
+                    }
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 inline-flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" />
+                {copiedWebhook ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                disabled={isReadOnly}
+                value={webhookToken}
+                onChange={(e) => setWebhookToken(e.target.value)}
+                placeholder="Optional webhook secret token (x-clawdock-webhook-token)"
+                className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+              />
+              <button
+                type="button"
+                disabled={!activeId || triggeringWebhook || isReadOnly}
+                onClick={() => void handleTestWebhook()}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-45 text-white font-semibold"
+              >
+                {triggeringWebhook ? 'Testing…' : 'Test Webhook'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <input

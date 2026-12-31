@@ -39,6 +39,24 @@ from everos_client import (
     subscribe_everos_gateway_logs,
     verify_everos_endpoints,
 )
+try:
+    from .everos_diagnostics import (
+        heal_everos_stdio_streams,
+        inspect_everos_stdio_and_streams,
+        probe_everos_stdio_streams,
+        rotate_everos_auth_and_align,
+        verify_everos_auth_and_tokens,
+    )
+    from .routes_mcp import validate_mcp_stdio_probe_payload
+except ImportError:
+    from everos_diagnostics import (
+        heal_everos_stdio_streams,
+        inspect_everos_stdio_and_streams,
+        probe_everos_stdio_streams,
+        rotate_everos_auth_and_align,
+        verify_everos_auth_and_tokens,
+    )
+    from routes_mcp import validate_mcp_stdio_probe_payload
 from everos_toml import (
     EVEROS_TOML_CONTAINER_MOUNT,
     EVEROS_TOML_HOST_MOUNT,
@@ -676,6 +694,118 @@ async def verify_everos_daemon_endpoints(request: Request) -> Any:
     return await verify_everos_endpoints(check["baseUrl"], timeout_sec=timeout_ms / 1000.0)
 
 
+async def _handle_verify_everos_auth(request: Request, body: Dict[str, Any]) -> Any:
+    raw_url = body.get("serverUrl")
+    override_url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else None
+    if override_url:
+        check = resolve_everos_api_targets(override_url)
+        if not check.get("valid"):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "overallStatus": "failed",
+                    "error": check.get("error", "Invalid serverUrl"),
+                },
+            )
+    raw_user = body.get("userId")
+    override_user_id = raw_user.strip() if isinstance(raw_user, str) and raw_user.strip() else None
+    try:
+        timeout_ms = max(400, min(8000, int(body.get("timeoutMs", 2500))))
+    except (TypeError, ValueError):
+        timeout_ms = 2500
+    report = await verify_everos_auth_and_tokens(
+        _resolve_server_url(request),
+        override_server_url=override_url,
+        override_user_id=override_user_id,
+        timeout_ms=timeout_ms,
+    )
+    return JSONResponse(content=report, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/everos/verify-auth")
+async def verify_everos_auth_get(request: Request) -> Any:
+    return await _handle_verify_everos_auth(request, {})
+
+
+@router.post("/api/everos/verify-auth")
+async def verify_everos_auth_post(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    return await _handle_verify_everos_auth(request, body)
+
+
+@router.post("/api/everos/rotate-auth")
+async def rotate_everos_auth_route(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    ok, status_code, payload = await rotate_everos_auth_and_align(
+        config_server_url=_resolve_server_url(request),
+        server_url=body.get("serverUrl") if isinstance(body.get("serverUrl"), str) else None,
+        user_id=body.get("userId") if isinstance(body.get("userId"), str) else None,
+        api_token=body.get("apiToken") if isinstance(body.get("apiToken"), str) else None,
+        generate_new_token=body.get("generateNewToken") if isinstance(body.get("generateNewToken"), bool) else True,
+        align_namespaces=body.get("alignNamespaces") if isinstance(body.get("alignNamespaces"), bool) else True,
+        agents=[str(a) for a in body["agents"]] if isinstance(body.get("agents"), list) else None,
+        dry_run=bool(body.get("dryRun")),
+        restart_containers=bool(body.get("restartContainers")),
+        timeout_ms=int(body["timeoutMs"]) if isinstance(body.get("timeoutMs"), (int, float)) else 2500,
+    )
+    return JSONResponse(status_code=status_code, content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/everos/stdio-streams")
+def get_everos_stdio_streams(request: Request) -> Any:
+    agent_states = getattr(request.app.state, "agent_states", None)
+    snapshot = inspect_everos_stdio_and_streams(
+        _resolve_server_url(request),
+        agent_states=agent_states if isinstance(agent_states, dict) else None,
+    )
+    return JSONResponse(content=snapshot, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/everos/stdio-streams/probe")
+async def probe_everos_stdio_streams_route(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    ok, agent_id, command, args, timeout_ms, error = validate_mcp_stdio_probe_payload(body)
+    if not ok or not agent_id:
+        return JSONResponse(status_code=400, content={"success": False, "error": error or "Invalid request"})
+    agent_states = getattr(request.app.state, "agent_states", None)
+    out = probe_everos_stdio_streams(
+        agent_id=agent_id,
+        command=command,
+        args=args,
+        timeout_ms=timeout_ms,
+        config_server_url=_resolve_server_url(request),
+        agent_states=agent_states if isinstance(agent_states, dict) else None,
+    )
+    results = out["results"]
+    return JSONResponse(
+        content={
+            "success": True,
+            "anyReachable": any(bool(r.get("reachable")) for r in results),
+            "results": results,
+            **out["snapshot"],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/api/everos/stdio-streams/heal")
+async def heal_everos_stdio_streams_route(request: Request) -> Any:
+    body = await _read_json_dict(request)
+    raw_aid = body.get("agentId")
+    aid = raw_aid.strip() if isinstance(raw_aid, str) and raw_aid.strip() else "all"
+    if aid not in ("all", "hermes-agent", "zeroclaw", "openclaw", "picoclaw"):
+        return JSONResponse(status_code=400, content={"success": False, "error": f'Unknown agentId "{aid}".'})
+    agent_states = getattr(request.app.state, "agent_states", None)
+    out = heal_everos_stdio_streams(
+        agent_id=aid,
+        dry_run=bool(body.get("dryRun")),
+        config_server_url=_resolve_server_url(request),
+        agent_states=agent_states if isinstance(agent_states, dict) else None,
+    )
+    return JSONResponse(content=out, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/everos/gateway-logs")
 def get_everos_gateway_logs(
     request: Request,
@@ -890,6 +1020,30 @@ async def delete_everos_memory(memory_id: str, request: Request) -> Dict[str, An
         "remoteEndpoint": remote_res["url"],
         "upstreamError": None if remote_res["ok"] else remote_res["error"],
     }
+
+
+@router.put("/api/everos/memories/{memory_id}")
+async def update_everos_memory(memory_id: str, request: Request) -> Any:
+    body = await _read_json_dict(request)
+    target = next((m for m in _memories_store if m.get("id") == memory_id), None)
+    if not target:
+        return JSONResponse(status_code=404, content={"error": "Memory chunk not found."})
+    if isinstance(body.get("title"), str) and body["title"].strip():
+        target["title"] = body["title"].strip()[:140]
+    if isinstance(body.get("content"), str):
+        target["content"] = body["content"].strip()[:4000]
+    if isinstance(body.get("type"), str) and body["type"].strip():
+        target["type"] = body["type"].strip().lower()
+    if isinstance(body.get("tags"), list):
+        target["tags"] = [str(t).strip() for t in body["tags"] if isinstance(t, str) and t.strip()][:12]
+    if body.get("relevanceScore") is not None:
+        try:
+            target["relevanceScore"] = round(max(0.05, min(1.0, float(body["relevanceScore"]))), 2)
+        except (TypeError, ValueError):
+            pass
+    target["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    _save_state()
+    return {"success": True, "memory": target}
 
 
 @router.post("/api/everos/search")
@@ -1209,6 +1363,17 @@ async def reinforce_everos_relationships(request: Request) -> Dict[str, Any]:
             rel["weight"] = next_weight
             rel["accessFrequency"] = int(rel.get("accessFrequency", 0)) + 1
             rel["lastReinforced"] = "Just now"
+    _save_state()
+    return {"success": True, "relationships": _relationships_store}
+
+
+@router.delete("/api/everos/relationships/{rel_id}")
+async def delete_everos_relationship(rel_id: str) -> Any:
+    global _relationships_store
+    before = len(_relationships_store)
+    _relationships_store = [r for r in _relationships_store if r.get("id") != rel_id]
+    if len(_relationships_store) == before:
+        return JSONResponse(status_code=404, content={"error": "Relationship not found."})
     _save_state()
     return {"success": True, "relationships": _relationships_store}
 

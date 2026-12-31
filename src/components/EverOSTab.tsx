@@ -10,6 +10,7 @@ import {
   BarChart3,
   Network,
   ShieldCheck,
+  Terminal,
 } from 'lucide-react';
 import { 
   AgentId, 
@@ -43,6 +44,7 @@ import { EverOSHeroBanner } from './everos/EverOSHeroBanner';
 import { EverOSMemoryBankView } from './everos/EverOSMemoryBankView';
 import { EverOSMcpInspectorCard } from './everos/EverOSMcpInspectorCard';
 import { EverOSMcpLiveMonitorCard } from './everos/EverOSMcpLiveMonitorCard';
+import { EverOSStdioDiagnosticsView } from './everos/EverOSStdioDiagnosticsView';
 
 interface EverOSTabProps {
   onOpenAgentConfig?: (agentId: AgentId) => void;
@@ -50,7 +52,7 @@ interface EverOSTabProps {
 
 export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
   // State
-  const [activeSubTab, setActiveSubTab] = useState<'matrix' | 'mrag' | 'graph' | 'bank' | 'skills' | 'analytics' | 'gateway' | 'config'>('matrix');
+  const [activeSubTab, setActiveSubTab] = useState<'matrix' | 'mrag' | 'graph' | 'bank' | 'skills' | 'analytics' | 'gateway' | 'stdio-diagnostics' | 'config'>('matrix');
   const [config, setConfig] = useState<EverOSConfig>(DEFAULT_EVEROS_CONFIG);
   const [stats, setStats] = useState<EverOSStats>(INITIAL_EVEROS_STATS);
   const [memories, setMemories] = useState<EverOSMemoryItem[]>(INITIAL_EVEROS_MEMORIES);
@@ -633,6 +635,20 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
         </button>
 
         <button
+          id="everos-tab-stdio-diagnostics"
+          data-testid="everos-tab-stdio-diagnostics"
+          onClick={() => setActiveSubTab('stdio-diagnostics')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
+            activeSubTab === 'stdio-diagnostics'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+              : 'bg-white/90 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Terminal className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+          Stdio Pipes &amp; Streams
+        </button>
+
+        <button
           id="everos-tab-config"
           onClick={() => setActiveSubTab('config')}
           className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
@@ -689,6 +705,11 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
           tasks={tasks}
           relationships={relationships}
           onUpdateRelationships={(newRels) => setRelationships(newRels)}
+          onUpdateMemory={(updatedMem) => {
+            setMemories((prev) => prev.map((m) => (m.id === updatedMem.id ? updatedMem : m)));
+            setSearchResults((prev) => prev.map((m) => (m.id === updatedMem.id ? updatedMem : m)));
+            if (selectedMemory?.id === updatedMem.id) setSelectedMemory(updatedMem);
+          }}
         />
       )}
 
@@ -752,6 +773,13 @@ export const EverOSTab: React.FC<EverOSTabProps> = ({ onOpenAgentConfig }) => {
             refreshSignal={gatewayLogRefreshSignal}
           />
         </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* 7b. SUB-VIEW: STDIO PIPE HEALTH & ACTIVE CONTAINER STREAMS           */}
+      {/* ==================================================================== */}
+      {activeSubTab === 'stdio-diagnostics' && (
+        <EverOSStdioDiagnosticsView />
       )}
 
       {/* ==================================================================== */}

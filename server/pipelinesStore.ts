@@ -34,6 +34,9 @@ export interface McpPipeline {
   updatedAt: string;
   lastRunAt: string | null;
   tenantId?: string;
+  scheduleCron?: string;
+  scheduleEnabled?: boolean;
+  webhookToken?: string;
 }
 
 const FILE_NAME = 'pipelines.json';
@@ -183,6 +186,13 @@ export function createPipelinesStore(customDir?: string) {
     const now = new Date().toISOString();
     const tenantId = String(input.tenantId || 'default').trim().toLowerCase() || 'default';
     const existing = input.id ? all.find((p) => p.id === input.id) : undefined;
+    const cleanCron = typeof input.scheduleCron === 'string' ? input.scheduleCron.trim().slice(0, 64) : undefined;
+    const hasSchedEnabled = typeof input.scheduleEnabled === 'boolean';
+    const cleanWebhookToken =
+      typeof input.webhookToken === 'string' && input.webhookToken.trim()
+        ? input.webhookToken.trim().slice(0, 64)
+        : undefined;
+
     if (existing) {
       existing.name = name;
       existing.description = String(input.description || '').trim().slice(0, 260);
@@ -190,6 +200,10 @@ export function createPipelinesStore(customDir?: string) {
       existing.edges = edges;
       existing.updatedAt = now;
       if (input.tenantId) existing.tenantId = tenantId;
+      if (cleanCron !== undefined) existing.scheduleCron = cleanCron;
+      if (hasSchedEnabled) existing.scheduleEnabled = Boolean(input.scheduleEnabled);
+      if (cleanWebhookToken) existing.webhookToken = cleanWebhookToken;
+      if (!existing.webhookToken) existing.webhookToken = `whk_${crypto.randomBytes(8).toString('hex')}`;
       writeAll(all);
       return { ok: true as const, pipeline: existing, executionOrder: dag.order };
     }
@@ -202,6 +216,9 @@ export function createPipelinesStore(customDir?: string) {
       updatedAt: now,
       lastRunAt: null,
       tenantId,
+      scheduleCron: cleanCron || '*/15 * * * *',
+      scheduleEnabled: Boolean(input.scheduleEnabled),
+      webhookToken: cleanWebhookToken || `whk_${crypto.randomBytes(8).toString('hex')}`,
     };
     all.unshift(created);
     writeAll(all);

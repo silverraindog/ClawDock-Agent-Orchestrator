@@ -216,6 +216,54 @@ export interface PipelineRecordItem {
   edges: PipelineEdgeItem[];
   updatedAt: string;
   lastRunAt: string | null;
+  scheduleCron?: string;
+  scheduleEnabled?: boolean;
+  webhookToken?: string;
+}
+
+export type SwarmAgentKey = 'hermes' | 'openclaw' | 'zeroclaw' | 'picoclaw';
+
+export interface SwarmMcpEnvelope {
+  jsonrpc: '2.0';
+  id: string;
+  method: string;
+  params: Record<string, unknown>;
+  resultSummary: string;
+}
+
+export interface SwarmTurnCheckpoint {
+  step: number;
+  id: string;
+  agentId: SwarmAgentKey;
+  agentName: string;
+  role: string;
+  timestamp: string;
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  memoryContext?: string;
+  mcpEnvelope?: SwarmMcpEnvelope;
+  durationMs: number;
+}
+
+export interface SwarmSessionRecord {
+  id: string;
+  prompt: string;
+  blackboardContext: string;
+  participants: SwarmAgentKey[];
+  status: 'completed' | 'running' | 'failed';
+  turns: SwarmTurnCheckpoint[];
+  tenantId: string;
+  createdAt: string;
+  updatedAt: string;
+  totalDurationMs: number;
+}
+
+export interface SwarmSessionsResponse extends EnterpriseBaseResponse {
+  sessions?: SwarmSessionRecord[];
+}
+
+export interface SwarmSessionMutationResponse extends EnterpriseBaseResponse {
+  session?: SwarmSessionRecord;
 }
 
 export interface PipelineStepResult {
@@ -280,6 +328,11 @@ export interface TelemetryThresholdsResponse extends EnterpriseBaseResponse {
     cpuCrit?: number;
     memWarn?: number;
     memCrit?: number;
+    autoThrottleEnabled?: boolean;
+    autoSelfHealEnabled?: boolean;
+    cpuThrottleCap?: number;
+    ramThrottleLimitMb?: number;
+    updatedAt?: string;
   };
 }
 
@@ -495,6 +548,33 @@ export const opsApi = {
       method: 'POST',
       body: JSON.stringify({ inputText }),
     }),
+  triggerPipelineWebhook: (id: string, payload: string, token?: string) =>
+    apiJson<PipelineRunResponse>(
+      `/api/pipelines/${encodeURIComponent(id)}/webhook${token ? `?token=${encodeURIComponent(token)}` : ''}`,
+      {
+        method: 'POST',
+        headers: token ? { 'x-clawdock-webhook-token': token } : undefined,
+        body: JSON.stringify({ payload, token }),
+      }
+    ),
+  swarmSessions: (tenantId?: string) =>
+    apiJson<SwarmSessionsResponse>(
+      `/api/swarm/sessions${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
+    ),
+  createSwarmSession: (payload: { prompt: string; participants?: SwarmAgentKey[]; tenantId?: string }) =>
+    apiJson<SwarmSessionMutationResponse>('/api/swarm/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  replaySwarmSession: (id: string, fromStep = 0, handoffNote?: string) =>
+    apiJson<SwarmSessionMutationResponse>(`/api/swarm/sessions/${encodeURIComponent(id)}/replay`, {
+      method: 'POST',
+      body: JSON.stringify({ fromStep, ...(handoffNote ? { handoffNote } : {}) }),
+    }),
+  deleteSwarmSession: (id: string) =>
+    apiJson<EnterpriseBaseResponse>(`/api/swarm/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getDashboardLayout: (tenantId?: string) =>
     apiJson<DashboardLayoutResponse>(
       `/api/preferences/dashboard${tenantId && tenantId !== 'all' ? `?tenantId=${encodeURIComponent(tenantId)}` : ''}`
@@ -516,11 +596,49 @@ export const opsApi = {
     cpuCrit?: number;
     memWarn?: number;
     memCrit?: number;
+    autoThrottleEnabled?: boolean;
+    autoSelfHealEnabled?: boolean;
+    cpuThrottleCap?: number;
+    ramThrottleLimitMb?: number;
     tenantId?: string;
     agentId?: string;
   }) =>
-    apiJson<EnterpriseBaseResponse>('/api/preferences/telemetry', {
+    apiJson<TelemetryThresholdsResponse>('/api/preferences/telemetry', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+};
+
+export interface EverosMemoryMutationResponse extends EnterpriseBaseResponse {
+  memory?: Record<string, unknown>;
+}
+
+export interface EverosRelationshipsMutationResponse extends EnterpriseBaseResponse {
+  relationship?: Record<string, unknown>;
+  relationships?: Array<Record<string, unknown>>;
+}
+
+export const everosGraphApi = {
+  updateMemory: (
+    id: string,
+    patch: { title?: string; content?: string; type?: string; tags?: string[]; relevanceScore?: number }
+  ) =>
+    apiJson<EverosMemoryMutationResponse>(`/api/everos/memories/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  linkRelationship: (payload: { memoryId: string; taskId: string; weight?: number; reason?: string }) =>
+    apiJson<EverosRelationshipsMutationResponse>('/api/everos/relationships', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reinforceRelationships: (payload: { ids?: string[]; delta?: number }) =>
+    apiJson<EverosRelationshipsMutationResponse>('/api/everos/relationships/reinforce', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteRelationship: (id: string) =>
+    apiJson<EverosRelationshipsMutationResponse>(`/api/everos/relationships/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 };

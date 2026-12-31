@@ -11,3 +11,5 @@ export * from './discord';
 export * from './diagnostics';
 export * from './audit';
 export * from './enterprise';
+export * from './everos';
+

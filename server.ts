@@ -553,7 +553,9 @@ const {
   syncAgentDiscordEnvVarsServer,
 } = createDiscordHelpers({ loadClawdockPersistence });
 
-const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter();
+const { router: everosRouter, configStore: everosConfigStore } = createEverOSRouter({
+  getAgentStates: () => agentStates,
+});
 const {
   writeAgentNativeStorageFileServer,
   bootstrapEverosForAgentsServer,
@@ -716,6 +718,8 @@ const {
   webhooksStore,
   playbooksStore,
   pipelinesStore,
+  swarmStore,
+  swarmHooks,
   dashboardLayoutStore,
   backupScheduler,
   serverPlaybookExecutors,
@@ -752,6 +756,8 @@ app.use(createAutomationRouter({
   webhooksStore,
   metricsStore,
   pipelinesStore,
+  swarmStore,
+  swarmHooks,
   dashboardLayoutStore,
   getAgentStates: () => agentStates,
   getServerRequestLogs: () => serverRequestLogs,

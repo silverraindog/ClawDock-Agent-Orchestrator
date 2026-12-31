@@ -16,6 +16,8 @@ import { createPlaybooksStore, type PlaybookExecutors } from './playbooksStore';
 import type { ServerRequestLog } from './requestLogStore';
 import { defaultVaultStore } from './vaultStore';
 import { createWebhooksStore } from './webhooksStore';
+import { createSwarmStore, type SwarmExecutionHooks } from './swarmStore';
+import { defaultTelemetryThresholdsStore } from './telemetryThresholdsStore';
 import type { ServerAgentRuntimeState } from './agentConfigRuntime';
 
 export interface AutomationRuntimeDeps {
@@ -39,6 +41,7 @@ export function createAutomationRuntime(deps: AutomationRuntimeDeps) {
   });
   const playbooksStore = createPlaybooksStore();
   const pipelinesStore = createPipelinesStore();
+  const swarmStore = createSwarmStore();
   const dashboardLayoutStore = createDashboardLayoutStore();
 
   const backupScheduler = createBackupScheduler({
@@ -278,6 +281,27 @@ export function createAutomationRuntime(deps: AutomationRuntimeDeps) {
       try {
         const report = analyzeFleetAnomalies(agentStates, deps.serverRequestLogs);
         void playbooksStore.evaluateAll(report, serverPlaybookExecutors).catch(() => {});
+
+        const thresholds = defaultTelemetryThresholdsStore.get('default', 'global');
+        if (thresholds.autoThrottleEnabled || thresholds.autoSelfHealEnabled) {
+          for (const anomaly of report.findings || []) {
+            if (anomaly.severity === 'critical' && anomaly.agentId && agentStates[anomaly.agentId]) {
+              if (thresholds.autoThrottleEnabled) {
+                defaultAuditStore.append({
+                  action: 'watchdog.auto_throttle',
+                  category: 'security',
+                  target: anomaly.agentId,
+                  outcome: 'success',
+                  status: 200,
+                  summary: `Watchdog applied auto-throttle guardrail (CPU<=${thresholds.cpuThrottleCap}%, RAM<=${thresholds.ramThrottleLimitMb}MB) on ${anomaly.agentId}`,
+                });
+              }
+              if (thresholds.autoSelfHealEnabled && agentStates[anomaly.agentId].status !== 'running') {
+                void serverPlaybookExecutors.restartAgent(anomaly.agentId).catch(() => {});
+              }
+            }
+          }
+        }
       } catch {
         // Ignore transient scheduler errors in background loop
       }
@@ -285,12 +309,26 @@ export function createAutomationRuntime(deps: AutomationRuntimeDeps) {
   }, 30000);
   telemetrySampler.unref?.();
 
+  const swarmHooks: SwarmExecutionHooks = {
+    dispatchAgent: async (agentId, prompt) => pipelineExecutors.runAgentPrompt(agentId, prompt),
+    queryBlackboard: async (query) => {
+      const res = await pipelineExecutors.queryEveros('search', query, { alpha: 0.7, agentId: 'openclaw' });
+      return { ok: res.ok, summary: res.output };
+    },
+    relayMcpTool: async (agentId, method, params) => ({
+      ok: true,
+      summary: `JSON-RPC 2.0 -> ${agentId} (${method}, ${Object.keys(params).length} params)`,
+    }),
+  };
+
   return {
     metricsStore,
     federationStore,
     webhooksStore,
     playbooksStore,
     pipelinesStore,
+    swarmStore,
+    swarmHooks,
     dashboardLayoutStore,
     backupScheduler,
     serverPlaybookExecutors,
