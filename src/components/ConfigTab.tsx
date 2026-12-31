@@ -5,38 +5,19 @@ import {
   Shield,
   Database,
   FileCode,
-  Save,
-  RotateCcw,
-  Check,
   Sliders,
-  Terminal,
-  RefreshCw,
   AlertTriangle,
-  AlertCircle,
-  CheckCircle2,
   Sparkles,
-  Plus,
-  Trash2,
   Layers,
-  Eye,
-  EyeOff,
-  Key,
-  BookmarkCheck,
   History,
-  Upload,
-  Play,
-  Server
+  Server,
 } from 'lucide-react';
 import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 import {
   AgentFullConfig,
   AgentId,
-  LLMProvider,
-  ReasoningEffort,
-  SandboxMode,
-  MemoryBackend,
   AgentInfo,
-  LastKnownGoodConfigSnapshot
+  LastKnownGoodConfigSnapshot,
 } from '../types';
 import { MODEL_OPTIONS, DEFAULT_CONFIGS, DEFAULT_NATIVE_FILES } from '../data/defaults';
 import { AgentFallbackSettings } from './AgentFallbackSettings';
@@ -63,18 +44,13 @@ import { DiscordGatewayCard } from './DiscordGatewayCard';
 import { MemoryBackendTab } from './MemoryBackendTab';
 import {
   validateDeepLinkSchema,
-  applySingleFix,
   validateFallbackConfiguration,
-  VALID_PROVIDERS,
-  VALID_SANDBOX_MODES,
-  VALID_MEMORY_BACKENDS
 } from '../utils/configValidator';
 import {
-  parseNativeConfigToSchema,
   generateHermesYaml,
   generateZeroClawToml,
   generateOpenClawJson,
-  generatePicoClawJson
+  generatePicoClawJson,
 } from '../utils/configParser';
 import {
   AgentPurpose,

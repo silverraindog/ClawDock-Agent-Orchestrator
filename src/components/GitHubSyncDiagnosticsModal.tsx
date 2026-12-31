@@ -1,23 +1,18 @@
 import React, { useState, useId, useRef } from 'react';
 import { useModalEscape } from '../utils/useModalEscape';
 import { apiFetch } from '../utils/api/core';
-import { 
-  GitBranch, 
-  GitCommit, 
-  CheckCircle2, 
-  AlertTriangle, 
-  XCircle, 
-  Play, 
-  RefreshCw, 
-  Terminal, 
-  ShieldCheck, 
-  FileCode, 
-  Layers, 
-  Check, 
+import {
+  GitBranch,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Play,
+  RefreshCw,
+  Terminal,
+  ShieldCheck,
+  Check,
   X,
-  ExternalLink,
-  Info,
-  Lock
+  Lock,
 } from 'lucide-react';
 
 interface GitHubSyncDiagnosticsModalProps {

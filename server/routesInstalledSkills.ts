@@ -6,7 +6,6 @@ import express, { type Router } from 'express';
 import type { AgentId, AgentInstalledSkill } from '../src/types';
 import { compareSemver, normalizeSemver } from '../src/utils/semver';
 import {
-  DEFAULT_AGENT_INSTALLED_SKILLS,
   SAFE_SKILL_ID_RE,
   SAFE_SKILL_VERSION_RE,
   isValidSkillAgentId,

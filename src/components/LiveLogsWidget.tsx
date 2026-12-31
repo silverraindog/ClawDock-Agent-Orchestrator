@@ -39,7 +39,6 @@ export const LiveLogsWidget: React.FC<LiveLogsWidgetProps> = ({
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [refreshInterval, setRefreshInterval] = useState<number>(3); // User-definable interval in seconds
   const isLive = autoRefresh;
-  const setIsLive = setAutoRefresh;
 
   // Persisted word-wrap toggle state
   const [wordWrap, setWordWrap] = useState<boolean>(() => {

@@ -10,23 +10,18 @@ import {
   Tooltip, 
   ResponsiveContainer 
 } from 'recharts';
-import { 
+import {
   Container,
-  Search, 
-  Terminal, 
-  Play, 
-  Square, 
-  RotateCw, 
-  Download, 
-  Copy, 
-  Check, 
-  ExternalLink, 
-  HardDrive, 
-  Cpu, 
-  Activity, 
+  Search,
+  Terminal,
+  Play,
+  Square,
+  RotateCw,
+  Copy,
+  Check,
+  Activity,
   Layers,
   FileCode,
-  CheckCircle2,
   RefreshCw,
   AlertTriangle,
   Trash2,
@@ -142,7 +137,6 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   isReadOnly = false,
 }) => {
   const [copiedCompose, setCopiedCompose] = useState(false);
-  const [logFilter, setLogFilter] = useState('');
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [isCleaningUp, setIsCleaningUp] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<{
@@ -373,10 +367,6 @@ volumes:
       }
     });
   };
-
-  const filteredLogs = containerLogs.filter(line => 
-    line.toLowerCase().includes(logFilter.toLowerCase())
-  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">

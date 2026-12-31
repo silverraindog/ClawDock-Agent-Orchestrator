@@ -1,25 +1,24 @@
 import React, { useState, useRef } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { 
-  AlertCircle, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Wrench, 
-  Sparkles, 
-  Copy, 
-  Check, 
-  RotateCcw, 
-  Code2, 
-  Split, 
-  Eye, 
-  CornerDownRight, 
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Wrench,
+  Sparkles,
+  Copy,
+  Check,
+  RotateCcw,
+  Code2,
+  Split,
+  Eye,
   CheckCheck,
   Search,
   Zap,
   Info,
   Layers,
   ArrowRight,
-  ShieldCheck
+  ShieldCheck,
 } from 'lucide-react';
 import { DeepSchemaIssue, SyntaxValidationDetail } from '../utils/configValidator';
 import { AgentFullConfig, LastKnownGoodConfigSnapshot } from '../types';
@@ -70,14 +69,7 @@ export const InlineDiagnosticsEditor: React.FC<InlineDiagnosticsEditorProps> = (
   const lines = content.split('\n');
 
   const errorCount = issues.filter(i => i.severity === 'error').length;
-  const warningCount = issues.filter(i => i.severity === 'warning').length;
   const mismatchCount = issues.filter(i => i.type === 'schema_mismatch').length;
-
-  const filteredIssues = issues.filter(issue => {
-    if (filterSeverity === 'error') return issue.severity === 'error';
-    if (filterSeverity === 'warning') return issue.severity === 'warning';
-    return true;
-  });
 
   const handleCopy = () => {
     void copyTextToClipboard(content).then((ok) => {

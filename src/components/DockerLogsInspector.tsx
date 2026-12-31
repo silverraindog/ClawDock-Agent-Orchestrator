@@ -1,24 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Terminal, 
-  Play, 
-  Pause, 
-  RefreshCw, 
+import {
+  Terminal,
+  Play,
+  Pause,
+  RefreshCw,
   RotateCw,
-  Download, 
-  Copy, 
-  Check, 
-  Trash2, 
-  Search, 
-  Filter, 
-  ArrowDown, 
-  Clock, 
-  AlertCircle, 
-  AlertTriangle, 
-  CheckCircle2, 
-  Info,
+  Download,
+  Copy,
+  Check,
+  Trash2,
+  Search,
+  ArrowDown,
+  Clock,
+  AlertCircle,
+  AlertTriangle,
   Maximize2,
-  Minimize2
+  Minimize2,
 } from 'lucide-react';
 import { AgentId } from '../types';
 import { formatDockerLogsCommand, parseDockerTimestampedLine } from '../utils/dockerLogLine';

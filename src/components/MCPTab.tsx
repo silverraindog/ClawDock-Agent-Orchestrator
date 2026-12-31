@@ -6,35 +6,21 @@ import { MCPCatalogView } from './mcp/MCPCatalogView';
 import { MCPToolSchemaInspectorView } from './mcp/MCPToolSchemaInspectorView';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { apiFetch } from '../utils/api/core';
-import { 
-  Server, 
-  Search, 
-  Plus, 
-  CheckCircle2, 
-  AlertCircle, 
-  Terminal, 
-  Globe, 
-  Wrench,
+import {
+  Server,
+  Plus,
+  Terminal,
+  Globe,
   RefreshCw,
   Sparkles,
   ExternalLink,
   ShieldCheck,
-  Download,
   Code2,
-  Trash2,
-  Eye,
-  EyeOff,
   Layers,
-  Settings2,
   FileCode,
-  Check,
-  Copy,
   Cpu,
   Database,
-  BookOpen,
-  Filter,
-  X,
-  Tag
+  Tag,
 } from 'lucide-react';
 import { MCPServerConfig } from '../types';
 import { OFFICIAL_MCP_REGISTRY, OFFICIAL_MCP_CATEGORIES } from '../data/officialMcpServers';
@@ -80,7 +66,6 @@ export const MCPTab: React.FC<MCPTabProps> = ({
   const [configuringServer, setConfiguringServer] = useState<MCPServerConfig | null>(null);
   const [configuredEnv, setConfiguredEnv] = useState<Record<string, string>>({});
   const [configuredArgs, setConfiguredArgs] = useState<string>('');
-  const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
 
   // Custom MCP Modal State
   const [isAddingCustom, setIsAddingCustom] = useState(false);
@@ -400,7 +385,6 @@ export const MCPTab: React.FC<MCPTabProps> = ({
       }
     }
     setConfiguredEnv(initialEnv);
-    setShowSecrets({});
   };
 
   // Save Configured Server into mcpServers State

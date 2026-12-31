@@ -1,5 +1,5 @@
 import type { AgentId, AgentStatus } from '../../types';
-import { apiFetch, logApiFailure, type AgentExecResult } from './core';
+import { apiFetch, type AgentExecResult } from './core';
 
 export interface RuntimeAgentStateEntry {
   status?: AgentStatus;

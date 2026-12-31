@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock,
-  ChevronDown, ChevronUp, Copy, Check, Activity, Info,
-  ShieldAlert, Play, X, ExternalLink, Code, Layers, FileText, Trash2,
-  CheckCircle2, Network, ShieldCheck,
+  RefreshCw,
+  Terminal,
+  AlertCircle,
+  Check,
+  Activity,
+  ShieldAlert,
+  ExternalLink,
 } from 'lucide-react';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { apiFetch } from '../../utils/api/core';

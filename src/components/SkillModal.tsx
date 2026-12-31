@@ -1,5 +1,5 @@
 import React, { useId, useRef } from 'react';
-import { X, Check, Download, ExternalLink, ShieldCheck, Box, Terminal } from 'lucide-react';
+import { X, Box, Terminal } from 'lucide-react';
 import { SkillItem } from '../types';
 import { useModalEscape } from '../utils/useModalEscape';
 

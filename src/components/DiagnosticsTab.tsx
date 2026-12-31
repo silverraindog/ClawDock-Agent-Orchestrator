@@ -1,12 +1,28 @@
-import React, { useState, useEffect, useId, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useModalEscape } from '../utils/useModalEscape';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { BackendParityPanel } from './BackendParityPanel';
 import {
-  RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock,
-  ChevronDown, ChevronUp, Copy, Check, Activity, Info,
-  ShieldAlert, Play, X, ExternalLink, Code, Layers, FileText, Trash2,
-  CheckCircle2, Network, ShieldCheck, Download,
+  RefreshCw,
+  Terminal,
+  AlertTriangle,
+  AlertCircle,
+  Clock,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Check,
+  Activity,
+  Info,
+  ShieldAlert,
+  Play,
+  Code,
+  Layers,
+  FileText,
+  CheckCircle2,
+  Network,
+  ShieldCheck,
+  Download,
 } from 'lucide-react';
 import { AgentFullConfig, AgentId, AgentInfo, DockerSystemInfo, GatewayOnboardingStatus } from '../types';
 import { buildDiagnosticSupportBundle, downloadDiagnosticBundle } from '../utils/diagnosticBundle';

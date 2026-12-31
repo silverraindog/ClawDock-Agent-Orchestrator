@@ -1,20 +1,16 @@
 import React, { useState } from 'react';
-import { 
-  Search, 
-  Boxes, 
-  Plus, 
-  Check, 
-  Download, 
-  Info, 
-  Terminal, 
-  Globe, 
-  Code, 
-  GitBranch, 
-  Database, 
-  Brain, 
+import {
+  Search,
+  Boxes,
+  Plus,
+  Terminal,
+  Globe,
+  Code,
+  GitBranch,
+  Database,
+  Brain,
   Cpu,
   Sparkles,
-  Zap
 } from 'lucide-react';
 import { RefreshCw, ExternalLink } from 'lucide-react';
 import { SkillItem } from '../types';

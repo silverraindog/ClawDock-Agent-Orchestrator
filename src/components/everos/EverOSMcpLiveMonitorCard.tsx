@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Activity, 
-  Zap, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Wifi, 
-  BarChart2, 
+import {
+  Activity,
+  Zap,
+  RefreshCw,
+  Wifi,
+  BarChart2,
   Clock,
   ShieldCheck,
-  Cpu
 } from 'lucide-react';
 import { apiFetch } from '../../utils/api/core';
 

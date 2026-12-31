@@ -3,10 +3,20 @@ import { useModalEscape } from '../../utils/useModalEscape';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { apiFetch } from '../../utils/api/core';
 import {
-  RefreshCw, Terminal, AlertTriangle, AlertCircle, Clock,
-  ChevronDown, ChevronUp, Copy, Check, Activity, Info,
-  ShieldAlert, Play, X, ExternalLink, Code, Layers, FileText, Trash2,
-  CheckCircle2, Network, ShieldCheck,
+  RefreshCw,
+  AlertTriangle,
+  AlertCircle,
+  Copy,
+  Check,
+  Activity,
+  Info,
+  ShieldAlert,
+  Play,
+  X,
+  ExternalLink,
+  Code,
+  FileText,
+  Trash2,
 } from 'lucide-react';
 import { initGlobalRequestInterceptor } from '../../utils/requestInterceptorStore';
 import { useServerRequestLogsStream } from '../../hooks/useDiagnosticsStreams';

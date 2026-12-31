@@ -1,5 +1,5 @@
 import type { SystemUpdateItem } from '../../types';
-import { apiFetch, getLocalUpdates, logApiFailure, saveLocalUpdates } from './core';
+import { apiFetch } from './core';
 
 export async function fetchSystemUpdates(): Promise<SystemUpdateItem[]> {
   try {

@@ -10,7 +10,6 @@ import {
   Menu,
   AlertTriangle,
   Container,
-  Cpu,
   Building2,
   LogOut,
   ShieldCheck,

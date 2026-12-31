@@ -4,7 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import express, { type Router } from 'express';
 import YAML from 'yaml';
 import {
@@ -37,7 +37,6 @@ export function createAgentGatewayRouter(deps: AgentGatewayRouterDeps): Router {
     loadClawdockPersistence,
     mergePersistenceSafelyServer,
     saveClawdockPersistence,
-    savePersistentState,
   } = deps;
   const router = express.Router();
 

@@ -1,24 +1,20 @@
 import React, { useState, useEffect, useId, useRef } from 'react';
-import { 
-  Search, 
-  Container, 
-  Check, 
-  X, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertCircle, 
-  ArrowRight, 
-  HelpCircle, 
-  Play, 
-  Unlink, 
+import {
+  Search,
+  Container,
+  Check,
+  X,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Play,
+  Unlink,
   Layers,
   Sparkles,
   Filter,
-  ExternalLink,
-  Cpu,
   ShieldAlert,
   Terminal,
-  RotateCcw
+  RotateCcw,
 } from 'lucide-react';
 import { AgentInfo, AgentId, DiscoveredContainer } from '../types';
 import { INITIAL_AGENTS } from '../data/defaults';

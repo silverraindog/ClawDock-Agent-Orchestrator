@@ -78,7 +78,6 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
   const isViewerMode = isReadOnly || rbacStatus?.session?.role === 'viewer';
   const canVaultWrite = hasPerm('vault:write');
   const canVaultRead = hasPerm('vault:read');
-  const canManageRbac = hasPerm('rbac:manage');
   const canManageBackups = hasPerm('backups:restore');
 
   const loadAuditTimeline = async (category = auditCategory, tenantScope = effectiveTenantId) => {

@@ -1,22 +1,14 @@
 import React from 'react';
 import {
   Activity,
-  ShieldCheck,
-  Server,
   Zap,
-  Clock,
   RefreshCw,
   ShieldAlert,
   CheckCircle2,
-  Cpu,
   Key,
-  AlertCircle,
   AlertTriangle,
   Globe,
-  Lock,
   Layers,
-  ExternalLink,
-  Settings2,
   Brain,
   ArrowRight,
 } from 'lucide-react';

@@ -12,18 +12,13 @@ import {
   Search,
   Zap,
   Brain,
-  Cpu,
   Layers,
   Sliders,
   RotateCcw,
-  ArrowRight,
   ShieldAlert,
-  Server,
   Code2,
-  Terminal,
   FileJson,
   Edit3,
-  Bot
 } from 'lucide-react';
 import {
   AgentId,
@@ -71,7 +66,6 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
   useModalEscape(isCreateModalOpen, closeCreateModal, false, createModalRef);
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
-  const [jsonExportModalOpen, setJsonExportModalOpen] = useState(false);
   const [jsonImportText, setJsonImportText] = useState('');
   const [isImporting, setIsImporting] = useState(false);
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Network, Server } from 'lucide-react';
+import { Server } from 'lucide-react';
 import type { AgentFullConfig, AgentId } from '../../types';
 
 export interface MemoryStoragePathSectionProps {

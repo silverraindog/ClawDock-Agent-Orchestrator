@@ -1,19 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as d3 from 'd3';
-import { 
-  Layers, 
-  FolderTree, 
-  HardDrive, 
-  ShieldCheck, 
-  AlertTriangle, 
-  Maximize2, 
-  Folder, 
-  FileCode, 
-  Info,
-  CheckCircle2,
-  Database,
-  ExternalLink,
-  SlidersHorizontal
+import {
+  Layers,
+  FolderTree,
+  HardDrive,
+  ShieldCheck,
+  AlertTriangle,
+  Folder,
 } from 'lucide-react';
 import { AgentId } from '../types';
 

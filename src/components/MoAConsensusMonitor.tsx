@@ -1,23 +1,12 @@
 import React, { useState } from 'react';
 import {
   Layers,
-  Activity,
-  CheckCircle2,
   RefreshCw,
-  Sparkles,
-  TrendingUp,
-  Cpu,
-  Zap,
-  Sliders,
-  AlertCircle,
-  HelpCircle,
   ArrowRight,
-  ShieldCheck
 } from 'lucide-react';
 import {
   AreaChart,
   Area,
-  LineChart,
   Line,
   BarChart,
   Bar,
@@ -28,7 +17,7 @@ import {
   ResponsiveContainer,
   Legend,
   ReferenceLine,
-  Cell
+  Cell,
 } from 'recharts';
 import { AgentFullConfig, AgentInfo } from '../types';
 import { apiFetch } from '../utils/api/core';

@@ -1,5 +1,5 @@
 import type { AgentFullConfig, AgentId, LastKnownGoodConfigSnapshot } from '../../types';
-import { apiFetch, getLocalCheckpointHistory, getLocalLastKnownGoodConfigs, logApiFailure } from './core';
+import { apiFetch, getLocalCheckpointHistory, getLocalLastKnownGoodConfigs } from './core';
 
 export async function fetchAllAgentConfigs(): Promise<Record<string, AgentFullConfig>> {
   try {

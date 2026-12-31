@@ -1,19 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { apiFetch } from '../utils/api/core';
-import { 
-  FolderTree, 
-  FileCode, 
-  Copy, 
-  Check, 
-  Download, 
-  Terminal, 
-  Container, 
-  CheckCircle2, 
-  ExternalLink,
+import {
+  FolderTree,
+  FileCode,
+  Copy,
+  Check,
+  Download,
+  Terminal,
   Code2,
   GitBranch,
-  FileJson
+  FileJson,
 } from 'lucide-react';
 import { GitHubSyncDiagnosticsModal } from './GitHubSyncDiagnosticsModal';
 

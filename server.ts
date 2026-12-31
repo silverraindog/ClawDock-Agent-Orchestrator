@@ -261,7 +261,6 @@ try {
 }
 
 const STATE_FILE_PATH = path.join(process.cwd(), 'data', 'app_persistent_state.json');
-const SQLITE_DB_PATH = path.join(process.cwd(), 'data', 'clawdock', 'clawdock.db');
 
 let dynamicDiscoveredHostContainers: any[] = [];
 
@@ -572,7 +571,6 @@ const {
 });
 
 const {
-  discoverOpenClawContainerTargets,
   sanitizeOpenClawNativeObjectServer,
   inspectOpenClawConfigFiles,
   syncOpenClawGatewayConfig,

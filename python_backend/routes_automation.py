@@ -12,14 +12,11 @@ import re
 import secrets
 import time
 from collections import deque
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import httpx
 from fastapi import APIRouter, Body, Request
 from starlette.responses import JSONResponse, PlainTextResponse
 
-from audit_log import resolve_audit_data_dir
 from routes_security_ops import _now_iso, _read_json, _require_rbac, _safe_child, _write_json
 from security_helpers import validate_proxy_target_url
 

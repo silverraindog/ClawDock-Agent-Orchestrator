@@ -28,8 +28,6 @@ import {
   unwrapConfigSnapshot,
 } from '../utils/configDiff';
 import {
-  detectOpenClawConfigFormat,
-  enhanceConfigWithNative,
   generateHermesYaml,
   generateOpenClawJson,
   generatePicoClawJson,
@@ -38,11 +36,6 @@ import {
   sanitizeOpenClawNativeObject,
   sanitizePicoClawNativeObject,
 } from '../utils/configParser';
-import {
-  NetworkTransportError,
-  SchemaValidationError,
-  validateAgentConfig,
-} from '../utils/configValidator';
 import { validateModelAgainstCatalog } from '../utils/modelValidation';
 
 export interface UseConfigPersistenceDeps {

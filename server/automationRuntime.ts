@@ -171,12 +171,12 @@ export function createAutomationRuntime(deps: AutomationRuntimeDeps) {
       const targetAgent = String(config?.agentId || 'openclaw');
       return {
         ok: true,
-        output: `EverOS [mRAG alpha=${alpha}, agent=${targetAgent}] recalled memory index: "${contextText.slice(0, 60)}"`,
+        output: `EverOS [action=${action || 'search'}, mRAG alpha=${alpha}, agent=${targetAgent}] recalled memory index: "${contextText.slice(0, 60)}"`,
       };
     },
     enforcePolicy: async (
       rule: string,
-      contextText: string,
+      _contextText: string,
       _config?: Record<string, string | number | boolean>
     ) => {
       const agentStates = deps.getAgentStates();

@@ -2,8 +2,6 @@ import React from 'react';
 import {
   Activity,
   Container,
-  HardDrive,
-  Radio,
   ShieldCheck,
   ExternalLink,
   Terminal,
@@ -14,37 +12,23 @@ import {
   Boxes,
   Play,
   Search,
-  Sparkles,
   Brain,
-  Clock,
   History,
-  TrendingUp,
-  TrendingDown,
-  BarChart3,
   RefreshCw,
   ArrowUpDown,
   ShieldAlert,
-  CheckCircle2,
   Cpu,
-  Key,
-  AlertCircle,
-  AlertTriangle,
-  Globe,
-  Lock,
-  Layers,
 } from 'lucide-react';
 import {
   LineChart,
   Line,
   ResponsiveContainer,
-  YAxis,
-  Tooltip,
 } from 'recharts';
 import { AgentFullConfig, AgentInfo, DockerSystemInfo, SkillItem, MCPServerConfig, ModelPresetSnapshot } from '../types';
 import { MoAConsensusMonitor } from './MoAConsensusMonitor';
 import { ResourceUtilizationWidget } from './ResourceUtilizationWidget';
 import { LiveLogsWidget } from './LiveLogsWidget';
-import { ContainerHealthBadge, formatContainerUptime } from './ContainerHealthDot';
+import { ContainerHealthBadge } from './ContainerHealthDot';
 import { AgentHealthWidget, AgentControlHub } from './dashboard/AgentHealthAndControl';
 import { ResourceMonitorWidget, AgentResourceTrendChart, AgentUptimeLatencyTrendChart } from './dashboard/TelemetryCharts';
 import { SystemHealthStatusIndicatorWidget, LLMHealthMonitorWidget } from './dashboard/HealthMonitors';

@@ -1,15 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Terminal, 
-  Send, 
-  Bot, 
-  User, 
-  Sparkles, 
-  Trash2, 
-  Cpu, 
-  CheckCircle2, 
-  Clock, 
-  Wrench,
+import {
+  Terminal,
+  Send,
+  Bot,
+  User,
+  Sparkles,
+  Trash2,
+  CheckCircle2,
+  Clock,
   ChevronRight,
   RefreshCw,
   Copy,
@@ -18,7 +16,7 @@ import {
   GitBranch,
   GitCommit,
   Package,
-  Check
+  Check,
 } from 'lucide-react';
 import { AgentInfo, ChatMessage } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';

@@ -1,5 +1,5 @@
 import type { MCPServerConfig, ModelPresetSnapshot, SkillItem } from '../../types';
-import { apiFetch, getLocalPresets, logApiFailure, saveLocalPresets } from './core';
+import { apiFetch, getLocalPresets, saveLocalPresets } from './core';
 
 export interface OfficialCatalogModelRef {
   id?: string;

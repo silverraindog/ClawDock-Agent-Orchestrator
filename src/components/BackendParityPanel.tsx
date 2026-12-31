@@ -1,19 +1,7 @@
 import React from 'react';
 import {
-  Activity,
-  CheckCircle2,
-  Cpu,
-  History,
-  Info,
-  Layers,
-  Network,
-  RefreshCw,
   Server,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
 } from 'lucide-react';
-import type { AgentFullConfig, AgentId, AgentInfo, DockerSystemInfo } from '../types';
 
 export interface BackendParityPanelProps {
   serverVersion?: string;

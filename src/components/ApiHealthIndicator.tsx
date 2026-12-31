@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Activity, RefreshCw, CheckCircle2, AlertCircle, Clock, Server, ArrowRight } from 'lucide-react';
+import {
+  Activity,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Server,
+} from 'lucide-react';
 import { probeApiHealth, getLastKnownApiHealth, ApiHealthStatus } from '../utils/apiBridge';
 import { useApiHealthStream, type StreamedApiHealth } from '../hooks/useDiagnosticsStreams';
 

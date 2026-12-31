@@ -3,7 +3,7 @@ ClawDock Agent Orchestrator - Full Configuration Schema
 Pydantic Schema matching Hermes Agent, ZeroClaw, OpenClaw, and PicoClaw.
 """
 
-from typing import List, Dict, Optional, Literal, Any
+from typing import List, Dict, Optional, Literal
 from pydantic import BaseModel, Field
 
 class ModelConfigSchema(BaseModel):

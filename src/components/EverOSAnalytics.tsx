@@ -14,7 +14,7 @@ import {
   Cell, 
   Legend 
 } from 'recharts';
-import { BarChart3, TrendingUp, PieChart as PieIcon, Activity, Zap, HardDrive } from 'lucide-react';
+import { BarChart3, TrendingUp, PieChart as PieIcon, Zap } from 'lucide-react';
 
 const MEMORY_TRENDS_DATA = [
   { time: '00:00', hermes: 42, zeroclaw: 12.4, openclaw: 31, picoclaw: 8.5, everos: 48 },

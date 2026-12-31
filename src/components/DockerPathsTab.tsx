@@ -1,21 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { apiFetch } from '../utils/api/core';
-import { 
-  FolderTree, 
-  Save, 
-  RotateCcw, 
-  Check, 
-  Terminal, 
-  Folder, 
-  RefreshCw, 
-  Zap, 
-  Code2, 
-  ShieldCheck, 
-  Layers,
+import {
+  FolderTree,
+  Save,
+  RotateCcw,
+  Check,
+  Terminal,
+  Folder,
+  RefreshCw,
+  Zap,
+  Code2,
+  ShieldCheck,
   Copy,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
 } from 'lucide-react';
 import { AgentId } from '../types';
 import { DockerPathsTreemap } from './DockerPathsTreemap';

@@ -2,24 +2,11 @@ import React from 'react';
 import * as d3 from 'd3';
 import {
   Activity,
-  Container,
   HardDrive,
-  Radio,
-  ShieldCheck,
-  Terminal,
-  Server,
-  Zap,
   Clock,
   TrendingUp,
-  TrendingDown,
-  BarChart3,
   RefreshCw,
-  ArrowUpDown,
-  CheckCircle2,
   Cpu,
-  AlertCircle,
-  AlertTriangle,
-  Layers,
 } from 'lucide-react';
 import {
   AreaChart,

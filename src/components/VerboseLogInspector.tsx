@@ -1,16 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  Terminal, 
-  FileCode2, 
-  Copy, 
-  Check, 
-  ChevronDown, 
-  ChevronUp, 
-  X, 
-  Layers, 
-  CheckCircle2, 
+import {
+  Terminal,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  X,
   AlertTriangle,
-  Code2
+  Code2,
 } from 'lucide-react';
 import { copyTextToClipboard } from '../utils/clipboard';
 
@@ -36,18 +33,19 @@ export const VerboseLogInspector: React.FC<VerboseLogInspectorProps> = ({ data, 
   const [copied, setCopied] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
 
+  const rawJson = data?.rawJson;
+  const jsonString = useMemo(() => {
+    if (rawJson === undefined) return '';
+    try {
+      return JSON.stringify(rawJson, null, 2);
+    } catch {
+      return String(rawJson);
+    }
+  }, [rawJson]);
+
   if (!data) return null;
 
   const isError = data.status === 'error';
-  const isSuccess = data.status !== 'error';
-
-  const jsonString = useMemo(() => {
-    try {
-      return JSON.stringify(data.rawJson, null, 2);
-    } catch {
-      return String(data.rawJson);
-    }
-  }, [data.rawJson]);
 
   const handleCopy = async () => {
     const textToCopy = activeTab === 'logs' ? data.logs.join('\n') : jsonString;

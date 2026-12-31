@@ -1,10 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
-  GitCompare,
-  History,
   Save,
   ShieldCheck,
   Tag,
@@ -16,7 +12,6 @@ import {
   computeConfigDiff,
   loadConfigSnapshots,
   unwrapConfigSnapshot,
-  type ConfigDiffEntry,
   type ConfigSnapshotRecord,
 } from '../../utils/configDiff';
 import { useModalEscape } from '../../utils/useModalEscape';
@@ -51,7 +46,6 @@ export const PreSaveValidationModal: React.FC<PreSaveValidationModalProps> = ({
   const [restartContainer, setRestartContainer] = useState(initialRestartContainer);
   const [selectedBaselineId, setSelectedBaselineId] = useState<string>('last-saved');
   const [checkpointLabel, setCheckpointLabel] = useState('');
-  const [showSnapshotsList, setShowSnapshotsList] = useState(false);
 
   useModalEscape(isOpen, onClose, false, dialogRef);
 

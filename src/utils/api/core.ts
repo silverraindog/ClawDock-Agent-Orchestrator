@@ -1,13 +1,8 @@
 import {
   AgentId,
-  AgentFullConfig,
-  AgentInstalledSkill,
-  SkillItem,
-  DockerSystemInfo,
-  LLMHealthReport,
   ModelPresetSnapshot,
   SystemUpdateItem,
-  LastKnownGoodConfigSnapshot
+  LastKnownGoodConfigSnapshot,
 } from '../../types';
 import { MODEL_OPTIONS } from '../../data/defaults';
 import { DEFAULT_AGENT_INSTALLED_SKILLS } from '../../data/agentDefaultSkills';
