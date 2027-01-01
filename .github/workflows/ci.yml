@@ -190,9 +190,10 @@ jobs:
           steps.filter.outputs.run == 'true' &&
           steps.changes.outputs.changed == 'true' &&
           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        id: sync-pr
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           branch: automation/sync-files-${{ github.ref_name }}
           base: ${{ github.ref_name }}
           delete-branch: true
@@ -200,13 +201,38 @@ jobs:
           title: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }})"
           body: |
             Automated sync generated when `package.json`, `package-lock.json`, `Dockerfile`, or `docker-compose.yml` changed:
-            - Regenerated `package-lock.json` under Node 22 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`.
+            - Regenerated `package-lock.json` under Node 22 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`).
             - Synced `Dockerfile` `LABEL version` to `${{ env.PKG_VERSION }}`.
             - Synced all 7 GHCR image tags in `docker-compose.yml` to `:${{ env.PKG_VERSION }}`.
           add-paths: |
             package-lock.json
             Dockerfile
             docker-compose.yml
+
+      - name: Approve and Merge Sync Pull Request
+        if: steps.sync-pr.outputs.pull-request-number != '' && secrets.GH_PAT != ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          PR_NUMBER: ${{ steps.sync-pr.outputs.pull-request-number }}
+          PR_HEAD_SHA: ${{ steps.sync-pr.outputs.pull-request-head-sha }}
+        run: |
+          : "${PR_HEAD_SHA:?Missing sync pull request head SHA}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
+            -f event=APPROVE -f "commit_id=$PR_HEAD_SHA" || true
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if merge_err=$(gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --merge --match-head-commit "$PR_HEAD_SHA" 2>&1); then
+              [ -z "$merge_err" ] || printf '%s\n' "$merge_err"
+              exit 0
+            fi
+            printf '%s\n' "$merge_err" >&2
+            if [ "$attempt" -lt 10 ]; then
+              echo "Sync PR #$PR_NUMBER merge not ready yet; retrying in 10s ($attempt/10)..." >&2
+              sleep 10
+              continue
+            fi
+            exit 1
+          done
 
   auto-pr:
     name: Auto Pull Request
