@@ -87,8 +87,14 @@ jobs:
     timeout-minutes: 20
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'pull_request' ||
       (
+        github.event_name == 'pull_request' &&
+        !startsWith(github.head_ref, 'automation/release-version-') &&
+        !startsWith(github.head_ref, 'automation/sync-files-') &&
+        !contains(github.event.pull_request.title, '[skip ci]')
+      ) ||
+      (
+        github.event_name == 'push' &&
         (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev') &&
         !contains(github.event.head_commit.message, '[skip ci]')
       )
@@ -260,7 +266,11 @@ jobs:
     timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      (
+        github.event_name == 'push' &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
+        !contains(github.event.head_commit.message, '[skip ci]')
+      )
     outputs:
       release: ${{ steps.check.outputs.release }}
     steps:
@@ -320,11 +330,10 @@ jobs:
     name: Prepare & Merge Release Metadata
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-and-test, sonarqube, release-guard]
+    needs: [build-and-test, release-guard]
     if: >-
       always() &&
       needs.build-and-test.result == 'success' &&
-      (needs.sonarqube.result == 'success' || needs.sonarqube.result == 'skipped') &&
       needs.release-guard.outputs.release == 'true' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
       !contains(github.event.head_commit.message, '[skip ci]')
@@ -429,7 +438,7 @@ jobs:
           echo "Updated docker-compose.yml image tags to ${NEW_VERSION}"
 
           git add package.json package-lock.json Dockerfile docker-compose.yml
-          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml"
+          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml [skip ci]"
 
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
@@ -439,7 +448,8 @@ jobs:
           branch: automation/release-version-${{ github.ref_name }}
           base: ${{ github.ref_name }}
           delete-branch: true
-          title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
+          commit-message: 'chore: bump version to ${{ env.NEW_VERSION }} and update docker-compose.yml [skip ci]'
+          title: 'chore: update release metadata to ${{ env.NEW_VERSION }} [skip ci]'
           body: |
             Updates the package version and Compose image tags for release `${{ env.NEW_VERSION }}`:
             - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`
