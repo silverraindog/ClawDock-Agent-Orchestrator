@@ -2,8 +2,12 @@ name: ClawStack CI/CD
 
 on:
   push:
-    branches: ['**']
-    tags-ignore: ['**']
+    branches:
+      - '**'
+      - '!automation/release-version-*'
+      - '!automation/sync-files-*'
+    tags-ignore:
+      - '**'
   pull_request:
     branches: [main, master, dev]
   workflow_dispatch:
@@ -39,7 +43,7 @@ permissions:
 
 concurrency:
   group: ci-cd-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
 
 env:
   REPO_LOWER: ""
@@ -144,6 +148,7 @@ jobs:
 
       - name: Build Application
         run: npm run build
+
   sonarqube:
     name: Build and Analyze (SonarQube)
     runs-on: ubuntu-latest
@@ -176,7 +181,6 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-
   docker-pr-build:
     name: Build Docker Containers for PR
     needs: build-and-test
@@ -506,7 +510,6 @@ jobs:
           fi
           echo "Resolved release commit SHA: $RELEASE_SHA"
           echo "release_sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
-
   release-images:
     name: Build & Push (${{ matrix.service }})
     runs-on: ubuntu-latest
@@ -610,7 +613,6 @@ jobs:
             APP_VERSION=${{ env.NEW_VERSION }}
           cache-from: type=gha,scope=${{ matrix.cache_scope }}
           cache-to: type=gha,scope=${{ matrix.cache_scope }},mode=max
-
   release:
     name: Tag Release & Promote Latest
     runs-on: ubuntu-latest
