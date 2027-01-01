@@ -16,7 +16,7 @@ export const MemoryStoragePathSection: React.FC<MemoryStoragePathSectionProps> =
   const storage = config.storage || {
     memoryBackend: 'everos',
     dbPath: `/data/everos/memories/${agentId}`,
-    vectorDbUrl: 'http://everos:8080',
+    vectorDbUrl: 'http://everos:8888',
     embeddingCacheSizeMb: 256,
   };
 
@@ -68,7 +68,7 @@ export const MemoryStoragePathSection: React.FC<MemoryStoragePathSectionProps> =
           </label>
           <input
             type="text"
-            value={storage.vectorDbUrl || 'http://everos:8080'}
+            value={storage.vectorDbUrl || 'http://everos:8888'}
             onChange={(e) =>
               onUpdateStorage({
                 ...storage,
@@ -76,7 +76,7 @@ export const MemoryStoragePathSection: React.FC<MemoryStoragePathSectionProps> =
               })
             }
             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-mono"
-            placeholder="http://everos:8080"
+            placeholder="http://everos:8888"
           />
         </div>
 

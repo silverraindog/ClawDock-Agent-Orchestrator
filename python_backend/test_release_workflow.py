@@ -74,11 +74,15 @@ class ReleaseGuardTests(unittest.TestCase):
 class ReleaseMetadataTests(unittest.TestCase):
     def setUp(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        self.steps = workflow["jobs"]["release"]["steps"]
+        self.workflow = workflow
+        self.meta_job = workflow["jobs"]["release-metadata"]
+        self.images_job = workflow["jobs"]["release-images"]
+        self.release_job = workflow["jobs"]["release"]
+        self.steps = self.meta_job["steps"]
         self.create = next(step for step in self.steps if step.get("id") == "release-pr")
         self.merge = next(step for step in self.steps if step.get("name") == "Approve and Merge Release Metadata Pull Request")
 
-    def test_uses_separate_tokens_and_merges_after_publication(self):
+    def test_uses_separate_tokens_and_merges_metadata_first_before_builds(self):
         create = self.create
         merge = self.merge
         checkout = next(step for step in self.steps if step.get("name") == "Checkout Repository")
@@ -89,10 +93,13 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("steps.release-pr.outputs.pull-request-number", merge["if"])
         self.assertIn("steps.release-pr.outputs.pull-request-head-sha", merge["env"]["PR_HEAD_SHA"])
         self.assertLess(self.steps.index(create), self.steps.index(merge))
-        self.assertLess(next(i for i, step in enumerate(self.steps) if step["name"] == "Promote Published Images to Latest"), self.steps.index(merge))
+        resolve_sha = next(step for step in self.steps if step.get("id") == "resolve-sha")
+        self.assertLess(self.steps.index(merge), self.steps.index(resolve_sha))
         check = next(step for step in self.steps if step.get("name") == "Check Release Approval Token")
         self.assertEqual(check["env"]["GH_TOKEN"], "${{ secrets.GH_PAT }}")
-        self.assertLess(self.steps.index(check), next(i for i, step in enumerate(self.steps) if step["name"] == "Build and Push Docker Image to GHCR"))
+        self.assertLess(self.steps.index(check), self.steps.index(create))
+        self.assertEqual(self.images_job["needs"], "release-metadata")
+        self.assertEqual(self.release_job["needs"], ["release-metadata", "release-images"])
 
     def test_approval_and_merge_are_pinned_to_created_head(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -137,15 +144,15 @@ class ReleaseMetadataTests(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
         version = json.loads((ROOT / "package.json").read_text())["version"]
         services = {
-            "clawdock-orchestrator": ("ghcr.io/silverraindog/clawdock-agent-orchestrator", "Dockerfile", "meta"),
-            "everos": ("ghcr.io/silverraindog/everos", "Dockerfile.evermind", "everos-meta"),
-            "everos-mcp": ("ghcr.io/silverraindog/everos-mcp", "docker/Dockerfile.everos-mcp", "everos-mcp-meta"),
-            "hermes": ("ghcr.io/silverraindog/clawdock-hermes-agent", "docker/Dockerfile.hermes", "hermes-meta"),
-            "zeroclaw": ("ghcr.io/silverraindog/clawdock-zeroclaw", "docker/Dockerfile.zeroclaw", "zeroclaw-meta"),
-            "openclaw": ("ghcr.io/silverraindog/clawdock-openclaw", "docker/Dockerfile.openclaw", "openclaw-meta"),
-            "picoclaw-launcher": ("ghcr.io/silverraindog/clawdock-picoclaw", "docker/Dockerfile.picoclaw", "picoclaw-meta"),
+            "clawdock-orchestrator": ("ghcr.io/silverraindog/clawdock-agent-orchestrator", "Dockerfile"),
+            "everos": ("ghcr.io/silverraindog/everos", "Dockerfile.evermind"),
+            "everos-mcp": ("ghcr.io/silverraindog/everos-mcp", "docker/Dockerfile.everos-mcp"),
+            "hermes": ("ghcr.io/silverraindog/clawdock-hermes-agent", "docker/Dockerfile.hermes"),
+            "zeroclaw": ("ghcr.io/silverraindog/clawdock-zeroclaw", "docker/Dockerfile.zeroclaw"),
+            "openclaw": ("ghcr.io/silverraindog/clawdock-openclaw", "docker/Dockerfile.openclaw"),
+            "picoclaw-launcher": ("ghcr.io/silverraindog/clawdock-picoclaw", "docker/Dockerfile.picoclaw"),
         }
-        for service_name, (image_repo, dockerfile, _) in services.items():
+        for service_name, (image_repo, dockerfile) in services.items():
             svc = compose["services"][service_name]
             self.assertEqual(svc["image"], f"{image_repo}:{version}")
             self.assertEqual(svc["build"]["dockerfile"], dockerfile)
@@ -173,7 +180,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             subprocess.run(command, cwd=directory, env=env, check=True, capture_output=True)
             updated = yaml.safe_load(compose_path.read_text())
             self.assertIn('LABEL version="1.2.3"', dockerfile_path.read_text())
-            for service_name, (image_repo, dockerfile, _) in services.items():
+            for service_name, (image_repo, dockerfile) in services.items():
                 self.assertEqual(updated["services"][service_name]["image"], f"{image_repo}:1.2.3")
                 self.assertEqual(updated["services"][service_name]["build"]["dockerfile"], dockerfile)
 
@@ -188,44 +195,38 @@ class ReleaseMetadataTests(unittest.TestCase):
                 self.assertEqual(compose_path.read_text(), invalid)
 
     def test_release_and_pr_workflows_tag_and_cache_all_services(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        workflow = self.workflow
         pr_steps = workflow["jobs"]["docker-pr-build"]["steps"]
-        promote = next(step for step in self.steps if step["name"] == "Promote Published Images to Latest")
+        promote = next(step for step in self.release_job["steps"] if step["name"] == "Promote Published Images to Latest")
         release_pr_body = self.create["with"]["body"]
-        promote_index = self.steps.index(promote)
-        pr_index = self.steps.index(self.create)
+        matrix_entries = self.images_job["strategy"]["matrix"]["include"]
+        meta_step = next(s for s in self.images_job["steps"] if s.get("id") == "meta")
+        push_step = next(s for s in self.images_job["steps"] if s.get("uses") == "docker/build-push-action@v6")
+
+        self.assertEqual(meta_step["uses"], "docker/metadata-action@v6")
+        self.assertIn("type=raw,value=${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
+        self.assertIn("type=raw,value=v${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
+        self.assertIn("org.opencontainers.image.url=", meta_step["with"]["labels"])
+        self.assertIn("org.opencontainers.image.version=${{ env.NEW_VERSION }}", meta_step["with"]["labels"])
+        self.assertIs(push_step["with"]["push"], True)
+        self.assertEqual(push_step["with"]["tags"], "${{ steps.meta.outputs.tags }}")
 
         expected = [
-            ("meta", "ghcr.io/${{ env.REPO_LOWER }}", "./Dockerfile", "ghcr.io/$REPO_LOWER", "ghcr.io/${{ env.REPO_LOWER }}"),
-            ("everos-meta", "ghcr.io/silverraindog/everos", "./Dockerfile.evermind", "ghcr.io/silverraindog/everos", "ghcr.io/silverraindog/everos"),
-            ("everos-mcp-meta", "ghcr.io/silverraindog/everos-mcp", "./docker/Dockerfile.everos-mcp", "ghcr.io/silverraindog/everos-mcp", "ghcr.io/silverraindog/everos-mcp"),
-            ("hermes-meta", "ghcr.io/silverraindog/clawdock-hermes-agent", "./docker/Dockerfile.hermes", "ghcr.io/silverraindog/clawdock-hermes-agent", "ghcr.io/silverraindog/clawdock-hermes-agent"),
-            ("zeroclaw-meta", "ghcr.io/silverraindog/clawdock-zeroclaw", "./docker/Dockerfile.zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw"),
-            ("openclaw-meta", "ghcr.io/silverraindog/clawdock-openclaw", "./docker/Dockerfile.openclaw", "ghcr.io/silverraindog/clawdock-openclaw", "ghcr.io/silverraindog/clawdock-openclaw"),
-            ("picoclaw-meta", "ghcr.io/silverraindog/clawdock-picoclaw", "./docker/Dockerfile.picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw"),
+            ("ghcr.io/${{ needs.release-metadata.outputs.repo_lower }}", "./Dockerfile", "ghcr.io/$REPO_LOWER", "ghcr.io/${{ env.REPO_LOWER }}"),
+            ("ghcr.io/silverraindog/everos", "./Dockerfile.evermind", "ghcr.io/silverraindog/everos", "ghcr.io/silverraindog/everos"),
+            ("ghcr.io/silverraindog/everos-mcp", "./docker/Dockerfile.everos-mcp", "ghcr.io/silverraindog/everos-mcp", "ghcr.io/silverraindog/everos-mcp"),
+            ("ghcr.io/silverraindog/clawdock-hermes-agent", "./docker/Dockerfile.hermes", "ghcr.io/silverraindog/clawdock-hermes-agent", "ghcr.io/silverraindog/clawdock-hermes-agent"),
+            ("ghcr.io/silverraindog/clawdock-zeroclaw", "./docker/Dockerfile.zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw", "ghcr.io/silverraindog/clawdock-zeroclaw"),
+            ("ghcr.io/silverraindog/clawdock-openclaw", "./docker/Dockerfile.openclaw", "ghcr.io/silverraindog/clawdock-openclaw", "ghcr.io/silverraindog/clawdock-openclaw"),
+            ("ghcr.io/silverraindog/clawdock-picoclaw", "./docker/Dockerfile.picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw", "ghcr.io/silverraindog/clawdock-picoclaw"),
         ]
         release_scopes = set()
         pr_scopes = set()
 
-        for meta_id, image_ref, df_path, promote_ref, pr_body_ref in expected:
-            meta_step = next(s for s in self.steps if s.get("id") == meta_id)
-            self.assertEqual(meta_step["uses"], "docker/metadata-action@v6")
-            self.assertEqual(meta_step["with"]["images"], image_ref)
-            self.assertIn("type=raw,value=${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
-            self.assertIn("type=raw,value=v${{ env.NEW_VERSION }}", meta_step["with"]["tags"])
-            self.assertIn("type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}", meta_step["with"]["tags"])
-            self.assertIn("org.opencontainers.image.url=", meta_step["with"]["labels"])
-            self.assertIn("org.opencontainers.image.version=${{ env.NEW_VERSION }}", meta_step["with"]["labels"])
-
-            push_step = next(
-                s for s in self.steps
-                if s.get("uses") == "docker/build-push-action@v6" and s.get("with", {}).get("file") == df_path
-            )
-            self.assertIs(push_step["with"]["push"], True)
-            self.assertEqual(push_step["with"]["tags"], f"${{{{ steps.{meta_id}.outputs.tags }}}}")
-            self.assertLess(self.steps.index(push_step), pr_index)
-            self.assertLess(self.steps.index(push_step), promote_index)
-            release_scopes.add(push_step["with"]["cache-from"])
+        for image_ref, df_path, promote_ref, pr_body_ref in expected:
+            entry = next(item for item in matrix_entries if item["dockerfile"] == df_path)
+            self.assertEqual(entry["image"], image_ref)
+            release_scopes.add(entry["cache_scope"])
 
             pr_step = next(
                 s for s in pr_steps

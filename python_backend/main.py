@@ -84,9 +84,17 @@ logger = logging.getLogger("clawdock_api")
 _STARTUP_APP_VERSION = routes_docker.resolve_app_version_info()["appVersion"]
 
 
+from init_bot_env import ensure_bot_env_files
+
+
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
     logger.info("Running version: %s", _STARTUP_APP_VERSION)
+    try:
+        ensure_bot_env_files(best_effort=True)
+    except Exception as exc:
+        logger.warning("Could not initialize default bot .env files: %s", exc)
+    _restore_agent_runtime_state()
     _bootstrap_everos_for_agents_py()
     _auto_heal_openclaw_configs_on_startup()
     yield
@@ -820,6 +828,46 @@ from persistence_helpers import (
     read_persistence_all,
     write_persistence_all,
 )
+
+
+def _restore_agent_runtime_state() -> None:
+    """Restore persisted container resourceLimits and recent self-heal logs."""
+    try:
+        persisted = read_persistence_all()
+        runtime_map = persisted.get("agentRuntimeState") if isinstance(persisted, dict) else None
+        if not isinstance(runtime_map, dict):
+            return
+        for agent_id, saved in runtime_map.items():
+            if agent_id not in AGENT_STATES or not isinstance(saved, dict):
+                continue
+            if isinstance(saved.get("resourceLimits"), dict):
+                AGENT_STATES[agent_id]["resourceLimits"] = dict(saved["resourceLimits"])
+            if isinstance(saved.get("logs"), list) and saved["logs"]:
+                AGENT_STATES[agent_id]["logs"] = [str(line) for line in saved["logs"][-200:]]
+    except Exception as exc:
+        logger.debug("Could not restore agent runtime state: %s", exc)
+
+
+def save_persistent_state(context_label: str = "save_persistent_state") -> None:
+    """Persist AGENT_STATES resourceLimits and recent logs into clawdock_persistence.json."""
+    try:
+        existing = read_persistence_all()
+        next_data = dict(existing) if isinstance(existing, dict) else {}
+        runtime_state = dict(next_data.get("agentRuntimeState")) if isinstance(next_data.get("agentRuntimeState"), dict) else {}
+        for agent_id, state in AGENT_STATES.items():
+            if not isinstance(state, dict):
+                continue
+            entry: Dict[str, Any] = dict(runtime_state.get(agent_id)) if isinstance(runtime_state.get(agent_id), dict) else {}
+            if isinstance(state.get("resourceLimits"), dict):
+                entry["resourceLimits"] = dict(state["resourceLimits"])
+            if isinstance(state.get("logs"), list):
+                entry["logs"] = [str(line) for line in state["logs"][-200:]]
+            if entry:
+                runtime_state[agent_id] = entry
+        next_data["agentRuntimeState"] = runtime_state
+        write_persistence_all(next_data, context_label)
+    except Exception as exc:
+        logger.warning("Could not persist agent runtime state (%s): %s", context_label, exc)
 
 
 OPENCLAW_DISALLOWED_ROOT_KEYS_PY = {

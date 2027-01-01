@@ -40,7 +40,12 @@ def _compose_dir() -> Path:
 
 
 def _home_root() -> Path:
-    return Path(os.environ.get("CLAWDOCK_HOME_ROOT") or str(HOME_ROOT))
+    explicit = os.environ.get("CLAWDOCK_HOME_ROOT", "").strip()
+    if explicit:
+        return Path(explicit).resolve()
+    if HOME_ROOT.exists():
+        return HOME_ROOT
+    return (Path.cwd() / "data" / "bots-home").resolve()
 
 
 def _openclaw_mcp() -> Path:
@@ -290,6 +295,162 @@ async def list_files(request: Request):
                  "path": str(entry["path"]), "exists": os.path.lexists(entry["path"])}
                 for file_id, entry in catalog().items()]
     return {"files": await run_in_threadpool(collect)}
+
+
+_BOT_ENV_REQUIRED_KEYS = ("MEMORY_BACKEND", "EVEROS_BASE_URL", "EVEROS_URL", "EVEROS_ENDPOINT", "EVEROS_USER_ID")
+_LEGACY_EVEROS_URL_RE = re.compile(r"^https?://everos:8080/?$", re.I)
+
+
+def _canonical_everos_url() -> str:
+    raw = os.environ.get("EVEROS_BASE_URL") or os.environ.get("EVEROS_URL") or "http://everos:8888"
+    return raw.strip().rstrip("/") or "http://everos:8888"
+
+
+def _build_drift_report() -> Dict[str, Any]:
+    import datetime
+
+    home_root = _home_root()
+    canonical_url = _canonical_everos_url()
+    agents: List[Dict[str, Any]] = []
+    for short, agent_id in AGENTS.items():
+        env_path = home_root / agent_id / ".env"
+        exists = env_path.is_file()
+        mode_str: Optional[str] = None
+        env_map: Dict[str, str] = {}
+        if exists:
+            try:
+                st = env_path.stat()
+                mode_str = f"0{st.st_mode & 0o777:o}"
+                for line in _split(_decode(env_path.read_bytes())):
+                    parsed = _parse(line)
+                    if parsed and parsed["enabled"]:
+                        env_map[parsed["key"]] = parsed["value"]
+            except Exception:
+                pass
+        missing_keys = [k for k in _BOT_ENV_REQUIRED_KEYS if not env_map.get(k)]
+        legacy_keys = [
+            k for k in ("EVEROS_BASE_URL", "EVEROS_URL", "EVEROS_ENDPOINT")
+            if env_map.get(k) and _LEGACY_EVEROS_URL_RE.match(env_map[k].strip())
+        ]
+        wrong_user_id = bool(env_map.get("EVEROS_USER_ID")) and env_map["EVEROS_USER_ID"].strip() != short
+        drifted = (not exists) or bool(missing_keys) or bool(legacy_keys) or wrong_user_id
+        agents.append({
+            "agentId": agent_id,
+            "expectedUserId": short,
+            "filePath": str(env_path),
+            "exists": exists,
+            "mode": mode_str,
+            "missingKeys": missing_keys,
+            "legacyKeys": legacy_keys,
+            "wrongUserId": wrong_user_id,
+            "actualUserId": env_map.get("EVEROS_USER_ID") or None,
+            "actualBaseUrl": env_map.get("EVEROS_BASE_URL") or env_map.get("EVEROS_URL") or None,
+            "drifted": drifted,
+        })
+
+    summary = {
+        "total": len(agents),
+        "healthy": sum(1 for a in agents if not a["drifted"]),
+        "drifted": sum(1 for a in agents if a["drifted"] and a["exists"]),
+        "missing": sum(1 for a in agents if not a["exists"]),
+    }
+    return {
+        "success": True,
+        "homeRoot": str(home_root),
+        "canonicalUrl": canonical_url,
+        "agents": agents,
+        "summary": summary,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def _repair_bot_env_drift() -> Dict[str, Any]:
+    home_root = _home_root()
+    canonical_url = _canonical_everos_url()
+    repaired_agents: List[str] = []
+
+    with _lock:
+        for short, agent_id in AGENTS.items():
+            env_path = home_root / agent_id / ".env"
+            defaults = {
+                "MEMORY_BACKEND": "everos",
+                "EVEROS_URL": canonical_url,
+                "EVEROS_ENDPOINT": canonical_url,
+                "EVEROS_BASE_URL": canonical_url,
+                "EVEROS_USER_ID": short,
+                "EVEROS_STORAGE_DIR": f"/data/everos/memories/{agent_id}",
+                "EVEROS_HYBRID_MRAG_ALPHA": "0.6",
+            }
+            try:
+                env_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+                if not env_path.exists():
+                    payload = ("\n".join(f"{k}={v}" for k, v in defaults.items()) + "\n").encode("utf-8")
+                    fd = os.open(str(env_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "wb") as handle:
+                        handle.write(payload)
+                    repaired_agents.append(agent_id)
+                    continue
+
+                lines = _split(_decode(env_path.read_bytes()))
+                seen: set[str] = set()
+                changed = False
+                updated: List[str] = []
+                for line in lines:
+                    parsed = _parse(line)
+                    if not parsed or not parsed["enabled"]:
+                        updated.append(line)
+                        continue
+                    key = parsed["key"]
+                    seen.add(key)
+                    if key in ("EVEROS_BASE_URL", "EVEROS_URL", "EVEROS_ENDPOINT") and _LEGACY_EVEROS_URL_RE.match(parsed["value"].strip()):
+                        updated.append(_render(parsed, key, canonical_url, True))
+                        changed = True
+                    elif key == "EVEROS_USER_ID" and parsed["value"].strip() != short:
+                        updated.append(_render(parsed, key, short, True))
+                        changed = True
+                    else:
+                        updated.append(line)
+                for key in _BOT_ENV_REQUIRED_KEYS:
+                    if key not in seen:
+                        updated.append(f"{key}={defaults[key]}")
+                        changed = True
+                if changed:
+                    output = ("\n".join(updated) + "\n").encode("utf-8")
+                    fd = os.open(str(env_path), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                    with os.fdopen(fd, "wb") as handle:
+                        handle.write(output)
+                    try:
+                        os.chmod(str(env_path), 0o600)
+                    except OSError:
+                        pass
+                    repaired_agents.append(agent_id)
+            except OSError:
+                continue
+
+    report = _build_drift_report()
+    message = (
+        f"Repaired {len(repaired_agents)} bot .env file(s): {', '.join(repaired_agents)}"
+        if repaired_agents
+        else "All bot .env files are already aligned."
+    )
+    return {
+        **report,
+        "repairedAgents": repaired_agents,
+        "repairedCount": len(repaired_agents),
+        "message": message,
+    }
+
+
+@router.get(PREFIX + "/drift")
+async def get_env_drift(request: Request):
+    _check_access(request)
+    return await run_in_threadpool(_build_drift_report)
+
+
+@router.post(PREFIX + "/drift/repair")
+async def repair_env_drift(request: Request):
+    _check_access(request)
+    return await run_in_threadpool(_repair_bot_env_drift)
 
 
 @router.get(PREFIX + "/{file_id}")

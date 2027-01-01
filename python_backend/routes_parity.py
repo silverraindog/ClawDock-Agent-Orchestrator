@@ -161,6 +161,51 @@ def _read_saved_paths(paths_file: Path) -> Dict[str, Dict[str, Any]]:
     return merged
 
 
+CANONICAL_SHARED_ROUTES = (
+    "/api/health",
+    "/api/agents",
+    "/api/agents/resources",
+    "/api/agents/logs",
+    "/api/agents/fleet/stream",
+    "/api/docker/status",
+    "/api/docker/socket-diagnostic",
+    "/api/docker/connection-logs",
+    "/api/docker/save-paths",
+    "/api/docker/sync-paths",
+    "/api/env-files",
+    "/api/env-files/drift",
+    "/api/env-files/drift/repair",
+    "/api/parity/status",
+    "/api/ci/status",
+    "/api/releases",
+    "/api/export/archive.tar.gz",
+    "/api/mcp/sync-everos",
+)
+
+
+@router.get("/api/parity/status")
+def get_parity_status(request: Request) -> Dict[str, Any]:
+    api_routes: List[str] = sorted({
+        str(getattr(route, "path", ""))
+        for route in getattr(request.app, "routes", [])
+        if str(getattr(route, "path", "")).startswith("/api/")
+    })
+    route_set = set(api_routes)
+    missing_canonical = [r for r in CANONICAL_SHARED_ROUTES if r not in route_set]
+    return {
+        "success": True,
+        "backend": "python-fastapi",
+        "fastApiStatus": "online",
+        "routeCount": len(api_routes),
+        "apiRoutes": api_routes,
+        "canonicalRouteCount": len(CANONICAL_SHARED_ROUTES),
+        "matchedCount": len(CANONICAL_SHARED_ROUTES) - len(missing_canonical),
+        "missingInFastApi": missing_canonical,
+        "inParity": len(missing_canonical) == 0,
+        "checkedAt": _utc_iso(),
+    }
+
+
 @router.get("/api/agents/resources")
 @router.get("/api/docker/resources")
 def get_all_agent_resources(request: Request) -> Dict[str, Any]:

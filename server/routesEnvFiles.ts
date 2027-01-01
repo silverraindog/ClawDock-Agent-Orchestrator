@@ -182,6 +182,154 @@ router.get('/api/env-files', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store').json({ files });
 });
 
+const BOT_ENV_REQUIRED_KEYS = ['MEMORY_BACKEND', 'EVEROS_BASE_URL', 'EVEROS_URL', 'EVEROS_ENDPOINT', 'EVEROS_USER_ID'] as const;
+const LEGACY_EVEROS_URL_VALUE_RE = /^https?:\/\/everos:8080\/?$/i;
+
+function resolveCanonicalEverosBaseUrl(): string {
+  const raw = process.env.EVEROS_BASE_URL || process.env.EVEROS_URL || 'http://everos:8888';
+  return raw.trim().replace(/\/+$/, '') || 'http://everos:8888';
+}
+
+function buildBotEnvDriftReport() {
+  const homeRoot = getEnvHomeRoot();
+  const canonicalUrl = resolveCanonicalEverosBaseUrl();
+  const agents = Object.entries(ENV_AGENTS).map(([shortName, agentId]) => {
+    const filePath = path.join(homeRoot, agentId, '.env');
+    const exists = fs.existsSync(filePath);
+    let mode: string | null = null;
+    const envMap: Record<string, string> = {};
+    if (exists) {
+      try {
+        const st = fs.statSync(filePath);
+        mode = `0${(st.mode & 0o777).toString(8)}`;
+        const raw = fs.readFileSync(filePath, 'utf8');
+        for (const line of splitEnvLines(raw)) {
+          const parsed = parseEnvLine(line);
+          if (parsed && parsed.enabled) envMap[parsed.key] = parsed.value;
+        }
+      } catch {
+        // Leave empty map if unreadable
+      }
+    }
+    const missingKeys = BOT_ENV_REQUIRED_KEYS.filter((k) => !envMap[k]);
+    const legacyKeys = (['EVEROS_BASE_URL', 'EVEROS_URL', 'EVEROS_ENDPOINT'] as const).filter(
+      (k) => Boolean(envMap[k]) && LEGACY_EVEROS_URL_VALUE_RE.test(envMap[k].trim())
+    );
+    const wrongUserId = Boolean(envMap.EVEROS_USER_ID) && envMap.EVEROS_USER_ID.trim() !== shortName;
+    const drifted = !exists || missingKeys.length > 0 || legacyKeys.length > 0 || wrongUserId;
+    return {
+      agentId,
+      expectedUserId: shortName,
+      filePath,
+      exists,
+      mode,
+      missingKeys,
+      legacyKeys,
+      wrongUserId,
+      actualUserId: envMap.EVEROS_USER_ID || null,
+      actualBaseUrl: envMap.EVEROS_BASE_URL || envMap.EVEROS_URL || null,
+      drifted,
+    };
+  });
+
+  const summary = {
+    total: agents.length,
+    healthy: agents.filter((a) => !a.drifted).length,
+    drifted: agents.filter((a) => a.drifted && a.exists).length,
+    missing: agents.filter((a) => !a.exists).length,
+  };
+  return {
+    success: true,
+    homeRoot,
+    canonicalUrl,
+    agents,
+    summary,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+router.get('/api/env-files/drift', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store').json(buildBotEnvDriftReport());
+});
+
+router.post('/api/env-files/drift/repair', (_req, res) => {
+  const homeRoot = getEnvHomeRoot();
+  const canonicalUrl = resolveCanonicalEverosBaseUrl();
+  const repairedAgents: string[] = [];
+
+  for (const [shortName, agentId] of Object.entries(ENV_AGENTS)) {
+    const filePath = path.join(homeRoot, agentId, '.env');
+    const defaults: Record<string, string> = {
+      MEMORY_BACKEND: 'everos',
+      EVEROS_URL: canonicalUrl,
+      EVEROS_ENDPOINT: canonicalUrl,
+      EVEROS_BASE_URL: canonicalUrl,
+      EVEROS_USER_ID: shortName,
+      EVEROS_STORAGE_DIR: `/data/everos/memories/${agentId}`,
+      EVEROS_HYBRID_MRAG_ALPHA: '0.6',
+    };
+
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o750 });
+      if (!fs.existsSync(filePath)) {
+        const content = Object.entries(defaults).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+        fs.writeFileSync(filePath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        repairedAgents.push(agentId);
+        continue;
+      }
+
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const lines = splitEnvLines(raw);
+      const seen = new Set<string>();
+      let changed = false;
+
+      const updated = lines.map((line) => {
+        const parsed = parseEnvLine(line);
+        if (!parsed || !parsed.enabled) return line;
+        seen.add(parsed.key);
+        if (
+          (parsed.key === 'EVEROS_BASE_URL' || parsed.key === 'EVEROS_URL' || parsed.key === 'EVEROS_ENDPOINT') &&
+          LEGACY_EVEROS_URL_VALUE_RE.test(parsed.value.trim())
+        ) {
+          changed = true;
+          return renderEnvLine(parsed, parsed.key, canonicalUrl, true);
+        }
+        if (parsed.key === 'EVEROS_USER_ID' && parsed.value.trim() !== shortName) {
+          changed = true;
+          return renderEnvLine(parsed, parsed.key, shortName, true);
+        }
+        return line;
+      });
+
+      for (const key of BOT_ENV_REQUIRED_KEYS) {
+        if (!seen.has(key)) {
+          updated.push(`${key}=${defaults[key]}`);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        fs.writeFileSync(filePath, `${updated.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+        try { fs.chmodSync(filePath, 0o600); } catch { /* ignore */ }
+        repairedAgents.push(agentId);
+      }
+    } catch {
+      // Report remaining drift in response
+    }
+  }
+
+  const report = buildBotEnvDriftReport();
+  res.setHeader('Cache-Control', 'no-store').json({
+    ...report,
+    repairedAgents,
+    repairedCount: repairedAgents.length,
+    message:
+      repairedAgents.length > 0
+        ? `Repaired ${repairedAgents.length} bot .env file(s): ${repairedAgents.join(', ')}`
+        : 'All bot .env files are already aligned.',
+  });
+});
+
 router.get('/api/env-files/:fileId', (req, res) => {
   const entry = getEnvCatalog()[req.params.fileId];
   if (!entry) return res.status(404).json({ detail: 'Unknown environment file.' });

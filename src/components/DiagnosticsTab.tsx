@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { BackendParityPanel } from './BackendParityPanel';
+import { BotEnvDriftCard } from './diagnostics/BotEnvDriftCard';
 import {
   RefreshCw,
   Terminal,
@@ -286,6 +287,7 @@ export const DiagnosticsTab = ({
   return (
     <div className="space-y-4 p-6">
       <BackendParityPanel />
+      <BotEnvDriftCard />
 
       {/* Redacted Diagnostic Support Bundle Bar */}
       <div

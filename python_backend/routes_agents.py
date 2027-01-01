@@ -32,6 +32,23 @@ def _m():
     return main
 
 
+_EVEROS_USER_ID_BY_AGENT: Dict[str, str] = {
+    "hermes-agent": "hermes",
+    "hermes": "hermes",
+    "zeroclaw": "zeroclaw",
+    "openclaw": "openclaw",
+    "picoclaw": "picoclaw",
+}
+
+
+def _resolve_everos_user_id_py(agent_id: str) -> str:
+    """Resolve the canonical EVEROS_USER_ID for a managed agent identifier."""
+    normalized = str(agent_id or "").strip().lower()
+    if normalized in _EVEROS_USER_ID_BY_AGENT:
+        return _EVEROS_USER_ID_BY_AGENT[normalized]
+    return normalized.removesuffix("-agent") or "hermes"
+
+
 @router.get("/api/agents")
 def list_agents():
     m = _m()
@@ -469,7 +486,7 @@ def docker_exec_config(agent_id: str):
             sto = schema.get("storage") if isinstance(schema.get("storage"), dict) else {}
             cenv = schema.get("customEnv") if isinstance(schema.get("customEnv"), dict) else {}
             everos_url = str(sto.get("vectorDbUrl") or cenv.get("EVEROS_BASE_URL") or m._resolve_default_everos_url_py()).strip().rstrip("/") or "http://everos:8888"
-            everos_user_id = str(cenv.get("EVEROS_USER_ID") or m._resolve_everos_user_id_py(agent_id)).strip() or "hermes"
+            everos_user_id = str(cenv.get("EVEROS_USER_ID") or getattr(m, "_resolve_everos_user_id_py", _resolve_everos_user_id_py)(agent_id)).strip() or "hermes"
             everos_transport = str(cenv.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
             fallback_yaml_doc: Dict[str, Any] = {
                 "version": "1.0.0",
@@ -837,7 +854,7 @@ def save_config(agent_id: str, payload: Dict[str, Any] = Body(...)):
             if (raw_stor_url and raw_stor_url != "http://everos:8888")
             else (raw_env_url or raw_stor_url or str(existing_h_env.get("EVEROS_BASE_URL") or m._resolve_default_everos_url_py()).strip().rstrip("/"))
         ) or "http://everos:8888"
-        everos_user_id = str(cenv_cfg.get("EVEROS_USER_ID") or existing_h_env.get("EVEROS_USER_ID") or m._resolve_everos_user_id_py("hermes-agent")).strip() or "hermes"
+        everos_user_id = str(cenv_cfg.get("EVEROS_USER_ID") or existing_h_env.get("EVEROS_USER_ID") or getattr(m, "_resolve_everos_user_id_py", _resolve_everos_user_id_py)("hermes-agent")).strip() or "hermes"
         everos_transport = str(cenv_cfg.get("EVEROS_MCP_TRANSPORT") or existing_h_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
         h_doc["storage"] = {
             **existing_h_sto,

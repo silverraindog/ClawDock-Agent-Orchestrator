@@ -24,6 +24,7 @@ export interface SidebarNavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  statusTone?: 'ok' | 'warn' | 'error' | 'info';
   subTabs?: WorkspaceSubTabSpec[];
 }
 
@@ -240,15 +241,37 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                             <Icon className="w-4 h-4" />
                             <span>{item.label}</span>
                           </div>
-                          {item.badge !== undefined && item.badge > 0 && (
-                            <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold tabular-nums ${
-                                isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
-                              }`}
-                            >
-                              {item.badge}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-2">
+                            {item.statusTone && (item.badge === undefined || item.badge === 0) && (
+                              <span
+                                aria-hidden="true"
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  item.statusTone === 'error'
+                                    ? 'bg-rose-500'
+                                    : item.statusTone === 'warn'
+                                      ? 'bg-amber-500'
+                                      : item.statusTone === 'ok'
+                                        ? 'bg-emerald-500'
+                                        : 'bg-sky-500'
+                                }`}
+                              />
+                            )}
+                            {item.badge !== undefined && item.badge > 0 && (
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold tabular-nums ${
+                                  isActive
+                                    ? 'bg-white/20 text-white'
+                                    : item.statusTone === 'error'
+                                      ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                      : item.statusTone === 'warn'
+                                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                        : 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
                         </button>
                         {isActive && subTabs.length > 1 && (
                           <div className="pl-6 pr-1 flex flex-col gap-1">
@@ -472,17 +495,38 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 >
                   {item.label}
                 </span>
-                {item.badge !== undefined && item.badge > 0 && (
+                {item.badge !== undefined && item.badge > 0 ? (
                   <span
                     className={`${
                       isDesktopCollapsed ? 'absolute -top-1 -right-1 w-4 h-4' : 'px-1.5 py-0.5 min-w-[18px]'
                     } rounded-full text-[9px] font-bold flex items-center justify-center shrink-0 transition-all duration-200 ${
-                      isActive ? 'bg-white text-indigo-700' : 'bg-indigo-500 text-white'
+                      isActive
+                        ? 'bg-white text-indigo-700'
+                        : item.statusTone === 'error'
+                          ? 'bg-rose-500 text-white'
+                          : item.statusTone === 'warn'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-indigo-500 text-white'
                     }`}
                   >
                     {item.badge}
                   </span>
-                )}
+                ) : item.statusTone ? (
+                  <span
+                    aria-hidden="true"
+                    className={`${
+                      isDesktopCollapsed ? 'absolute top-1.5 right-1.5' : ''
+                    } w-2 h-2 rounded-full shrink-0 ${
+                      item.statusTone === 'error'
+                        ? 'bg-rose-500'
+                        : item.statusTone === 'warn'
+                          ? 'bg-amber-500'
+                          : item.statusTone === 'ok'
+                            ? 'bg-emerald-500'
+                            : 'bg-sky-500'
+                    }`}
+                  />
+                ) : null}
               </button>
             );
           })}

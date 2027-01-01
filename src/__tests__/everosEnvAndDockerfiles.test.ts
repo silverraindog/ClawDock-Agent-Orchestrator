@@ -146,11 +146,10 @@ describe('EVEROS_BASE_URL and EVEROS_USER_ID injection validation', () => {
     ];
     for (const [dir, expectedUserId] of botDirs) {
       const botEnvPath = resolveRoot(`data/bots-home/${dir}/.env`);
-      if (fs.existsSync(botEnvPath)) {
-        const botEnv = fs.readFileSync(botEnvPath, 'utf8');
-        expect(botEnv, `data/bots-home/${dir}/.env`).toContain('EVEROS_BASE_URL=http://everos:8888');
-        expect(botEnv, `data/bots-home/${dir}/.env`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
-      }
+      expect(fs.existsSync(botEnvPath), `expected ${botEnvPath} to be initialized before tests`).toBe(true);
+      const botEnv = fs.readFileSync(botEnvPath, 'utf8');
+      expect(botEnv, `data/bots-home/${dir}/.env`).toContain('EVEROS_BASE_URL=http://everos:8888');
+      expect(botEnv, `data/bots-home/${dir}/.env`).toContain(`EVEROS_USER_ID=${expectedUserId}`);
 
       const rootEnvPath = resolveRoot(`.env.${expectedUserId}`);
       if (fs.existsSync(rootEnvPath)) {
@@ -206,6 +205,64 @@ describe('EVEROS_BASE_URL and EVEROS_USER_ID injection validation', () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('runs scripts/init-bot-env.mjs idempotently to populate missing bot .env files without overwriting existing ones', async () => {
+    const os = await import('node:os');
+    const { ensureBotEnvFiles } = await import('../../scripts/init-bot-env.mjs');
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'clawdock-bot-env-script-'));
+    try {
+      const existingDir = path.join(tmpRoot, 'picoclaw');
+      fs.mkdirSync(existingDir, { recursive: true });
+      const existingEnv = path.join(existingDir, '.env');
+      fs.writeFileSync(existingEnv, 'EVEROS_BASE_URL=http://custom-pico:9000\nEVEROS_USER_ID=custom-pico\n', 'utf8');
+
+      const created = ensureBotEnvFiles({ homeRoot: tmpRoot, defaultUrl: 'http://everos:8888' });
+      expect(created).toHaveLength(3);
+
+      for (const [dir, userId] of [
+        ['hermes-agent', 'hermes'],
+        ['zeroclaw', 'zeroclaw'],
+        ['openclaw', 'openclaw'],
+      ]) {
+        const content = fs.readFileSync(path.join(tmpRoot, dir, '.env'), 'utf8');
+        expect(content).toContain('EVEROS_BASE_URL=http://everos:8888');
+        expect(content).toContain(`EVEROS_USER_ID=${userId}`);
+      }
+
+      const preserved = fs.readFileSync(existingEnv, 'utf8');
+      expect(preserved).toContain('EVEROS_BASE_URL=http://custom-pico:9000');
+      expect(preserved).toContain('EVEROS_USER_ID=custom-pico');
+
+      expect(ensureBotEnvFiles({ homeRoot: tmpRoot, defaultUrl: 'http://everos:8888' })).toHaveLength(0);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('wires Python bot .env initialization into Dockerfiles, CI, and defines _resolve_everos_user_id_py in routes_agents.py', () => {
+    const pyInitPath = path.resolve(process.cwd(), 'python_backend/init_bot_env.py');
+    expect(fs.existsSync(pyInitPath)).toBe(true);
+    const pyInit = fs.readFileSync(pyInitPath, 'utf8');
+    expect(pyInit).toContain('ensure_bot_env_files');
+    expect(pyInit).toContain('O_EXCL');
+
+    const rootDockerfile = fs.readFileSync(path.resolve(process.cwd(), 'Dockerfile'), 'utf8');
+    expect(rootDockerfile).toContain('python init_bot_env.py --best-effort');
+
+    const pyDockerfile = fs.readFileSync(path.resolve(process.cwd(), 'python_backend/Dockerfile'), 'utf8');
+    expect(pyDockerfile).toContain('python init_bot_env.py --best-effort');
+
+    const ciYml = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
+    expect(ciYml).toContain('python python_backend/init_bot_env.py');
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    expect(pkg.scripts.predev).toBe('node scripts/init-bot-env.mjs');
+    expect(pkg.scripts.prestart).toBe('node scripts/init-bot-env.mjs');
+    expect(pkg.scripts.pretest).toBe('node scripts/init-bot-env.mjs');
+
+    const routesAgentsPy = fs.readFileSync(path.resolve(process.cwd(), 'python_backend/routes_agents.py'), 'utf8');
+    expect(routesAgentsPy).toContain('def _resolve_everos_user_id_py(');
   });
 
   it('injects and preserves EVEROS_BASE_URL, EVEROS_USER_ID, and MCP servers in Hermes YAML generators', () => {

@@ -239,35 +239,48 @@ describe('scripts/semver.mjs CLI & CI release workflow', () => {
     const workflow = parseYaml(fs.readFileSync(CI_PATH, 'utf8'));
     const compose = parseYaml(fs.readFileSync(path.resolve(process.cwd(), 'docker-compose.yml'), 'utf8'));
     const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
-    const steps: Array<Record<string, any>> = workflow.jobs.release.steps;
-    const versioning = steps.find((step) => step.id === 'versioning');
-    const promote = steps.find((step) => step.name === 'Promote Published Images to Latest');
+    const metaSteps: Array<Record<string, any>> = workflow.jobs['release-metadata'].steps;
+    const versioning = metaSteps.find((step) => step.id === 'versioning');
+    const releasePr = metaSteps.find((step) => step.id === 'release-pr');
+    const mergePr = metaSteps.find((step) => step.name === 'Approve and Merge Release Metadata Pull Request');
+    const releaseImagesJob: Record<string, any> = workflow.jobs['release-images'];
+    const matrixEntries: Array<Record<string, any>> = releaseImagesJob.strategy.matrix.include;
+    const imageSteps: Array<Record<string, any>> = releaseImagesJob.steps;
+    const releaseSteps: Array<Record<string, any>> = workflow.jobs.release.steps;
+    const promote = releaseSteps.find((step) => step.name === 'Promote Published Images to Latest');
+
     expect(versioning?.run).toContain('node scripts/semver.mjs resolve-release');
     expect(versioning?.run).toContain('IMAGE_PATTERNS=');
     expect(versioning?.run).toContain('git add package.json');
+    expect(releasePr).toBeDefined();
+    expect(mergePr).toBeDefined();
+    expect(metaSteps.indexOf(releasePr!)).toBeLessThan(metaSteps.indexOf(mergePr!));
+    expect(releaseImagesJob.needs).toBe('release-metadata');
+    expect(releaseImagesJob.strategy['fail-fast']).toBe(false);
     expect(promote?.if).toContain("env.IS_PRERELEASE != 'true'");
 
+    const metaStep = imageSteps.find((step) => step.id === 'meta');
+    const pushStep = imageSteps.find((step) => step.uses === 'docker/build-push-action@v6');
+    expect(metaStep?.with?.tags).toContain('type=raw,value=${{ env.NEW_VERSION }}');
+    expect(pushStep?.with?.push).toBe(true);
+    expect(pushStep?.with?.['cache-from']).toContain('scope=');
+
     const expectedServices: Array<[string, string, string, string]> = [
-      ['clawdock-orchestrator', 'ghcr.io/silverraindog/clawdock-agent-orchestrator', './Dockerfile', 'meta'],
-      ['everos', 'ghcr.io/silverraindog/everos', './Dockerfile.evermind', 'everos-meta'],
-      ['everos-mcp', 'ghcr.io/silverraindog/everos-mcp', './docker/Dockerfile.everos-mcp', 'everos-mcp-meta'],
-      ['hermes', 'ghcr.io/silverraindog/clawdock-hermes-agent', './docker/Dockerfile.hermes', 'hermes-meta'],
-      ['zeroclaw', 'ghcr.io/silverraindog/clawdock-zeroclaw', './docker/Dockerfile.zeroclaw', 'zeroclaw-meta'],
-      ['openclaw', 'ghcr.io/silverraindog/clawdock-openclaw', './docker/Dockerfile.openclaw', 'openclaw-meta'],
-      ['picoclaw-launcher', 'ghcr.io/silverraindog/clawdock-picoclaw', './docker/Dockerfile.picoclaw', 'picoclaw-meta'],
+      ['clawdock-orchestrator', 'ghcr.io/silverraindog/clawdock-agent-orchestrator', './Dockerfile', 'orchestrator'],
+      ['everos', 'ghcr.io/silverraindog/everos', './Dockerfile.evermind', 'everos'],
+      ['everos-mcp', 'ghcr.io/silverraindog/everos-mcp', './docker/Dockerfile.everos-mcp', 'everos-mcp'],
+      ['hermes', 'ghcr.io/silverraindog/clawdock-hermes-agent', './docker/Dockerfile.hermes', 'hermes'],
+      ['zeroclaw', 'ghcr.io/silverraindog/clawdock-zeroclaw', './docker/Dockerfile.zeroclaw', 'zeroclaw'],
+      ['openclaw', 'ghcr.io/silverraindog/clawdock-openclaw', './docker/Dockerfile.openclaw', 'openclaw'],
+      ['picoclaw-launcher', 'ghcr.io/silverraindog/clawdock-picoclaw', './docker/Dockerfile.picoclaw', 'picoclaw'],
     ];
 
-    for (const [serviceName, repo, dfFile, metaId] of expectedServices) {
+    for (const [serviceName, repo, dfFile, cacheScope] of expectedServices) {
       expect(compose.services[serviceName].image).toBe(`${repo}:${pkg.version}`);
       expect(compose.services[serviceName].build.dockerfile).toBe(dfFile.replace(/^\.\//, ''));
-      const metaStep = steps.find((step) => step.id === metaId);
-      expect(metaStep?.with?.tags).toContain('type=raw,value=${{ env.NEW_VERSION }}');
-      expect(metaStep?.with?.tags).toContain("type=raw,value=latest,enable=${{ env.IS_PRERELEASE != 'true' }}");
-      const pushStep = steps.find(
-        (step) => step.uses === 'docker/build-push-action@v6' && step.with?.file === dfFile,
-      );
-      expect(pushStep?.with?.push).toBe(true);
-      expect(pushStep?.with?.['cache-from']).toContain('scope=');
+      const entry = matrixEntries.find((item) => item.dockerfile === dfFile);
+      expect(entry).toBeDefined();
+      expect(entry?.cache_scope).toBe(cacheScope);
     }
 
     expect(compose.services.everos.volumes).toEqual(['/opt/bots/home/everos/data:/data/everos']);

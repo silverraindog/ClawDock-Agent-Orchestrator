@@ -147,6 +147,10 @@ RUN mkdir -p \
         /home/openclaw \
         /home/picoclaw \
         /opt/bots/home/everos/data \
+        /app/data/bots-home/hermes-agent \
+        /app/data/bots-home/zeroclaw \
+        /app/data/bots-home/openclaw \
+        /app/data/bots-home/picoclaw \
     && chown -R 1000:1000 \
         /var/run/clawdock \
         /data \
@@ -156,7 +160,9 @@ RUN mkdir -p \
         /home/openclaw \
         /home/picoclaw \
         /opt/bots \
-    && chmod 0775 /var/run/clawdock /data /data/configs /data/sqlite /data/clawdock /data/everos /data/everos/memories /workspace
+        /app/data/bots-home \
+    && chmod 0775 /var/run/clawdock /data /data/configs /data/sqlite /data/clawdock /data/everos /data/everos/memories /workspace \
+    && chmod 0750 /app/data/bots-home/*
 
 # Declare volumes for scoped control socket communication and persistent storage
 VOLUME ["/var/run/clawdock", "/data/configs", "/data/sqlite", "/data/clawdock", "/data/everos", "/workspace"]
@@ -168,5 +174,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 # Expose Web UI & API Port
 EXPOSE 3000
 
-# Start Uvicorn ASGI Server serving both FastAPI REST API and React SPA
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3000"]
+# Initialize missing bot .env files and start Uvicorn ASGI Server
+CMD ["sh", "-c", "python init_bot_env.py --best-effort && exec uvicorn main:app --host 0.0.0.0 --port 3000"]

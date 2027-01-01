@@ -630,32 +630,6 @@ export function useClawDockController() {
     telemetry: Terminal,
   } as const;
 
-  const topNavItems = WORKSPACE_HUBS.map((hub) => {
-    let badge: number | undefined;
-    if (hub.hubId === 'overview' && dirtyAgentIds.length > 0) {
-      badge = dirtyAgentIds.length;
-    } else if (hub.hubId === 'agents' && dirtyAgentIds.length > 0) {
-      badge = dirtyAgentIds.length;
-    } else if (hub.hubId === 'capabilities') {
-      badge =
-        currentAgentInstalledSkills.length +
-        skills.filter((s) => s.installed).length +
-        mcpServers.filter((m) => m.enabled).length;
-    }
-    return {
-      id: hub.defaultTab,
-      hubId: hub.hubId,
-      label: hub.label,
-      icon: hubIconMap[hub.hubId],
-      badge,
-      subTabs: hub.subTabs,
-    };
-  });
-
-  const bottomNavItems: typeof topNavItems = [];
-
-  const navItems = [...topNavItems];
-
   const fleetAlerts = deriveFleetHealthAlerts({
     agents: agents.length > 0 ? agents : INITIAL_AGENTS,
     configs,
@@ -663,6 +637,50 @@ export function useClawDockController() {
     gatewayStatus,
     isSimulatedMode,
   });
+
+  const criticalAlerts = fleetAlerts.filter((a) => a.severity === 'critical').length;
+  const warningAlerts = fleetAlerts.filter((a) => a.severity === 'warning').length;
+  const hasEngineIssue = !dockerInfo.dockerAvailable && dockerInfo.runningContainers === 0;
+
+  const topNavItems = WORKSPACE_HUBS.map((hub) => {
+    let badge: number | undefined;
+    let statusTone: 'ok' | 'warn' | 'error' | 'info' | undefined;
+    if (hub.hubId === 'overview') {
+      if (dirtyAgentIds.length > 0) badge = dirtyAgentIds.length;
+      statusTone = criticalAlerts > 0 ? 'error' : warningAlerts > 0 || dirtyAgentIds.length > 0 ? 'warn' : 'ok';
+    } else if (hub.hubId === 'agents') {
+      if (dirtyAgentIds.length > 0) {
+        badge = dirtyAgentIds.length;
+        statusTone = 'warn';
+      } else {
+        statusTone = 'ok';
+      }
+    } else if (hub.hubId === 'capabilities') {
+      badge =
+        currentAgentInstalledSkills.length +
+        skills.filter((s) => s.installed).length +
+        mcpServers.filter((m) => m.enabled).length;
+    } else if (hub.hubId === 'infrastructure') {
+      statusTone = hasEngineIssue ? 'warn' : 'ok';
+    } else if (hub.hubId === 'telemetry') {
+      const alertCount = criticalAlerts + warningAlerts;
+      if (alertCount > 0) badge = alertCount;
+      statusTone = criticalAlerts > 0 ? 'error' : warningAlerts > 0 ? 'warn' : 'ok';
+    }
+    return {
+      id: hub.defaultTab,
+      hubId: hub.hubId,
+      label: hub.label,
+      icon: hubIconMap[hub.hubId],
+      badge,
+      statusTone,
+      subTabs: hub.subTabs,
+    };
+  });
+
+  const bottomNavItems: typeof topNavItems = [];
+
+  const navItems = [...topNavItems];
 
   const commandPaletteExtraActions = buildCommandPaletteExtraActions({
     currentAgent,

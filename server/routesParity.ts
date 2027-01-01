@@ -80,8 +80,93 @@ function forwardOrRequirePython(featureLabel: string) {
   };
 }
 
+export const CANONICAL_SHARED_ROUTES: readonly string[] = [
+  '/api/health',
+  '/api/agents',
+  '/api/agents/resources',
+  '/api/agents/logs',
+  '/api/agents/fleet/stream',
+  '/api/docker/status',
+  '/api/docker/socket-diagnostic',
+  '/api/docker/connection-logs',
+  '/api/docker/save-paths',
+  '/api/docker/sync-paths',
+  '/api/env-files',
+  '/api/env-files/drift',
+  '/api/env-files/drift/repair',
+  '/api/parity/status',
+  '/api/ci/status',
+  '/api/releases',
+  '/api/export/archive.tar.gz',
+  '/api/mcp/sync-everos',
+];
+
 export function createParityRouter(): Router {
   const router = express.Router();
+
+  router.get('/api/parity/status', async (_req: Request, res: Response) => {
+    const started = Date.now();
+    const fastApiBase = resolvePythonBackendBaseUrl();
+    let fastApiStatus: 'online' | 'offline' | 'unconfigured' = fastApiBase ? 'offline' : 'unconfigured';
+    let latencyMs: number | null = null;
+    let fastApiRouteCount: number | null = null;
+    let fastApiRoutes: string[] = [];
+    let fastApiError: string | null = null;
+
+    if (fastApiBase) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const upstream = await fetch(`${fastApiBase}/api/parity/status`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        latencyMs = Date.now() - started;
+        if (upstream.ok) {
+          const payload = (await upstream.json()) as Record<string, unknown>;
+          fastApiStatus = 'online';
+          fastApiRoutes = Array.isArray(payload.apiRoutes)
+            ? payload.apiRoutes.filter((r): r is string => typeof r === 'string')
+            : [];
+          fastApiRouteCount =
+            typeof payload.routeCount === 'number' ? payload.routeCount : fastApiRoutes.length;
+        } else {
+          fastApiError = `HTTP ${upstream.status}`;
+        }
+      } catch (err: any) {
+        latencyMs = Date.now() - started;
+        fastApiError = err?.name === 'AbortError' ? 'Timed out after 2.5s' : err?.message || 'unreachable';
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const fastApiSet = new Set(fastApiRoutes);
+    const missingInFastApi =
+      fastApiStatus === 'online'
+        ? CANONICAL_SHARED_ROUTES.filter((r) => !fastApiSet.has(r))
+        : [];
+    const matchedCount =
+      fastApiStatus === 'online'
+        ? CANONICAL_SHARED_ROUTES.length - missingInFastApi.length
+        : CANONICAL_SHARED_ROUTES.length;
+
+    return res.setHeader('Cache-Control', 'no-store').json({
+      success: true,
+      backend: 'node-express',
+      fastApiStatus,
+      fastApiConfigured: Boolean(fastApiBase),
+      latencyMs,
+      canonicalRouteCount: CANONICAL_SHARED_ROUTES.length,
+      canonicalRoutes: CANONICAL_SHARED_ROUTES,
+      fastApiRouteCount,
+      matchedCount,
+      missingInFastApi,
+      inParity: fastApiStatus !== 'online' || missingInFastApi.length === 0,
+      fastApiError,
+      checkedAt: new Date().toISOString(),
+    });
+  });
 
   const hermesHandler = forwardOrRequirePython('Hermes configuration driver');
   router.get('/api/hermes/config', hermesHandler);

@@ -63,10 +63,16 @@ ENV PATH="/opt/venv/bin:${PATH}" \
     DOCKER_SOCKET_PATH=/tmp/clawdock.sock \
     DOCKER_HOST=unix:///tmp/clawdock.sock
 
-RUN mkdir -p /var/run/clawdock /data/configs /workspace
+RUN mkdir -p /var/run/clawdock /data/configs /workspace \
+    /app/data/bots-home/hermes-agent \
+    /app/data/bots-home/zeroclaw \
+    /app/data/bots-home/openclaw \
+    /app/data/bots-home/picoclaw \
+    && chown -R 1000:1000 /app/data/bots-home \
+    && chmod 0750 /app/data/bots-home/*
 
 VOLUME ["/var/run/clawdock", "/data/configs", "/workspace"]
 
 EXPOSE 3000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3000"]
+CMD ["sh", "-c", "python init_bot_env.py --best-effort && exec uvicorn main:app --host 0.0.0.0 --port 3000"]
