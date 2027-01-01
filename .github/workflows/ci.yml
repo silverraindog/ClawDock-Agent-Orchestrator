@@ -2,10 +2,7 @@ name: ClawStack CI/CD
 
 on:
   push:
-    branches:
-      - '**'
-      - '!automation/release-version-*'
-      - '!automation/sync-files-*'
+    branches: ['**']
     tags-ignore: ['**']
   pull_request:
     branches: [main, master, dev]
@@ -41,17 +38,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: >-
-    ci-cd-${{
-      (
-        github.event_name == 'push' &&
-        (
-          contains(github.event.head_commit.message, 'chore: update release metadata to ') ||
-          contains(github.event.head_commit.message, 'chore: bump version to ') ||
-          contains(github.event.head_commit.message, 'chore: sync lockfile and version metadata')
-        )
-      ) && format('{0}-{1}', github.ref, github.sha) || github.ref
-    }}
+  group: ci-cd-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
 
 env:
