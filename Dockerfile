@@ -86,7 +86,7 @@ FROM python:3.11-slim AS runtime
 
 LABEL maintainer="ClawDock Maintainers <support@clawdock.io>"
 LABEL description="Python Web Orchestrator for Hermes-Agent, ZeroClaw, OpenClaw & PicoClaw in Docker"
-LABEL version="0.29.0"
+LABEL version="0.30.0"
 LABEL org.opencontainers.image.source="https://github.com/silverraindog/ClawDock-Agent-Orchestrator"
 
 ARG APP_VERSION=dev
