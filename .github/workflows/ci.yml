@@ -2,7 +2,10 @@ name: ClawStack CI/CD
 
 on:
   push:
-    branches: ['**']
+    branches:
+      - '**'
+      - '!automation/release-version-*'
+      - '!automation/sync-files-*'
     tags-ignore: ['**']
   pull_request:
     branches: [main, master, dev]
@@ -38,7 +41,17 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ci-cd-${{ github.ref }}
+  group: >-
+    ci-cd-${{
+      (
+        github.event_name == 'push' &&
+        (
+          contains(github.event.head_commit.message, 'chore: update release metadata to ') ||
+          contains(github.event.head_commit.message, 'chore: bump version to ') ||
+          contains(github.event.head_commit.message, 'chore: sync lockfile and version metadata')
+        )
+      ) && format('{0}-{1}', github.ref, github.sha) || github.ref
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
 
 env:
@@ -70,7 +83,7 @@ jobs:
       - name: Create or Update Pull Request
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           commit-message: 'AI Studio automated sync update'
           title: 'AI Studio: Automated Changes Sync'
           body: |
@@ -95,8 +108,11 @@ jobs:
       ) ||
       (
         github.event_name == 'push' &&
-        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev') &&
-        !contains(github.event.head_commit.message, '[skip ci]')
+        !startsWith(github.ref, 'refs/heads/automation/release-version-') &&
+        !startsWith(github.ref, 'refs/heads/automation/sync-files-') &&
+        !contains(github.event.head_commit.message, '[skip ci]') &&
+        !contains(github.event.head_commit.message, 'chore: update release metadata to ') &&
+        !contains(github.event.head_commit.message, 'chore: sync lockfile and version metadata')
       )
     strategy:
       matrix:
@@ -148,7 +164,9 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      !contains(github.event.head_commit.message, '[skip ci]')
+      !contains(github.event.head_commit.message, '[skip ci]') &&
+      !contains(github.event.head_commit.message, 'chore: update release metadata to ') &&
+      !contains(github.event.head_commit.message, 'chore: sync lockfile and version metadata')
     steps:
       - name: Check SonarQube Configuration
         id: sonar-config
@@ -335,8 +353,7 @@ jobs:
       always() &&
       needs.build-and-test.result == 'success' &&
       needs.release-guard.outputs.release == 'true' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
-      !contains(github.event.head_commit.message, '[skip ci]')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     outputs:
       version: ${{ steps.versioning.outputs.version }}
       is_prerelease: ${{ steps.versioning.outputs.is_prerelease }}
@@ -438,7 +455,7 @@ jobs:
           echo "Updated docker-compose.yml image tags to ${NEW_VERSION}"
 
           git add package.json package-lock.json Dockerfile docker-compose.yml
-          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml [skip ci]"
+          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml"
 
       - name: Create or Update Release Metadata Pull Request
         id: release-pr
@@ -448,8 +465,8 @@ jobs:
           branch: automation/release-version-${{ github.ref_name }}
           base: ${{ github.ref_name }}
           delete-branch: true
-          commit-message: 'chore: bump version to ${{ env.NEW_VERSION }} and update docker-compose.yml [skip ci]'
-          title: 'chore: update release metadata to ${{ env.NEW_VERSION }} [skip ci]'
+          commit-message: 'chore: bump version to ${{ env.NEW_VERSION }} and update docker-compose.yml'
+          title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
           body: |
             Updates the package version and Compose image tags for release `${{ env.NEW_VERSION }}`:
             - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`

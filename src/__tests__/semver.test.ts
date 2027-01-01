@@ -252,12 +252,14 @@ describe('scripts/semver.mjs CLI & CI release workflow', () => {
     expect(versioning?.run).toContain('node scripts/semver.mjs resolve-release');
     expect(versioning?.run).toContain('IMAGE_PATTERNS=');
     expect(versioning?.run).toContain('git add package.json');
-    expect(versioning?.run).toContain('[skip ci]');
+    expect(versioning?.run).not.toContain('[skip ci]');
     expect(releasePr).toBeDefined();
-    expect(releasePr?.with?.title).toContain('[skip ci]');
+    expect(releasePr?.with?.title).toContain('chore: update release metadata to ');
+    expect(releasePr?.with?.title).not.toContain('[skip ci]');
+    expect(String(workflow.concurrency.group)).toContain('chore: update release metadata to ');
     expect(String(workflow.jobs['build-and-test'].if)).toContain('automation/release-version-');
-    expect(String(workflow.jobs['build-and-test'].if)).toContain('[skip ci]');
-    expect(String(workflow.jobs['release-guard'].if)).toContain('[skip ci]');
+    expect(String(workflow.jobs['build-and-test'].if)).toContain('chore: update release metadata to ');
+    expect(String(workflow.jobs['release-guard'].if)).toContain('!contains(github.event.head_commit.message');
     expect(workflow.jobs['release-metadata'].needs).toEqual(['build-and-test', 'release-guard']);
     expect(mergePr).toBeDefined();
     expect(metaSteps.indexOf(releasePr!)).toBeLessThan(metaSteps.indexOf(mergePr!));
