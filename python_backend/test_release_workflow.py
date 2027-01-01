@@ -120,7 +120,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             subprocess.run(command, env=env, check=True)
             self.assertEqual(output.read_text().splitlines(), [
                 "api --method POST repos/owner/repo/pulls/42/reviews -f event=APPROVE -f commit_id=abc123",
-                "pr merge 42 --repo owner/repo --admin --merge --match-head-commit abc123",
+                "pr merge 42 --repo owner/repo --merge --match-head-commit abc123",
             ])
             output.unlink()
             env["PR_HEAD_SHA"] = ""
