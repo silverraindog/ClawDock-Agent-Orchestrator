@@ -30,6 +30,7 @@ import { ContainerHealthBadge } from './ContainerHealthDot';
 import { ConfigDiffViewer } from './ConfigDiffViewer';
 import { HealthAlertsBanner } from './HealthAlertsBanner';
 import { EverosAuthCheckCard } from './fleet/EverosAuthCheckCard';
+import { FleetBatchDriftCard } from './fleet/FleetBatchDriftCard';
 
 export type FleetFilter = 'all' | 'running' | 'stopped' | 'issues' | 'unsaved';
 
@@ -587,6 +588,12 @@ export const FleetOverviewTab: React.FC<FleetOverviewTabProps> = ({
         refreshTrigger={authRefreshNonce}
         onOpenAgentConfig={(agentId) => onOpenAgentTab(agentId, 'config')}
         onOpenEverosHub={onNavigateTab ? () => onNavigateTab('everos') : undefined}
+      />
+
+      <FleetBatchDriftCard
+        configs={configs}
+        isReadOnly={isReadOnly}
+        onApplied={() => setPreflightNonce((n) => n + 1)}
       />
 
       {/* Filter & Search Bar */}

@@ -23,6 +23,11 @@ import {
   ShieldCheck,
   Clock,
   Copy,
+  Pause,
+  SkipBack,
+  SkipForward,
+  RotateCcw,
+  Bug,
 } from 'lucide-react';
 import { opsApi } from '../utils/api/enterprise';
 import { apiFetch } from '../utils/api/core';
@@ -107,6 +112,10 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
   const [runInputText, setRunInputText] = useState('Inspect PR diff and sync telemetry memory');
   const [runningLive, setRunningLive] = useState(false);
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
+  const [breakpoints, setBreakpoints] = useState<Record<string, boolean>>({});
+  const [debugStepIndex, setDebugStepIndex] = useState<number | null>(null);
+  const [debugPlaying, setDebugPlaying] = useState(false);
+  const [debugInspectorOpen, setDebugInspectorOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showAllTenants, setShowAllTenants] = useState(false);
   const [showHelmModal, setShowHelmModal] = useState(false);
@@ -177,11 +186,33 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
     setConnectFromId(null);
     setDryRunSteps([]);
     setHighlightedNodeId(null);
+    setDebugStepIndex(null);
+    setDebugPlaying(false);
   };
 
   useEffect(() => {
     void loadPipelines(effectiveTenantId);
   }, [effectiveTenantId]);
+
+  useEffect(() => {
+    if (!debugPlaying || dryRunSteps.length === 0) return;
+    const currentIdx = debugStepIndex ?? -1;
+    const nextIdx = currentIdx + 1;
+    if (nextIdx >= dryRunSteps.length) {
+      setDebugPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const nextStep = dryRunSteps[nextIdx];
+      setDebugStepIndex(nextIdx);
+      setHighlightedNodeId(nextStep.nodeId);
+      if (breakpoints[nextStep.nodeId]) {
+        setDebugPlaying(false);
+        onAddToast?.('info', 'Breakpoint Hit', `Paused at step ${nextStep.step}: ${nextStep.label}`);
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [debugPlaying, debugStepIndex, dryRunSteps, breakpoints]);
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!dragRef.current || !canvasRef.current) return;
@@ -310,6 +341,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('dry-run');
       setDryRunSteps(steps);
+      setDebugStepIndex(steps.length > 0 ? 0 : null);
+      setDebugPlaying(false);
       recordRun('dry-run', steps);
       steps.forEach((st: any, idx: number) => {
         window.setTimeout(() => setHighlightedNodeId(st.nodeId), idx * 450);
@@ -340,6 +373,8 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
       const steps = Array.isArray(res.steps) ? res.steps : [];
       setExecutionMode('live');
       setDryRunSteps(steps);
+      setDebugStepIndex(steps.length > 0 ? 0 : null);
+      setDebugPlaying(false);
       recordRun('live', steps);
       steps.forEach((st: any, idx: number) => {
         window.setTimeout(() => setHighlightedNodeId(st.nodeId), idx * 450);
@@ -351,6 +386,28 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
     } finally {
       setRunningLive(false);
     }
+  };
+
+  const toggleBreakpoint = (nodeId: string) => {
+    setBreakpoints((prev) => ({ ...prev, [nodeId]: !prev[nodeId] }));
+  };
+
+  const handleDebugStepTo = (nextIdx: number) => {
+    if (dryRunSteps.length === 0) return;
+    const clamped = Math.max(0, Math.min(dryRunSteps.length - 1, nextIdx));
+    setDebugPlaying(false);
+    setDebugStepIndex(clamped);
+    setHighlightedNodeId(dryRunSteps[clamped].nodeId);
+  };
+
+  const handleReplayFromStep = () => {
+    if (dryRunSteps.length === 0) return;
+    const startIdx = debugStepIndex ?? 0;
+    const target = dryRunSteps[startIdx];
+    setDebugStepIndex(startIdx);
+    setHighlightedNodeId(target.nodeId);
+    setDebugPlaying(true);
+    onAddToast?.('info', 'Replaying from Checkpoint', `Starting step playback at #${target.step} (${target.label}).`);
   };
 
   const handleExportJson = () => {
@@ -833,8 +890,10 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
               const style = NODE_STYLE[node.kind] || NODE_STYLE.agent;
               const Icon = style.icon;
               const isSelected = selectedNodeId === node.id;
-              const isActive = highlightedNodeId === node.id;
+              const activeDebugNodeId = debugStepIndex !== null ? dryRunSteps[debugStepIndex]?.nodeId : null;
+              const isActive = highlightedNodeId === node.id || activeDebugNodeId === node.id;
               const isLinkSource = connectFromId === node.id;
+              const hasBreakpoint = Boolean(breakpoints[node.id]);
               return (
                 <div
                   key={node.id}
@@ -852,12 +911,14 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
                   }}
                   className={`absolute rounded-xl border bg-white dark:bg-slate-900 p-2.5 shadow-sm cursor-grab active:cursor-grabbing transition-shadow ${
                     isActive
-                      ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-lg shadow-emerald-500/25 scale-[1.03] animate-pulse z-10'
-                      : isSelected
-                        ? 'ring-2 ring-indigo-500 border-indigo-500'
-                        : isLinkSource
-                          ? 'ring-2 ring-amber-400 border-amber-400'
-                          : style.border
+                      ? 'ring-2 ring-emerald-500 border-emerald-500 shadow-lg shadow-emerald-500/25 scale-[1.03] z-10'
+                      : hasBreakpoint
+                        ? 'ring-2 ring-rose-500/70 border-rose-500/70'
+                        : isSelected
+                          ? 'ring-2 ring-indigo-500 border-indigo-500'
+                          : isLinkSource
+                            ? 'ring-2 ring-amber-400 border-amber-400'
+                            : style.border
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1 mb-1">
@@ -865,20 +926,33 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
                       <Icon className="w-2.5 h-2.5" />
                       {node.kind}
                     </span>
-                    {isActive && (
-                      <span className="flex h-2 w-2 relative">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      title={connectFromId ? 'Connect to this node' : 'Start connection from this node'}
-                      onClick={() => handlePortClick(node.id)}
-                      className="p-0.5 rounded hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-500"
-                    >
-                      <Link2 className="w-3 h-3" />
-                    </button>
+                    <div className="flex items-center gap-0.5">
+                      {isActive && (
+                        <span className="flex h-2 w-2 relative mr-0.5">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`${hasBreakpoint ? 'Remove' : 'Set'} breakpoint on ${node.label}`}
+                        title={hasBreakpoint ? 'Remove breakpoint' : 'Set step breakpoint'}
+                        onClick={() => toggleBreakpoint(node.id)}
+                        className={`p-0.5 rounded cursor-pointer ${
+                          hasBreakpoint ? 'text-rose-500 hover:text-rose-400' : 'text-slate-400 hover:text-rose-500'
+                        }`}
+                      >
+                        <span className={`block w-2.5 h-2.5 rounded-full border ${hasBreakpoint ? 'bg-rose-500 border-rose-500' : 'border-current'}`} />
+                      </button>
+                      <button
+                        type="button"
+                        title={connectFromId ? 'Connect to this node' : 'Start connection from this node'}
+                        onClick={() => handlePortClick(node.id)}
+                        className="p-0.5 rounded hover:bg-indigo-500/20 text-slate-400 hover:text-indigo-500 cursor-pointer"
+                      >
+                        <Link2 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
                   <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">{node.label}</div>
                 </div>
@@ -1197,22 +1271,129 @@ export const PipelineBuilderTab: React.FC<PipelineBuilderTabProps> = ({ activeTe
           )}
 
           {dryRunSteps.length > 0 && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                {executionMode === 'live' ? 'Live Pipeline Trace' : 'Dry-Run Execution Trace'}
-              </div>
-              {dryRunSteps.map((st) => (
-                <div key={st.nodeId} className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 space-y-0.5 text-[11px]">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 truncate font-medium text-emerald-800 dark:text-emerald-200">
-                      <CheckCircle2 className="w-3 h-3 shrink-0" />
-                      {st.step}. {st.label}
-                    </span>
-                    <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">{st.durationMs}ms</span>
-                  </div>
-                  <div className="text-[10px] text-slate-600 dark:text-slate-300">{st.outputSummary}</div>
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 min-w-0" data-testid="pipeline-step-debugger">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  <Bug className="w-3.5 h-3.5" />
+                  <span>{executionMode === 'live' ? 'Live Trace Debugger' : 'Dry-Run Step Debugger'}</span>
                 </div>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setDebugInspectorOpen((v) => !v)}
+                  className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  {debugInspectorOpen ? 'Hide JSON' : 'Show JSON'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 p-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  aria-label="Step Back"
+                  onClick={() => handleDebugStepTo((debugStepIndex ?? 0) - 1)}
+                  disabled={debugStepIndex === null || debugStepIndex <= 0}
+                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
+                >
+                  <SkipBack className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={debugPlaying ? 'Pause Debugger' : 'Play Debugger'}
+                  onClick={() => {
+                    if (debugPlaying) {
+                      setDebugPlaying(false);
+                    } else {
+                      if (debugStepIndex === null || debugStepIndex >= dryRunSteps.length - 1) {
+                        setDebugStepIndex(0);
+                        setHighlightedNodeId(dryRunSteps[0]?.nodeId || null);
+                      }
+                      setDebugPlaying(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                >
+                  {debugPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  {debugPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Step Forward"
+                  onClick={() => handleDebugStepTo(debugStepIndex === null ? 0 : debugStepIndex + 1)}
+                  disabled={debugStepIndex !== null && debugStepIndex >= dryRunSteps.length - 1}
+                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset Debugger"
+                  onClick={() => {
+                    setDebugPlaying(false);
+                    setDebugStepIndex(0);
+                    setHighlightedNodeId(dryRunSteps[0]?.nodeId || null);
+                  }}
+                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReplayFromStep}
+                  className="ml-auto px-2 py-1 rounded border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold cursor-pointer"
+                >
+                  Replay from Step
+                </button>
+              </div>
+
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {dryRunSteps.map((st, idx) => {
+                  const isCurrent = debugStepIndex === idx;
+                  const bpHit = Boolean(breakpoints[st.nodeId]);
+                  return (
+                    <button
+                      type="button"
+                      key={`${st.nodeId}-${st.step}`}
+                      onClick={() => handleDebugStepTo(idx)}
+                      className={`w-full text-left p-2 rounded border space-y-0.5 text-[11px] cursor-pointer transition-colors ${
+                        isCurrent
+                          ? 'bg-emerald-500/20 border-emerald-500/60'
+                          : 'bg-emerald-500/5 border-emerald-500/20 hover:bg-emerald-500/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1 truncate font-medium text-emerald-800 dark:text-emerald-200">
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          {st.step}. {st.label}
+                          {bpHit && (
+                            <span className="ml-1 inline-block w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Breakpoint set" />
+                          )}
+                        </span>
+                        <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">{st.durationMs}ms</span>
+                      </div>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-300 break-words">{st.outputSummary}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {debugInspectorOpen && debugStepIndex !== null && dryRunSteps[debugStepIndex] && (
+                <pre className="p-2 rounded-lg bg-slate-950 border border-slate-800 text-[10px] font-mono text-emerald-300 overflow-x-auto max-h-40 whitespace-pre-wrap break-words">
+                  {JSON.stringify(
+                    {
+                      step: dryRunSteps[debugStepIndex].step,
+                      nodeId: dryRunSteps[debugStepIndex].nodeId,
+                      label: dryRunSteps[debugStepIndex].label,
+                      durationMs: dryRunSteps[debugStepIndex].durationMs,
+                      status: dryRunSteps[debugStepIndex].status || 'ok',
+                      outputSummary: dryRunSteps[debugStepIndex].outputSummary,
+                      inputText: runInputText,
+                      breakpointHit: Boolean(breakpoints[dryRunSteps[debugStepIndex].nodeId]),
+                    },
+                    null,
+                    2
+                  )}
+                </pre>
+              )}
             </div>
           )}
         </div>

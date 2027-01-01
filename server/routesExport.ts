@@ -78,7 +78,7 @@ router.all(['/api/export/code', '/api/export/code/'], (req, res) => {
 });
 
 // Direct single file downloads
-router.get('/api/export/Dockerfile', (req, res) => {
+router.get('/api/export/Dockerfile', (_req, res) => {
   if (fs.existsSync('./Dockerfile')) {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="Dockerfile"');
@@ -88,7 +88,7 @@ router.get('/api/export/Dockerfile', (req, res) => {
   }
 });
 
-router.get('/api/export/docker-compose.yml', (req, res) => {
+router.get('/api/export/docker-compose.yml', (_req, res) => {
   if (fs.existsSync('./docker-compose.yml')) {
     res.setHeader('Content-Type', 'text/yaml; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="docker-compose.yml"');
@@ -99,7 +99,7 @@ router.get('/api/export/docker-compose.yml', (req, res) => {
 });
 
 // Full deployment archive download (.tar.gz)
-router.get('/api/export/archive.tar.gz', (req, res) => {
+router.get('/api/export/archive.tar.gz', (_req, res) => {
   res.setHeader('Content-Type', 'application/gzip');
   res.setHeader('Content-Disposition', 'attachment; filename="clawdock-bot-admin.tar.gz"');
   

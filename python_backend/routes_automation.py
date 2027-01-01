@@ -1112,3 +1112,97 @@ def put_telemetry_preferences(request: Request, payload: Dict[str, Any] = Body(d
     _write_json(path, {"schemaVersion": 1, "byScope": by_scope})
     return {"success": True, "tenantId": tenant_id, "agentId": agent_id, "thresholds": next_thresholds}
 
+
+# ==========================
+# Alert Snooze, Quiet Hours & Escalation Policy
+# ==========================
+def _default_alert_policy() -> Dict[str, Any]:
+    return {
+        "snoozes": [],
+        "quietHours": {"enabled": False, "startUtc": "22:00", "endUtc": "06:00"},
+        "escalation": {"warnToCritMinutes": 30, "notifyOnCritical": True, "autoPlaybookAfterMinutes": 15},
+        "updatedAt": _now_iso(),
+    }
+
+
+def _valid_hhmm(val: Any, fallback: str) -> str:
+    if isinstance(val, str) and re.match(r"^\d{2}:\d{2}$", val.strip()):
+        return val.strip()
+    return fallback
+
+
+def _sanitize_alert_policy(raw: Any, base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    fb = base or _default_alert_policy()
+    src = raw if isinstance(raw, dict) else {}
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    raw_snoozes = src.get("snoozes") if isinstance(src.get("snoozes"), list) else fb.get("snoozes", [])
+    snoozes: List[Dict[str, str]] = []
+    for s in raw_snoozes:
+        if not isinstance(s, dict):
+            continue
+        fid = str(s.get("findingId") or "").strip()[:120]
+        exp = str(s.get("expiresAt") or "").strip()
+        if not fid or not exp:
+            continue
+        try:
+            exp_dt = datetime.datetime.fromisoformat(exp.replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=datetime.timezone.utc)
+            if exp_dt <= now_dt:
+                continue
+        except Exception:
+            continue
+        snoozes.append({
+            "findingId": fid,
+            "agentId": str(s.get("agentId") or "all").strip()[:64],
+            "reason": str(s.get("reason") or "Operator snooze").strip()[:160],
+            "expiresAt": exp,
+        })
+        if len(snoozes) >= 100:
+            break
+
+    qh = src.get("quietHours") if isinstance(src.get("quietHours"), dict) else {}
+    fb_qh = fb.get("quietHours") or {"enabled": False, "startUtc": "22:00", "endUtc": "06:00"}
+    esc = src.get("escalation") if isinstance(src.get("escalation"), dict) else {}
+    fb_esc = fb.get("escalation") or {"warnToCritMinutes": 30, "notifyOnCritical": True, "autoPlaybookAfterMinutes": 15}
+
+    def _clamp_int(val: Any, fallback: int, lo: int, hi: int) -> int:
+        try:
+            return max(lo, min(hi, int(round(float(val)))))
+        except Exception:
+            return fallback
+
+    return {
+        "snoozes": snoozes,
+        "quietHours": {
+            "enabled": qh["enabled"] if isinstance(qh.get("enabled"), bool) else bool(fb_qh.get("enabled", False)),
+            "startUtc": _valid_hhmm(qh.get("startUtc"), str(fb_qh.get("startUtc", "22:00"))),
+            "endUtc": _valid_hhmm(qh.get("endUtc"), str(fb_qh.get("endUtc", "06:00"))),
+        },
+        "escalation": {
+            "warnToCritMinutes": _clamp_int(esc.get("warnToCritMinutes"), int(fb_esc.get("warnToCritMinutes", 30)), 5, 1440),
+            "notifyOnCritical": esc["notifyOnCritical"] if isinstance(esc.get("notifyOnCritical"), bool) else bool(fb_esc.get("notifyOnCritical", True)),
+            "autoPlaybookAfterMinutes": _clamp_int(esc.get("autoPlaybookAfterMinutes"), int(fb_esc.get("autoPlaybookAfterMinutes", 15)), 0, 1440),
+        },
+        "updatedAt": _now_iso(),
+    }
+
+
+@router.get("/api/ops/alert-policy")
+def get_alert_policy():
+    raw = _read_json(_safe_child("alert-policy.json"), _default_alert_policy())
+    return {"success": True, "policy": _sanitize_alert_policy(raw)}
+
+
+@router.put("/api/ops/alert-policy")
+def put_alert_policy(request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "config:write")
+    if denied:
+        return denied
+    path = _safe_child("alert-policy.json")
+    current = _sanitize_alert_policy(_read_json(path, _default_alert_policy()))
+    next_policy = _sanitize_alert_policy(payload, current)
+    _write_json(path, next_policy)
+    return {"success": True, "policy": next_policy}
+
+

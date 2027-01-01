@@ -13,6 +13,9 @@ import {
 } from './lineDiff';
 import { resolveHermesConfigPaths } from './agentRuntimeDefaults';
 import { isSupportedAgentId } from '../src/utils/configPreflight';
+import { defaultAuditStore } from './auditLog';
+import { mergePersistenceSafelyServer, saveClawdockPersistenceWithMigrator } from './persistence';
+import { getRequestId } from './middleware';
 
 export interface AgentsRouterDeps {
   AGENT_CONTAINER_MAPPING: Record<string, string[]>;
@@ -68,7 +71,7 @@ export function createAgentsRouter(deps: AgentsRouterDeps): Router {
   } = deps;
   const router = express.Router();
 
-router.get('/api/agents/all/configs', (req, res) => {
+router.get('/api/agents/all/configs', (_req, res) => {
   const ids = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
   const allConfigs: Record<string, any> = {};
   for (const id of ids) {
@@ -79,7 +82,7 @@ router.get('/api/agents/all/configs', (req, res) => {
   res.json({ success: true, configs: allConfigs });
 });
 
-router.get('/api/agents/all/config', (req, res) => {
+router.get('/api/agents/all/config', (_req, res) => {
   const ids = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'];
   const allConfigs: Record<string, any> = {};
   for (const id of ids) {
@@ -1568,6 +1571,256 @@ router.post('/api/agents/:id/rollback', (req, res) => {
   }, 2000);
 
   res.json({ success: true, message: `Rollback to ${version} initiated` });
+});
+
+// ==========================
+// Fleet Config Drift & Cross-Agent Batch Apply
+// ==========================
+const FLEET_AGENT_IDS = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
+const FLEET_SHARED_FIELDS = ['everosUrl', 'provider', 'sandboxMode', 'webhookAlerts', 'timeoutSeconds'] as const;
+type FleetSharedField = (typeof FLEET_SHARED_FIELDS)[number];
+
+interface FleetSharedValues {
+  everosUrl: string;
+  provider: string;
+  sandboxMode: boolean;
+  webhookAlerts: boolean;
+  timeoutSeconds: number;
+}
+
+function extractFleetSharedValues(rawCfg: any): FleetSharedValues {
+  const cfg = rawCfg && typeof rawCfg === 'object' ? (rawCfg.config && typeof rawCfg.config === 'object' ? rawCfg.config : rawCfg) : {};
+  const everosUrl = String(
+    cfg.everos?.baseUrl || cfg.everos?.url || cfg.everosBaseUrl || 'http://everos:8888'
+  ).trim();
+  const provider = String(cfg.model?.provider || cfg.provider || 'openrouter').trim().toLowerCase() || 'openrouter';
+  const rawSandbox = cfg.security?.sandboxMode ?? cfg.sandboxMode ?? cfg.security?.restrictToWorkspace;
+  const sandboxMode = typeof rawSandbox === 'boolean' ? rawSandbox : true;
+  const rawAlerts = cfg.monitoring?.webhookAlerts ?? cfg.webhookAlerts;
+  const webhookAlerts = typeof rawAlerts === 'boolean' ? rawAlerts : false;
+  const rawTimeout = Number(cfg.model?.timeoutSeconds ?? cfg.timeoutSeconds ?? 60);
+  const timeoutSeconds = Number.isFinite(rawTimeout) && rawTimeout >= 5 && rawTimeout <= 600 ? Math.round(rawTimeout) : 60;
+  return { everosUrl, provider, sandboxMode, webhookAlerts, timeoutSeconds };
+}
+
+function applyFleetSharedPatch(existingCfg: any, patch: Partial<FleetSharedValues>): any {
+  const next = existingCfg && typeof existingCfg === 'object' ? JSON.parse(JSON.stringify(existingCfg)) : {};
+  if (typeof patch.everosUrl === 'string' && patch.everosUrl.trim()) {
+    next.everos = { ...(next.everos && typeof next.everos === 'object' ? next.everos : {}), baseUrl: patch.everosUrl.trim() };
+    next.everosBaseUrl = patch.everosUrl.trim();
+  }
+  if (typeof patch.provider === 'string' && patch.provider.trim()) {
+    const p = patch.provider.trim().toLowerCase();
+    next.model = { ...(next.model && typeof next.model === 'object' ? next.model : {}), provider: p };
+    next.provider = p;
+  }
+  if (typeof patch.sandboxMode === 'boolean') {
+    next.security = {
+      ...(next.security && typeof next.security === 'object' ? next.security : {}),
+      sandboxMode: patch.sandboxMode,
+      restrictToWorkspace: patch.sandboxMode,
+    };
+    next.sandboxMode = patch.sandboxMode;
+  }
+  if (typeof patch.webhookAlerts === 'boolean') {
+    next.monitoring = {
+      ...(next.monitoring && typeof next.monitoring === 'object' ? next.monitoring : {}),
+      webhookAlerts: patch.webhookAlerts,
+    };
+    next.webhookAlerts = patch.webhookAlerts;
+  }
+  if (typeof patch.timeoutSeconds === 'number' && Number.isFinite(patch.timeoutSeconds)) {
+    const t = Math.max(5, Math.min(600, Math.round(patch.timeoutSeconds)));
+    next.model = { ...(next.model && typeof next.model === 'object' ? next.model : {}), timeoutSeconds: t };
+    next.timeoutSeconds = t;
+  }
+  return next;
+}
+
+function computeMajorityValue<T extends string | boolean | number>(values: T[], fallback: T): T {
+  const counts = new Map<string, { val: T; count: number }>();
+  for (const v of values) {
+    const k = String(v);
+    const cur = counts.get(k);
+    if (cur) cur.count += 1;
+    else counts.set(k, { val: v, count: 1 });
+  }
+  let best: { val: T; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best ? best.val : fallback;
+}
+
+function sanitizeFleetPatch(input: any): Partial<FleetSharedValues> {
+  const src = input && typeof input === 'object' ? input : {};
+  const patch: Partial<FleetSharedValues> = {};
+  if (typeof src.everosUrl === 'string' && src.everosUrl.trim()) {
+    patch.everosUrl = src.everosUrl.trim().slice(0, 240);
+  }
+  if (typeof src.provider === 'string' && src.provider.trim()) {
+    patch.provider = src.provider.trim().toLowerCase().slice(0, 64);
+  }
+  if (typeof src.sandboxMode === 'boolean') {
+    patch.sandboxMode = src.sandboxMode;
+  }
+  if (typeof src.webhookAlerts === 'boolean') {
+    patch.webhookAlerts = src.webhookAlerts;
+  }
+  if (typeof src.timeoutSeconds === 'number' && Number.isFinite(src.timeoutSeconds)) {
+    patch.timeoutSeconds = Math.max(5, Math.min(600, Math.round(src.timeoutSeconds)));
+  }
+  return patch;
+}
+
+router.post('/api/fleet/config-drift', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const suppliedConfigs = body.configs && typeof body.configs === 'object' ? body.configs : null;
+  const persisted = loadClawdockPersistence();
+  const persistedConfigs = persisted?.configs && typeof persisted.configs === 'object' ? persisted.configs : {};
+
+  const extractedByAgent: Record<string, FleetSharedValues> = {};
+  for (const agentId of FLEET_AGENT_IDS) {
+    let rawCfg: any = null;
+    if (suppliedConfigs && suppliedConfigs[agentId]) {
+      rawCfg = suppliedConfigs[agentId];
+    } else if (persistedConfigs[agentId]) {
+      rawCfg = persistedConfigs[agentId];
+    } else {
+      try {
+        rawCfg = getAgentConfigData(agentId);
+      } catch {
+        rawCfg = {};
+      }
+    }
+    extractedByAgent[agentId] = extractFleetSharedValues(rawCfg);
+  }
+
+  const suppliedBaseline = sanitizeFleetPatch(body.baseline);
+  const allVals = Object.values(extractedByAgent);
+  const baseline: FleetSharedValues = {
+    everosUrl: suppliedBaseline.everosUrl ?? computeMajorityValue(allVals.map((v) => v.everosUrl), 'http://everos:8888'),
+    provider: suppliedBaseline.provider ?? computeMajorityValue(allVals.map((v) => v.provider), 'openrouter'),
+    sandboxMode: suppliedBaseline.sandboxMode ?? computeMajorityValue(allVals.map((v) => v.sandboxMode), true),
+    webhookAlerts: suppliedBaseline.webhookAlerts ?? computeMajorityValue(allVals.map((v) => v.webhookAlerts), false),
+    timeoutSeconds: suppliedBaseline.timeoutSeconds ?? computeMajorityValue(allVals.map((v) => v.timeoutSeconds), 60),
+  };
+
+  let driftedAgentsCount = 0;
+  let totalDriftFields = 0;
+  const agents = FLEET_AGENT_IDS.map((agentId) => {
+    const values = extractedByAgent[agentId];
+    const diffs: Array<{ field: FleetSharedField; actual: string | boolean | number; expected: string | boolean | number; severity: 'critical' | 'warning' }> = [];
+    for (const field of FLEET_SHARED_FIELDS) {
+      if (values[field] !== baseline[field]) {
+        diffs.push({
+          field,
+          actual: values[field],
+          expected: baseline[field],
+          severity: field === 'sandboxMode' || field === 'everosUrl' ? 'critical' : 'warning',
+        });
+      }
+    }
+    if (diffs.length > 0) {
+      driftedAgentsCount += 1;
+      totalDriftFields += diffs.length;
+    }
+    return {
+      agentId,
+      inSync: diffs.length === 0,
+      driftCount: diffs.length,
+      values,
+      diffs,
+    };
+  });
+
+  res.json({
+    success: true,
+    checkedAt: new Date().toISOString(),
+    baseline,
+    driftedAgentsCount,
+    totalDriftFields,
+    agents,
+  });
+});
+
+router.post('/api/fleet/batch-apply', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const dryRun = body.dryRun !== false;
+  const rawTargets: string[] = Array.isArray(body.targetAgents)
+    ? body.targetAgents.filter((id: unknown): id is string => typeof id === 'string' && FLEET_AGENT_IDS.includes(id as (typeof FLEET_AGENT_IDS)[number]))
+    : [...FLEET_AGENT_IDS];
+  const targetAgents = Array.from(new Set(rawTargets));
+  if (targetAgents.length === 0) {
+    return res.status(400).json({ success: false, error: 'At least one valid target agent is required.' });
+  }
+  const patch = sanitizeFleetPatch(body.patch);
+  const patchKeys = Object.keys(patch) as FleetSharedField[];
+  if (patchKeys.length === 0) {
+    return res.status(400).json({ success: false, error: 'Provide at least one shared configuration field in patch.' });
+  }
+
+  const persisted = loadClawdockPersistence();
+  const configsMap: Record<string, any> =
+    persisted?.configs && typeof persisted.configs === 'object' ? { ...persisted.configs } : {};
+
+  let appliedCount = 0;
+  const results = targetAgents.map((agentId) => {
+    let baseCfg = configsMap[agentId];
+    if (!baseCfg || typeof baseCfg !== 'object') {
+      try {
+        const fetched = getAgentConfigData(agentId);
+        baseCfg = fetched?.config && typeof fetched.config === 'object' ? fetched.config : {};
+      } catch {
+        baseCfg = {};
+      }
+    }
+    const before = extractFleetSharedValues(baseCfg);
+    const changes: Array<{ field: FleetSharedField; before: string | boolean | number; after: string | boolean | number }> = [];
+    for (const field of patchKeys) {
+      const nextVal = patch[field];
+      if (nextVal !== undefined && before[field] !== nextVal) {
+        changes.push({ field, before: before[field], after: nextVal });
+      }
+    }
+    const changed = changes.length > 0;
+    if (changed) {
+      appliedCount += 1;
+      if (!dryRun) {
+        configsMap[agentId] = applyFleetSharedPatch(baseCfg, patch);
+      }
+    }
+    return {
+      agentId,
+      changed,
+      applied: changed && !dryRun,
+      changes,
+    };
+  });
+
+  if (!dryRun && appliedCount > 0) {
+    const merged = mergePersistenceSafelyServer(persisted, { configs: configsMap }, 'fleetBatchApply');
+    saveClawdockPersistenceWithMigrator(null, merged.next, 'fleetBatchApply');
+    defaultAuditStore.append({
+      action: 'fleet.batch_apply',
+      category: 'config',
+      target: targetAgents.join(','),
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Batch-applied [${patchKeys.join(', ')}] across ${appliedCount} drifted agent(s)`,
+      changedPaths: patchKeys,
+    });
+  }
+
+  return res.json({
+    success: true,
+    dryRun,
+    appliedCount,
+    patch,
+    results,
+    checkedAt: new Date().toISOString(),
+  });
 });
 
   return router;

@@ -452,5 +452,24 @@ describe('Dockerfile optimizations, pkg-config resolution, and node-gyp preventi
     expect(String(ci.jobs['docker-pr-build'].if)).toContain('automation/sync-files-');
     expect(String(ci.jobs['release-guard'].steps[1].run)).toContain('update release metadata to ');
   });
+
+  it('keeps package.json and package-lock.json dependency maps synced and .env.example free of live secrets', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package-lock.json'), 'utf8'));
+    const rootLock = lock.packages?.[''] || {};
+
+    expect(rootLock.dependencies || {}).toEqual(pkg.dependencies || {});
+    expect(rootLock.devDependencies || {}).toEqual(pkg.devDependencies || {});
+
+    const envExamplePath = path.resolve(process.cwd(), '.env.example');
+    if (fs.existsSync(envExamplePath)) {
+      const content = fs.readFileSync(envExamplePath, 'utf8');
+      expect(content).not.toMatch(/=\s*sk-[A-Za-z0-9_-]{16,}/);
+      expect(content).not.toMatch(/=\s*ghp_[A-Za-z0-9]{20,}/);
+      expect(content).not.toMatch(/=\s*github_pat_[A-Za-z0-9_]{20,}/);
+      expect(content).not.toMatch(/=\s*evk_[A-Za-z0-9_-]{16,}/);
+      expect(content).not.toMatch(/=\s*AIza[0-9A-Za-z_-]{20,}/);
+    }
+  });
 });
 

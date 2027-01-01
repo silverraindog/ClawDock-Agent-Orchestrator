@@ -140,7 +140,7 @@ export const LLMHealthMonitorWidget: React.FC<{
   currentAgent?: AgentInfo;
   allAgents?: AgentInfo[];
   config?: AgentFullConfig;
-}> = ({ onNavigateTab, activeProvider, fallbackProvider, currentAgent, allAgents = [], config }) => {
+}> = ({ onNavigateTab, activeProvider, fallbackProvider, currentAgent: _currentAgent, allAgents: _allAgents = [], config }) => {
   const { healthReport, loading, refreshing, error, refresh: loadHealthData } = useLLMHealthStream();
   const [filter, setFilter] = React.useState<'all' | 'configured' | 'online' | 'issues' | 'fallbacks'>('all');
 

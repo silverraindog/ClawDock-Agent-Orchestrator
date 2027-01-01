@@ -188,11 +188,41 @@ export function extractPersistenceFactsFromNative(
         }
       }
     } else if (agentId === 'zeroclaw') {
+      const modelProviderRef =
+        typeof doc?.agents?.main?.model_provider === 'string'
+          ? doc.agents.main.model_provider.trim()
+          : '';
+      if (modelProviderRef && doc?.providers?.models && typeof doc.providers.models === 'object') {
+        const [provKey, profileKey = 'default'] = modelProviderRef.split('.');
+        const v4Entry = doc.providers.models?.[provKey]?.[profileKey];
+        if (v4Entry && typeof v4Entry === 'object') {
+          if (typeof v4Entry.model === 'string' && v4Entry.model.trim()) {
+            model = v4Entry.model.trim();
+          }
+          provider = provKey || null;
+        }
+      }
+      if (!model && doc?.providers?.models && typeof doc.providers.models === 'object') {
+        for (const [provKey, profiles] of Object.entries<any>(doc.providers.models)) {
+          if (profiles && typeof profiles === 'object') {
+            for (const entry of Object.values<any>(profiles)) {
+              if (entry && typeof entry.model === 'string' && entry.model.trim()) {
+                model = entry.model.trim();
+                provider = provider || provKey;
+                break;
+              }
+            }
+          }
+          if (model) break;
+        }
+      }
       model =
+        model ||
         (typeof doc?.default_model === 'string' && doc.default_model) ||
         (typeof doc?.model?.model === 'string' && doc.model.model) ||
         null;
       provider =
+        provider ||
         (typeof doc?.default_provider === 'string' && doc.default_provider) ||
         (typeof doc?.model?.provider === 'string' && doc.model.provider) ||
         null;

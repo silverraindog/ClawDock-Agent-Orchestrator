@@ -49,13 +49,13 @@ export const PresetsTab: React.FC<PresetsTabProps> = ({
   currentAgent,
   currentConfig,
   allAgents,
-  allConfigs,
+  allConfigs: _allConfigs,
   presets,
   onSavePresets,
   onApplyPresetToAgent,
   onApplyPresetToAllAgents,
   onAddToast,
-  onNavigateTab
+  onNavigateTab: _onNavigateTab
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');

@@ -74,7 +74,7 @@ interface DashboardTabProps {
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   agent,
   config,
-  dockerInfo,
+  dockerInfo: _dockerInfo,
   skills,
   mcpServers,
   onNavigateTab,
@@ -87,7 +87,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   presets = [],
   onApplyPresetToAgent,
   onAddToast,
-  onAddLog,
+  onAddLog: _onAddLog,
   versionErrors,
   onResyncVersion,
   activeTenantId,

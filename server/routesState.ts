@@ -593,7 +593,7 @@ router.post('/api/chat', (req, res) => {
 });
 
 // App Version Endpoint (preferring APP_VERSION env var, falling back to git tag or package version)
-router.get('/api/app/version', (req, res) => {
+router.get('/api/app/version', (_req, res) => {
   const envVersion = (process.env.APP_VERSION || '').trim();
   let gitTag = '';
   let buildHash = '';

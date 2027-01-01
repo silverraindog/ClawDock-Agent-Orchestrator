@@ -144,6 +144,7 @@ from everos_helpers import (
     _normalize_storage_for_read_py,
     _probe_memory_http_endpoint_py,
     _resolve_default_everos_url_py,
+    _resolve_everos_user_id_py,
     _sync_agent_everos_env_vars_py,
 )
 

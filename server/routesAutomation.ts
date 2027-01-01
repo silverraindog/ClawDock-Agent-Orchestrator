@@ -3,8 +3,10 @@
  * PagerDuty/Slack Webhooks, Time-Series Metrics, MCP Pipelines, and Dashboard Widget Layouts.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
-import { createAuditStore, defaultAuditStore } from './auditLog';
+import { createAuditStore, defaultAuditStore, resolveAuditDataDir } from './auditLog';
 import { getRequestId } from './middleware';
 import { analyzeFleetAnomalies } from './anomalyDetector';
 import type { createPlaybooksStore, PlaybookExecutors } from './playbooksStore';
@@ -395,6 +397,124 @@ export function createAutomationRouter(deps: AutomationRouterDeps) {
       agentId: agentId || 'global',
       thresholds,
     });
+  });
+
+  // ==========================
+  // Alert Snooze, Quiet Hours & Escalation Policy
+  // ==========================
+  const alertPolicyFilePath = path.resolve(resolveAuditDataDir(), 'alert-policy.json');
+
+  interface AlertSnoozeRule {
+    findingId: string;
+    agentId: string;
+    reason: string;
+    expiresAt: string;
+  }
+
+  interface AlertPolicyState {
+    snoozes: AlertSnoozeRule[];
+    quietHours: { enabled: boolean; startUtc: string; endUtc: string };
+    escalation: { warnToCritMinutes: number; notifyOnCritical: boolean; autoPlaybookAfterMinutes: number };
+    updatedAt: string;
+  }
+
+  const defaultAlertPolicy = (): AlertPolicyState => ({
+    snoozes: [],
+    quietHours: { enabled: false, startUtc: '22:00', endUtc: '06:00' },
+    escalation: { warnToCritMinutes: 30, notifyOnCritical: true, autoPlaybookAfterMinutes: 15 },
+    updatedAt: new Date().toISOString(),
+  });
+
+  const isValidUtcHhMm = (val: unknown, fallback: string): string =>
+    typeof val === 'string' && /^\d{2}:\d{2}$/.test(val.trim()) ? val.trim() : fallback;
+
+  const sanitizeAlertPolicy = (raw: any, base?: AlertPolicyState): AlertPolicyState => {
+    const fb = base || defaultAlertPolicy();
+    const nowMs = Date.now();
+    const rawSnoozes = Array.isArray(raw?.snoozes) ? raw.snoozes : fb.snoozes;
+    const snoozes: AlertSnoozeRule[] = rawSnoozes
+      .filter((s: any) => s && typeof s.findingId === 'string' && typeof s.expiresAt === 'string')
+      .map((s: any) => ({
+        findingId: String(s.findingId).trim().slice(0, 120),
+        agentId: String(s.agentId || 'all').trim().slice(0, 64),
+        reason: String(s.reason || 'Operator snooze').trim().slice(0, 160),
+        expiresAt: String(s.expiresAt).trim(),
+      }))
+      .filter((s: AlertSnoozeRule) => {
+        const ts = Date.parse(s.expiresAt);
+        return Number.isFinite(ts) && ts > nowMs;
+      })
+      .slice(0, 100);
+
+    const clampInt = (val: unknown, fallback: number, lo: number, hi: number): number => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fallback;
+    };
+
+    return {
+      snoozes,
+      quietHours: {
+        enabled: typeof raw?.quietHours?.enabled === 'boolean' ? raw.quietHours.enabled : fb.quietHours.enabled,
+        startUtc: isValidUtcHhMm(raw?.quietHours?.startUtc, fb.quietHours.startUtc),
+        endUtc: isValidUtcHhMm(raw?.quietHours?.endUtc, fb.quietHours.endUtc),
+      },
+      escalation: {
+        warnToCritMinutes: clampInt(raw?.escalation?.warnToCritMinutes, fb.escalation.warnToCritMinutes, 5, 1440),
+        notifyOnCritical:
+          typeof raw?.escalation?.notifyOnCritical === 'boolean'
+            ? raw.escalation.notifyOnCritical
+            : fb.escalation.notifyOnCritical,
+        autoPlaybookAfterMinutes: clampInt(
+          raw?.escalation?.autoPlaybookAfterMinutes,
+          fb.escalation.autoPlaybookAfterMinutes,
+          0,
+          1440
+        ),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
+  const readAlertPolicy = (): AlertPolicyState => {
+    try {
+      if (fs.existsSync(alertPolicyFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(alertPolicyFilePath, 'utf8'));
+        return sanitizeAlertPolicy(parsed);
+      }
+    } catch {
+      // fall back to default
+    }
+    return defaultAlertPolicy();
+  };
+
+  router.get('/api/ops/alert-policy', (_req, res) => {
+    res.json({ success: true, policy: readAlertPolicy() });
+  });
+
+  router.put('/api/ops/alert-policy', rbacStore.requirePermission('config:write'), (req, res) => {
+    const current = readAlertPolicy();
+    const next = sanitizeAlertPolicy(req.body || {}, current);
+    try {
+      fs.mkdirSync(path.dirname(alertPolicyFilePath), { recursive: true });
+      const tmp = `${alertPolicyFilePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+      fs.renameSync(tmp, alertPolicyFilePath);
+    } catch (err) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to save alert policy.',
+      });
+    }
+    auditStore.append({
+      action: 'ops.alert_policy_update',
+      category: 'system',
+      target: 'alert-policy',
+      outcome: 'success',
+      status: 200,
+      requestId: getRequestId(req),
+      summary: `Updated alert policy (${next.snoozes.length} active snooze(s), quietHours=${next.quietHours.enabled ? 'on' : 'off'})`,
+    });
+    res.json({ success: true, policy: next });
   });
 
   return router;

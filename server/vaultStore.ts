@@ -383,6 +383,62 @@ export function createVaultStore(customDir?: string, env: NodeJS.ProcessEnv = pr
     return true;
   };
 
+  const rotateSecret = (
+    idOrName: string,
+    opts?: { newValue?: string; dryRun?: boolean }
+  ):
+    | { ok: true; secret: PublicVaultSecret; dryRun: boolean; previousVersion: number; nextVersion: number }
+    | { ok: false; error: string; status: number } => {
+    tryAutoUnlockFromEnv();
+    if (!unlockedKey) {
+      return { ok: false, error: 'Vault is locked.', status: 423 };
+    }
+    const disk = readDisk();
+    if (!disk) {
+      return { ok: false, error: 'Vault is not initialized.', status: 423 };
+    }
+    const entry = disk.secrets.find((s) => s.id === idOrName || s.name === idOrName);
+    if (!entry) {
+      return { ok: false, error: 'Secret not found.', status: 404 };
+    }
+    const previousVersion = entry.currentVersion;
+    const nextVersion = previousVersion + 1;
+    if (opts?.dryRun) {
+      return {
+        ok: true,
+        secret: toPublic(entry),
+        dryRun: true,
+        previousVersion,
+        nextVersion,
+      };
+    }
+    const rawNewValue =
+      typeof opts?.newValue === 'string' && opts.newValue.trim().length > 0
+        ? opts.newValue
+        : `cdrot_${crypto.randomBytes(24).toString('base64url')}`;
+    if (rawNewValue.length > 16384) {
+      return { ok: false, error: 'Secret value must be under 16KB.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    const preview = buildSecretPreview(rawNewValue);
+    const payload = encryptValue(rawNewValue, unlockedKey);
+    entry.currentVersion = nextVersion;
+    entry.preview = preview;
+    entry.updatedAt = now;
+    entry.lastRotatedAt = now;
+    entry.versions.unshift({ version: nextVersion, createdAt: now, preview, payload });
+    if (entry.versions.length > 10) entry.versions.length = 10;
+    disk.updatedAt = now;
+    writeDisk(disk);
+    return {
+      ok: true,
+      secret: toPublic(entry),
+      dryRun: false,
+      previousVersion,
+      nextVersion,
+    };
+  };
+
   const getRawCiphertextBackup = (): VaultDiskFile | null => readDisk();
 
   return {
@@ -394,6 +450,7 @@ export function createVaultStore(customDir?: string, env: NodeJS.ProcessEnv = pr
     listSecrets,
     upsertSecret,
     revealSecret,
+    rotateSecret,
     deleteSecret,
     getRawCiphertextBackup,
   };

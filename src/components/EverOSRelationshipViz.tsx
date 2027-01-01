@@ -369,7 +369,7 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       .text(d => d.type === 'task' ? `[Task: ${d.agentId}]` : `[${d.categoryOrType}]`);
 
     // Interactive Hover & Click
-    node.on('mouseenter', (event, d) => {
+    node.on('mouseenter', (_event, d) => {
       setHoveredNode(d);
 
       // Highlight connected edges and nodes
@@ -666,12 +666,12 @@ export const EverOSRelationshipViz: React.FC<EverOSRelationshipVizProps> = ({
       })
       .attr('stroke-width', 1)
       .attr('rx', 6)
-      .on('mouseenter', function(event, d) {
+      .on('mouseenter', function(_event, _d) {
         d3.select(this)
           .attr('stroke-width', 2.5)
           .attr('stroke', '#38bdf8');
       })
-      .on('mouseleave', function(event, d) {
+      .on('mouseleave', function(_event, d) {
         const w = (d.data.weight || 50) / 100;
         d3.select(this)
           .attr('stroke-width', 1)

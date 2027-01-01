@@ -10,7 +10,7 @@ export interface BackendParityPanelProps {
 
 export const BackendParityPanel: React.FC<BackendParityPanelProps> = ({
   serverVersion = 'v1.4.0',
-  pythonFastApiStatus = 'online',
+  pythonFastApiStatus: _pythonFastApiStatus = 'online',
 }) => {
   return (
     <div

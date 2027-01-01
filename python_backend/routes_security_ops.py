@@ -331,6 +331,54 @@ def post_vault_reveal(secret_id: str, request: Request):
     return JSONResponse(status_code=423, content={"success": False, "error": "Decrypt reveal is handled by the primary Node runtime."})
 
 
+@router.post("/api/vault/secrets/{secret_id}/rotate")
+def post_vault_rotate(secret_id: str, request: Request, payload: Dict[str, Any] = Body(default={})):
+    denied = _require_rbac(request, "vault:write")
+    if denied:
+        return denied
+    if not _vault_status_payload()["unlocked"]:
+        return JSONResponse(status_code=423, content={"success": False, "error": "Vault is locked."})
+    path = _safe_child("vault.enc.json")
+    disk = _read_json(path, None)
+    if not disk:
+        return JSONResponse(status_code=423, content={"success": False, "error": "Vault is not initialized."})
+    entry = next((s for s in disk.get("secrets", []) if s.get("id") == secret_id or s.get("name") == secret_id), None)
+    if not entry:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Secret not found."})
+    prev_ver = int(entry.get("currentVersion") or 1)
+    next_ver = prev_ver + 1
+    dry_run = payload.get("dryRun") is True
+    public_secret = {k: v for k, v in entry.items() if k != "versions"}
+    public_secret["versionCount"] = len(entry.get("versions", []))
+    if dry_run:
+        return JSONResponse(
+            content={"success": True, "dryRun": True, "previousVersion": prev_ver, "nextVersion": next_ver, "secret": public_secret},
+            headers={"Cache-Control": "no-store"},
+        )
+    raw_new = payload.get("newValue")
+    val = raw_new if isinstance(raw_new, str) and raw_new.strip() else f"cdrot_{secrets.token_urlsafe(24)}"
+    if len(val) > 16384:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Secret value must be under 16KB."})
+    now = _now_iso()
+    preview = f"{val[:3]}••••{val[-4:]}" if len(val) > 8 else "••••••"
+    digest = hashlib.sha256(val.encode("utf-8")).hexdigest()
+    entry["currentVersion"] = next_ver
+    entry["preview"] = preview
+    entry["updatedAt"] = now
+    entry["lastRotatedAt"] = now
+    versions = list(entry.get("versions", []))
+    versions.insert(0, {"version": next_ver, "createdAt": now, "preview": preview, "digest": digest})
+    entry["versions"] = versions[:10]
+    disk["updatedAt"] = now
+    _write_json(path, disk)
+    out_secret = {k: v for k, v in entry.items() if k != "versions"}
+    out_secret["versionCount"] = len(entry["versions"])
+    return JSONResponse(
+        content={"success": True, "dryRun": False, "previousVersion": prev_ver, "nextVersion": next_ver, "secret": out_secret},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.delete("/api/vault/secrets/{secret_id}")
 def delete_vault_secret(secret_id: str, request: Request):
     denied = _require_rbac(request, "vault:write")

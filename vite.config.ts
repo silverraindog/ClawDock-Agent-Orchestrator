@@ -50,6 +50,8 @@ export default defineConfig(() => {
             if (id.includes('recharts')) return 'charts';
             if (id.includes('d3')) return 'd3-vendor';
             if (id.includes('@monaco-editor')) return 'monaco-vendor';
+            if (id.includes('@tanstack/react-query')) return 'query-vendor';
+            if (id.includes('/ajv/') || id.includes('ajv-formats')) return 'ajv-vendor';
             if (id.includes('js-yaml') || id.includes('/yaml/') || id.includes('smol-toml')) {
               return 'parsers';
             }

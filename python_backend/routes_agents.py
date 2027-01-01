@@ -1690,3 +1690,230 @@ def stream_agent_metrics(agent_id: str):
         },
     )
 
+
+_FLEET_AGENT_IDS = ("hermes-agent", "zeroclaw", "openclaw", "picoclaw")
+_FLEET_SHARED_FIELDS = ("everosUrl", "provider", "sandboxMode", "webhookAlerts", "timeoutSeconds")
+
+
+def _extract_fleet_shared_values(raw_cfg: Any) -> Dict[str, Any]:
+    cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+    if isinstance(cfg.get("config"), dict):
+        cfg = cfg["config"]
+    everos = cfg.get("everos") if isinstance(cfg.get("everos"), dict) else {}
+    model = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+    security = cfg.get("security") if isinstance(cfg.get("security"), dict) else {}
+    monitoring = cfg.get("monitoring") if isinstance(cfg.get("monitoring"), dict) else {}
+    everos_url = str(everos.get("baseUrl") or everos.get("url") or cfg.get("everosBaseUrl") or "http://everos:8888").strip()
+    provider = str(model.get("provider") or cfg.get("provider") or "openrouter").strip().lower() or "openrouter"
+    raw_sandbox = security.get("sandboxMode", cfg.get("sandboxMode", security.get("restrictToWorkspace")))
+    sandbox_mode = raw_sandbox if isinstance(raw_sandbox, bool) else True
+    raw_alerts = monitoring.get("webhookAlerts", cfg.get("webhookAlerts"))
+    webhook_alerts = raw_alerts if isinstance(raw_alerts, bool) else False
+    try:
+        raw_timeout = int(round(float(model.get("timeoutSeconds", cfg.get("timeoutSeconds", 60)))))
+    except Exception:
+        raw_timeout = 60
+    timeout_seconds = max(5, min(600, raw_timeout))
+    return {
+        "everosUrl": everos_url,
+        "provider": provider,
+        "sandboxMode": sandbox_mode,
+        "webhookAlerts": webhook_alerts,
+        "timeoutSeconds": timeout_seconds,
+    }
+
+
+def _sanitize_fleet_patch(src: Any) -> Dict[str, Any]:
+    if not isinstance(src, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    if isinstance(src.get("everosUrl"), str) and src["everosUrl"].strip():
+        out["everosUrl"] = src["everosUrl"].strip()[:240]
+    if isinstance(src.get("provider"), str) and src["provider"].strip():
+        out["provider"] = src["provider"].strip().lower()[:64]
+    if isinstance(src.get("sandboxMode"), bool):
+        out["sandboxMode"] = src["sandboxMode"]
+    if isinstance(src.get("webhookAlerts"), bool):
+        out["webhookAlerts"] = src["webhookAlerts"]
+    if isinstance(src.get("timeoutSeconds"), (int, float)) and not isinstance(src.get("timeoutSeconds"), bool):
+        out["timeoutSeconds"] = max(5, min(600, int(round(float(src["timeoutSeconds"])))))
+    return out
+
+
+def _majority_value(values: List[Any], fallback: Any) -> Any:
+    counts: Dict[str, Tuple[Any, int]] = {}
+    for v in values:
+        k = str(v)
+        if k in counts:
+            counts[k] = (counts[k][0], counts[k][1] + 1)
+        else:
+            counts[k] = (v, 1)
+    best: Optional[Tuple[Any, int]] = None
+    for entry in counts.values():
+        if best is None or entry[1] > best[1]:
+            best = entry
+    return best[0] if best is not None else fallback
+
+
+def _apply_fleet_patch(existing: Any, patch: Dict[str, Any]) -> Dict[str, Any]:
+    nxt = json.loads(json.dumps(existing)) if isinstance(existing, dict) else {}
+    if "everosUrl" in patch:
+        everos = dict(nxt.get("everos") if isinstance(nxt.get("everos"), dict) else {})
+        everos["baseUrl"] = patch["everosUrl"]
+        nxt["everos"] = everos
+        nxt["everosBaseUrl"] = patch["everosUrl"]
+    if "provider" in patch:
+        model = dict(nxt.get("model") if isinstance(nxt.get("model"), dict) else {})
+        model["provider"] = patch["provider"]
+        nxt["model"] = model
+        nxt["provider"] = patch["provider"]
+    if "sandboxMode" in patch:
+        security = dict(nxt.get("security") if isinstance(nxt.get("security"), dict) else {})
+        security["sandboxMode"] = patch["sandboxMode"]
+        security["restrictToWorkspace"] = patch["sandboxMode"]
+        nxt["security"] = security
+        nxt["sandboxMode"] = patch["sandboxMode"]
+    if "webhookAlerts" in patch:
+        monitoring = dict(nxt.get("monitoring") if isinstance(nxt.get("monitoring"), dict) else {})
+        monitoring["webhookAlerts"] = patch["webhookAlerts"]
+        nxt["monitoring"] = monitoring
+        nxt["webhookAlerts"] = patch["webhookAlerts"]
+    if "timeoutSeconds" in patch:
+        model = dict(nxt.get("model") if isinstance(nxt.get("model"), dict) else {})
+        model["timeoutSeconds"] = patch["timeoutSeconds"]
+        nxt["model"] = model
+        nxt["timeoutSeconds"] = patch["timeoutSeconds"]
+    return nxt
+
+
+def _load_persistence_for_fleet() -> Tuple[Path, Dict[str, Any]]:
+    from audit_log import resolve_audit_data_dir
+
+    path = Path(resolve_audit_data_dir()).resolve() / "persistence.json"
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return path, data
+        except Exception:
+            pass
+    return path, {}
+
+
+@router.post("/api/fleet/config-drift")
+def post_fleet_config_drift(payload: Dict[str, Any] = Body(default={})):
+    body = payload if isinstance(payload, dict) else {}
+    supplied_configs = body.get("configs") if isinstance(body.get("configs"), dict) else None
+    _, persisted = _load_persistence_for_fleet()
+    persisted_configs = persisted.get("configs") if isinstance(persisted.get("configs"), dict) else {}
+
+    extracted: Dict[str, Dict[str, Any]] = {}
+    for agent_id in _FLEET_AGENT_IDS:
+        if supplied_configs and supplied_configs.get(agent_id):
+            raw_cfg = supplied_configs[agent_id]
+        elif persisted_configs.get(agent_id):
+            raw_cfg = persisted_configs[agent_id]
+        else:
+            raw_cfg = {}
+        extracted[agent_id] = _extract_fleet_shared_values(raw_cfg)
+
+    supplied_baseline = _sanitize_fleet_patch(body.get("baseline"))
+    all_vals = list(extracted.values())
+    baseline = {
+        "everosUrl": supplied_baseline.get("everosUrl") or _majority_value([v["everosUrl"] for v in all_vals], "http://everos:8888"),
+        "provider": supplied_baseline.get("provider") or _majority_value([v["provider"] for v in all_vals], "openrouter"),
+        "sandboxMode": supplied_baseline["sandboxMode"] if "sandboxMode" in supplied_baseline else _majority_value([v["sandboxMode"] for v in all_vals], True),
+        "webhookAlerts": supplied_baseline["webhookAlerts"] if "webhookAlerts" in supplied_baseline else _majority_value([v["webhookAlerts"] for v in all_vals], False),
+        "timeoutSeconds": supplied_baseline.get("timeoutSeconds") if "timeoutSeconds" in supplied_baseline else _majority_value([v["timeoutSeconds"] for v in all_vals], 60),
+    }
+
+    drifted_agents_count = 0
+    total_drift_fields = 0
+    agents_out = []
+    for agent_id in _FLEET_AGENT_IDS:
+        vals = extracted[agent_id]
+        diffs = []
+        for field in _FLEET_SHARED_FIELDS:
+            if vals[field] != baseline[field]:
+                diffs.append({
+                    "field": field,
+                    "actual": vals[field],
+                    "expected": baseline[field],
+                    "severity": "critical" if field in ("sandboxMode", "everosUrl") else "warning",
+                })
+        if diffs:
+            drifted_agents_count += 1
+            total_drift_fields += len(diffs)
+        agents_out.append({
+            "agentId": agent_id,
+            "inSync": len(diffs) == 0,
+            "driftCount": len(diffs),
+            "values": vals,
+            "diffs": diffs,
+        })
+
+    return {
+        "success": True,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "baseline": baseline,
+        "driftedAgentsCount": drifted_agents_count,
+        "totalDriftFields": total_drift_fields,
+        "agents": agents_out,
+    }
+
+
+@router.post("/api/fleet/batch-apply")
+def post_fleet_batch_apply(payload: Dict[str, Any] = Body(default={})):
+    body = payload if isinstance(payload, dict) else {}
+    dry_run = body.get("dryRun") is not False
+    raw_targets = body.get("targetAgents")
+    if isinstance(raw_targets, list):
+        target_agents = [a for a in dict.fromkeys(raw_targets) if a in _FLEET_AGENT_IDS]
+    else:
+        target_agents = list(_FLEET_AGENT_IDS)
+    if not target_agents:
+        return JSONResponse(status_code=400, content={"success": False, "error": "At least one valid target agent is required."})
+    patch = _sanitize_fleet_patch(body.get("patch"))
+    if not patch:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Provide at least one shared configuration field in patch."})
+
+    p_path, persisted = _load_persistence_for_fleet()
+    configs_map = dict(persisted.get("configs") if isinstance(persisted.get("configs"), dict) else {})
+    applied_count = 0
+    results = []
+    for agent_id in target_agents:
+        base_cfg = configs_map.get(agent_id) if isinstance(configs_map.get(agent_id), dict) else {}
+        before = _extract_fleet_shared_values(base_cfg)
+        changes = []
+        for field, next_val in patch.items():
+            if before.get(field) != next_val:
+                changes.append({"field": field, "before": before.get(field), "after": next_val})
+        changed = len(changes) > 0
+        if changed:
+            applied_count += 1
+            if not dry_run:
+                configs_map[agent_id] = _apply_fleet_patch(base_cfg, patch)
+        results.append({
+            "agentId": agent_id,
+            "changed": changed,
+            "applied": changed and not dry_run,
+            "changes": changes,
+        })
+
+    if not dry_run and applied_count > 0:
+        persisted["configs"] = configs_map
+        p_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p_path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(persisted, indent=2), encoding="utf-8")
+        os.replace(tmp, p_path)
+
+    return {
+        "success": True,
+        "dryRun": dry_run,
+        "appliedCount": applied_count,
+        "patch": patch,
+        "results": results,
+        "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+

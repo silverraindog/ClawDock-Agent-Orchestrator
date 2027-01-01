@@ -45,7 +45,7 @@ export const InlineDiagnosticsEditor: React.FC<InlineDiagnosticsEditorProps> = (
   content,
   onChangeContent,
   format,
-  rawMode,
+  rawMode: _rawMode,
   fileName = 'config',
   issues,
   lineIssuesMap,

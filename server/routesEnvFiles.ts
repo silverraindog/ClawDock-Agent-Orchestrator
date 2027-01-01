@@ -163,7 +163,7 @@ export function createEnvFilesRouter(deps: EnvFilesRouterDeps): Router {
   const { getDockerExecEnv, hasDockerControlChannel, savePersistentState } = deps;
   const router = express.Router();
 
-router.get('/api/env-files', (req, res) => {
+router.get('/api/env-files', (_req, res) => {
   const catalog = getEnvCatalog();
   const files = Object.values(catalog).map((entry) => {
     let exists = false;

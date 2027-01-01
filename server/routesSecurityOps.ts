@@ -132,6 +132,36 @@ export function createSecurityOpsRouter(deps: SecurityOpsRouterDeps) {
     res.json({ success: true, name: result.name, value: result.value });
   });
 
+  router.post('/api/vault/secrets/:id/rotate', rbacStore.requirePermission('vault:write'), (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const dryRun = req.body?.dryRun === true;
+    const newValue = typeof req.body?.newValue === 'string' ? req.body.newValue : undefined;
+    const result = vaultStore.rotateSecret(req.params.id, { newValue, dryRun });
+    if ('error' in result) {
+      return res.status(result.status).json({ success: false, error: result.error });
+    }
+    if (!result.dryRun) {
+      auditStore.append({
+        action: 'vault.secret_rotate',
+        category: 'security',
+        target: result.secret.name,
+        outcome: 'success',
+        status: 200,
+        requestId: getRequestId(req),
+        tenantId: result.secret.tenantId || rbacStore.getSessionFromRequest(req)?.activeTenantId || 'default',
+        actor: rbacStore.getOperatorActorLabel(req),
+        summary: `Rotated secret "${result.secret.name}" (v${result.previousVersion} → v${result.nextVersion})`,
+      });
+    }
+    res.json({
+      success: true,
+      dryRun: result.dryRun,
+      previousVersion: result.previousVersion,
+      nextVersion: result.nextVersion,
+      secret: result.secret,
+    });
+  });
+
   router.delete('/api/vault/secrets/:id', rbacStore.requirePermission('vault:write'), (req, res) => {
     const deleted = vaultStore.deleteSecret(req.params.id);
     if (!deleted) {

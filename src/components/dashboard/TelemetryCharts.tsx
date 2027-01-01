@@ -40,7 +40,7 @@ const D3Sparkline = ({ data, color, domain }: { data: number[], color: string, d
     const y = d3.scaleLinear().domain(domain).range([height, 0]);
 
     const line = d3.line<number>()
-      .x((d, i) => x(i))
+      .x((_d, i) => x(i))
       .y(d => y(d))
       .curve(d3.curveBasis);
 

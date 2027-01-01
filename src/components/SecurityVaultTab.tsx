@@ -40,6 +40,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
   const [secretValue, setSecretValue] = useState('');
   const [secretCategory, setSecretCategory] = useState('llm');
   const [revealedMap, setRevealedMap] = useState<Record<string, string>>({});
+  const [rotatingSecretId, setRotatingSecretId] = useState<string | null>(null);
 
   // RBAC state
   const [rbacStatus, setRbacStatus] = useState<any>(null);
@@ -157,6 +158,47 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
     } catch (err: any) {
       onAddToast?.('error', 'Save Secret Failed', err?.message);
     }
+  };
+
+  const handleRotateSecret = async (secretId: string, secretLabel: string, dryRun: boolean) => {
+    setRotatingSecretId(secretId);
+    try {
+      const res = await vaultApi.rotate(secretId, { dryRun });
+      const title = dryRun ? 'Rotation Dry-Run Complete' : 'Secret Rotated';
+      onAddToast?.(
+        'success',
+        title,
+        `${secretLabel}: v${res.previousVersion} → v${res.nextVersion}${dryRun ? ' (preview only)' : ''}`
+      );
+      if (!dryRun) {
+        setRevealedMap((prev) => {
+          const copy = { ...prev };
+          delete copy[secretId];
+          return copy;
+        });
+        await loadAll();
+      }
+    } catch (err: unknown) {
+      onAddToast?.(
+        'error',
+        dryRun ? 'Dry-Run Failed' : 'Rotation Failed',
+        err instanceof Error ? err.message : 'Unable to rotate vault secret.'
+      );
+    } finally {
+      setRotatingSecretId(null);
+    }
+  };
+
+  const handleExportAuditJson = (entries: AuditLogEntry[]) => {
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, logs: entries }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clawdock-audit-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleOperatorAuthSubmit = async (e: React.FormEvent) => {
@@ -383,17 +425,45 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                 No encrypted secrets stored in vault yet.
               </div>
             ) : (
-              secrets.map((sec) => (
+              secrets.map((sec) => {
+                const isRotating = rotatingSecretId === sec.id;
+                const rotatedLabel = sec.lastRotatedAt
+                  ? `Rotated ${new Date(sec.lastRotatedAt).toLocaleDateString()}`
+                  : 'Not yet rotated';
+                return (
                 <div key={sec.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-mono font-bold text-slate-900 dark:text-white">
-                      {sec.name} <span className="text-[10px] font-normal text-slate-500">v{sec.currentVersion} · {sec.category}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                      <span className="truncate">{sec.name}</span>
+                      <span className="text-[10px] font-normal text-slate-500">v{sec.currentVersion} · {sec.category}</span>
+                      <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                        {rotatedLabel}
+                      </span>
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                    <div className="font-mono text-[11px] text-slate-500 mt-0.5 truncate">
                       {revealedMap[sec.id] ? revealedMap[sec.id] : sec.preview}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!vaultStatus?.unlocked || !canVaultWrite || isRotating}
+                      title={!canVaultWrite ? 'Current role lacks vault:write permission' : 'Preview secret version rotation without committing'}
+                      onClick={() => void handleRotateSecret(sec.id, sec.name, true)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Dry-Run Rotate
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!vaultStatus?.unlocked || !canVaultWrite || isRotating}
+                      title={!canVaultWrite ? 'Current role lacks vault:write permission' : 'Generate a new encrypted secret version'}
+                      onClick={() => void handleRotateSecret(sec.id, sec.name, false)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isRotating ? 'animate-spin' : ''}`} />
+                      Rotate
+                    </button>
                     <button
                       type="button"
                       disabled={!vaultStatus?.unlocked || !canVaultRead}
@@ -410,7 +480,7 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                         const res = await vaultApi.reveal(sec.id);
                         setRevealedMap((prev) => ({ ...prev, [sec.id]: res.value }));
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       {revealedMap[sec.id] ? 'Hide' : 'Reveal'}
@@ -422,13 +492,14 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
                         await vaultApi.remove(sec.id);
                         await loadAll();
                       }}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed"
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -836,21 +907,62 @@ export const SecurityVaultTab: React.FC<SecurityVaultTabProps> = ({ activeTenant
           </div>
 
           {/* Filterable Audit Timeline Explorer */}
-          <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+          <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3" data-testid="rbac-audit-explorer">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Filterable Audit Timeline Explorer</h3>
                 <p className="text-[11px] text-slate-500">Immutable cryptographic trail across vault, RBAC, Docker, pipeline, and watchdog mutations.</p>
               </div>
-              <button
-                type="button"
-                disabled={loadingAudit}
-                onClick={() => void loadAuditTimeline(auditCategory, effectiveTenantId)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 font-semibold cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
-                Refresh Logs
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = auditQuery.toLowerCase().trim();
+                    const filtered = auditLogs.filter((entry) => {
+                      if (auditOutcome !== 'all' && entry.outcome !== auditOutcome) return false;
+                      if (
+                        q &&
+                        !entry.action.toLowerCase().includes(q) &&
+                        !entry.summary.toLowerCase().includes(q) &&
+                        !entry.target.toLowerCase().includes(q) &&
+                        !entry.actor.toLowerCase().includes(q)
+                      ) {
+                        return false;
+                      }
+                      return true;
+                    });
+                    handleExportAuditJson(filtered);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export JSON
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingAudit}
+                  onClick={() => void loadAuditTimeline(auditCategory, effectiveTenantId)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 font-semibold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
+                  Refresh Logs
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+              <span className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                Total: {auditLogs.length}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                Allowed/Success: {auditLogs.filter((l) => l.outcome === 'success').length}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                Rejected/Error: {auditLogs.filter((l) => l.outcome !== 'success').length}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+                Security: {auditLogs.filter((l) => l.category === 'security').length}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

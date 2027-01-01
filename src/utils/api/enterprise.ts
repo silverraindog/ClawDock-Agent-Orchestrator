@@ -46,6 +46,13 @@ export interface VaultRevealResponse extends EnterpriseBaseResponse {
   value: string;
 }
 
+export interface VaultRotateResponse extends EnterpriseBaseResponse {
+  dryRun?: boolean;
+  previousVersion?: number;
+  nextVersion?: number;
+  secret?: VaultSecretSummary;
+}
+
 export interface RbacAuthResponse extends EnterpriseBaseResponse {
   token?: string;
   session?: OperatorSessionInfo | null;
@@ -336,6 +343,86 @@ export interface TelemetryThresholdsResponse extends EnterpriseBaseResponse {
   };
 }
 
+export interface AlertSnoozeRule {
+  findingId: string;
+  agentId: string;
+  reason: string;
+  expiresAt: string;
+}
+
+export interface AlertPolicyConfig {
+  snoozes: AlertSnoozeRule[];
+  quietHours: {
+    enabled: boolean;
+    startUtc: string;
+    endUtc: string;
+  };
+  escalation: {
+    warnToCritMinutes: number;
+    notifyOnCritical: boolean;
+    autoPlaybookAfterMinutes: number;
+  };
+  updatedAt?: string;
+}
+
+export interface AlertPolicyResponse extends EnterpriseBaseResponse {
+  policy?: AlertPolicyConfig;
+}
+
+export type FleetSharedField = 'everosUrl' | 'provider' | 'sandboxMode' | 'webhookAlerts' | 'timeoutSeconds';
+
+export interface FleetSharedValues {
+  everosUrl: string;
+  provider: string;
+  sandboxMode: boolean;
+  webhookAlerts: boolean;
+  timeoutSeconds: number;
+}
+
+export interface FleetDriftDiffItem {
+  field: FleetSharedField;
+  actual: string | boolean | number;
+  expected: string | boolean | number;
+  severity: 'critical' | 'warning';
+}
+
+export interface FleetDriftAgentEntry {
+  agentId: string;
+  inSync: boolean;
+  driftCount: number;
+  values: FleetSharedValues;
+  diffs: FleetDriftDiffItem[];
+}
+
+export interface FleetConfigDriftResponse extends EnterpriseBaseResponse {
+  checkedAt?: string;
+  baseline?: FleetSharedValues;
+  driftedAgentsCount?: number;
+  totalDriftFields?: number;
+  agents?: FleetDriftAgentEntry[];
+}
+
+export interface FleetBatchChangeItem {
+  field: FleetSharedField;
+  before: string | boolean | number;
+  after: string | boolean | number;
+}
+
+export interface FleetBatchApplyResult {
+  agentId: string;
+  changed: boolean;
+  applied: boolean;
+  changes: FleetBatchChangeItem[];
+}
+
+export interface FleetBatchApplyResponse extends EnterpriseBaseResponse {
+  dryRun?: boolean;
+  appliedCount?: number;
+  patch?: Partial<FleetSharedValues>;
+  results?: FleetBatchApplyResult[];
+  checkedAt?: string;
+}
+
 export function buildEnterpriseHeaders(extra: Record<string, string> = {}): Record<string, string> {
   return {
     Accept: 'application/json',
@@ -377,6 +464,11 @@ export const vaultApi = {
   }) => apiJson<EnterpriseBaseResponse>('/api/vault/secrets', { method: 'POST', body: JSON.stringify(payload) }),
   reveal: (id: string) =>
     apiJson<VaultRevealResponse>(`/api/vault/secrets/${encodeURIComponent(id)}/reveal`, { method: 'POST' }),
+  rotate: (id: string, opts?: { newValue?: string; dryRun?: boolean }) =>
+    apiJson<VaultRotateResponse>(`/api/vault/secrets/${encodeURIComponent(id)}/rotate`, {
+      method: 'POST',
+      body: JSON.stringify(opts || {}),
+    }),
   remove: (id: string) =>
     apiJson<EnterpriseBaseResponse>(`/api/vault/secrets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
@@ -605,6 +697,29 @@ export const opsApi = {
   }) =>
     apiJson<TelemetryThresholdsResponse>('/api/preferences/telemetry', {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getAlertPolicy: () => apiJson<AlertPolicyResponse>('/api/ops/alert-policy'),
+  saveAlertPolicy: (policy: Partial<AlertPolicyConfig>) =>
+    apiJson<AlertPolicyResponse>('/api/ops/alert-policy', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
+    }),
+};
+
+export const fleetApi = {
+  configDrift: (payload?: { baseline?: Partial<FleetSharedValues>; configs?: Record<string, unknown> }) =>
+    apiJson<FleetConfigDriftResponse>('/api/fleet/config-drift', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  batchApply: (payload: {
+    targetAgents?: string[];
+    patch: Partial<FleetSharedValues>;
+    dryRun?: boolean;
+  }) =>
+    apiJson<FleetBatchApplyResponse>('/api/fleet/batch-apply', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 };

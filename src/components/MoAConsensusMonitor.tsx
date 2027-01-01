@@ -439,7 +439,7 @@ export const MoAConsensusMonitor: React.FC<MoAConsensusMonitorProps> = ({
         </h4>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          {proposerMetrics.map((p, idx) => (
+          {proposerMetrics.map((p) => (
             <div
               key={p.id}
               className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"

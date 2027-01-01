@@ -46,7 +46,7 @@ export function createMemoryBackendRouter(deps: MemoryBackendRouterDeps): Router
   } = deps;
   const router = express.Router();
 
-router.get('/api/memory-backend', (req, res) => {
+router.get('/api/memory-backend', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const defs = getMemoryBackendDefinitionsServer();
   const everosUrl = normalizeEverosUrlServer(everosConfigStore.serverUrl, 'everos');

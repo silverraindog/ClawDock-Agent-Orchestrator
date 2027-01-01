@@ -25,7 +25,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { opsApi } from '../utils/api/enterprise';
+import { opsApi, type AlertPolicyConfig } from '../utils/api/enterprise';
 import { handleAriaTabListKeyDown } from '../utils/tabKeyboard';
 
 type OpsSubTab = 'anomalies' | 'playbooks' | 'federation' | 'webhooks' | 'metrics';
@@ -88,6 +88,14 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
 
+  // Alert Snooze, Quiet Hours & Escalation Policy
+  const [alertPolicy, setAlertPolicy] = useState<AlertPolicyConfig>({
+    snoozes: [],
+    quietHours: { enabled: false, startUtc: '22:00', endUtc: '06:00' },
+    escalation: { warnToCritMinutes: 30, notifyOnCritical: true, autoPlaybookAfterMinutes: 15 },
+  });
+  const [savingAlertPolicy, setSavingAlertPolicy] = useState(false);
+
   // Metrics
   const [metricsRange, setMetricsRange] = useState<'15m' | '1h' | '6h' | '24h' | '7d'>('24h');
   const [metricsData, setMetricsData] = useState<any>(null);
@@ -97,13 +105,14 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
   const loadAll = async (range = metricsRange, tenantScope = effectiveTenantId) => {
     setLoading(true);
     try {
-      const [anom, pb, fed, wh, ts, thresh] = await Promise.all([
+      const [anom, pb, fed, wh, ts, thresh, alPol] = await Promise.all([
         opsApi.anomalies(),
         opsApi.playbooks(tenantScope),
         opsApi.federationNodes(tenantScope),
         opsApi.webhooks(tenantScope),
         opsApi.timeseries(range),
         opsApi.getTelemetryThresholds(tenantScope).catch(() => ({ thresholds: undefined })),
+        opsApi.getAlertPolicy().catch(() => ({ policy: undefined })),
       ]);
       setAnomalyReport(anom.report || null);
       setPlaybooks(pb.playbooks || []);
@@ -113,6 +122,9 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
       setWebhooks(wh.integrations || []);
       setDeliveries(wh.deliveries || []);
       setMetricsData(ts);
+      if (alPol?.policy) {
+        setAlertPolicy(alPol.policy);
+      }
       if (thresh?.thresholds) {
         setWatchdogPolicy((prev) => ({
           ...prev,
@@ -157,6 +169,41 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
     } finally {
       setSavingPolicy(false);
     }
+  };
+
+  const persistAlertPolicy = async (next: AlertPolicyConfig, toastTitle: string, toastDesc: string) => {
+    setSavingAlertPolicy(true);
+    try {
+      const res = await opsApi.saveAlertPolicy(next);
+      if (res.policy) setAlertPolicy(res.policy);
+      onAddToast?.('success', toastTitle, toastDesc);
+    } catch (err: unknown) {
+      onAddToast?.(
+        'error',
+        'Alert Policy Error',
+        err instanceof Error ? err.message : 'Unable to save alert policy.'
+      );
+    } finally {
+      setSavingAlertPolicy(false);
+    }
+  };
+
+  const handleSnoozeFinding = async (findingId: string, agentId: string, minutes: number) => {
+    const expiresAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    const filtered = alertPolicy.snoozes.filter((s) => s.findingId !== findingId);
+    const next: AlertPolicyConfig = {
+      ...alertPolicy,
+      snoozes: [...filtered, { findingId, agentId, reason: `Snoozed for ${minutes}m`, expiresAt }],
+    };
+    await persistAlertPolicy(next, 'Alert Snoozed', `Muted ${findingId} for ${minutes} minute(s).`);
+  };
+
+  const handleClearSnooze = async (findingId: string) => {
+    const next: AlertPolicyConfig = {
+      ...alertPolicy,
+      snoozes: alertPolicy.snoozes.filter((s) => s.findingId !== findingId),
+    };
+    await persistAlertPolicy(next, 'Snooze Cleared', `Re-enabled alerts for ${findingId}.`);
   };
 
   useEffect(() => {
@@ -373,9 +420,13 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {anomalyReport.findings.map((f: any) => (
-                    <div key={f.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                  {anomalyReport.findings.map((f: any) => {
+                    const activeSnooze = alertPolicy.snoozes.find(
+                      (s) => s.findingId === f.id && Date.parse(s.expiresAt) > Date.now()
+                    );
+                    return (
+                    <div key={f.id} className={`p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-1 ${activeSnooze ? 'opacity-70' : ''}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                           <AlertTriangle className={`w-3.5 h-3.5 ${f.severity === 'critical' ? 'text-rose-500' : 'text-amber-500'}`} />
                           {f.title}
@@ -385,43 +436,72 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400">{f.summary}</p>
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="text-[10px] font-mono text-slate-500">
                           Baseline: {f.baseline}{f.metricUnit} → Current: {f.current}{f.metricUnit}
+                          {activeSnooze ? ` · Snoozed until ${new Date(activeSnooze.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
                         </div>
-                        <button
-                          type="button"
-                          data-testid={`ops-heal-anomaly-${f.id}`}
-                          disabled={isReadOnly || remediatingFindingId === f.id}
-                          onClick={async () => {
-                            const pbId = String(f.recommendedPlaybook || 'pb-auto-restart-down');
-                            setRemediatingFindingId(f.id);
-                            try {
-                              await opsApi.runPlaybook(pbId, {
-                                targetAgentId: f.agentId,
-                                reason: f.title,
-                                dryRun: false,
-                              });
-                              onAddToast?.('success', 'Playbook Executed', `Executed ${pbId} for ${f.agentId}.`);
-                              await loadAll();
-                            } catch (err: unknown) {
-                              onAddToast?.(
-                                'error',
-                                'Remediation Failed',
-                                err instanceof Error ? err.message : 'Unable to run remediation playbook.'
-                              );
-                            } finally {
-                              setRemediatingFindingId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white cursor-pointer"
-                        >
-                          <Zap className="w-3 h-3" />
-                          <span>{remediatingFindingId === f.id ? 'Healing...' : 'Heal via Playbook'}</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {activeSnooze ? (
+                            <button
+                              type="button"
+                              disabled={isReadOnly || savingAlertPolicy}
+                              onClick={() => void handleClearSnooze(f.id)}
+                              className="px-2 py-1 rounded-md text-[10px] font-semibold border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer disabled:opacity-45"
+                            >
+                              Unsnooze
+                            </button>
+                          ) : (
+                            <>
+                              {[15, 60, 240].map((mins) => (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  data-testid={`ops-snooze-${f.id}-${mins}m`}
+                                  disabled={isReadOnly || savingAlertPolicy}
+                                  onClick={() => void handleSnoozeFinding(f.id, f.agentId || 'all', mins)}
+                                  className="px-1.5 py-1 rounded-md text-[10px] font-mono border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45"
+                                >
+                                  {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            data-testid={`ops-heal-anomaly-${f.id}`}
+                            disabled={isReadOnly || remediatingFindingId === f.id}
+                            onClick={async () => {
+                              const pbId = String(f.recommendedPlaybook || 'pb-auto-restart-down');
+                              setRemediatingFindingId(f.id);
+                              try {
+                                await opsApi.runPlaybook(pbId, {
+                                  targetAgentId: f.agentId,
+                                  reason: f.title,
+                                  dryRun: false,
+                                });
+                                onAddToast?.('success', 'Playbook Executed', `Executed ${pbId} for ${f.agentId}.`);
+                                await loadAll();
+                              } catch (err: unknown) {
+                                onAddToast?.(
+                                  'error',
+                                  'Remediation Failed',
+                                  err instanceof Error ? err.message : 'Unable to run remediation playbook.'
+                                );
+                              } finally {
+                                setRemediatingFindingId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white cursor-pointer"
+                          >
+                            <Zap className="w-3 h-3" />
+                            <span>{remediatingFindingId === f.id ? 'Healing...' : 'Heal via Playbook'}</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </div>
@@ -444,6 +524,143 @@ export const OperationsTab: React.FC<OperationsTabProps> = ({ activeTenantId, on
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Alert Snooze, Quiet Hours & Escalation Policy */}
+          <div
+            data-testid="ops-alert-policy-card"
+            className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-amber-500" />
+                  Alert Snooze, Quiet Hours &amp; Escalation Rules
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Suppress non-critical notifications during UTC quiet hours and tune warning-to-critical escalation timers.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="ops-save-alert-policy-btn"
+                disabled={isReadOnly || savingAlertPolicy}
+                onClick={() =>
+                  void persistAlertPolicy(
+                    alertPolicy,
+                    'Alert Policy Saved',
+                    `Quiet hours: ${alertPolicy.quietHours.enabled ? `${alertPolicy.quietHours.startUtc}-${alertPolicy.quietHours.endUtc} UTC` : 'OFF'} · ${alertPolicy.snoozes.length} active snooze(s)`
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {savingAlertPolicy ? 'Saving…' : 'Save Alert Policy'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">UTC Quiet Hours</div>
+                  <div className="text-[10px] text-slate-500">Silence warning webhooks</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={isReadOnly}
+                  checked={alertPolicy.quietHours.enabled}
+                  onChange={(e) =>
+                    setAlertPolicy((p) => ({
+                      ...p,
+                      quietHours: { ...p.quietHours, enabled: e.target.checked },
+                    }))
+                  }
+                />
+              </label>
+
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center gap-2">
+                <input
+                  type="text"
+                  aria-label="Quiet hours start UTC"
+                  disabled={isReadOnly}
+                  value={alertPolicy.quietHours.startUtc}
+                  onChange={(e) =>
+                    setAlertPolicy((p) => ({
+                      ...p,
+                      quietHours: { ...p.quietHours, startUtc: e.target.value },
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px]"
+                />
+                <span className="text-slate-400">→</span>
+                <input
+                  type="text"
+                  aria-label="Quiet hours end UTC"
+                  disabled={isReadOnly}
+                  value={alertPolicy.quietHours.endUtc}
+                  onChange={(e) =>
+                    setAlertPolicy((p) => ({
+                      ...p,
+                      quietHours: { ...p.quietHours, endUtc: e.target.value },
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px]"
+                />
+                <span className="text-[10px] font-mono text-slate-500">UTC</span>
+              </div>
+
+              <label className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">Escalate Warn→Crit (m)</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  disabled={isReadOnly}
+                  value={alertPolicy.escalation.warnToCritMinutes}
+                  onChange={(e) =>
+                    setAlertPolicy((p) => ({
+                      ...p,
+                      escalation: { ...p.escalation, warnToCritMinutes: Math.max(5, Number(e.target.value) || 30) },
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px]"
+                />
+              </label>
+
+              <label className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">Auto-Playbook (m)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  disabled={isReadOnly}
+                  value={alertPolicy.escalation.autoPlaybookAfterMinutes}
+                  onChange={(e) =>
+                    setAlertPolicy((p) => ({
+                      ...p,
+                      escalation: { ...p.escalation, autoPlaybookAfterMinutes: Math.max(0, Number(e.target.value) || 0) },
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px]"
+                />
+              </label>
+            </div>
+
+            {alertPolicy.snoozes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[10px] font-mono uppercase text-slate-500">Active Snoozes:</span>
+                {alertPolicy.snoozes.map((sn) => (
+                  <button
+                    key={sn.findingId}
+                    type="button"
+                    disabled={isReadOnly || savingAlertPolicy}
+                    onClick={() => void handleClearSnooze(sn.findingId)}
+                    className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-mono cursor-pointer"
+                  >
+                    {sn.findingId} ×
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Watchdog Auto-Throttling & Self-Healing Policy */}

@@ -123,7 +123,7 @@ export const DockerTab: React.FC<DockerTabProps> = ({
   agents,
   selectedAgentId,
   dockerInfo,
-  containerLogs,
+  containerLogs: _containerLogs,
   onStartAgent,
   onStopAgent,
   onRestartAgent,

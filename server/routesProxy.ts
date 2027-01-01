@@ -842,7 +842,7 @@ router.all([
   '/api/agents/openclaw/skills/',
   '/api/agents/openclaw/skills-sync',
   '/api/agents/openclaw/skills-sync/'
-], async (req, res) => {
+], async (_req, res) => {
   const timestamp = new Date().toISOString();
   jsonConsoleLog('INFO', 'openclaw-vps', `Delivering synchronous skills & MCP catalog for OpenClaw from ${OPENCLAW_VPS_SKILLS_URL}`);
 
