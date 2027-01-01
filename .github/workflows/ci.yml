@@ -43,7 +43,7 @@ permissions:
 
 concurrency:
   group: ci-cd-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event.action == 'synchronize' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize') || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master') }}
 
 env:
   REPO_LOWER: ""

@@ -1,51 +1,18 @@
 import React from 'react';
-import {
-  History,
-  FileJson,
-  Keyboard,
-  Sun,
-  Moon,
-  Rows3,
-  Rows4,
-  Wrench,
-} from 'lucide-react';
 import { INITIAL_AGENTS, DEFAULT_CONFIGS } from './data/defaults';
 import type { AgentId } from './types';
 import { Navbar } from './components/Navbar';
 import { AppTabContent } from './components/AppTabContent';
 import { AppModals } from './components/AppModals';
 import {
-  MainTab,
-  isNavItemActive,
   isSubTabActive,
   resolveWorkspaceHub,
 } from './config/navigation';
 import { AppSidebar } from './components/AppSidebar';
 import { SimulationModeBanner } from './components/SimulationModeBanner';
 import { GlobalAlertsPopover } from './components/navigation/GlobalAlertsPopover';
+import { WorkspaceHubTabs } from './components/navigation/WorkspaceHubTabs';
 import { useClawDockController } from './hooks/useClawDockController';
-
-function handleTabListKeyDown(
-  e: React.KeyboardEvent<HTMLElement>,
-  items: Array<{ id: string }>,
-  currentId: MainTab,
-  onSelect: (tab: MainTab) => void,
-  idPrefix: string
-) {
-  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
-  e.preventDefault();
-  const idx = Math.max(0, items.findIndex((t) => isNavItemActive(currentId, t.id)));
-  let nextIdx = idx;
-  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
-  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
-  else if (e.key === 'Home') nextIdx = 0;
-  else if (e.key === 'End') nextIdx = items.length - 1;
-  const target = items[nextIdx];
-  if (target) {
-    onSelect(target.id as MainTab);
-    document.getElementById(`${idPrefix}${target.id}`)?.focus();
-  }
-}
 
 export default function App() {
   const c = useClawDockController();
@@ -128,238 +95,35 @@ export default function App() {
         />
 
         {/* Six Task-Oriented Workspace Hubs + Contextual Sub-Tab Strip */}
-        {(() => {
-          const activeHub = resolveWorkspaceHub(c.currentTab);
-          return (
-            <div className="border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 px-3 sm:px-6 lg:px-8 py-2 flex flex-col gap-1.5 transition-all">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div
-                  role="tablist"
-                  aria-label="Primary Workspace Hubs"
-                  data-testid="workspace-hubs-tablist"
-                  className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5"
-                  onKeyDown={(e) => handleTabListKeyDown(e, c.topNavItems, c.currentTab, c.setCurrentTab, 'main-tab-')}
-                >
-                  {c.topNavItems.map((tab) => {
-                    const Icon = tab.icon;
-                    const isActive = isNavItemActive(c.currentTab, tab.id);
-                    return (
-                      <button
-                        key={tab.id}
-                        id={`main-tab-${tab.id}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        aria-controls="clawdock-tabpanel"
-                        tabIndex={isActive ? 0 : -1}
-                        onClick={() => c.setCurrentTab(tab.id as MainTab)}
-                        className={`tab-btn-transition flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                          isActive
-                            ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800/60 border border-slate-200/40 dark:border-slate-800/40'
-                        }`}
-                      >
-                        <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-600 dark:text-slate-400'}`} />
-                        <span>{tab.label}</span>
-                        {tab.badge !== undefined && tab.badge > 0 && (
-                          <span
-                            className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold tabular-nums ${
-                              isActive ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                            }`}
-                          >
-                            {tab.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 text-xs text-slate-600 dark:text-slate-400">
-                  {c.dirtyAgentIds.length > 0 && (
-                    <button
-                      type="button"
-                      data-testid="unsaved-changes-indicator"
-                      onClick={() => {
-                        if (c.isCurrentAgentDirty) {
-                          void c.handleSaveConfig(true);
-                        } else if (c.dirtyAgentIds[0]) {
-                          c.handleRequestAgentSwitch(c.dirtyAgentIds[0], 'config');
-                        }
-                      }}
-                      title={
-                        c.isCurrentAgentDirty
-                          ? `${c.currentDirtyEntries.length} unsaved change(s) on ${c.currentAgent?.name || c.selectedAgentId} — click to save (Ctrl/Cmd+S)`
-                          : `Unsaved draft edits on ${c.dirtyAgentIds.join(', ')}`
-                      }
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/35 transition-colors cursor-pointer"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                      <span className="tabular-nums">
-                        {c.isCurrentAgentDirty
-                          ? `Unsaved (${c.currentDirtyEntries.length})`
-                          : `${c.dirtyAgentIds.length} Draft${c.dirtyAgentIds.length === 1 ? '' : 's'}`}
-                      </span>
-                      {c.isCurrentAgentDirty && (
-                        <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-50/90 dark:bg-slate-950/80 border border-amber-500/30 text-[9px] font-mono text-amber-700 dark:text-amber-300">
-                          ⌘S
-                        </kbd>
-                      )}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    id="open-host-setup-wizard-btn"
-                    data-testid="open-host-setup-wizard-btn"
-                    onClick={() => c.setIsSetupWizardOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 transition-colors cursor-pointer"
-                    title="Open guided Host Setup & Stdio MCP readiness checklist"
-                  >
-                    <Wrench className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Host Setup</span>
-                  </button>
-                  <button
-                    type="button"
-                    id="open-snapshot-history-btn"
-                    data-testid="open-snapshot-history-btn"
-                    onClick={() => c.setIsSnapshotHistoryOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title={`Browse snapshot history for ${c.currentAgent?.name || c.selectedAgentId}`}
-                  >
-                    <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    <span className="hidden sm:inline">History</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="open-config-backup-btn"
-                    onClick={() => c.setIsConfigBundleOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title="Export or import secret-redacted JSON configuration backup (Ctrl/Cmd+Shift+B)"
-                  >
-                    <FileJson className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span className="hidden sm:inline">Backup</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="open-shortcuts-btn"
-                    onClick={() => c.setIsShortcutsOpen(true)}
-                    className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title="Keyboard Shortcuts (?)"
-                    aria-label="Open keyboard shortcuts overlay"
-                  >
-                    <Keyboard className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="toggle-theme-btn"
-                    onClick={c.toggleTheme}
-                    className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title={c.isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                    aria-label={c.isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                    aria-pressed={!c.isDark}
-                    data-theme={c.theme}
-                  >
-                    {c.isDark ? (
-                      <Sun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    ) : (
-                      <Moon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="toggle-density-btn"
-                    onClick={c.toggleDensity}
-                    className="flex items-center justify-center px-2 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title={c.isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
-                    aria-label={c.isCompact ? 'Switch to comfortable density' : 'Switch to compact mode'}
-                    aria-pressed={c.isCompact}
-                    data-density={c.density}
-                  >
-                    {c.isCompact ? (
-                      <Rows4 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    ) : (
-                      <Rows3 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    )}
-                  </button>
-                  <div className="hidden xl:flex items-center gap-2 pl-1 border-l border-slate-300/70 dark:border-slate-700/70">
-                    <span>
-                      <strong className="text-slate-900 dark:text-white">{c.currentAgent?.name || 'Agent'}</strong>
-                    </span>
-                    <span className="text-slate-500">·</span>
-                    <span className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
-                      :{c.currentAgent?.defaultPort || 8080}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {activeHub.subTabs.length > 1 && (
-                <div className="animate-subtab-panel-enter flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60">
-                  <div
-                    role="tablist"
-                    aria-label={`${activeHub.label} views`}
-                    data-testid="hub-subtabs-list"
-                    className="flex items-center gap-1.5 flex-wrap"
-                    onKeyDown={(e) =>
-                      handleTabListKeyDown(
-                        e,
-                        activeHub.subTabs,
-                        c.currentTab,
-                        c.setCurrentTab,
-                        'sub-tab-'
-                      )
-                    }
-                  >
-                    {activeHub.subTabs.map((sub) => {
-                      const subActive = isSubTabActive(c.currentTab, sub);
-                      return (
-                        <button
-                          key={sub.id}
-                          id={`sub-tab-${sub.id}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={subActive}
-                          aria-controls="clawdock-tabpanel"
-                          tabIndex={subActive ? 0 : -1}
-                          onClick={() => c.setCurrentTab(sub.id)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                            subActive
-                              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
-                          }`}
-                        >
-                          {sub.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400 shrink-0 tabular-nums">
-                    <span>
-                      Daemon{' '}
-                      <span className="font-mono text-slate-800 dark:text-slate-200">
-                        {c.dockerInfo.daemonVersion.split(' ')[0]}
-                      </span>
-                    </span>
-                    <span className="text-slate-500">·</span>
-                    <span>
-                      Running{' '}
-                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                        {c.dockerInfo.runningContainers}/{c.dockerInfo.totalContainers}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
+        <WorkspaceHubTabs
+          currentTab={c.currentTab}
+          onSelectTab={c.setCurrentTab}
+          topNavItems={c.topNavItems}
+          dirtyAgentIds={c.dirtyAgentIds}
+          isCurrentAgentDirty={c.isCurrentAgentDirty}
+          currentDirtyCount={c.currentDirtyEntries.length}
+          currentAgent={c.currentAgent}
+          selectedAgentId={c.selectedAgentId}
+          onSaveCurrentConfig={() => void c.handleSaveConfig(true)}
+          onRequestAgentSwitch={(agentId, targetTab) => c.handleRequestAgentSwitch(agentId, targetTab)}
+          onOpenSetupWizard={() => c.setIsSetupWizardOpen(true)}
+          onOpenSnapshotHistory={() => c.setIsSnapshotHistoryOpen(true)}
+          onOpenConfigBundle={() => c.setIsConfigBundleOpen(true)}
+          onOpenShortcuts={() => c.setIsShortcutsOpen(true)}
+          isDark={c.isDark}
+          theme={c.theme}
+          onToggleTheme={c.toggleTheme}
+          isCompact={c.isCompact}
+          density={c.density}
+          onToggleDensity={c.toggleDensity}
+          dockerInfo={c.dockerInfo}
+        />
 
         {/* Viewport container */}
         <main
           id="clawdock-tabpanel"
           role="tabpanel"
-          aria-labelledby={`main-tab-${c.currentTab}`}
+          aria-labelledby={`main-tab-${resolveWorkspaceHub(c.currentTab).defaultTab}`}
           className="clawdock-main-viewport flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto"
         >
           <AppTabContent

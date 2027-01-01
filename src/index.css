@@ -333,6 +333,30 @@ html[data-density="compact"] table td {
   transform: scale(0.98);
 }
 
+.hub-tab-indicator {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms ease;
+  will-change: transform, width;
+}
+
+[data-nav-accelerated="true"] .hub-tab-indicator {
+  transition-duration: 95ms, 95ms, 95ms, 100ms;
+}
+
+.subtab-indicator {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 140ms ease;
+  will-change: transform, width;
+}
+
+[data-nav-accelerated="true"] .subtab-indicator {
+  transition-duration: 85ms, 85ms, 85ms, 100ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-health-ring,
   .animate-health-beat,
@@ -354,8 +378,10 @@ html[data-density="compact"] table td {
 
   .sidebar-rail-transition,
   .sidebar-label-transition,
-  .tab-btn-transition {
-    transition: none;
+  .tab-btn-transition,
+  .hub-tab-indicator,
+  .subtab-indicator {
+    transition: none !important;
   }
 
   .tab-btn-transition:active {
