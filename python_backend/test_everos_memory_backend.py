@@ -367,6 +367,7 @@ class TestEverosMemoryBackend(unittest.TestCase):
                     resp = client.put(
                         "/api/agents/hermes-agent/config",
                         json={
+                            "restartContainer": False,
                             "config": {
                                 "model": {"provider": "ollama", "model": "gemma4-soul:latest"},
                                 "storage": {"memoryBackend": "everos", "vectorDbUrl": "http://everos-hermes:8888"},
