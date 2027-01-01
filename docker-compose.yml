@@ -47,7 +47,7 @@ services:
       start_period: 2s
 
   clawdock-orchestrator:
-    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.31.1
+    image: ghcr.io/silverraindog/clawdock-agent-orchestrator:0.32.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -145,7 +145,7 @@ services:
       start_period: 10s
 
   everos:
-    image: ghcr.io/silverraindog/everos:0.31.1
+    image: ghcr.io/silverraindog/everos:0.32.0
     build:
       context: .
       dockerfile: Dockerfile.evermind
@@ -176,7 +176,7 @@ services:
       start_period: 20s
 
   everos-mcp:
-    image: ghcr.io/silverraindog/everos-mcp:0.31.1
+    image: ghcr.io/silverraindog/everos-mcp:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.everos-mcp
@@ -202,7 +202,7 @@ services:
       retries: 3
 
   hermes:
-    image: ghcr.io/silverraindog/clawdock-hermes-agent:0.31.1
+    image: ghcr.io/silverraindog/clawdock-hermes-agent:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.hermes
@@ -234,7 +234,7 @@ services:
     networks: [claw-network]
 
   zeroclaw:
-    image: ghcr.io/silverraindog/clawdock-zeroclaw:0.31.1
+    image: ghcr.io/silverraindog/clawdock-zeroclaw:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.zeroclaw
@@ -270,7 +270,7 @@ services:
       start_period: 10s
 
   openclaw:
-    image: ghcr.io/silverraindog/clawdock-openclaw:0.31.1
+    image: ghcr.io/silverraindog/clawdock-openclaw:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.openclaw
@@ -308,7 +308,7 @@ services:
     networks: [claw-network]
 
   picoclaw-launcher:
-    image: ghcr.io/silverraindog/clawdock-picoclaw:0.31.1
+    image: ghcr.io/silverraindog/clawdock-picoclaw:0.32.0
     build:
       context: .
       dockerfile: docker/Dockerfile.picoclaw
