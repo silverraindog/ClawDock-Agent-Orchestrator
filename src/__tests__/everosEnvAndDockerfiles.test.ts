@@ -496,14 +496,13 @@ describe('Dockerfile optimizations, pkg-config resolution, and node-gyp preventi
     const ci = YAML.load(
       fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf8')
     ) as Record<string, any>;
-    const sync = YAML.load(
-      fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/sync-files.yml'), 'utf8')
-    ) as Record<string, any>;
 
     for (const [jobName, job] of Object.entries(ci.jobs as Record<string, any>)) {
       expect(typeof job['timeout-minutes'], `ci.yml job ${jobName} timeout-minutes`).toBe('number');
     }
-    expect(typeof sync.jobs.sync['timeout-minutes']).toBe('number');
+    expect(ci.jobs['sync-metadata']).toBeDefined();
+    expect(typeof ci.jobs['sync-metadata']['timeout-minutes']).toBe('number');
+    expect(fs.existsSync(path.resolve(process.cwd(), '.github/workflows/sync-files.yml'))).toBe(false);
     expect(String(ci.concurrency['cancel-in-progress'])).toContain("github.event_name == 'pull_request'");
     expect(String(ci.jobs['docker-pr-build'].if)).toContain('automation/release-version-');
     expect(String(ci.jobs['docker-pr-build'].if)).toContain('automation/sync-files-');
