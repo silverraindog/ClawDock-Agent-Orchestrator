@@ -581,6 +581,8 @@ def build_default_zeroclaw_v4_toml(cfg: Optional[Dict[str, Any]] = None) -> str:
         f"max_tokens = {max_tokens}",
         f"context_window = {context_window}",
     ]
+    if provider.lower() == "ollama":
+        lines.append(f"num_ctx = {context_window}")
     if api_key:
         lines.append(f"api_key = {json.dumps(api_key)}")
     if base_url:
@@ -667,13 +669,17 @@ def build_default_zeroclaw_v4_toml(cfg: Optional[Dict[str, Any]] = None) -> str:
     if raw_backend == "everos" or bool(sto.get("syncWithEverOS")):
         raw_stor_url = str(sto.get("vectorDbUrl") or "").strip().rstrip("/")
         raw_env_url = str(custom_env.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
+        everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+        def _is_http_mcp(u: str) -> bool:
+            return bool(re.search(r"/mcp$", u, re.I) or re.search(r"://everos-mcp(?::|/|$)", u, re.I))
+        safe_stor_url = "" if (everos_transport == "stdio" and _is_http_mcp(raw_stor_url)) else raw_stor_url
+        safe_env_url = "" if (everos_transport == "stdio" and _is_http_mcp(raw_env_url)) else raw_env_url
         everos_url = (
-            raw_stor_url
-            if (raw_stor_url and raw_stor_url != "http://everos:8888")
-            else (raw_env_url or raw_stor_url or "http://everos:8888")
+            safe_stor_url
+            if (safe_stor_url and safe_stor_url != "http://everos:8888")
+            else (safe_env_url or safe_stor_url or "http://everos:8888")
         ) or "http://everos:8888"
         everos_user_id = str(custom_env.get("EVEROS_USER_ID") or "zeroclaw").strip() or "zeroclaw"
-        everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
         lines.extend([
             "",
             "[[mcp.servers]]",
@@ -749,7 +755,10 @@ def merge_zeroclaw_toml_config(
                 pass
         if m.get("contextWindow") is not None:
             try:
-                model_entries.append(("context_window", int(round(float(m["contextWindow"])))))
+                ctx_val = int(round(float(m["contextWindow"])))
+                model_entries.append(("context_window", ctx_val))
+                if target_family.lower() == "ollama":
+                    model_entries.append(("num_ctx", ctx_val))
             except (TypeError, ValueError):
                 pass
 
@@ -834,13 +843,18 @@ def merge_zeroclaw_toml_config(
             raw_stor_url = str(sto.get("vectorDbUrl") or "").strip().rstrip("/")
             raw_env_url = str(custom_env.get("EVEROS_BASE_URL") or "").strip().rstrip("/")
             existing_plugin_url = str(((plugins_tbl.get("everos") or {}) if isinstance(plugins_tbl.get("everos"), dict) else {}).get("api_uri") or "").strip().rstrip("/")
+            everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
+            def _is_http_mcp_m(u: str) -> bool:
+                return bool(re.search(r"/mcp$", u, re.I) or re.search(r"://everos-mcp(?::|/|$)", u, re.I))
+            safe_stor_url = "" if (everos_transport == "stdio" and _is_http_mcp_m(raw_stor_url)) else raw_stor_url
+            safe_env_url = "" if (everos_transport == "stdio" and _is_http_mcp_m(raw_env_url)) else raw_env_url
+            safe_plugin_url = "" if (everos_transport == "stdio" and _is_http_mcp_m(existing_plugin_url)) else existing_plugin_url
             everos_url = (
-                raw_stor_url
-                if (raw_stor_url and raw_stor_url != "http://everos:8888")
-                else (raw_env_url or raw_stor_url or existing_plugin_url or "http://everos:8888")
+                safe_stor_url
+                if (safe_stor_url and safe_stor_url != "http://everos:8888")
+                else (safe_env_url or safe_stor_url or safe_plugin_url or "http://everos:8888")
             ) or "http://everos:8888"
             everos_user_id = str(custom_env.get("EVEROS_USER_ID") or "zeroclaw").strip() or "zeroclaw"
-            everos_transport = str(custom_env.get("EVEROS_MCP_TRANSPORT") or "stdio").strip() or "stdio"
             lines = _upsert_zeroclaw_everos_mcp_server(lines, parsed, everos_url, everos_user_id, everos_transport)
     elif isinstance(cfg.get("customEnv"), dict):
         cenv = cfg["customEnv"]

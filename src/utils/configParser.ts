@@ -1331,7 +1331,11 @@ export function mergeZeroClawTomlConfig(
       modelEntries.push(['max_tokens', Math.round(Number(m.maxTokens))]);
     }
     if (m.contextWindow !== undefined && Number.isFinite(Number(m.contextWindow))) {
-      modelEntries.push(['context_window', Math.round(Number(m.contextWindow))]);
+      const ctxVal = Math.round(Number(m.contextWindow));
+      modelEntries.push(['context_window', ctxVal]);
+      if (targetFamily.toLowerCase() === 'ollama') {
+        modelEntries.push(['num_ctx', ctxVal]);
+      }
     }
 
     const fb = cfg?.fallback;
@@ -1424,12 +1428,16 @@ export function mergeZeroClawTomlConfig(
       const rawStorUrl = typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
       const rawEnvUrl = typeof customEnv.EVEROS_BASE_URL === 'string' ? customEnv.EVEROS_BASE_URL.trim().replace(/\/+$/, '') : '';
       const existingPluginUrl = String(parsed?.memory?.plugins?.everos?.api_uri || '').trim().replace(/\/+$/, '');
-      const everosUrl =
-        (rawStorUrl && rawStorUrl !== 'http://everos:8888'
-          ? rawStorUrl
-          : rawEnvUrl || rawStorUrl || existingPluginUrl || 'http://everos:8888') || 'http://everos:8888';
-      const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
       const everosTransport = String(customEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+      const isHttpMcpUrl = (u: string) => /\/mcp$/i.test(u) || /:\/\/everos-mcp(?::|\/|$)/i.test(u);
+      const safeStorUrl = everosTransport === 'stdio' && isHttpMcpUrl(rawStorUrl) ? '' : rawStorUrl;
+      const safeEnvUrl = everosTransport === 'stdio' && isHttpMcpUrl(rawEnvUrl) ? '' : rawEnvUrl;
+      const safePluginUrl = everosTransport === 'stdio' && isHttpMcpUrl(existingPluginUrl) ? '' : existingPluginUrl;
+      const everosUrl =
+        (safeStorUrl && safeStorUrl !== 'http://everos:8888'
+          ? safeStorUrl
+          : safeEnvUrl || safeStorUrl || safePluginUrl || 'http://everos:8888') || 'http://everos:8888';
+      const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
       lines = upsertZeroClawEverosMcpServer(lines, parsed, everosUrl, everosUserId, everosTransport);
     }
   } else if (cfg?.customEnv && typeof cfg.customEnv === 'object') {
@@ -1542,7 +1550,8 @@ export function generateZeroClawToml(
   const temperature = m.temperature ?? 0.2;
   const maxTokens = m.maxTokens ?? 4096;
   const contextWindow = m.contextWindow ?? 64000;
-  const intVersion = resolveZeroClawIntVersion(cfg?.schema_version ?? cfg?.version);
+  const rawIntVersion = resolveZeroClawIntVersion(cfg?.schema_version ?? cfg?.version);
+  const intVersion = rawIntVersion >= 2 ? rawIntVersion : 4;
 
   const dc = ch.discord;
   const hasDiscord = Boolean(
@@ -1598,6 +1607,9 @@ max_tokens = ${maxTokens}
 context_window = ${contextWindow}
 `;
 
+  if (provider.toLowerCase() === 'ollama') {
+    tomlStr += `num_ctx = ${contextWindow}\n`;
+  }
   if (apiKey) {
     tomlStr += `api_key = ${JSON.stringify(apiKey)}\n`;
   }
@@ -1637,11 +1649,20 @@ db_path = ${JSON.stringify(sto.dbPath || `/data/${rawBackend}/zeroclaw`)}
 `;
   }
 
+  const rawTgUsers = ch.telegram?.allowedUsers;
+  const tgUsersList = (Array.isArray(rawTgUsers)
+    ? rawTgUsers
+    : String(rawTgUsers || '').split(',')
+  )
+    .map((s: any) => String(s || '').trim())
+    .filter(Boolean);
+  const safeTgUsers = tgUsersList.length > 0 ? tgUsersList : ['@edge_admin'];
+
   tomlStr += `
 [channels.telegram.main]
 enabled = ${tgEnabled}
 bot_token = ${JSON.stringify(ch.telegram?.botToken || 'env:ZEROCLAW_TELEGRAM_TOKEN')}
-allowed_users = ${JSON.stringify(ch.telegram?.allowedUsers || ['@edge_admin'])}
+allowed_users = ${JSON.stringify(safeTgUsers)}
 `;
 
   if (hasDiscord && dc) {
@@ -1673,12 +1694,15 @@ mention_only = ${Boolean(dc.requireMention ?? false)}
   if (rawBackend === 'everos' || Boolean(sto.syncWithEverOS)) {
     const rawStorUrl = typeof sto.vectorDbUrl === 'string' ? sto.vectorDbUrl.trim().replace(/\/+$/, '') : '';
     const rawEnvUrl = typeof customEnv.EVEROS_BASE_URL === 'string' ? String(customEnv.EVEROS_BASE_URL).trim().replace(/\/+$/, '') : '';
-    const everosUrl =
-      (rawStorUrl && rawStorUrl !== 'http://everos:8888'
-        ? rawStorUrl
-        : rawEnvUrl || rawStorUrl || 'http://everos:8888') || 'http://everos:8888';
-    const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
     const everosTransport = String(customEnv.EVEROS_MCP_TRANSPORT || 'stdio').trim() || 'stdio';
+    const isHttpMcpUrl = (u: string) => /\/mcp$/i.test(u) || /:\/\/everos-mcp(?::|\/|$)/i.test(u);
+    const safeStorUrl = everosTransport === 'stdio' && isHttpMcpUrl(rawStorUrl) ? '' : rawStorUrl;
+    const safeEnvUrl = everosTransport === 'stdio' && isHttpMcpUrl(rawEnvUrl) ? '' : rawEnvUrl;
+    const everosUrl =
+      (safeStorUrl && safeStorUrl !== 'http://everos:8888'
+        ? safeStorUrl
+        : safeEnvUrl || safeStorUrl || 'http://everos:8888') || 'http://everos:8888';
+    const everosUserId = String(customEnv.EVEROS_USER_ID || 'zeroclaw').trim() || 'zeroclaw';
     tomlStr += `
 [[mcp.servers]]
 name = "everos"

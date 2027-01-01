@@ -484,4 +484,41 @@ describe('ZeroClaw unified configuration interface', () => {
     expect(html).toContain('data-testid="zeroclaw-discord-sync-restart-btn"');
     expect(html).toContain('Sync Config &amp; Restart ZeroClaw');
   });
+
+  it('fixes schema_version, telegram allowed_users array, Ollama num_ctx, and stdio EverOS URL on generateZeroClawToml', () => {
+    const toml = generateZeroClawToml({
+      ...DEFAULT_CONFIGS.zeroclaw,
+      schema_version: 1,
+      model: {
+        ...DEFAULT_CONFIGS.zeroclaw.model,
+        provider: 'ollama',
+        model: 'NVIDIA-Nemotron-Labs-Dory2.0-thinking-16k:latest',
+        baseUrl: 'http://192.168.1.49:11434',
+        contextWindow: 16384,
+      },
+      channels: {
+        ...DEFAULT_CONFIGS.zeroclaw.channels,
+        telegram: {
+          ...DEFAULT_CONFIGS.zeroclaw.channels.telegram,
+          enabled: true,
+          allowedUsers: '@developer',
+        },
+      },
+      storage: {
+        ...DEFAULT_CONFIGS.zeroclaw.storage,
+        memoryBackend: 'everos',
+        vectorDbUrl: 'http://everos-mcp:8765/mcp',
+      },
+      customEnv: {
+        ...DEFAULT_CONFIGS.zeroclaw.customEnv,
+        EVEROS_BASE_URL: 'http://everos-mcp:8765/mcp',
+        EVEROS_MCP_TRANSPORT: 'stdio',
+      },
+    } as any);
+
+    expect(toml).toContain('schema_version = 4');
+    expect(toml).toContain('allowed_users = ["@developer"]');
+    expect(toml).toContain('num_ctx = 16384');
+    expect(toml).toContain('EVEROS_BASE_URL = "http://everos:8888"');
+  });
 });
