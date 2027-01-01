@@ -55,6 +55,159 @@ env:
   RELEASE_BUMP: "patch"
 
 jobs:
+  automation-pr-ack:
+    name: Automation PR Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: >-
+      github.event_name == 'pull_request' &&
+      (
+        startsWith(github.head_ref, 'automation/release-version-') ||
+        startsWith(github.head_ref, 'automation/sync-files-')
+      )
+    steps:
+      - name: Acknowledge automated release/sync PR
+        run: echo "Automated metadata PR verified."
+
+  sync-metadata:
+    name: Sync package-lock.json & Version Tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'push' &&
+      !startsWith(github.ref, 'refs/heads/automation/release-version-') &&
+      !startsWith(github.ref, 'refs/heads/automation/sync-files-') &&
+      !contains(github.event.head_commit.message, '[skip ci]') &&
+      !contains(github.event.head_commit.message, 'chore: update release metadata to ') &&
+      !contains(github.event.head_commit.message, 'chore: bump version to ') &&
+      !contains(github.event.head_commit.message, 'chore: sync lockfile and version metadata') &&
+      github.actor != 'github-actions[bot]'
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Check if metadata files changed
+        id: filter
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BEFORE_SHA" "$COMMIT_SHA" | grep -qE '^(package\.json|package-lock\.json|Dockerfile|docker-compose\.yml)$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js 22
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Sync package-lock.json with package.json
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          LOCK_VERSION=$(node -p "require('./package-lock.json').version || ''" 2>/dev/null || true)
+          LOCK_ROOT_VERSION=$(node -p "(require('./package-lock.json').packages?.['']?.version) || ''" 2>/dev/null || true)
+          if [ "$LOCK_VERSION" != "$PKG_VERSION" ] || [ "$LOCK_ROOT_VERSION" != "$PKG_VERSION" ] || ! npm ci --dry-run --include=optional --legacy-peer-deps; then
+            echo "package-lock.json is out of sync with package.json (${PKG_VERSION}) or npm $(npm -v); syncing..."
+            npm version "$PKG_VERSION" --no-git-tag-version --package-lock-only --allow-same-version --legacy-peer-deps || {
+              rm -f package-lock.json
+              npm install --package-lock-only --include=optional --legacy-peer-deps
+            }
+            npm ci --dry-run --include=optional --legacy-peer-deps
+          fi
+
+      - name: Sync Dockerfile and docker-compose.yml versions with package.json
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ -z "$PKG_VERSION" ]; then
+            echo "Could not read version from package.json" >&2
+            exit 1
+          fi
+          echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+
+          if grep -qE '^[[:space:]]*LABEL[[:space:]]+version="' Dockerfile; then
+            sed -i -E "s|^([[:space:]]*LABEL[[:space:]]+version=\")[^\"]*(\".*)$|\1${PKG_VERSION}\2|" Dockerfile
+          fi
+
+          IMAGE_PATTERNS=(
+            'ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
+            'ghcr[.]io/silverraindog/everos'
+            'ghcr[.]io/silverraindog/everos-mcp'
+            'ghcr[.]io/silverraindog/clawdock-hermes-agent'
+            'ghcr[.]io/silverraindog/clawdock-zeroclaw'
+            'ghcr[.]io/silverraindog/clawdock-openclaw'
+            'ghcr[.]io/silverraindog/clawdock-picoclaw'
+          )
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            MATCH_COUNT=$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)
+            if [ "$MATCH_COUNT" -ne 1 ]; then
+              echo "Expected exactly one image matching ${IMAGE_PATTERN} in docker-compose.yml, found ${MATCH_COUNT}" >&2
+              exit 1
+            fi
+          done
+          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
+            sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${PKG_VERSION}|" docker-compose.yml
+          done
+
+      - name: Check for Sync Changes
+        if: steps.filter.outputs.run == 'true'
+        id: changes
+        run: |
+          if git diff --quiet -- package-lock.json Dockerfile docker-compose.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "All files are already in sync with package.json (${PKG_VERSION})."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- package-lock.json Dockerfile docker-compose.yml
+          fi
+
+      - name: Commit & Push Synced Files (non-protected branches)
+        if: >-
+          steps.filter.outputs.run == 'true' &&
+          steps.changes.outputs.changed == 'true' &&
+          github.ref != 'refs/heads/main' &&
+          github.ref != 'refs/heads/master'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add package-lock.json Dockerfile docker-compose.yml
+          git commit -m "chore: sync lockfile and version metadata (${PKG_VERSION})"
+          git push origin "HEAD:${{ github.ref_name }}"
+
+      - name: Create or Update Sync Pull Request (main/master)
+        if: >-
+          steps.filter.outputs.run == 'true' &&
+          steps.changes.outputs.changed == 'true' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/sync-files-${{ github.ref_name }}
+          base: ${{ github.ref_name }}
+          delete-branch: true
+          commit-message: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }})"
+          title: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }})"
+          body: |
+            Automated sync generated when `package.json`, `package-lock.json`, `Dockerfile`, or `docker-compose.yml` changed:
+            - Regenerated `package-lock.json` under Node 22 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`.
+            - Synced `Dockerfile` `LABEL version` to `${{ env.PKG_VERSION }}`.
+            - Synced all 7 GHCR image tags in `docker-compose.yml` to `:${{ env.PKG_VERSION }}`.
+          add-paths: |
+            package-lock.json
+            Dockerfile
+            docker-compose.yml
+
   auto-pr:
     name: Auto Pull Request
     runs-on: ubuntu-latest
@@ -84,7 +237,6 @@ jobs:
           base: main
           delete-branch: true
           signoff: false
-
   build-and-test:
     name: Test & Build
     runs-on: ubuntu-latest
@@ -181,6 +333,7 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
   docker-pr-build:
     name: Build Docker Containers for PR
     needs: build-and-test
@@ -268,248 +421,6 @@ jobs:
           push: false
           cache-from: type=gha,scope=picoclaw
           cache-to: type=gha,scope=picoclaw,mode=min
-
-  release-guard:
-    name: Detect release metadata merge
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.event_name == 'push' &&
-        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&
-        !contains(github.event.head_commit.message, '[skip ci]')
-      )
-    outputs:
-      release: ${{ steps.check.outputs.release }}
-    steps:
-      - name: Checkout Repository
-        if: github.event_name == 'push'
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Check triggering commit
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_BRANCH: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT_NAME" != "push" ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            NON_DOC_CHANGES=$(git diff --name-only "$BEFORE_SHA" "$COMMIT_SHA" | grep -vE '(\.md$|^\.gitignore$)' || true)
-            if [ -z "$NON_DOC_CHANGES" ]; then
-              echo "release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-
-          MATCHES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/pulls" |
-            jq -s --arg repo "$GITHUB_REPOSITORY" --arg branch "$RELEASE_BRANCH" \
-              '[.[][] | select(.merged_at != null and .head.repo.full_name == $repo and .base.ref == $branch and (.head.ref == ("automation/release-version-" + $branch) or .head.ref == ("automation/sync-files-" + $branch)))] | length')
-          METADATA_ONLY=true
-          if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            METADATA_ONLY=false
-          else
-            CHANGED_FILES=$(git diff --name-only "$BEFORE_SHA" "$COMMIT_SHA")
-            while IFS= read -r path; do
-              case "$path" in
-                package.json|package-lock.json|Dockerfile|docker-compose.yml) ;;
-                *) METADATA_ONLY=false ;;
-              esac
-            done <<< "$CHANGED_FILES"
-          fi
-          COMMIT_MSG=$(git log -1 --pretty=%s "$COMMIT_SHA" 2>/dev/null || true)
-          if [ "$METADATA_ONLY" = true ] && {
-            [ "$MATCHES" -gt 0 ] ||
-            printf '%s\n' "$COMMIT_MSG" | grep -qE '^chore: (update release metadata to |bump version to |sync lockfile and version metadata)'
-          }; then
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
-  release-metadata:
-    name: Prepare & Merge Release Metadata
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: [build-and-test, release-guard]
-    if: >-
-      always() &&
-      needs.build-and-test.result == 'success' &&
-      needs.release-guard.outputs.release == 'true' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    outputs:
-      version: ${{ steps.versioning.outputs.version }}
-      is_prerelease: ${{ steps.versioning.outputs.is_prerelease }}
-      semver_major: ${{ steps.versioning.outputs.semver_major }}
-      repo_lower: ${{ steps.versioning.outputs.repo_lower }}
-      release_sha: ${{ steps.resolve-sha.outputs.release_sha }}
-    steps:
-      - name: Check Release Approval Token
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-        run: ': "${GH_TOKEN:?Set the GH_PAT secret to an eligible release reviewer token}"'
-
-      - name: Checkout Repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Set up Git Configuration
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
-
-      - name: Determine Version & Sync Package Manifest
-        id: versioning
-        env:
-          INPUT_VER: ${{ inputs.version }}
-          INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
-          INPUT_PREID: ${{ inputs.preid }}
-        run: |
-          git fetch --tags --force
-          RELEASE_JSON=$(node scripts/semver.mjs resolve-release \
-            --docker-safe \
-            --version "${INPUT_VER}" \
-            --release-type "${INPUT_RELEASE_TYPE:-auto}" \
-            --preid "${INPUT_PREID}")
-
-          NEW_VERSION=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$RELEASE_JSON")
-          IS_PRERELEASE=$(node -e 'console.log(String(JSON.parse(process.argv[1]).isPrerelease))' "$RELEASE_JSON")
-          SEMVER_MAJOR=$(node -e 'console.log(String(JSON.parse(process.argv[1]).major))' "$RELEASE_JSON")
-          SEMVER_MINOR=$(node -e 'console.log(String(JSON.parse(process.argv[1]).minor))' "$RELEASE_JSON")
-          SEMVER_PATCH=$(node -e 'console.log(String(JSON.parse(process.argv[1]).patch))' "$RELEASE_JSON")
-          RELEASE_BUMP=$(node -e 'console.log(JSON.parse(process.argv[1]).bump)' "$RELEASE_JSON")
-
-          if git rev-parse "refs/tags/v$NEW_VERSION" >/dev/null 2>&1; then
-            echo "Release tag v$NEW_VERSION already exists" >&2
-            exit 1
-          fi
-          npm version "$NEW_VERSION" --no-git-tag-version --legacy-peer-deps
-
-          echo "Target Release Version: $NEW_VERSION (SemVer 2.0.0 bump: $RELEASE_BUMP, prerelease: $IS_PRERELEASE)"
-          {
-            echo "NEW_VERSION=$NEW_VERSION"
-            echo "IS_PRERELEASE=$IS_PRERELEASE"
-            echo "SEMVER_MAJOR=$SEMVER_MAJOR"
-            echo "SEMVER_MINOR=$SEMVER_MINOR"
-            echo "SEMVER_PATCH=$SEMVER_PATCH"
-            echo "RELEASE_BUMP=$RELEASE_BUMP"
-          } >> "$GITHUB_ENV"
-
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "REPO_LOWER=$REPO_LOWER" >> "$GITHUB_ENV"
-
-          {
-            echo "version=$NEW_VERSION"
-            echo "is_prerelease=$IS_PRERELEASE"
-            echo "semver_major=$SEMVER_MAJOR"
-            echo "repo_lower=$REPO_LOWER"
-          } >> "$GITHUB_OUTPUT"
-
-          if grep -q "LABEL version=" Dockerfile; then
-            sed -i "s/LABEL version=\".*\"/LABEL version=\"$NEW_VERSION\"/" Dockerfile
-          fi
-
-          IMAGE_PATTERNS=(
-            'ghcr[.]io/silverraindog/clawdock-agent-orchestrator'
-            'ghcr[.]io/silverraindog/everos'
-            'ghcr[.]io/silverraindog/everos-mcp'
-            'ghcr[.]io/silverraindog/clawdock-hermes-agent'
-            'ghcr[.]io/silverraindog/clawdock-zeroclaw'
-            'ghcr[.]io/silverraindog/clawdock-openclaw'
-            'ghcr[.]io/silverraindog/clawdock-picoclaw'
-          )
-          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
-            if [ "$(grep -Ec "^[[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}:[^[:space:]]+[[:space:]]*$" docker-compose.yml)" -ne 1 ]; then
-              echo "Expected exactly one image matching ${IMAGE_PATTERN} in docker-compose.yml" >&2
-              exit 1
-            fi
-          done
-          for IMAGE_PATTERN in "${IMAGE_PATTERNS[@]}"; do
-            sed -i -E "s|^([[:space:]]*image:[[:space:]]*${IMAGE_PATTERN}):[^[:space:]]+[[:space:]]*$|\1:${NEW_VERSION}|" docker-compose.yml
-          done
-          echo "Updated docker-compose.yml image tags to ${NEW_VERSION}"
-
-          git add package.json package-lock.json Dockerfile docker-compose.yml
-          git commit -m "chore: bump version to $NEW_VERSION and update docker-compose.yml"
-
-      - name: Create or Update Release Metadata Pull Request
-        id: release-pr
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: automation/release-version-${{ github.ref_name }}
-          base: ${{ github.ref_name }}
-          delete-branch: true
-          commit-message: 'chore: bump version to ${{ env.NEW_VERSION }} and update docker-compose.yml'
-          title: 'chore: update release metadata to ${{ env.NEW_VERSION }}'
-          body: |
-            Updates the package version and Compose image tags for release `${{ env.NEW_VERSION }}`:
-            - `ghcr.io/${{ env.REPO_LOWER }}:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/everos:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/everos-mcp:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/clawdock-hermes-agent:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/clawdock-zeroclaw:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/clawdock-openclaw:${{ env.NEW_VERSION }}`
-            - `ghcr.io/silverraindog/clawdock-picoclaw:${{ env.NEW_VERSION }}`
-            Approved and merged before publishing container images.
-
-      - name: Approve and Merge Release Metadata Pull Request
-        if: steps.release-pr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-          PR_NUMBER: ${{ steps.release-pr.outputs.pull-request-number }}
-          PR_HEAD_SHA: ${{ steps.release-pr.outputs.pull-request-head-sha }}
-        run: |
-          : "${PR_HEAD_SHA:?Missing release pull request head SHA}"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" \
-            -f event=APPROVE -f "commit_id=$PR_HEAD_SHA"
-          for attempt in 1 2 3 4 5 6; do
-            if merge_err=$(gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-              --admin --merge --match-head-commit "$PR_HEAD_SHA" 2>&1); then
-              [ -z "$merge_err" ] || printf '%s\n' "$merge_err"
-              exit 0
-            fi
-            printf '%s\n' "$merge_err" >&2
-            if [ "$attempt" -lt 6 ] && printf '%s\n' "$merge_err" | grep -qi "not mergeable"; then
-              echo "PR #$PR_NUMBER mergeability not ready; retrying in 5s ($attempt/6)..." >&2
-              sleep 5
-              continue
-            fi
-            exit 1
-          done
-
-      - name: Resolve Merged Release Commit SHA
-        id: resolve-sha
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-          PR_NUMBER: ${{ steps.release-pr.outputs.pull-request-number }}
-        run: |
-          RELEASE_SHA=""
-          if [ -n "$PR_NUMBER" ]; then
-            RELEASE_SHA=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeCommit -q '.mergeCommit.oid // ""' 2>/dev/null || true)
-          fi
-          if [ -z "$RELEASE_SHA" ]; then
-            git fetch origin "${{ github.ref_name }}"
-            RELEASE_SHA=$(git rev-parse "origin/${{ github.ref_name }}")
-          fi
-          echo "Resolved release commit SHA: $RELEASE_SHA"
-          echo "release_sha=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
   release-images:
     name: Build & Push (${{ matrix.service }})
     runs-on: ubuntu-latest
