@@ -142,7 +142,7 @@ export const ConfigModelProvidersSubTab: React.FC<ConfigModelProvidersSubTabProp
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Model Preset
+              Model Preset &amp; Specifications
             </label>
             <select
               value={
@@ -152,18 +152,70 @@ export const ConfigModelProvidersSubTab: React.FC<ConfigModelProvidersSubTabProp
               }
               onChange={(e) => {
                 if (e.target.value !== '__custom__') {
-                  updateModelField('model', e.target.value);
+                  const selected = availableModels.find((m) => m.value === e.target.value);
+                  const updates: Partial<AgentFullConfig['model']> = { model: e.target.value };
+                  if (selected?.contextWindow) {
+                    updates.contextWindow = selected.contextWindow;
+                  }
+                  onChangeConfig({
+                    ...safeConfig,
+                    model: {
+                      ...safeConfig.model,
+                      ...updates,
+                    },
+                  });
                 }
               }}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 mb-2.5"
             >
               {availableModels.map((m) => (
                 <option key={m.value} value={m.value}>
-                  {m.label}
+                  {m.label} {m.modelSize ? `• ${m.modelSize}` : ''} {m.contextWindow ? `• ${Math.round(m.contextWindow / 1000)}k ctx` : ''}
                 </option>
               ))}
               <option value="__custom__">Custom Model Identifier...</option>
             </select>
+
+            {(() => {
+              const activeMeta = availableModels.find((m) => m.value === safeConfig.model.model);
+              return (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                      <span>Specifications for</span>
+                      <span className="font-mono text-indigo-600 dark:text-indigo-400">{safeConfig.model.model}</span>
+                    </div>
+                    {activeMeta?.modelSize && (
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[11px] border border-indigo-200 dark:border-indigo-800">
+                        Size / RAM: {activeMeta.modelSize}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
+                    <div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block mb-0.5 font-medium">Context Length:</span>
+                      <span className="font-mono text-slate-900 dark:text-white font-semibold">
+                        {activeMeta?.contextWindow ? `${activeMeta.contextWindow.toLocaleString()} tokens` : `${safeConfig.model.contextWindow.toLocaleString()} tokens`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block mb-0.5 font-medium">Supported Features:</span>
+                      <div className="flex flex-wrap gap-1">
+                        {activeMeta?.supportedFeatures && activeMeta.supportedFeatures.length > 0 ? (
+                          activeMeta.supportedFeatures.map((feat) => (
+                            <span key={feat} className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-medium">
+                              {feat}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500 italic text-[11px]">Standard API / Custom capabilities</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="sm:col-span-2">

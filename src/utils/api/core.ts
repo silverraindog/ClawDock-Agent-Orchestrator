@@ -118,6 +118,8 @@ export interface ModelOptionItem {
   tag?: string;
   memoryUsage?: string;
   contextWindow?: number;
+  supportedFeatures?: string[];
+  modelSize?: string;
 }
 
 export const DEFAULT_PROVIDER_MODELS: Record<string, ModelOptionItem[]> = {
