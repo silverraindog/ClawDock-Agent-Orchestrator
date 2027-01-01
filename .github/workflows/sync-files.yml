@@ -2,8 +2,12 @@ name: Sync Lockfile & Version Metadata
 
 on:
   push:
-    branches: ['**']
-    tags-ignore: ['**']
+    branches:
+      - '**'
+      - '!automation/release-version-*'
+      - '!automation/sync-files-*'
+    tags-ignore:
+      - '**'
     paths:
       - 'package.json'
       - 'package-lock.json'
@@ -41,10 +45,10 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
-      - name: Set up Node.js 24
+      - name: Set up Node.js 22
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 22
 
       - name: Sync package-lock.json with package.json
         run: |
@@ -130,7 +134,7 @@ jobs:
           title: "chore: sync lockfile and version metadata (${{ env.PKG_VERSION }})"
           body: |
             Automated sync generated when `package.json`, `package-lock.json`, `Dockerfile`, or `docker-compose.yml` changed:
-            - Regenerated `package-lock.json` under Node 24 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`.
+            - Regenerated `package-lock.json` under Node 22 (`npm install --package-lock-only --include=optional --legacy-peer-deps`) and verified `npm ci --dry-run --include=optional --legacy-peer-deps`.
             - Synced `Dockerfile` `LABEL version` to `${{ env.PKG_VERSION }}`.
             - Synced all 7 GHCR image tags in `docker-compose.yml` to `:${{ env.PKG_VERSION }}`.
           add-paths: |
