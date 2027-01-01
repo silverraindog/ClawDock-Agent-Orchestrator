@@ -57,6 +57,8 @@ services:
     depends_on:
       clawdock-socket-relay:
         condition: service_healthy
+      clawdock-python:
+        condition: service_started
     ports:
       - "3000:3000"
     volumes:
@@ -72,6 +74,7 @@ services:
       - /opt/bots/home/picoclaw:/home/picoclaw
     environment:
       - PORT=3000
+      - PYTHON_BACKEND_URL=http://clawdock-python:8001
       - PYTHONUNBUFFERED=1
       - DOCKER_HOST=unix:///tmp/clawdock.sock
       - DOCKER_SOCKET_PATH=/tmp/clawdock.sock
@@ -99,6 +102,47 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  clawdock-python:
+    build:
+      context: ./python_backend
+      dockerfile: Dockerfile
+    container_name: clawdock-python
+    user: "1000:1000"
+    restart: unless-stopped
+    depends_on:
+      clawdock-socket-relay:
+        condition: service_healthy
+    volumes:
+      - clawdock-socket:/var/run/clawdock
+      - ./data/configs:/data/configs
+      - ./data/sqlite:/data/sqlite
+      - ./data/clawdock:/data/clawdock
+      - ./workspace:/workspace
+      - /opt/bots:/opt/bots
+      - /opt/bots/home/hermes-agent:/home/hermes-agent
+      - /opt/bots/home/zeroclaw:/home/zeroclaw
+      - /opt/bots/home/openclaw:/home/openclaw
+      - /opt/bots/home/picoclaw:/home/picoclaw
+    environment:
+      - PORT=8001
+      - PYTHONUNBUFFERED=1
+      - DOCKER_HOST=unix:///tmp/clawdock.sock
+      - DOCKER_SOCKET_PATH=/tmp/clawdock.sock
+      - CLAWDOCK_SOCKET_SOURCE=/var/run/clawdock/clawdock.sock
+      - CONFIG_STORE_DIR=/data/configs
+      - EVEROS_CONFIG_PATH=/opt/bots/home/everos/data/everos.toml
+      - HERMES_CONFIG_PATH=${HERMES_CONFIG_PATH:-/home/hermes-agent/config.yaml}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - claw-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8001/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   everos:
     image: ghcr.io/silverraindog/everos:0.30.0

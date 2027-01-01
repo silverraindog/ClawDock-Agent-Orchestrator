@@ -317,8 +317,165 @@ export function useAgentConsoleAndActions({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
-      setMessages((prev) => [...prev, userMsg]);
+      const streamMsgId = 'msg_stream_' + (Date.now() + 1);
+      const placeholderMsg: ChatMessage = {
+        id: streamMsgId,
+        sender: 'agent',
+        agentId: selectedAgentId,
+        content: '',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        reasoningSteps: [],
+        toolCalls: [],
+        isStreaming: true,
+      };
+
+      setMessages((prev) => [...prev, userMsg, placeholderMsg]);
       setIsThinking(true);
+
+      const updateStreamMsg = (updater: (msg: ChatMessage) => ChatMessage) => {
+        setMessages((prev) => prev.map((m) => (m.id === streamMsgId ? updater(m) : m)));
+      };
+
+      let receivedDone = false;
+      try {
+        const res = await apiFetch('/api/chat/stream', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: JSON.stringify({ agentId: selectedAgentId, message: text }),
+        });
+
+        const contentType = res.headers?.get?.('content-type') || '';
+        if (res.ok && res.body && contentType.includes('text/event-stream')) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const handleSseBlock = (block: string) => {
+            const lines = block.split('\n');
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (dataLines.length === 0) return;
+            const rawData = dataLines.join('\n');
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(rawData) as Record<string, unknown>;
+            } catch {
+              return;
+            }
+
+            if (eventName === 'tool_call') {
+              const tcId = typeof parsed.id === 'string' ? parsed.id : undefined;
+              const tcName = typeof parsed.tool === 'string' ? parsed.tool : 'tool';
+              const tcArgs =
+                parsed.args && typeof parsed.args === 'object'
+                  ? (parsed.args as Record<string, unknown>)
+                  : {};
+              updateStreamMsg((msg) => {
+                const existing = msg.toolCalls || [];
+                const idx = existing.findIndex((t) => (tcId && t.id === tcId) || t.tool === tcName);
+                const nextEntry = {
+                  id: tcId,
+                  tool: tcName,
+                  args: tcArgs,
+                  status: 'running' as const,
+                };
+                const nextTools =
+                  idx >= 0
+                    ? existing.map((t, i) => (i === idx ? { ...t, ...nextEntry } : t))
+                    : [...existing, nextEntry];
+                return { ...msg, toolCalls: nextTools };
+              });
+            } else if (eventName === 'tool_result') {
+              const tcId = typeof parsed.id === 'string' ? parsed.id : undefined;
+              const tcName = typeof parsed.tool === 'string' ? parsed.tool : 'tool';
+              const tcArgs =
+                parsed.args && typeof parsed.args === 'object'
+                  ? (parsed.args as Record<string, unknown>)
+                  : {};
+              const tcResult = typeof parsed.result === 'string' ? parsed.result : undefined;
+              const tcDuration = typeof parsed.durationMs === 'number' ? parsed.durationMs : undefined;
+              updateStreamMsg((msg) => {
+                const existing = msg.toolCalls || [];
+                const idx = existing.findIndex((t) => (tcId && t.id === tcId) || t.tool === tcName);
+                const nextEntry = {
+                  id: tcId,
+                  tool: tcName,
+                  args: tcArgs,
+                  result: tcResult,
+                  durationMs: tcDuration,
+                  status: 'completed' as const,
+                };
+                const nextTools =
+                  idx >= 0
+                    ? existing.map((t, i) => (i === idx ? { ...t, ...nextEntry } : t))
+                    : [...existing, nextEntry];
+                return { ...msg, toolCalls: nextTools };
+              });
+            } else if (eventName === 'delta') {
+              const chunk = typeof parsed.chunk === 'string' ? parsed.chunk : '';
+              if (chunk) {
+                updateStreamMsg((msg) => ({ ...msg, content: `${msg.content}${chunk}` }));
+              }
+            } else if (eventName === 'done') {
+              receivedDone = true;
+              const finalContent = typeof parsed.content === 'string' ? parsed.content : undefined;
+              const finalReasoning = Array.isArray(parsed.reasoningSteps)
+                ? parsed.reasoningSteps.filter((s): s is string => typeof s === 'string')
+                : undefined;
+              const finalTools = Array.isArray(parsed.toolCalls)
+                ? (parsed.toolCalls as ChatMessage['toolCalls'])
+                : undefined;
+              updateStreamMsg((msg) => ({
+                ...msg,
+                id: typeof parsed.id === 'string' ? parsed.id : msg.id,
+                content: finalContent ?? msg.content,
+                timestamp: typeof parsed.timestamp === 'string' ? parsed.timestamp : msg.timestamp,
+                reasoningSteps: finalReasoning ?? msg.reasoningSteps,
+                toolCalls: finalTools ?? msg.toolCalls,
+                isStreaming: false,
+              }));
+            } else if (eventName === 'error') {
+              const errMsg = typeof parsed.message === 'string' ? parsed.message : 'Stream error';
+              updateStreamMsg((msg) => ({
+                ...msg,
+                content: msg.content || errMsg,
+                isStreaming: false,
+              }));
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+            let sepIdx = buffer.indexOf('\n\n');
+            while (sepIdx !== -1) {
+              const block = buffer.slice(0, sepIdx).trim();
+              buffer = buffer.slice(sepIdx + 2);
+              if (block) handleSseBlock(block);
+              sepIdx = buffer.indexOf('\n\n');
+            }
+          }
+          if (buffer.trim()) {
+            handleSseBlock(buffer.trim());
+          }
+          updateStreamMsg((msg) => (msg.isStreaming ? { ...msg, isStreaming: false } : msg));
+          setIsThinking(false);
+          return;
+        }
+      } catch {
+        // Fall through to standard POST /api/chat
+      }
 
       try {
         const res = await apiFetch('/api/chat', {
@@ -326,26 +483,27 @@ export function useAgentConsoleAndActions({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agentId: selectedAgentId, message: text }),
         });
-        const data = await res.json();
-        setMessages((prev) => [...prev, data]);
+        const data = (await res.json()) as ChatMessage;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === streamMsgId ? { ...data, isStreaming: false } : m))
+        );
       } catch {
-        setTimeout(() => {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: 'msg_res_' + Date.now(),
-              sender: 'agent',
-              agentId: selectedAgentId,
-              content: `Received instruction. Executed in container using model **${currentConfig.model.model}**. All SKILL.md specs and MCP endpoints verified.`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              reasoningSteps: [
-                `1. Parse input: "${text.slice(0, 40)}"`,
-                `2. Query active SKILL.md repository (${installedSkillsCount} loaded)`,
-                '3. Verified container sandbox boundary',
-              ],
-            },
-          ]);
-        }, 500);
+        updateStreamMsg((msg) => ({
+          ...msg,
+          id: 'msg_res_' + Date.now(),
+          content:
+            msg.content ||
+            `Received instruction. Unable to reach live backend chat endpoint for **${currentConfig.model.model}**; inspect Diagnostics if the container is offline.`,
+          reasoningSteps:
+            msg.reasoningSteps && msg.reasoningSteps.length > 0
+              ? msg.reasoningSteps
+              : [
+                  `1. Parse input: "${text.slice(0, 40)}"`,
+                  `2. Query active SKILL.md repository (${installedSkillsCount} loaded)`,
+                  '3. Streaming backend unavailable; returned local fallback',
+                ],
+          isStreaming: false,
+        }));
       } finally {
         setIsThinking(false);
       }

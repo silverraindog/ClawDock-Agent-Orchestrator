@@ -322,26 +322,32 @@ export const AppTabContent: React.FC<AppTabContentProps> = ({
           )}
 
           {currentTab === 'dashboard' && (
-            <div className="mt-6 space-y-6">
-              <CustomDashboardBuilder
-                activeTenantId={operatorTenantId}
-                runningAgents={agents.filter((a) => a.status === 'running').length}
-                totalAgents={agents.length > 0 ? agents.length : INITIAL_AGENTS.length}
-                onNavigateTab={onNavigateTab}
-                onAddToast={onAddToast}
-              />
-              <FleetPreflightMatrix
-                agents={agents.length > 0 ? agents : INITIAL_AGENTS}
-                configs={configs}
-                onSelectAgentTab={(agentId, tab) => {
-                  onRequestAgentSwitch(agentId, tab as MainTab);
-                }}
-                onRefresh={() => {
-                  void onDetectAgents();
-                  onAddToast('info', 'Fleet Pre-flight Refreshed', 'Checked all four agent configurations.');
-                }}
-              />
-            </div>
+            <details className="mt-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <summary className="cursor-pointer select-none text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center justify-between">
+                <span>Custom Telemetry Workspace &amp; Fleet Pre-flight Matrix</span>
+                <span className="text-[11px] font-normal normal-case text-slate-500">Click to expand builder &amp; matrix</span>
+              </summary>
+              <div className="mt-4 space-y-6">
+                <CustomDashboardBuilder
+                  activeTenantId={operatorTenantId}
+                  runningAgents={agents.filter((a) => a.status === 'running').length}
+                  totalAgents={agents.length > 0 ? agents.length : INITIAL_AGENTS.length}
+                  onNavigateTab={onNavigateTab}
+                  onAddToast={onAddToast}
+                />
+                <FleetPreflightMatrix
+                  agents={agents.length > 0 ? agents : INITIAL_AGENTS}
+                  configs={configs}
+                  onSelectAgentTab={(agentId, tab) => {
+                    onRequestAgentSwitch(agentId, tab as MainTab);
+                  }}
+                  onRefresh={() => {
+                    void onDetectAgents();
+                    onAddToast('info', 'Fleet Pre-flight Refreshed', 'Checked all four agent configurations.');
+                  }}
+                />
+              </div>
+            </details>
           )}
 
           {currentTab === 'fleet' && (

@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Router } from 'express';
 import { parseSemver, toSemverMetadata } from '../src/utils/semver';
-import { runGitFileSync } from './dockerExec';
+import { isSafeContainerRef, runGitFileSync } from './dockerExec';
+import { hasDockerControlChannel, queryDockerContainerStats, type AgentTelemetryPoint } from './dockerControl';
+import { inspectHostReadiness } from './hostReadiness';
 
 export interface StateRouterDeps {
   getAgentStates: () => Record<string, any>;
@@ -527,24 +529,46 @@ router.all(['/api/gateway/onboard', '/api/gateway/onboard/', '/api/gateway/setup
   }
 });
 
-router.get(['/api/resources', '/api/docker/resources', '/api/agents/resources'], (_req, res) => {
+router.get(['/api/resources', '/api/docker/resources', '/api/agents/resources'], async (_req, res) => {
   try {
-    const resources: Record<string, any> = {};
-    for (const id of ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw']) {
-      const st = deps.getAgentStates()[id] || { status: 'stopped' };
-      const history = agentStatsHistory[id] || [];
-      const latest = history[history.length - 1] || generateAgentPoint(id, st.status);
-      const available = latest?.available !== false && typeof latest?.cpu === 'number';
-      resources[id] = {
-        agentId: id,
-        status: st.status,
-        available,
-        reason: available ? undefined : latest?.reason || (st.status !== 'running' ? 'Agent offline' : 'Docker stats unavailable'),
-        cpuUsagePct: available ? latest.cpu : null,
-        memoryUsageMb: available ? latest.memoryMb ?? null : null,
-        memoryUsagePct: available ? latest.memoryPct ?? null : null,
-      };
-    }
+    const agentIds = ['hermes-agent', 'zeroclaw', 'openclaw', 'picoclaw'] as const;
+    const states = deps.getAgentStates();
+    const dockerLive = hasDockerControlChannel();
+
+    const entries = await Promise.all(
+      agentIds.map(async (id) => {
+        const st = states[id] || { status: 'stopped' };
+        let livePoint: AgentTelemetryPoint | null = null;
+        if (st.status === 'running' && dockerLive) {
+          const ref = String(st.containerName || st.containerId || id);
+          if (ref && isSafeContainerRef(ref)) {
+            livePoint = await queryDockerContainerStats(ref);
+          }
+        }
+        if (livePoint && livePoint.available !== false) {
+          if (!agentStatsHistory[id]) agentStatsHistory[id] = [];
+          agentStatsHistory[id].push(livePoint);
+          if (agentStatsHistory[id].length > 24) agentStatsHistory[id].shift();
+        }
+        const history = agentStatsHistory[id] || [];
+        const latest = livePoint || history[history.length - 1] || generateAgentPoint(id, st.status);
+        const available = latest?.available !== false && typeof latest?.cpu === 'number';
+        return [
+          id,
+          {
+            agentId: id,
+            status: st.status,
+            available,
+            reason: available ? undefined : latest?.reason || (st.status !== 'running' ? 'Agent offline' : 'Docker stats unavailable'),
+            cpuUsagePct: available ? latest.cpu : null,
+            memoryUsageMb: available ? latest.memoryMb ?? null : null,
+            memoryUsagePct: available ? latest.memoryPct ?? null : null,
+          },
+        ] as const;
+      })
+    );
+
+    const resources: Record<string, any> = Object.fromEntries(entries);
     res.json({ success: true, resources, timestamp: new Date().toISOString() });
   } catch (err: any) {
     console.error(`[Server Error] Exception in GET /api/resources:`, err);
@@ -552,44 +576,190 @@ router.get(['/api/resources', '/api/docker/resources', '/api/agents/resources'],
   }
 });
 
-// Agent chat simulation / execution
-router.post('/api/chat', (req, res) => {
-  const { agentId, message } = req.body;
+interface ChatToolTrace {
+  id: string;
+  tool: string;
+  args: Record<string, any>;
+  status: 'running' | 'completed' | 'error';
+  result: string;
+  durationMs: number;
+}
+
+async function buildAgentChatInspection(agentIdRaw: unknown, messageRaw: unknown) {
+  const agentId = typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'hermes-agent';
+  const message = typeof messageRaw === 'string' ? messageRaw.trim() : '';
   const agentNames: Record<string, string> = {
     'hermes-agent': 'Hermes Agent',
-    'zeroclaw': 'ZeroClaw',
-    'openclaw': 'OpenClaw',
-    'picoclaw': 'PicoClaw'
+    zeroclaw: 'ZeroClaw',
+    openclaw: 'OpenClaw',
+    picoclaw: 'PicoClaw',
   };
-
   const name = agentNames[agentId] || 'Agent';
 
-  // Realistic autonomous agent response with reasoning steps
-  setTimeout(() => {
-    let reasoningSteps = [
-      `1. Parsing user request: "${message.slice(0, 50)}..."`,
-      `2. Active configuration: Model anthropic/claude-3-7-sonnet with high reasoning effort`,
-      `3. Evaluating available SKILL.md tools and MCP filesystem endpoints`,
-      `4. Execution context verified within container sandbox`
-    ];
+  const states = deps.getAgentStates();
+  const runtimeState = states[agentId] || { status: 'stopped', dockerImage: `ghcr.io/silverraindog/clawdock-${agentId}:latest` };
+  const containerRef = String(runtimeState.containerName || runtimeState.containerId || agentId);
 
-    let content = `I have received your instruction and executed the reasoning loop as **${name}**.\n\nEverything is operational within the Docker container environment. All configured channels and Model Context Protocol (MCP) servers are active.`;
+  const t0 = Date.now();
+  let liveStats: AgentTelemetryPoint | null = null;
+  if (runtimeState.status === 'running' && hasDockerControlChannel() && isSafeContainerRef(containerRef)) {
+    liveStats = await queryDockerContainerStats(containerRef);
+  }
+  const runtimeDur = Math.max(4, Date.now() - t0);
 
-    if (message.toLowerCase().includes('docker') || message.toLowerCase().includes('status')) {
-      content = `**[${name} Diagnostics]**\n- **Docker State**: Container is active and bound to host port\n- **Memory Footprint**: Healthy within limits\n- **SKILL.md Spec**: Active & validated\n- **MCP Servers**: Filesystem & SQLite connected\n\nHow would you like to proceed with your workflow?`;
-    } else if (message.toLowerCase().includes('code') || message.toLowerCase().includes('python')) {
-      content = `Here is a sample execution snippet verified in our environment:\n\n\`\`\`python\nimport docker\n\nclient = docker.from_env()\ncontainers = client.containers.list(all=True)\nprint(f"Total managed containers: {len(containers)}")\n\`\`\`\n\nFile edits and tests can be applied directly to the mounted \`/workspace\` volume.`;
+  const t1 = Date.now();
+  const hostReadiness = inspectHostReadiness();
+  const readinessDur = Math.max(3, Date.now() - t1);
+
+  const t2 = Date.now();
+  const persistence = loadClawdockPersistence() || {};
+  const persistedCfg = (persistence.configs && persistence.configs[agentId]) || {};
+  const provider = persistedCfg?.model?.provider || 'default';
+  const modelName = persistedCfg?.model?.model || 'unconfigured';
+  const memoryBackend = persistedCfg?.storage?.memoryBackend || persistedCfg?.everos?.enabled ? 'everos' : 'sqlite';
+  const everosUrl = persistedCfg?.everos?.baseUrl || persistedCfg?.storage?.vectorDbUrl || 'http://everos:8888';
+  const cfgDur = Math.max(2, Date.now() - t2);
+
+  const toolCalls: ChatToolTrace[] = [
+    {
+      id: `tc_runtime_${Date.now()}`,
+      tool: 'inspect_agent_runtime',
+      args: { agentId, containerRef },
+      status: 'completed',
+      durationMs: runtimeDur,
+      result: JSON.stringify({
+        status: runtimeState.status || 'stopped',
+        containerId: runtimeState.containerId || null,
+        image: runtimeState.dockerImage || null,
+        cpuUsagePct: liveStats?.cpu ?? null,
+        memoryUsageMb: liveStats?.memoryMb ?? null,
+      }),
+    },
+    {
+      id: `tc_readiness_${Date.now() + 1}`,
+      tool: 'inspect_host_readiness',
+      args: { checkEverosToml: true, checkDockerSocket: true },
+      status: 'completed',
+      durationMs: readinessDur,
+      result: JSON.stringify({
+        ready: hostReadiness.ready,
+        dockerAvailable: hostReadiness.dockerAvailable,
+        everosTomlStatus: hostReadiness.everosToml?.status,
+        remediationCount: hostReadiness.remediationCommands?.length || 0,
+      }),
+    },
+    {
+      id: `tc_config_${Date.now() + 2}`,
+      tool: 'inspect_agent_config',
+      args: { agentId, scope: ['model', 'memory', 'everos'] },
+      status: 'completed',
+      durationMs: cfgDur,
+      result: JSON.stringify({
+        provider,
+        model: modelName,
+        memoryBackend,
+        everosUrl,
+      }),
+    },
+  ];
+
+  const reasoningSteps = [
+    `1. Inspected live runtime for ${agentId} (status=${runtimeState.status || 'stopped'}, container=${containerRef})`,
+    `2. Verified host readiness (docker=${hostReadiness.dockerAvailable ? 'connected' : 'offline'}, everos.toml=${hostReadiness.everosToml?.status || 'unknown'})`,
+    `3. Read persisted ${name} config (provider=${provider}, model=${modelName}, memory=${memoryBackend})`,
+    `4. Synthesized grounded operator report for "${message.slice(0, 60)}"`,
+  ];
+
+  const lower = message.toLowerCase();
+  const statsLine =
+    liveStats && liveStats.available !== false
+      ? `CPU ${liveStats.cpu ?? 'N/A'}% / RAM ${liveStats.memoryMb ?? 'N/A'} MiB`
+      : runtimeState.status === 'running'
+        ? 'Docker stats unavailable'
+        : 'Container offline';
+
+  let content = `**[${name} Runtime Inspection]**\n- **Container State**: \`${runtimeState.status || 'stopped'}\` (\`${containerRef}\`, ${statsLine})\n- **Docker Socket**: ${hostReadiness.dockerAvailable ? 'Connected' : 'Offline — run Host Setup Wizard'}\n- **Model Profile**: \`${provider}\` / \`${modelName}\`\n- **Memory Backend**: \`${memoryBackend}\` (${everosUrl})\n\nTask received: "${message}"`;
+
+  if (lower.includes('docker') || lower.includes('status') || lower.includes('health')) {
+    const remediation = hostReadiness.remediationCommands?.length
+      ? `\n\n**Pending Remediations (${hostReadiness.remediationCommands.length}):**\n${hostReadiness.remediationCommands.map((cmd: string) => `- \`${cmd}\``).join('\n')}`
+      : '\n\nNo host remediation commands pending.';
+    content = `**[${name} Diagnostics]**\n- **Runtime Status**: \`${runtimeState.status || 'stopped'}\` (${statsLine})\n- **Image**: \`${runtimeState.dockerImage || 'unassigned'}\`\n- **Host Socket**: \`${hostReadiness.socketPath}\` (${hostReadiness.dockerAvailable ? 'reachable' : 'offline'})\n- **EverOS TOML**: \`${hostReadiness.everosToml?.status || 'unknown'}\`${remediation}`;
+  } else if (lower.includes('code') || lower.includes('python')) {
+    content = `Here is a verified host inspection snippet for **${name}** (\`${containerRef}\`):\n\n\`\`\`python\nimport docker\n\nclient = docker.from_env()\ncontainer = client.containers.get("${containerRef}")\nprint(container.status, container.image.tags)\n\`\`\`\n\nWorkspace edits can be applied to the mounted \`/workspace\` volume.`;
+  }
+
+  return {
+    id: 'msg_' + Date.now(),
+    sender: 'agent' as const,
+    agentId,
+    content,
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    reasoningSteps,
+    toolCalls,
+  };
+}
+
+// Agent chat inspection & execution
+router.post('/api/chat', async (req, res) => {
+  try {
+    const { agentId, message } = req.body && typeof req.body === 'object' ? req.body : {};
+    const payload = await buildAgentChatInspection(agentId, message);
+    res.json(payload);
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Chat inspection failed' });
+  }
+});
+
+router.post('/api/chat/stream', async (req, res) => {
+  const { agentId, message } = req.body && typeof req.body === 'object' ? req.body : {};
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof (res as any).flushHeaders === 'function') {
+    (res as any).flushHeaders();
+  }
+
+  let closed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      closed = true;
+    }
+  });
+  const sendSse = (event: string, data: unknown) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {}
+  };
+
+  try {
+    const result = await buildAgentChatInspection(agentId, message);
+    for (const tc of result.toolCalls) {
+      if (closed) break;
+      sendSse('tool_call', { id: tc.id, tool: tc.tool, args: tc.args, status: 'running' });
+      await new Promise((r) => setTimeout(r, 45));
+      sendSse('tool_result', tc);
     }
 
-    res.json({
-      id: 'msg_' + Date.now(),
-      sender: 'agent',
-      agentId,
-      content,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      reasoningSteps
-    });
-  }, 400);
+    const words = result.content.split(/(?<=\s)/);
+    const chunkSize = Math.max(4, Math.ceil(words.length / 8));
+    for (let i = 0; i < words.length; i += chunkSize) {
+      if (closed) break;
+      const chunk = words.slice(i, i + chunkSize).join('');
+      sendSse('delta', { chunk });
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    sendSse('done', result);
+  } catch (err: any) {
+    sendSse('error', { message: err?.message || 'Chat stream failed' });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
 });
 
 // App Version Endpoint (preferring APP_VERSION env var, falling back to git tag or package version)

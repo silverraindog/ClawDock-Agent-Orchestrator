@@ -167,6 +167,7 @@ CANONICAL_SHARED_ROUTES = (
     "/api/agents/resources",
     "/api/agents/logs",
     "/api/agents/fleet/stream",
+    "/api/setup/host-status",
     "/api/docker/status",
     "/api/docker/socket-diagnostic",
     "/api/docker/connection-logs",
@@ -175,12 +176,140 @@ CANONICAL_SHARED_ROUTES = (
     "/api/env-files",
     "/api/env-files/drift",
     "/api/env-files/drift/repair",
+    "/api/updates",
+    "/api/updates/check",
+    "/api/chat",
+    "/api/chat/stream",
     "/api/parity/status",
     "/api/ci/status",
     "/api/releases",
     "/api/export/archive.tar.gz",
     "/api/mcp/sync-everos",
 )
+
+_AGENT_STATS_HISTORY: Dict[str, List[Dict[str, Any]]] = {}
+_CONTAINER_STAT_ALIASES: Dict[str, tuple[str, ...]] = {
+    "hermes-agent": ("hermes-agent", "hermes"),
+    "zeroclaw": ("zeroclaw",),
+    "openclaw": ("openclaw-gateway", "openclaw"),
+    "picoclaw": ("picoclaw-launcher", "picoclaw"),
+}
+
+
+def _parse_mem_usage_mb(raw_mem_usage: str) -> Optional[float]:
+    part = (raw_mem_usage or "").split("/")[0].strip()
+    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*(B|KiB|KB|MiB|MB|GiB|GB)$", part, re.IGNORECASE)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "b":
+        return round(val / (1024.0 * 1024.0), 1)
+    if unit in ("kib", "kb"):
+        return round(val / 1024.0, 1)
+    if unit in ("mib", "mb"):
+        return round(val, 1)
+    if unit in ("gib", "gb"):
+        return round(val * 1024.0, 1)
+    return None
+
+
+def _parse_pct(raw_pct: str) -> Optional[float]:
+    cleaned = (raw_pct or "").strip().rstrip("%").strip()
+    try:
+        return round(float(cleaned), 1)
+    except ValueError:
+        return None
+
+
+def _resolve_agent_container_ref(agent_id: str, request: Request) -> Optional[str]:
+    states = _get_agent_states(request)
+    st = states.get(agent_id, {})
+    for candidate in (st.get("containerName"), st.get("containerId"), *_CONTAINER_STAT_ALIASES.get(agent_id, (agent_id,))):
+        if isinstance(candidate, str) and _SAFE_CONTAINER_RE.match(candidate.strip()):
+            return candidate.strip()
+    return None
+
+
+def _has_docker_channel_py(request: Request) -> bool:
+    sock_path = resolve_docker_socket_path()
+    docker_mgr = getattr(request.app.state, "docker_manager", None)
+    if getattr(docker_mgr, "client", None) is not None:
+        return True
+    if os.path.exists(sock_path):
+        return True
+    return os.environ.get("DOCKER_HOST", "").startswith("tcp://")
+
+
+def _query_container_stats_py(container_ref: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not container_ref or not _SAFE_CONTAINER_RE.match(container_ref) or not shutil.which("docker"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["docker", "stats", "--no-stream", "--format", "{{json .}}", container_ref],
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            env=get_docker_env(),
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        first_line = proc.stdout.strip().splitlines()[0]
+        parsed = json.loads(first_line)
+        cpu = _parse_pct(str(parsed.get("CPUPerc") or ""))
+        mem_mb = _parse_mem_usage_mb(str(parsed.get("MemUsage") or ""))
+        mem_pct = _parse_pct(str(parsed.get("MemPerc") or ""))
+        if cpu is None and mem_mb is None:
+            return None
+        now_label = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
+        return {
+            "time": now_label,
+            "cpu": cpu,
+            "memoryMb": mem_mb,
+            "memoryPct": mem_pct,
+            "available": True,
+        }
+    except Exception:
+        return None
+
+
+def _build_agent_stats_snapshot(agent_id: str, request: Request) -> Dict[str, Any]:
+    states = _get_agent_states(request)
+    current = states.get(agent_id, {})
+    status = str(current.get("status") or "stopped")
+    container_id = str(current.get("containerId") or "")
+    now_label = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
+
+    live_point: Optional[Dict[str, Any]] = None
+    if status == "running" and _has_docker_channel_py(request):
+        ref = _resolve_agent_container_ref(agent_id, request)
+        live_point = _query_container_stats_py(ref)
+
+    if live_point is not None:
+        hist = _AGENT_STATS_HISTORY.setdefault(agent_id, [])
+        hist.append(live_point)
+        if len(hist) > 24:
+            del hist[:-24]
+    history = list(_AGENT_STATS_HISTORY.get(agent_id, []))
+    latest = live_point or (history[-1] if history else None)
+    available = bool(latest and latest.get("available") and isinstance(latest.get("cpu"), (int, float)))
+    reason = None if available else ("Agent offline" if status != "running" else "Docker stats unavailable")
+
+    return {
+        "success": True,
+        "agentId": agent_id,
+        "status": status,
+        "containerId": container_id,
+        "available": available,
+        "reason": reason,
+        "cpuUsagePct": latest.get("cpu") if available and latest else None,
+        "memoryUsageMb": latest.get("memoryMb") if available and latest else None,
+        "memoryUsagePct": latest.get("memoryPct") if available and latest else None,
+        "timestamp": (latest.get("time") if available and latest else now_label),
+        "history": history,
+    }
 
 
 @router.get("/api/parity/status")
@@ -209,16 +338,17 @@ def get_parity_status(request: Request) -> Dict[str, Any]:
 @router.get("/api/agents/resources")
 @router.get("/api/docker/resources")
 def get_all_agent_resources(request: Request) -> Dict[str, Any]:
-    states = _get_agent_states(request)
     resources: Dict[str, Any] = {}
     for agent_id in _AGENT_ORDER:
-        st = states.get(agent_id, {})
+        snap = _build_agent_stats_snapshot(agent_id, request)
         resources[agent_id] = {
             "agentId": agent_id,
-            "status": st.get("status", "stopped"),
-            "cpuUsagePct": 0.0,
-            "memoryUsageMb": 0.0,
-            "memoryUsagePct": 0.0,
+            "status": snap["status"],
+            "available": snap["available"],
+            "reason": snap["reason"],
+            "cpuUsagePct": snap["cpuUsagePct"],
+            "memoryUsageMb": snap["memoryUsageMb"],
+            "memoryUsagePct": snap["memoryUsagePct"],
         }
     return {"success": True, "resources": resources, "timestamp": _utc_iso()}
 
@@ -283,20 +413,7 @@ def get_agent_metadata(agent_id: str, request: Request) -> Any:
 def get_agent_stats(agent_id: str, request: Request) -> Any:
     if agent_id not in ALLOWED_AGENT_IDS:
         return JSONResponse(status_code=400, content={"success": False, "error": "Unsupported agentId"})
-    states = _get_agent_states(request)
-    current = states.get(agent_id, {})
-    now_label = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
-    return {
-        "success": True,
-        "agentId": agent_id,
-        "status": current.get("status", "stopped"),
-        "containerId": current.get("containerId", ""),
-        "cpuUsagePct": 0.0,
-        "memoryUsageMb": 0.0,
-        "memoryUsagePct": 0.0,
-        "timestamp": now_label,
-        "history": [],
-    }
+    return _build_agent_stats_snapshot(agent_id, request)
 
 
 @router.post("/api/agents/{agent_id}/rollback")
@@ -309,14 +426,108 @@ async def rollback_agent(agent_id: str, request: Request) -> Any:
         body = {}
     if not isinstance(body, dict):
         body = {}
-    tag = body.get("tag").strip() if isinstance(body.get("tag"), str) else ""
-    version = body.get("version").strip() if isinstance(body.get("version"), str) else ""
+    raw_tag = body.get("tag").strip() if isinstance(body.get("tag"), str) else ""
+    raw_version = body.get("version").strip() if isinstance(body.get("version"), str) else ""
+    version = raw_version or raw_tag
+    tag = raw_tag or raw_version
+    dry_run = bool(body.get("dryRun", False))
     if not tag or not _SAFE_TAG_RE.match(tag) or not version or len(version) > 64 or any(ch in version for ch in ("\r", "\n", "\0")):
         return JSONResponse(status_code=400, content={"success": False, "message": "Valid version and image tag are required"})
-    return JSONResponse(
-        status_code=501,
-        content={"success": False, "detail": "Automated container image rollback is not implemented in the Python backend."},
+
+    states = _get_agent_states(request)
+    current = states.get(agent_id, {})
+    raw_image = str(current.get("dockerImage") or f"ghcr.io/silverraindog/clawdock-{agent_id}:latest")
+    base_image = raw_image.split(":")[0]
+    target_image = f"{base_image}:{tag}"
+    container_ref = _resolve_agent_container_ref(agent_id, request)
+
+    if dry_run:
+        return {
+            "success": True,
+            "dryRun": True,
+            "agentId": agent_id,
+            "version": version,
+            "tag": tag,
+            "targetImage": target_image,
+            "containerRef": container_ref,
+            "commands": [
+                f"docker pull {target_image}",
+                f"docker restart {container_ref or agent_id}",
+            ],
+            "message": f"Dry-run verified: ready to roll back {agent_id} to {target_image}",
+            "timestamp": _utc_iso(),
+        }
+
+    if not _has_docker_channel_py(request) or not shutil.which("docker"):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "success": False,
+                "liveDocker": False,
+                "agentId": agent_id,
+                "targetImage": target_image,
+                "detail": "Docker control channel unavailable; connect docker socket or run with dryRun=true.",
+            },
+        )
+
+    logs = current.setdefault("logs", []) if isinstance(current, dict) else []
+    logs.append(f"[Rollback] Pulling {target_image} for {agent_id}...")
+    pull_proc = subprocess.run(
+        ["docker", "pull", target_image],
+        shell=False,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        env=get_docker_env(),
+        check=False,
     )
+    if pull_proc.returncode != 0:
+        err_text = (pull_proc.stderr or pull_proc.stdout or "docker pull failed").strip()
+        logs.append(f"[Rollback Error] {err_text}")
+        return JSONResponse(
+            status_code=502,
+            content={
+                "success": False,
+                "agentId": agent_id,
+                "targetImage": target_image,
+                "detail": err_text,
+            },
+        )
+
+    restarted = False
+    if container_ref:
+        restart_proc = subprocess.run(
+            ["docker", "restart", container_ref],
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=get_docker_env(),
+            check=False,
+        )
+        restarted = restart_proc.returncode == 0
+        if not restarted:
+            err_text = (restart_proc.stderr or restart_proc.stdout or "docker restart failed").strip()
+            logs.append(f"[Rollback Warning] Image pulled, restart returned non-zero: {err_text}")
+
+    if isinstance(current, dict):
+        current["version"] = version
+        current["dockerImage"] = target_image
+        if restarted:
+            current["status"] = "running"
+    logs.append(f"[Rollback] Rolled back {agent_id} to {target_image} ({version}).")
+
+    return {
+        "success": True,
+        "liveDocker": True,
+        "restarted": restarted,
+        "agentId": agent_id,
+        "version": version,
+        "tag": tag,
+        "targetImage": target_image,
+        "message": f"Rollback to {target_image} complete" + (" and container restarted" if restarted else " (image pulled)"),
+        "timestamp": _utc_iso(),
+    }
 
 
 @router.delete("/api/agents/{agent_id}/logs")

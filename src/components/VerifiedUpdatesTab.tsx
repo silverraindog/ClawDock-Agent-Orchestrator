@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CloudDownload,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import { applyAgentUpdate } from '../utils/agentUpdate';
 import type { AgentId } from '../types';
@@ -71,7 +72,10 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
   const [registryError, setRegistryError] = useState<string | null>(null);
   const [registryResults, setRegistryResults] = useState<Record<string, RegistryCheckItem>>({});
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
-  const { openConfirm, confirmProps } = useConfirmDialog(updating !== null);
+  const [rollbackRow, setRollbackRow] = useState<{ agentId: AgentId; name: string; image: string } | null>(null);
+  const [rollbackTag, setRollbackTag] = useState('0.29.0');
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const { openConfirm, confirmProps } = useConfirmDialog(updating !== null || rollbackBusy);
 
   const agent = AGENT_KEY_MAP[selectedAgentId] || 'hermes';
   const name = NAME_MAP[agent];
@@ -134,6 +138,40 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
       setRegistryError(e instanceof Error ? e.message : 'Unable to check container registries.');
     } finally {
       setCheckingRegistry(false);
+    }
+  };
+
+  const handleRollback = async (dryRun: boolean) => {
+    if (!rollbackRow) return;
+    const tag = rollbackTag.trim();
+    if (!tag) return;
+    setRollbackBusy(true);
+    setMessage('');
+    setError(false);
+    try {
+      const res = await apiFetch(`/api/agents/${rollbackRow.agentId}/rollback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          tag,
+          version: tag.startsWith('v') ? tag : `v${tag}`,
+          dryRun,
+        }),
+        timeoutMs: 30000,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.message || data?.error || `Rollback failed (HTTP ${res.status}).`);
+      }
+      setMessage(data?.message || `${rollbackRow.name} rollback to ${tag} completed.`);
+      if (!dryRun) {
+        setRollbackRow(null);
+      }
+    } catch (e) {
+      setError(true);
+      setMessage(e instanceof Error ? e.message : 'Rollback request failed.');
+    } finally {
+      setRollbackBusy(false);
     }
   };
 
@@ -299,18 +337,31 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
                       </div>
                     </td>
                     <td className="px-6 py-3.5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        disabled={updating !== null}
-                        onClick={() => promptUpdateAgent(row.key, row.name)}
-                        className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
-                          item?.updateAvailable
-                            ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
-                        }`}
-                      >
-                        {updating === row.key ? 'Updating…' : 'Update'}
-                      </button>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid={`rollback-agent-btn-${row.agentId}`}
+                          disabled={updating !== null || rollbackBusy}
+                          onClick={() => setRollbackRow({ agentId: row.agentId, name: row.name, image: row.image })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
+                          title={`Roll back ${row.name} container image to an earlier tag`}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Rollback</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updating !== null}
+                          onClick={() => promptUpdateAgent(row.key, row.name)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                            item?.updateAvailable
+                              ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                              : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          {updating === row.key ? 'Updating…' : 'Update'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -319,6 +370,61 @@ export function VerifiedUpdatesTab({ selectedAgentId }: { selectedAgentId: Agent
           </table>
         </div>
       </section>
+
+      {rollbackRow && (
+        <section
+          data-testid="image-rollback-panel"
+          className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-amber-500/35 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-amber-500" />
+                <span>Roll Back {rollbackRow.name} Image</span>
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 font-mono">
+                Target repository: {rollbackRow.image.split(':')[0]}:{rollbackTag || 'tag'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRollbackRow(null)}
+              className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-2">
+              <span>Target Image Tag:</span>
+              <input
+                type="text"
+                value={rollbackTag}
+                onChange={(e) => setRollbackTag(e.target.value)}
+                placeholder="0.29.0"
+                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100 w-36"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void handleRollback(true)}
+              disabled={rollbackBusy || !rollbackTag.trim()}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
+            >
+              {rollbackBusy ? 'Running…' : 'Preview Dry Run'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRollback(false)}
+              disabled={rollbackBusy || !rollbackTag.trim()}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50 cursor-pointer"
+            >
+              {rollbackBusy ? 'Rolling Back…' : 'Execute Rollback'}
+            </button>
+          </div>
+        </section>
+      )}
 
       <ConfirmActionModal {...confirmProps} testId="verified-update-confirm-modal" />
     </div>

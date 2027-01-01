@@ -348,6 +348,15 @@ export interface DockerSystemInfo {
   socketConnected?: boolean;
 }
 
+export interface ChatToolCall {
+  id?: string;
+  tool: string;
+  args: Record<string, unknown>;
+  result?: string;
+  status?: 'running' | 'completed' | 'error';
+  durationMs?: number;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'agent' | 'system';
@@ -355,11 +364,8 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   reasoningSteps?: string[];
-  toolCalls?: {
-    tool: string;
-    args: Record<string, any>;
-    result?: string;
-  }[];
+  toolCalls?: ChatToolCall[];
+  isStreaming?: boolean;
 }
 
 export type UpdateCategory = 'agent' | 'mcp' | 'skill';

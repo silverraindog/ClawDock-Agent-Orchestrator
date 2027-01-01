@@ -54,6 +54,9 @@ const BulkUpdateSummaryModal = lazyWithRetry(() =>
 const OperatorProfileModal = lazyWithRetry(() =>
   import('./auth/OperatorProfileModal').then((m) => ({ default: m.OperatorProfileModal }))
 );
+const HostSetupWizardModal = lazyWithRetry(() =>
+  import('./onboarding/HostSetupWizardModal').then((m) => ({ default: m.HostSetupWizardModal }))
+);
 
 export interface AppModalsProps {
   isCommandPaletteOpen: boolean;
@@ -73,6 +76,9 @@ export interface AppModalsProps {
   onCloseBulkUpdateSummary: () => void;
   isProfileOpen: boolean;
   onCloseProfile: () => void;
+  isSetupWizardOpen?: boolean;
+  onCloseSetupWizard?: () => void;
+  onRefreshDetect?: () => void;
   saveConfirmationState: SaveConfirmationState | null;
   onCloseSaveConfirmation: () => void;
   onToggleWebhookNotifications: (enabled: boolean) => void;
@@ -137,6 +143,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onCloseBulkUpdateSummary,
   isProfileOpen,
   onCloseProfile,
+  isSetupWizardOpen = false,
+  onCloseSetupWizard,
+  onRefreshDetect,
   saveConfirmationState,
   onCloseSaveConfirmation,
   onToggleWebhookNotifications,
@@ -191,6 +200,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
     isConfigBundleOpen && 'bundle',
     isShortcutsOpen && 'shortcuts',
     isProfileOpen && 'profile',
+    isSetupWizardOpen && 'setup-wizard',
   ]
     .filter(Boolean)
     .join(',');
@@ -323,6 +333,16 @@ export const AppModals: React.FC<AppModalsProps> = ({
                 tenants={tenants}
                 onSwitchTenant={onSwitchTenant}
                 onLogout={onLogout}
+                onAddToast={onAddToast}
+              />
+            )}
+
+            {isSetupWizardOpen && onCloseSetupWizard && (
+              <HostSetupWizardModal
+                isOpen={isSetupWizardOpen}
+                onClose={onCloseSetupWizard}
+                onNavigateTab={onNavigateTab}
+                onRefreshDetect={onRefreshDetect}
                 onAddToast={onAddToast}
               />
             )}

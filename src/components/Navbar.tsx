@@ -64,8 +64,8 @@ export const ContainerMetadataBadge: React.FC<ContainerMetadataBadgeProps> = ({ 
 
   if (isLoading) {
     return (
-      <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700 animate-pulse">
-        Metadata Loading...
+      <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0">
+        Loading tag…
       </span>
     );
   }
@@ -236,16 +236,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
           <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">ClawDock</span>
           {appVersion && (
             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30" title="Application Version Tag">
               {appVersion}
             </span>
           )}
-          <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30">
-            Docker Hub
-          </span>
         </div>
 
         <div className="h-4 w-px bg-slate-100 dark:bg-slate-800 hidden sm:block" />

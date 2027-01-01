@@ -231,19 +231,6 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    id="open-command-palette-btn"
-                    data-testid="open-command-palette-btn"
-                    onClick={() => c.setIsCommandPaletteOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
-                    title="Open Command Palette (Ctrl+K / Cmd+K)"
-                  >
-                    <span>Quick Jump</span>
-                    <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-[9px] font-mono text-slate-600 dark:text-slate-400">
-                      ⌘K
-                    </kbd>
-                  </button>
-                  <button
-                    type="button"
                     data-testid="open-config-backup-btn"
                     onClick={() => c.setIsConfigBundleOpen(true)}
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-300/60 dark:border-slate-700/60 transition-colors cursor-pointer"
@@ -503,6 +490,9 @@ export default function App() {
         onCloseBulkUpdateSummary={() => c.setIsBulkUpdateSummaryOpen(false)}
         isProfileOpen={c.isProfileOpen}
         onCloseProfile={() => c.setIsProfileOpen(false)}
+        isSetupWizardOpen={c.isSetupWizardOpen}
+        onCloseSetupWizard={() => c.setIsSetupWizardOpen(false)}
+        onRefreshDetect={c.handleDetectAgents}
         saveConfirmationState={c.saveConfirmationState}
         onCloseSaveConfirmation={() => {
           c.switchAfterSaveRef.current = null;

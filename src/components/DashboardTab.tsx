@@ -99,6 +99,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     [allAgents]
   );
 
+  const [dashboardView, setDashboardView] = React.useState<'overview' | 'telemetry'>('overview');
   const [isHeroTransitioning, setIsHeroTransitioning] = React.useState(false);
   const [swarmTransitionMap, setSwarmTransitionMap] = React.useState<Record<string, boolean>>({});
   const prevHeroAgentRef = React.useRef(agent.id);
@@ -165,41 +166,56 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      <SwarmFleetCommandWidget
-        agents={allAgents}
-        configs={configs}
-        onNavigateTab={onNavigateTab}
-        onAddToast={onAddToast}
-      />
+      {/* Workspace View Switcher + Compact Swarm Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Dashboard sections"
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dashboardView === 'overview'}
+            data-testid="dashboard-view-overview-tab"
+            onClick={() => setDashboardView('overview')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              dashboardView === 'overview'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm border border-slate-200/80 dark:border-slate-700'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Overview &amp; Control
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dashboardView === 'telemetry'}
+            data-testid="dashboard-view-telemetry-tab"
+            onClick={() => setDashboardView('telemetry')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              dashboardView === 'telemetry'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm border border-slate-200/80 dark:border-slate-700'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Live Telemetry &amp; Logs
+          </button>
+        </div>
 
-      {/* DashboardTab Header Agent Swarm List with Color-Coded Status Badges */}
-      {allAgents && allAgents.length > 0 && (
-        <div className="p-3 sm:p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-400">
-              <Server className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                Agent Swarm Nodes
-              </h2>
-              <p className="text-[10px] text-slate-600 dark:text-slate-400">Real-time status monitoring &amp; quick focus</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap overflow-x-auto pb-1 md:pb-0">
+        {allAgents && allAgents.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
             {allAgents?.map((ag) => {
               const isSelected = ag.id === agent.id;
-
               return (
                 <button
                   key={ag.id}
                   id={`dashboard-header-agent-${ag.id}`}
                   onClick={() => onSelectAgent?.(ag.id)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                     isSelected
-                      ? 'bg-indigo-600/15 border-indigo-500/50 text-slate-900 dark:text-white shadow-sm ring-1 ring-indigo-500/30'
-                      : 'bg-slate-50/90 dark:bg-slate-950/80 hover:bg-slate-200/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
+                      ? 'bg-indigo-600/10 border-indigo-500/40 text-slate-900 dark:text-white ring-1 ring-indigo-500/25'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                   }`}
                   title={`Focus on ${ag.name} (${ag.status})`}
                 >
@@ -215,7 +231,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               );
             })}
           </div>
-        </div>
+        )}
+      </div>
+
+      {dashboardView === 'telemetry' && (
+        <SwarmFleetCommandWidget
+          agents={allAgents}
+          configs={configs}
+          onNavigateTab={onNavigateTab}
+          onAddToast={onAddToast}
+        />
       )}
 
       {/* Top Banner / Hero Agent Card */}
@@ -260,7 +285,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   title={`Failback Active: ${agent.failbackCapability || config.fallback?.fallbackModel || config.fallback?.targetAgentId || 'Local Model / Secondary Gateway'}`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   Failback Active: {agent.failbackCapability || config.fallback?.fallbackModel || config.fallback?.targetAgentId || 'Edge Gateway'}
                 </span>
               ) : agent.failbackStatus === 'configured' || config.fallback?.targetAgentId ? (
@@ -440,39 +465,64 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Agent Swarm Orchestration Control Hub (All agent cards with Quick Restart action) */}
-      <AgentControlHub 
-        agents={allAgents} 
-        onRestartAgent={isReadOnly ? undefined : onRestartAgent}
-        selectedAgentId={agent.id}
-        onSelectAgent={onSelectAgent}
-        presets={presets}
-        onApplyPresetToAgent={isReadOnly ? undefined : onApplyPresetToAgent}
-        onAddToast={onAddToast}
-        versionErrors={versionErrors}
-        onResyncVersion={onResyncVersion}
-        activeTenantId={activeTenantId}
-        isReadOnly={isReadOnly}
-      />
+      {dashboardView === 'telemetry' && (
+        <>
+          {/* Agent Swarm Orchestration Control Hub (All agent cards with Quick Restart action) */}
+          <AgentControlHub
+            agents={allAgents}
+            onRestartAgent={isReadOnly ? undefined : onRestartAgent}
+            selectedAgentId={agent.id}
+            onSelectAgent={onSelectAgent}
+            presets={presets}
+            onApplyPresetToAgent={isReadOnly ? undefined : onApplyPresetToAgent}
+            onAddToast={onAddToast}
+            versionErrors={versionErrors}
+            onResyncVersion={onResyncVersion}
+            activeTenantId={activeTenantId}
+            isReadOnly={isReadOnly}
+          />
 
-      {/* Real-time Uptime History & Latency Trend Recharts Visualization */}
-      <AgentUptimeLatencyTrendChart agent={agent} />
+          {/* Real-time Uptime History & Latency Trend Recharts Visualization */}
+          <AgentUptimeLatencyTrendChart agent={agent} />
 
-      {/* MoA Consensus Monitor Visualization */}
-      <MoAConsensusMonitor
-        agent={agent}
-        config={config}
-        onNavigateTab={onNavigateTab}
-      />
+          {/* MoA Consensus Monitor Visualization */}
+          <MoAConsensusMonitor
+            agent={agent}
+            config={config}
+            onNavigateTab={onNavigateTab}
+          />
 
-      {/* Persistent Live Docker Logs Widget */}
-      <LiveLogsWidget
-        agent={agent}
-        onNavigateTab={onNavigateTab}
-      />
+          {/* Persistent Live Docker Logs Widget */}
+          <LiveLogsWidget
+            agent={agent}
+            onNavigateTab={onNavigateTab}
+          />
+
+          {/* LLM Health & Provider Availability Monitor Widget */}
+          <LLMHealthMonitorWidget
+            onNavigateTab={onNavigateTab}
+            activeProvider={config?.model?.provider}
+            fallbackProvider={config?.fallback?.fallbackProvider || config?.fallback?.provider}
+            currentAgent={agent}
+            allAgents={allAgents}
+            config={config}
+          />
+
+          {/* Agent Health Monitor Widget */}
+          <AgentHealthWidget
+            runningAgents={runningAgents}
+            onRestartAgent={isReadOnly ? undefined : onRestartAgent}
+          />
+
+          {/* Agent Resource Monitor Widget */}
+          <ResourceUtilizationWidget
+            runningAgents={runningAgents}
+          />
+        </>
+      )}
 
       {/* Failback & Edge Redundancy Status Banner */}
-      <div 
+      <div
         id="dashboard-failback-status-card"
         className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 p-5 sm:p-6"
       >
@@ -501,7 +551,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </h3>
                 {agent.failbackStatus === 'active' || config.fallback?.enabled ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                     Active &amp; Armed
                   </span>
                 ) : agent.failbackStatus === 'configured' || config.fallback?.targetAgentId ? (
@@ -558,28 +608,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* LLM Health & Provider Availability Monitor Widget */}
-      <LLMHealthMonitorWidget 
-        onNavigateTab={onNavigateTab} 
-        activeProvider={config?.model?.provider} 
-        fallbackProvider={config?.fallback?.fallbackProvider || config?.fallback?.provider} 
-        currentAgent={agent}
-        allAgents={allAgents}
-        config={config}
-      />
-
-      {/* Agent Health Monitor Widget */}
-      <AgentHealthWidget 
-        runningAgents={runningAgents} 
-        onRestartAgent={isReadOnly ? undefined : onRestartAgent}
-      />
-      
-      {/* Agent Resource Monitor Widget */}
-      <ResourceUtilizationWidget 
-        runningAgents={runningAgents} 
-      />
-
-      {/* Operational Telemetry: Uptime & Latency Sparklines */}
+      {dashboardView === 'telemetry' && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Uptime History Card */}
         <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
@@ -589,14 +618,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <History className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 Historical Uptime
               </span>
-              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
+              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
                 {agent.uptimePct}%
               </div>
             </div>
             <div className="text-right">
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                agent.uptimePct > 99 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 
-                agent.uptimePct > 95 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20' : 
+                agent.uptimePct > 99 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' :
+                agent.uptimePct > 95 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20' :
                 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
               }`}>
                 {agent.uptimePct > 99 ? 'Excellent' : agent.uptimePct > 95 ? 'Stable' : 'Degraded'}
@@ -604,15 +633,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <p className="text-[10px] text-slate-500 mt-1">Last 20 checks</p>
             </div>
           </div>
-          
+
           <div className="h-16 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={uptimeChartData}>
-                <Line 
-                  type="stepAfter" 
-                  dataKey="val" 
-                  stroke="#10b981" 
-                  strokeWidth={2} 
+                <Line
+                  type="stepAfter"
+                  dataKey="val"
+                  stroke="#10b981"
+                  strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
                 />
@@ -638,39 +667,48 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <Activity className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 Avg Response Latency
               </span>
-              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
-                {agent.avgLatencyMs}ms
+              <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+                {agent.avgLatencyMs > 0 ? `${agent.avgLatencyMs}ms` : 'N/A'}
               </div>
             </div>
             <div className="text-right">
               <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                agent.avgLatencyMs < 100 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' : 
-                agent.avgLatencyMs < 300 ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20' : 
+                agent.avgLatencyMs === 0 ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700' :
+                agent.avgLatencyMs < 100 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' :
+                agent.avgLatencyMs < 300 ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20' :
                 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
               }`}>
-                {agent.avgLatencyMs < 100 ? 'Ultra-Fast' : agent.avgLatencyMs < 300 ? 'Normal' : 'Slow'}
+                {agent.avgLatencyMs === 0 ? 'Idle' : agent.avgLatencyMs < 100 ? 'Ultra-Fast' : agent.avgLatencyMs < 300 ? 'Normal' : 'Slow'}
               </span>
               <p className="text-[10px] text-slate-500 mt-1">Moving Average</p>
             </div>
           </div>
-          
+
           <div className="h-16 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={latencyChartData}>
-                <Line 
-                  type="monotone" 
-                  dataKey="val" 
-                  stroke="#6366f1" 
-                  strokeWidth={2} 
+                <Line
+                  type="monotone"
+                  dataKey="val"
+                  stroke="#6366f1"
+                  strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
                 />
               </LineChart>
             </ResponsiveContainer>
           </div>
-          <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono">
+          <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono tabular-nums">
             {(() => {
-              const latList = agent.latencyHistory && agent.latencyHistory.length > 0 ? agent.latencyHistory : [120, 125, 118, 130, 128, 122, 135, 124, 121, 126];
+              const latList = (agent.latencyHistory || []).filter((n) => typeof n === 'number' && n > 0);
+              if (latList.length === 0) {
+                return (
+                  <>
+                    <span>Peak: N/A</span>
+                    <span>Current: N/A</span>
+                  </>
+                );
+              }
               return (
                 <>
                   <span>Peak: {Math.max(...latList)}ms</span>
@@ -681,6 +719,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Two Column Grid: Communication Gateway & Security State */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -708,7 +747,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 key={channel.name}
                 className={`p-3 rounded-xl border transition-all ${
                   channel.enabled
-                    ? 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 border-l-2 border-l-indigo-500'
+                    ? 'bg-slate-50 dark:bg-slate-950 border-indigo-500/35'
                     : 'bg-slate-50/80 dark:bg-slate-950/60 border-slate-200/60 dark:border-slate-800/60 opacity-60'
                 }`}
               >
@@ -752,7 +791,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 border-l-2 border-l-indigo-500">
+            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
               <div>
                 <div className="text-xs font-semibold text-slate-900 dark:text-white">Execution Isolation</div>
                 <div className="text-[11px] text-slate-500">

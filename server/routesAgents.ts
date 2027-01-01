@@ -3,9 +3,13 @@
  * lifecycle (install/start/stop/restart/restart-all/rollback), doctor fix, logs, and stats routes.
  */
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import express, { type Router } from 'express';
 import { isSafeContainerRef, runDockerFileSync } from './dockerExec';
+import { queryDockerContainerStats, type AgentTelemetryPoint } from './dockerControl';
+
+const execFileAsync = promisify(execFile);
 import {
   computeUnifiedLineDiff,
   extractPersistenceFactsFromNative,
@@ -42,6 +46,7 @@ export interface AgentsRouterDeps {
   savePersistentState: () => void;
   syncOpenClawGatewayConfig: (...args: any[]) => any;
   getSystemUpdatesStore: () => any[];
+  queryDockerContainerStats?: (target: string) => Promise<AgentTelemetryPoint | null>;
 }
 
 export function createAgentsRouter(deps: AgentsRouterDeps): Router {
@@ -1444,25 +1449,40 @@ router.delete(['/api/agents/:id/logs', '/api/agents/:id/logs/', '/api/agents/log
   res.json({ success: true, message: `Logs cleared for agent ${agentId}`, logs: [] });
 });
 
-const buildAgentMetricsSnapshot = (agentId: string) => {
+const buildAgentMetricsSnapshotAsync = async (agentId: string) => {
   const current = deps.getAgentStates()[agentId] || { status: 'stopped', containerId: '' };
   const status = current.status || 'stopped';
+  const queryStats = deps.queryDockerContainerStats || queryDockerContainerStats;
 
-  if (!agentStatsHistory[agentId] || agentStatsHistory[agentId].length === 0) {
-    const initial = generateAgentPoint(agentId, status);
-    agentStatsHistory[agentId] = initial && initial.available !== false ? [initial] : [];
-  } else {
-    const newPoint = generateAgentPoint(agentId, status);
-    if (newPoint && newPoint.available !== false) {
-      agentStatsHistory[agentId].push(newPoint);
-      if (agentStatsHistory[agentId].length > 24) {
-        agentStatsHistory[agentId].shift();
+  let livePoint: AgentTelemetryPoint | null = null;
+  if (status === 'running' && hasDockerControlChannel()) {
+    try {
+      const targetInfo = resolveAgentContainerTarget(agentId);
+      const ref =
+        targetInfo?.isRealDocker && targetInfo?.target
+          ? targetInfo.target
+          : current.containerName || current.containerId || '';
+      if (ref && isSafeContainerRef(String(ref))) {
+        livePoint = await queryStats(String(ref));
       }
+    } catch {
+      livePoint = null;
+    }
+  }
+
+  const candidatePoint = livePoint || generateAgentPoint(agentId, status);
+  if (!agentStatsHistory[agentId]) {
+    agentStatsHistory[agentId] = [];
+  }
+  if (candidatePoint && candidatePoint.available !== false) {
+    agentStatsHistory[agentId].push(candidatePoint);
+    if (agentStatsHistory[agentId].length > 24) {
+      agentStatsHistory[agentId].shift();
     }
   }
 
   const history = agentStatsHistory[agentId];
-  const latest = history[history.length - 1] || generateAgentPoint(agentId, status);
+  const latest = livePoint || history[history.length - 1] || candidatePoint;
   const available = latest?.available !== false && typeof latest?.cpu === 'number';
 
   return {
@@ -1497,23 +1517,36 @@ router.get(
     }
 
     let closed = false;
+    let sampling = false;
+    let sentRetry = false;
     const writeEvent = (event: string, data: unknown) => {
       if (closed || res.writableEnded) return;
       try {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        const prefix = sentRetry ? '' : 'retry: 2500\n\n';
+        sentRetry = true;
+        res.write(`${prefix}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       } catch {
         // Socket may already be closed
       }
     };
 
-    try {
-      res.write('retry: 2500\n\n');
-    } catch {}
+    const pushSample = async () => {
+      if (closed || res.writableEnded || sampling) return;
+      sampling = true;
+      try {
+        const snapshot = await buildAgentMetricsSnapshotAsync(agentId);
+        writeEvent('metrics', snapshot);
+      } catch {
+        // Ignore transient sample error
+      } finally {
+        sampling = false;
+      }
+    };
 
-    writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
+    void pushSample();
 
     const interval = setInterval(() => {
-      writeEvent('metrics', buildAgentMetricsSnapshot(agentId));
+      void pushSample();
     }, 2500);
 
     const keepalive = setInterval(() => {
@@ -1536,20 +1569,24 @@ router.get(
   }
 );
 
-router.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/resources', '/api/agents/:id/resources/', '/api/agents/:id/metrics', '/api/agents/:id/metrics/'], (req, res) => {
+router.all(['/api/agents/:id/stats', '/api/agents/:id/stats/', '/api/agents/:id/resources', '/api/agents/:id/resources/', '/api/agents/:id/metrics', '/api/agents/:id/metrics/'], async (req, res) => {
   try {
-    res.json(buildAgentMetricsSnapshot(req.params.id));
+    const snapshot = await buildAgentMetricsSnapshotAsync(req.params.id);
+    res.json(snapshot);
   } catch (err: any) {
     console.error(`[Server Error] Exception in GET /api/agents/:id/stats:`, err);
     res.status(500).json({ success: false, error: err.message || 'Internal Server Error' });
   }
 });
 
-router.post('/api/agents/:id/rollback', (req, res) => {
+router.post('/api/agents/:id/rollback', async (req, res) => {
   const { id } = req.params;
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const tag = typeof body.tag === 'string' ? body.tag.trim() : '';
-  const version = typeof body.version === 'string' ? body.version.trim() : '';
+  const rawTag = typeof body.tag === 'string' ? body.tag.trim() : '';
+  const rawVersion = typeof body.version === 'string' ? body.version.trim() : '';
+  const version = rawVersion || rawTag;
+  const tag = rawTag || rawVersion;
+  const dryRun = body.dryRun === true;
 
   if (!Object.prototype.hasOwnProperty.call(deps.getAgentStates(), id)) {
     return res.status(404).json({ success: false, message: 'Agent not found' });
@@ -1559,18 +1596,90 @@ router.post('/api/agents/:id/rollback', (req, res) => {
   }
 
   const agent = deps.getAgentStates()[id];
+  const baseImage = String(agent.dockerImage || `ghcr.io/silverraindog/clawdock-${id}:latest`).split(':')[0];
+  const targetImage = `${baseImage}:${tag}`;
+  const targetInfo = resolveAgentContainerTarget(id);
+  const containerRef =
+    targetInfo?.isRealDocker && targetInfo?.target
+      ? String(targetInfo.target)
+      : String(agent.containerName || agent.containerId || id);
+
+  if (dryRun) {
+    return res.json({
+      success: true,
+      dryRun: true,
+      agentId: id,
+      version,
+      tag,
+      targetImage,
+      containerRef,
+      commands: [`docker pull ${targetImage}`, `docker restart ${containerRef}`],
+      message: `Dry-run verified: ready to roll back ${id} to ${targetImage}`,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  if (!hasDockerControlChannel()) {
+    return res.status(503).json({
+      success: false,
+      liveDocker: false,
+      agentId: id,
+      targetImage,
+      detail: 'Docker control channel unavailable; connect docker socket or run with dryRun=true.',
+    });
+  }
+
+  const prevStatus = agent.status;
   agent.status = 'restarting';
-  agent.logs.push(`[Rollback] Initiating rollback to version ${version} (Tag: ${tag})...`);
-  agent.logs.push(`[Docker] Pulling image ${agent.dockerImage.split(':')[0]}:${tag}...`);
+  agent.logs.push(`[Rollback] Initiating rollback to version ${version} (Image: ${targetImage})...`);
 
-  setTimeout(() => {
-    agent.status = 'running';
+  try {
+    await execFileAsync('docker', ['pull', targetImage], {
+      timeout: 90000,
+      env: getDockerExecEnv(),
+    });
+
+    let restarted = false;
+    if (containerRef && isSafeContainerRef(containerRef)) {
+      try {
+        await execFileAsync('docker', ['restart', containerRef], {
+          timeout: 30000,
+          env: getDockerExecEnv(),
+        });
+        restarted = true;
+      } catch (restartErr: any) {
+        agent.logs.push(`[Rollback Warning] Image pulled, container restart failed: ${restartErr?.message || 'error'}`);
+      }
+    }
+
+    agent.status = restarted ? 'running' : prevStatus;
     agent.version = version;
-    agent.dockerImage = `${agent.dockerImage.split(':')[0]}:${tag}`;
-    agent.logs.push(`[Rollback] Successfully rolled back to ${version}. Container restarted.`);
-  }, 2000);
+    agent.dockerImage = targetImage;
+    agent.logs.push(`[Rollback] Rolled back ${id} to ${targetImage} (${version}).`);
+    savePersistentState();
 
-  res.json({ success: true, message: `Rollback to ${version} initiated` });
+    return res.json({
+      success: true,
+      liveDocker: true,
+      restarted,
+      agentId: id,
+      version,
+      tag,
+      targetImage,
+      message: `Rollback to ${targetImage} complete${restarted ? ' and container restarted' : ''}`,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    agent.status = prevStatus;
+    const errText = err?.stderr?.toString()?.trim() || err?.message || 'docker pull failed';
+    agent.logs.push(`[Rollback Error] ${errText}`);
+    return res.status(502).json({
+      success: false,
+      agentId: id,
+      targetImage,
+      detail: errText,
+    });
+  }
 });
 
 // ==========================
